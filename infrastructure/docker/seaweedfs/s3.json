@@ -1,0 +1,14 @@
+{
+  "identities": [
+    {
+      "name": "electronic-hollywood-local",
+      "credentials": [
+        {
+          "accessKey": "ehlocalaccess",
+          "secretKey": "eh-local-secret-change-me"
+        }
+      ],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}

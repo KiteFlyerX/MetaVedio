@@ -1,0 +1,25 @@
+{
+  "name": "@eh/web",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "node ../../scripts/run-with-root-env.mjs node ../../scripts/next-with-env.mjs dev",
+    "build": "node ../../scripts/run-with-root-env.mjs next build",
+    "start": "node ../../scripts/run-with-root-env.mjs node ../../scripts/next-with-env.mjs start",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@eh/api-client": "workspace:*",
+    "@eh/shared-types": "workspace:*",
+    "@eh/ui": "workspace:*",
+    "next": "16.4.6",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "typescript": ">=5.6.0 <6"
+  }
+}

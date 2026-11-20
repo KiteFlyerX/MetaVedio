@@ -1,0 +1,27 @@
+{
+  "name": "electronic-hollywood",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@10.20.0",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "test": "turbo run test && vitest run",
+    "test:integration": "pnpm --filter @eh/api test:integration",
+    "typecheck": "turbo run typecheck",
+    "db:migrate": "pnpm --filter @eh/db migrate",
+    "db:seed": "pnpm --filter @eh/db seed",
+    "infra:up": "node scripts/compose.mjs up -d --pull never --wait --wait-timeout 180",
+    "infra:down": "node scripts/compose.mjs down",
+    "infra:ps": "node scripts/compose.mjs ps",
+    "check:offline": "node scripts/check-offline.mjs"
+  },
+  "devDependencies": {
+    "turbo": "2.11.13",
+    "typescript": ">=5.6.0 <6",
+    "vitest": "5.1.1"
+  }
+}

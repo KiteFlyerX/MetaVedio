@@ -1,0 +1,15 @@
+Electronic Hollywood
+Copyright 2026 Electronic Hollywood contributors
+
+本仓库的平台代码按 Apache License 2.0 授权。用户上传的场景、角色和其他资产不在这个许可证之下，资产许可证由上传者单独选择。
+
+Unreal Engine 不属于本仓库，使用引擎须遵守 Epic Games 的 Unreal Engine EULA。Unreal、Unreal Engine 是 Epic Games, Inc. 的商标。
+
+本地开发使用的基础设施镜像：
+
+- PostgreSQL，PostgreSQL License
+- Valkey，BSD-3-Clause
+- SeaweedFS，Apache License 2.0
+- Mailpit，MIT License
+
+第三方 npm 依赖的许可证以各自的 LICENSE 文件和 lockfile 为准。

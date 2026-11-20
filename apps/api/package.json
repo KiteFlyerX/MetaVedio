@@ -1,0 +1,36 @@
+{
+  "name": "@eh/api",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "dev": "node ../../scripts/run-with-root-env.mjs tsx watch src/main.ts",
+    "start": "node ../../scripts/run-with-root-env.mjs node dist/main.js",
+    "test": "vitest run",
+    "test:integration": "node ../../scripts/run-with-root-env.mjs vitest run --config vitest.integration.config.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "3.1173.0",
+    "@eh/db": "workspace:*",
+    "@eh/shared-types": "workspace:*",
+    "@nestjs/common": "^11.1.0",
+    "@nestjs/core": "^11.1.0",
+    "@nestjs/platform-express": "^11.1.0",
+    "@nestjs/swagger": "^11.2.0",
+    "drizzle-orm": "0.45.4",
+    "ioredis": "^5.6.0",
+    "nestjs-pino": "^4.4.0",
+    "pg": "8.23.1",
+    "pino": "^9.6.0",
+    "pino-http": "^10.4.0",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "tsx": "4.23.15",
+    "typescript": ">=5.6.0 <6",
+    "vitest": "5.1.1"
+  }
+}
