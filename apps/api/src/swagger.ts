@@ -6,7 +6,9 @@ export const SWAGGER_PATH = "api/docs";
 export function setupSwagger(app: INestApplication): void {
   const config = new DocumentBuilder()
     .setTitle("Electronic Hollywood API")
-    .setDescription("本地离线版 API。阶段 1 只提供健康检查，业务接口在后续阶段加入。")
+    .setDescription("本地离线版 API，包含健康检查、账户和私有资产草稿。浏览器会话要求请求来自配置的 Web Origin。")
+    .addBearerAuth()
+    .addBearerAuth({ type: "http", scheme: "bearer" }, "ue")
     .setVersion("0.1.0")
     .build();
   const document = SwaggerModule.createDocument(app, config);

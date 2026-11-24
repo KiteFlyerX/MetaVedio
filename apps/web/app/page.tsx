@@ -3,6 +3,7 @@
 import { getHealth } from "@eh/api-client";
 import type { HealthReport } from "@eh/shared-types";
 import { statusText } from "@eh/ui";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 
 const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
@@ -40,8 +41,9 @@ export default function HomePage() {
       <p style={{ margin: 0, color: "var(--accent)", letterSpacing: "0.08em" }}>ELECTRONIC HOLLYWOOD</p>
       <h1 style={{ fontSize: 48, lineHeight: 1.1, margin: "12px 0" }}>电子好莱坞</h1>
       <p style={{ color: "var(--muted)", fontSize: 18, maxWidth: 640 }}>
-        本地离线版的工程基础已经启动。这一页只显示 API 的真实健康检查，账户、资产和拍摄功能从下一阶段开始。
+        查看本地服务状态，或登录账户管理资料和私有资产草稿。
       </p>
+      <Link href="/account">账户管理</Link>
       <section
         style={{
           marginTop: 32,

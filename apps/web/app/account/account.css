@@ -1,0 +1,29 @@
+.account-page {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 48px 20px 80px;
+}
+
+.account-panel {
+  margin-block: 20px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  overflow-wrap: anywhere;
+}
+
+.account-panel h2 { margin-top: 0; }
+.account-panel form,
+.account-panel label { display: grid; gap: 8px; }
+.account-panel form { max-width: 420px; gap: 16px; margin-bottom: 16px; }
+.account-panel label { margin-block: 8px; }
+.account-panel input,
+.account-panel button { min-height: 44px; padding: 8px 12px; font: inherit; border-radius: 6px; }
+.account-panel input { min-width: 0; color: var(--text); background: var(--bg); border: 1px solid var(--muted); }
+.account-panel button { width: fit-content; color: var(--bg); background: var(--accent); border: 0; cursor: pointer; }
+.account-panel button:disabled { opacity: .65; cursor: wait; }
+.account-panel li { margin-block: 8px; }
+.account-panel li button { margin-inline-start: 8px; }
+.account-page :focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
+.account-error { color: var(--bad); }

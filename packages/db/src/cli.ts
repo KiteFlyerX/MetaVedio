@@ -1,5 +1,6 @@
 import { migrate } from "./migrate";
 import { seed } from "./seed";
+import { setUserRole } from "./user-role";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) {
@@ -7,8 +8,10 @@ if (!databaseUrl) {
   process.exit(1);
 }
 
-const command = process.argv[2] === "seed" ? "seed" : "migrate";
-const action = command === "seed" ? seed(databaseUrl) : migrate(databaseUrl);
+const command = process.argv[2];
+const action = command === "user-role"
+  ? setUserRole(databaseUrl, process.env.EH_ACCOUNT_EMAIL, process.env.EH_ACCOUNT_ROLE)
+  : command === "seed" ? seed(databaseUrl) : migrate(databaseUrl);
 
 action
   .then((result) => {

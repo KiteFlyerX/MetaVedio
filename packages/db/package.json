@@ -14,6 +14,7 @@
     "build": "tsc -p tsconfig.build.json",
     "migrate": "node ../../scripts/run-with-root-env.mjs tsx src/cli.ts migrate",
     "seed": "node ../../scripts/run-with-root-env.mjs tsx src/cli.ts seed",
+    "user-role": "node ../../scripts/run-with-root-env.mjs tsx src/cli.ts user-role",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },

@@ -1,12 +1,12 @@
 # Electronic Hollywood
 
-开源 3D 虚拟世界创作、资产共享和漫剧拍摄平台。当前仓库是本地离线版的阶段 1：Web、API、Worker、PostgreSQL、Valkey、SeaweedFS 和 Mailpit 可以在一台机器上启动。
+开源 3D 虚拟世界创作、资产共享和漫剧拍摄平台。本地版支持账户注册、登录、个人资料、私有资产草稿和 UE 个人访问令牌。
 
 产品需求见 `docs/Electronic_Hollywood_V1.0_PRD.md`。阶段说明见 `docs/DEVELOPMENT_PLAN.md`。
 
 ## 环境
 
-- Node.js 24
+- Node.js 24.7 或更高的 24.x 版本
 - pnpm 10.20.0（`corepack enable` 后由 `packageManager` 字段启用）
 - Docker Compose v2
 
@@ -49,12 +49,21 @@ pnpm infra:down
 
 `pnpm check:offline` 使用已经存在的镜像执行 `docker compose up --pull never`，并确认四个基础服务的健康检查都是 ok。它不会主动断开网络。断网验收时，先拉取镜像，再断开网络，然后运行这个命令。
 
-## 阶段 1 的边界
+## 账户和权限
 
-- Worker 只向 Valkey 写心跳，不消费业务任务。
-- API 只有健康检查和 Swagger。注册登录从阶段 2 开始。
-- 资产 Manifest 的 JSON Schema 从阶段 3 开始。
-- UE5 工程、资产挂载和命令行渲染属于阶段 1′，本阶段没有创建虚幻工程，也没有在真实引擎上验证。
+已有本地数据库升级时，先执行 `pnpm db:migrate`，再重启 API。打开 `http://localhost:3000/account` 注册和登录。浏览器访问地址应与 `WEB_ORIGIN` 一致，默认 Web 和 API 都使用 `localhost`，便于发送会话 Cookie。
+
+新注册账户默认为普通用户。运维人员有数据库连接权限时，可用以下 PowerShell 命令授予管理员角色。将 `admin` 改为 `user` 可撤销管理员权限。
+
+```powershell
+$env:EH_ACCOUNT_EMAIL = "admin@example.com"
+$env:EH_ACCOUNT_ROLE = "admin"
+pnpm db:user-role
+```
+
+管理员可在账户页读取最近 100 条审计记录。私有草稿的读取权限仍归资源所有者。Web 登录凭证包含 15 分钟访问 JWT 和 7 天有效期的可轮换 HttpOnly 刷新 Cookie。UE 令牌有效期为 24 小时，可在账户页撤销。
+
+UE 接入步骤见 [插件说明](unreal/ElectronicHollywoodAuth/README.md)。阶段 2 的私有草稿保存名称和所有者，用于验证权限。正式资产及文件入库在后续阶段实现。
 
 数据库卷一旦用旧密码初始化，只改 `.env` 不会更新密码。需要清空本地数据时执行：
 

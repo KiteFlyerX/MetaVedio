@@ -10,7 +10,7 @@ async function bootstrap(): Promise<void> {
   const env = loadApiEnv(process.env);
   const app = await NestFactory.create(AppModule.register(env), { bufferLogs: true });
   app.useLogger(app.get(Logger));
-  app.enableCors({ origin: env.WEB_ORIGIN, credentials: true });
+  app.enableCors({ origin: new URL(env.WEB_ORIGIN).origin, credentials: true });
   setupSwagger(app);
   app.enableShutdownHooks();
   await app.get(ObjectStorageService).ensureBuckets();

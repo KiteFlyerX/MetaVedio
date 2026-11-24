@@ -4,7 +4,7 @@
   "private": true,
   "packageManager": "pnpm@10.20.0",
   "engines": {
-    "node": ">=24 <25"
+    "node": ">=24.7 <25"
   },
   "scripts": {
     "dev": "turbo run dev",
@@ -14,6 +14,7 @@
     "typecheck": "turbo run typecheck",
     "db:migrate": "pnpm --filter @eh/db migrate",
     "db:seed": "pnpm --filter @eh/db seed",
+    "db:user-role": "pnpm --filter @eh/db user-role",
     "infra:up": "node scripts/compose.mjs up -d --pull never --wait --wait-timeout 180",
     "infra:down": "node scripts/compose.mjs down",
     "infra:ps": "node scripts/compose.mjs ps",

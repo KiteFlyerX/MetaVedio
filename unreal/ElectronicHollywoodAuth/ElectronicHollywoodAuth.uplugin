@@ -1,0 +1,10 @@
+{
+  "FileVersion": 3,
+  "Version": 1,
+  "VersionName": "0.1.0",
+  "FriendlyName": "Electronic Hollywood Auth",
+  "Description": "Local account connection and private asset draft access.",
+  "Category": "Electronic Hollywood",
+  "CanContainContent": false,
+  "Modules": [{ "Name": "ElectronicHollywoodAuth", "Type": "Runtime", "LoadingPhase": "Default" }]
+}

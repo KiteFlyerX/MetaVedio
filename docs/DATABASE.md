@@ -2,8 +2,6 @@
 
 PostgreSQL 只保存元数据。3D 文件、贴图和视频放在对象存储。主键从阶段 2 开始使用 UUID。时间存 UTC。
 
-阶段 1 只有一张业务表，用来证明迁移和连接是通的。PRD 第 14 章列出的用户、资产、项目和镜头表从阶段 2 起按阶段加入，不在这里预建空表。
-
 ## platform_meta
 
 | 列 | 类型 | 说明 |
@@ -14,6 +12,13 @@ PostgreSQL 只保存元数据。3D 文件、贴图和视频放在对象存储。
 
 迁移 `0001_platform_meta.sql` 写入 `schema_version=1`。种子命令再写入 `product=electronic-hollywood`。已应用的迁移记录在 `schema_migrations`。
 
-健康检查读取 `schema_version`。值不是 `1` 时，`/health` 返回 503。
+阶段 2 的迁移 `0002_accounts.sql` 将 `schema_version` 更新为 `2`。API 的就绪检查要求数据库为这个版本。
+
+## 账户数据
+
+- `users` 保存邮箱、显示名称、密码哈希和角色。
+- `account_sessions` 保存 Web 刷新令牌和 UE 个人访问令牌的摘要、种类及有效期。
+- `private_asset_drafts` 保存草稿名称和所有者。
+- `audit_logs` 保存操作者、操作、相关记录 ID 和 UTC 时间。通过数据库命令调整角色的记录不含账户操作者。
 
 资产版本一旦发布就不可覆盖。这个约束会在阶段 3 的 `asset_versions` 上实现。

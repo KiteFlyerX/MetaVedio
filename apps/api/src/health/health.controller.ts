@@ -12,7 +12,7 @@ const healthSchema = {
     time: { type: "string", format: "date-time" },
     checks: { type: "object", additionalProperties: true },
   },
-} as const;
+};
 
 @ApiTags("health")
 @Controller("health")
