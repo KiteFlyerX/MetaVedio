@@ -40,16 +40,18 @@ static BOOL reachFrame(Surface *s,const Project *p,int f,U32 *strip){
     panel(strip,FRONT_W,s,0,0,SIDE_W);
     // Crop a full-size inspector pass so ribs and upper arms remain in
     // the same coordinate frame. Isolating RIBS would hide the humerus.
-    Inspection back={PART_BIT(RIBS)|PART_BIT(SPINE)|PART_BIT(ARM_BONES),-1,0,-143,0,1.11f,TRUE};
+    Inspection back={PART_BIT(RIBS)|PART_BIT(SPINE)|PART_BIT(ARM_BONES)|PART_BIT(ARM_MUSCLE),
+        -1,0,-143,0,1.11f,TRUE};
     inspectBody(s,p,0,f,back,1080,1080);
     int x=(s->w-SIDE_W)/2+58;
     panel(strip,FRONT_W+SIDE_W,s,x,0,SIDE_W);
-    int ribs=0,arms=0,raised=0;
+    int ribs=0,arms=0,muscle=0,raised=0;
     for(int y=0;y<HEIGHT;y++)for(int j=0;j<SIDE_W;j++){
         int k=y*s->w+x+j;
         if(!s->depth[k])continue;
         if(s->ids[k]==RIBS+1)ribs++;
-        if(s->ids[k]==ARM_BONES+1){
+        if(s->ids[k]==ARM_MUSCLE+1)muscle++;
+        if(s->ids[k]==ARM_BONES+1||s->ids[k]==ARM_MUSCLE+1){
             arms++;
             if(j>SIDE_W/2&&y<HEIGHT/3)raised++;
         }
@@ -57,7 +59,7 @@ static BOOL reachFrame(Surface *s,const Project *p,int f,U32 *strip){
     // An idle skeleton breathing throughout the shot must not pass.
     if(f==PEAK&&raised<100)return FALSE;
     if((f==FIRST||f==LAST)&&raised)return FALSE;
-    return ribs>100&&arms>100;
+    return ribs>100&&arms>100&&muscle>150;
 }
 static BOOL reachMovie(Surface *s,Project *p,U32 *strip){
     static Movie film;
@@ -89,7 +91,7 @@ int reachTest(void){
     U32 *strip=allocate(WIDTH*HEIGHT*sizeof(U32));
     BOOL ok=reachMovie(&surface,&project,strip);
     release(strip);
-    logLine(ok?L"Zhou reach: 12 / 48 / 84, two film views, F2 bones and seek PASS\r\n":
+    logLine(ok?L"Zhou reach: 12 / 48 / 84, two film views, F2 bones, muscles and seek PASS\r\n":
         L"Zhou reach render, AVI or replay check FAILED\r\n");
     return !ok;
 }

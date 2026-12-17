@@ -13,3 +13,5 @@ float deltoidScale(const Shoulder *joint,float t,float anterior);
 Vec neckStretch(const Shoulder *joint,float side,float lateral,float z);
 float reachAt(const Beat *beat,float frame);
 BOOL shoulderTestCases(void);
+BOOL sleeveTestCases(void);
+BOOL jacketTestCases(void);

@@ -44,25 +44,43 @@ static Ring station(const Sleeve *s,Cut cut){
     Vec y=unit(cross(s->lateral,dir)),x=cross(dir,y);
     return (Ring){centre,x,y,cut.at,cut.across,cut.deep};
 }
-static Vec sleeveVertex(const Sleeve *s,const Ring *r,float c,float d,int folds){
+// Signed longitudinal strain. The outside of the elbow lengthens as the
+// inside shortens; the shoulder crest slides toward the raised humerus.
+static Vec skinEnvelope(const Sleeve *s,const Ring *r,float c,float d,float *strain){
     const Shoulder *q=s->joint;
     float t=r->s/.316f;
     float outer=s->side*c;
     float bend=q->compression;
-    float across=r->w,deep=r->d;
+    float coverage=clamp((t+.17f)*10,0,1)*clamp((.587f-r->s)*130,0,1);
+    float clearance=coverage*.005f;
+    float across=r->w-clearance,deep=r->d-clearance;
     // Skin follows the loaded deltoid and biceps. Preserve the elbow
     // crease when those bellies shorten; the cloth rests on this envelope.
     float cap=deltoidScale(q,t,d)-1;
     float bicep=bell(t-.56f+.05f*bend,.32f)*bend;
     across*=1+cap*(.73f+.25f*outer)+.045f*bicep;
     deep*=1+cap*.77f+(.049f+.082f*d)*bicep;
+    float crease=bell(t-1,.34f);
     float inside=clamp(.53f+.52f*d,0,1);
-    deep*=1-.26f*bend*bell(t-1,.34f)*inside;
+    deep*=1-.26f*bend*crease*inside;
+    *strain=-.22f*bend*d*crease+.09f*q->flexion*bell(t-.22f,.46f)*outer;
+    float transverse=1-.33f*(*strain);
+    Vec normal=add(mul(r->x,c*across),mul(r->y,d*deep));
+    Vec slide=mul(cross(r->y,r->x),coverage*(.0035f*q->activation*bell(t-.16f,.38f)
+        -.004f*bend*d*bell(t-.88f,.33f)));
+    return add(add(r->centre,slide),mul(normal,q->width*transverse));
+}
+static Vec sleeveVertex(const Sleeve *s,const Ring *r,float c,float d,int folds){
+    const Shoulder *q=s->joint;
+    float t=r->s/.316f,outer=s->side*c,bend=q->compression;
+    float inside=clamp(.53f+.52f*d,0,1);
+    float strain;
+    Vec skin=skinEnvelope(s,r,c,d,&strain);
     float ease=0;
     if(folds){
         // Shortening is concentrated on the inside of the joint. The
         // fold crests wrap obliquely and fade on the stretched outside.
-        float ruck=bell(t-1,.48f)*(.15f+.85f*inside);
+        float ruck=bell(t-1,.48f)*(.15f+.85f*inside)*clamp(1-strain*2,.45f,1.2f);
         float angle=t+.054f*outer-.038f*d+.026f*q->lag;
         float first=sine(31*angle+1.8f*d);
         float second=sine(47*angle-2.8f*outer);
@@ -74,8 +92,31 @@ static Vec sleeveVertex(const Sleeve *s,const Ring *r,float c,float d,int folds)
         ease+=.0013f*bell(d+.29f,.15f)*clamp(-outer,0,1);
         ease*=clamp((t+.04f)*8,0,1)*clamp((1.75f-t)*15,0,1);
     }
-    Vec off=add(mul(r->x,c*(across+ease)),mul(r->y,d*(deep+ease)));
-    return add(r->centre,mul(off,q->width));
+    // Keep the innermost valley outside the skin. Cuff and top close
+    // towards the body where the pattern has no allowance.
+    float coverage=clamp((t+.17f)*10,0,1)*clamp((.587f-r->s)*130,0,1);
+    float gap=clamp(.005f+ease-.004f*strain,.0012f,.016f)*coverage;
+    return add(skin,mul(add(mul(r->x,c),mul(r->y,d)),gap*q->width));
+}
+BOOL sleeveTestCases(void){
+    Shoulder q=shoulderAt(vec(0,0,0),1,1,1.335f,1.76f,1.23f);
+    Sleeve s=sleeveFrame(vec(0,0,0),vec(0,.316f,0),vec(0,.276f,.268f),1,&q);
+    float high=0,low=1;
+    for(int i=0;i<COUNT(pattern)-3;i++){
+        Ring ring=station(&s,pattern[i]);
+        for(int j=0;j<24;j++){
+            float c=cosine(j*PI/12),d=sine(j*PI/12),strain;
+            Vec skin=skinEnvelope(&s,&ring,c,d,&strain);
+            Vec cloth=sleeveVertex(&s,&ring,c,d,1);
+            Vec outward=add(mul(ring.x,c),mul(ring.y,d));
+            float gap=dot(sub(cloth,skin),outward);
+            if(i>=3&&!(gap>=.00119f&&gap<.0161f))return FALSE;
+            if(i==10&&j==6&&strain>-.14f)return FALSE;
+            if(i==10&&j==18&&strain<.14f)return FALSE;
+            if(i>7&&i<12){if(gap>high)high=gap;if(gap<low)low=gap;}
+        }
+    }
+    return high-low>.004f;
 }
 enum { SIDES=24 };
 void dressArm(Rig *r,Vec socket,Vec elbow,Vec wrist,float side,const Shoulder *q,U32 coat,U32 trim){

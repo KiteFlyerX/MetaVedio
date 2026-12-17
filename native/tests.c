@@ -640,6 +640,8 @@ int tests(void){
     wsprintfW(msg,L"Host physical %u MiB, available %u MiB\r\n",
         (U32)(memory.ullTotalPhys>>20),(U32)(memory.ullAvailPhys>>20));logLine(msg);
     CHECK(shoulderTestCases());
+    CHECK(sleeveTestCases());
+    CHECK(jacketTestCases());
     logLine(L"Scapular glide, socket tracking, deltoid and neck stretch PASS\r\n");
     if(argument(L"--reach"))return reachTest();
     initSurface(&s);

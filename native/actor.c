@@ -154,15 +154,84 @@ static void leg(Rig *r,const LegPose *pose,float width,U32 trousers,int sides){
     }
 }
 
+static float bellFold(float delta,float width){
+    float t=clamp(1-sq(delta/width),0,1);
+    return t*t;
+}
+// Map each material point once. Identical displacements are used by the
+// jacket, lapels, buttons and pockets, so trim cannot float above a fold.
+static Vec coatOffset(const Anatomy *body,float c,float d,float z,float width){
+    Vec move={0};
+    if(z<1.045f)return move;
+    float side=c<0?-1.f:1.f,u=c*side;
+    const Shoulder *q=body->shoulder+(side>0);
+    Vec socket=q->socket;
+    socket.z-=.001f*body->clavicleLift;
+    float seam=mound(u-1,z-1.406f,.54f,.148f);
+    float trap=mound(u-.76f,z-1.445f,.58f,.058f);
+    float clavicle=trap*clamp(d,0,1);
+    move=mul(socket,.79f*seam+.22f*trap);
+    move.y+=clavicle*(.004f+.0018f*body->breath);
+    move.z+=trap*.0055f*q->activation;
+    // The coat bridges the spine and the sliding medial border. Its
+    // contact peak moves with the blade instead of staying at a fixed UV.
+    if(d<0&&u>.035f){
+        Vec rest=vec(side*.100f,-.090f,1.332f);
+        Vec blade=sub(scapulaPoint(q,side,rest),rest);
+        float spread=.56f+side*blade.x*3.4f;
+        float ridge=mound(u-spread,z-1.333f-blade.z,.44f,.108f)*(-d);
+        move.x+=width*.33f*blade.x*ridge;
+        move.y-=width*(.005f+.007f*q->activation)*ridge;
+        move.z+=.45f*blade.z*ridge;
+    }
+    // Armpit compression and diagonal tension radiating into the back.
+    // Use rest coordinates for the folds so that they do not swim with
+    // a moving camera. Rate offsets keep the trailing edge softer on lift.
+    float flank=mound(u-.83f,z-1.279f,.52f,.195f);
+    float slack=mound(u-.70f,z-1.206f,.49f,.158f);
+    float stretch=q->activation;
+    float path=z-.23f*u-.012f*q->lag;
+    float ridge=bellFold(path-1.134f,.034f)-.78f*bellFold(path-1.092f,.027f);
+    float edge=bellFold(z-.12f*u-1.210f,.021f);
+    float folds=flank*(.0012f+.0054f*stretch)*(ridge+.79f*edge);
+    folds+=slack*(.0009f+.0036f*stretch)*sine(68*path+2.5f*d);
+    float slackSide=d<0?.84f:1;
+    move.x+=width*c*folds;
+    move.y+=width*d*folds*slackSide;
+    move.z+=.014f*stretch*flank+.006f*slack*stretch;
+    return move;
+}
 // Sample the actual coat profile so trim stays on the fabric when the
 // jacket folds above the lap. u is signed lateral distance in half-widths.
-static Vec jacketPoint(Section s,float width,float u,float ease,int back){
+static Vec jacketPoint(const Anatomy *body,Section s,float width,float u,float ease,int back){
     float y=root(1-u*u)*(back?-1:1);
     Vec p=vec(u*s.width*width,(y*s.depth+s.front)*width+ease*(back?-1:1),s.t);
-    return p;
+    return add(p,coatOffset(body,u,y,s.t,width));
 }
-static Vertex drape(Rig *r,Section s,float width,float u,float ease){
-    Vec p=jacketPoint(s,width,u,ease,0);
+BOOL jacketTestCases(void){
+    Anatomy pose={0};
+    Vec origin={0};
+    pose.shoulder[0]=shoulderAt(origin,1,-1,.115f,.32f,0);
+    pose.shoulder[1]=shoulderAt(origin,1,1,.115f,.32f,0);
+    Vec rest=coatOffset(&pose,.8f,-.6f,1.33f,1);
+    Vec still=coatOffset(&pose,-.8f,-.6f,1.33f,1);
+    Vec prev=rest;
+    Beat b={1,0,GREET,12,84};
+    for(int i=12;i<=84;i++){
+        float u=reachAt(&b,(float)i);
+        pose.shoulder[1]=shoulderAt(origin,1,1,.115f+u*1.22f,.32f+u,0);
+        Vec p=coatOffset(&pose,.8f,-.6f,1.33f,1);
+        Vec step=sub(p,prev),delta=sub(p,rest);
+        Vec left=sub(coatOffset(&pose,-.8f,-.6f,1.33f,1),still);
+        if(dot(left,left)>1e-12f||dot(step,step)>.00005f)return FALSE;
+        if(i==48&&dot(delta,delta)<.0001f)return FALSE;
+        if(i==84&&dot(delta,delta)>1e-12f)return FALSE;
+        prev=p;
+    }
+    return TRUE;
+}
+static Vertex drape(Rig *r,const Anatomy *body,Section s,float width,float u,float ease){
+    Vec p=jacketPoint(body,s,width,u,ease,0);
     return sample(r,p,vec(u,root(1-u*u)*s.width/s.depth,.27f),u,s.t);
 }
 // The sternoclavicular attachment follows the upper chest. The outer
@@ -310,36 +379,53 @@ static void neckline(Rig *r,float width,float yaw,int sides,U32 skin,U32 shirt,i
         }
     }
 }
-// Carry the shoulder offset down the outside of the sleeve opening.
-// Finite differences keep the normals attached through each breath.
-static Vec jacketShell(const Rig *r,const Anatomy *body,Section s,float a,float width){
-    float c=cosine(a),d=sine(a),side=c<0?-1.f:1.f;
-    float ease=clamp((1.03f-s.t)*4,0,.38f);
-    float crease=r->detail?.008f*sine(6*a+7*s.t):0;
-    Vec p=vec(c*s.width*width*(1+crease),(s.front+d*s.depth*(1+ease*c*c)*(1+crease))*width,s.t);
-    Vec socket=body->shoulder[side>0].socket;
-    socket.z-=.001f*body->clavicleLift;
-    float blend=mound(0,s.t-1.402f,1,.127f)*c*c*c*c;
-    float clavicle=mound((c<0?-c:c)-.68f,s.t-1.44f,.52f,.046f)*clamp(d,0,1);
-    p.y+=clavicle*(.004f+.0018f*body->breath);
-    return add(p,mul(socket,blend));
-}
+// Interpolate in rest coordinates. Subdivide only near the armhole and
+// upper back. Three rolling rings suffice to differentiate the final cloth.
 static void jacketMesh(Rig *r,const Anatomy *body,const Section *p,int count,float width,U32 coat,int sides){
-    Vertex ring[41];
+    enum { MAX_SIDES=56 };
+    static Vec ring[3][MAX_SIDES];
+    Vertex row[MAX_SIDES+1];
+    float heights[3];
+    int n=0;
     for(int i=0;i<count;i++){
-        Vertex last={0},prev={0};
-        for(int j=0;j<=sides;j++){
-            float u=(float)j/sides,a=u*2*PI;
-            Vec q=jacketShell(r,body,p[i],a,width);
-            Vec du=sub(jacketShell(r,body,p[i],a+.035f,width),jacketShell(r,body,p[i],a-.035f,width));
-            Vec dv=sub(jacketShell(r,body,p[minI(count-1,i+1)],a,width),jacketShell(r,body,p[maxI(0,i-1)],a,width));
-            Vertex v=sample(r,q,cross(du,dv),u,p[i].t*2);
-            if(i&&j){
-                emit(r,last,ring[j],v,coat,CLOTH);
-                emit(r,last,v,prev,coat,CLOTH);
+        Section a=p[i],b=p[minI(i+1,count-1)];
+        int steps=1;
+        if(a.t>=1.04f&&r->detail){
+            float pitch=r->detail==2?.010f:.022f;
+            steps=limit((int)((b.t-a.t)/pitch+.79f),1,8);
+        }
+        for(int k=0;k<steps;k++){
+            float v=(float)k/steps;
+            Section s={a.t+(b.t-a.t)*v,a.width+(b.width-a.width)*v,
+                a.depth+(b.depth-a.depth)*v,a.front+(b.front-a.front)*v};
+            heights[n%3]=s.t;
+            for(int j=0;j<sides;j++){
+                float angle=2*PI*j/sides;
+                float c=cosine(angle),d=sine(angle);
+                float ease=clamp((1.03f-s.t)*4,0,.38f);
+                float wrinkle=1+.008f*sine(6*angle+7*s.t);
+                Vec rest=vec(c*s.width*width*wrinkle,
+                    (s.front+d*s.depth*(1+ease*c*c)*wrinkle)*width,s.t);
+                ring[n%3][j]=add(rest,coatOffset(body,c,d,s.t,width));
             }
-            if(i)last=ring[j];
-            ring[j]=prev=v;
+            for(int pass=n-1;pass<=n-1+(i==count-1);pass++){
+                if(pass<0)continue;
+                Vec *mid=ring[pass%3],*lo=ring[maxI(pass-1,0)%3],*hi=ring[minI(pass+1,n)%3];
+                Vertex prev={0},last={0};
+                for(int j=0;j<=sides;j++){
+                    int x=j%sides;
+                    Vec du=sub(mid[(x+1)%sides],mid[(x+sides-1)%sides]);
+                    Vec normal=cross(du,sub(hi[x],lo[x]));
+                    Vertex next=sample(r,mid[x],normal,(float)j/sides,heights[pass%3]*2);
+                    if(pass&&j){
+                        emit(r,last,row[j],next,coat,CLOTH);
+                        emit(r,last,next,prev,coat,CLOTH);
+                    }
+                    if(pass)last=row[j];
+                    row[j]=prev=next;
+                }
+            }
+            n++;
         }
     }
 }
@@ -403,42 +489,42 @@ static void tailor(Rig *r,int longHair,float width,U32 coat,U32 trim,U32 pants,i
             s->t+=.001f*body->clavicleLift*shoulder+.00048f*(body->sternumLift-3.5f)*chest;
         }
     }
-    jacketMesh(r,body,back,used,width,coat,r->headDetail==2?40:sides+6);
+    jacketMesh(r,body,back,used,width,coat,r->detail==2?56:sides+6);
     U32 shirt=longHair?0xc3ad92:0x323e48;
     U32 skin=r->shape->skin?mixColor(r->shape->skin,0x452917,36):(longHair?0xd5a180:0xba8565);
     neckline(r,width,yaw,r->headDetail==2?40:sides,skin|SKIN,shirt,longHair?RIB:CLOTH,body);
     U32 facing=mixColor(coat,trim,197),thread=mixColor(coat,trim,109);
     for(int i=1;i<=13;i++){
         Section p=fitted[i-1],q=fitted[i];
-        line(r,jacketPoint(p,width,0,.001f,1),jacketPoint(q,width,0,.001f,1),.0014f,thread);
+        line(r,jacketPoint(body,p,width,0,.001f,1),jacketPoint(body,q,width,0,.001f,1),.0014f,thread);
         if(i<8){
-            line(r,jacketPoint(p,width,-.065f,.001f,0),jacketPoint(q,width,-.065f,.001f,0),.002f,trim);
-            if(i>=3&&i%2==1)oval(r,jacketPoint(q,width,.036f,.003f,0),
+            line(r,jacketPoint(body,p,width,-.065f,.001f,0),jacketPoint(body,q,width,-.065f,.001f,0),.002f,trim);
+            if(i>=3&&i%2==1)oval(r,jacketPoint(body,q,width,.036f,.003f,0),
                 vec(.007f,.004f,.007f),0xb9884b|METAL,SOLID,8,4);
         }
         for(int k=-1;k<=1;k+=2){
             if(i==3||i==4){
                 float a=i==3?.47f:.65f,b=i==3?.65f:.73f;
-                line(r,jacketPoint(p,width,k*a,.002f,0),jacketPoint(q,width,k*b,.002f,0),.004f,trim);
+                line(r,jacketPoint(body,p,width,k*a,.002f,0),jacketPoint(body,q,width,k*b,.002f,0),.004f,trim);
             }
             if(i<8)continue;
             const float inside[]={0,.135f,.224f,.285f,.367f,.444f,.612f};
             const float outside[]={.03f,.376f,.554f,.507f,.615f,.584f,.751f};
             int j=i-8;
             // Follow the chest in narrow strips, including the inset shirt.
-            Vertex a=drape(r,p,width,0,.005f),b=drape(r,q,width,0,.005f);
+            Vertex a=drape(r,body,p,width,0,.005f),b=drape(r,body,q,width,0,.005f);
             for(int m=0;m<=3;m++){
                 float v=m/3.f;
                 float x=inside[j]+v*(outside[j]-inside[j]);
                 float y=inside[j+1]+v*(outside[j+1]-inside[j+1]);
-                Vertex c=drape(r,p,width,k*x,.007f+.002f*v);
-                Vertex d=drape(r,q,width,k*y,.007f+.002f*v);
+                Vertex c=drape(r,body,p,width,k*x,.007f+.002f*v);
+                Vertex d=drape(r,body,q,width,k*y,.007f+.002f*v);
                 U32 color=m?facing:shirt;
                 int fabric=m||!longHair?CLOTH:RIB;
                 emit(r,a,c,d,color,fabric);emit(r,a,d,b,color,fabric);
                 if(m==3){
-                    Vec start=jacketPoint(p,width,k*x,.009f,0);
-                    Vec end=jacketPoint(q,width,k*y,.009f,0);
+                    Vec start=jacketPoint(body,p,width,k*x,.009f,0);
+                    Vec end=jacketPoint(body,q,width,k*y,.009f,0);
                     line(r,start,i==13?mixV(start,end,.76f):end,.0017f,trim);
                 }
                 a=c;b=d;
