@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>负重对照 · 林舟的动作试镜</title>
+<style>
+:root{color-scheme:dark;--mint:#91dccb;--sand:#f3c48b;--line:#374141;--muted:#afbebb;--mono:Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:#101516;color:#f5f3eb;font:15px/1.56 "Microsoft YaHei UI","PingFang SC",sans-serif}
+main{width:min(94%,1710px);margin:auto;padding:clamp(14px,3vh,34px) 0}
+header,footer,.brand,.tools,button,figcaption{display:flex;align-items:center;gap:10px}
+header,footer,.brand,figcaption{justify-content:space-between}
+header,footer{flex-wrap:wrap}
+.brand,footer{color:var(--muted);font-size:13px}
+.brand{border-bottom:1px solid var(--line);padding-bottom:12px}
+.brand b{color:var(--mint);letter-spacing:.08em}
+header{padding:clamp(16px,3vh,32px) 0}
+h1{margin:0;font-size:clamp(23px,2.4vw,38px);font-weight:600;letter-spacing:.04em}
+h1 small{font-size:15px;font-weight:400;letter-spacing:0;color:var(--muted);margin-left:1.1em}
+.tools{gap:6px}
+.tools>span{font-size:13px;color:var(--muted);margin-right:5px}
+#optics{display:flex;align-items:center;justify-content:center;gap:18px;flex-wrap:wrap}
+#optics .tools+.tools{padding-left:18px;border-left:1px solid var(--line)}
+button{justify-content:center;min-height:36px;padding:6px 13px;background:#1e2626;border:1px solid var(--line);border-radius:6px;color:inherit;font:inherit;font-size:14px;cursor:pointer;white-space:nowrap;touch-action:manipulation}
+button[aria-pressed=true]{color:var(--mint);border-color:#597d73;background:#213e38}
+button:hover{border-color:var(--mint)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--sand);outline-offset:3px}
+button:disabled{opacity:.45;cursor:default}
+#shots{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(6px,1vw,16px)}
+figure{margin:0}
+figcaption{padding:8px 14px;background:#20292a}
+figcaption b{color:var(--sand);font:14px var(--mono);margin-right:12px}
+figcaption strong{font:600 19px var(--mono);font-variant-numeric:tabular-nums;color:var(--sand)}
+figcaption small{font-size:13px;font-weight:400}
+canvas{width:100%;height:auto;background:#091115;display:block;cursor:zoom-in;user-select:none}
+.pan canvas{cursor:grab;touch-action:none}
+.pan canvas:active{cursor:grabbing}
+#transport{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:8px;margin-top:20px}
+#speed{justify-content:flex-end}
+#speed button{min-width:48px;font-variant-numeric:tabular-nums}
+#play{background:var(--mint);color:#0c2721;min-width:91px;font-weight:600}
+svg{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round;width:19px;height:19px}
+#play svg{fill:currentColor;stroke:none}
+#play[aria-pressed=false] .pause,#play[aria-pressed=true] .start{display:none}
+output{font:14px var(--mono);font-variant-numeric:tabular-nums;color:var(--muted)}
+#count{font-size:18px;color:var(--mint);margin-right:14px}
+#track{display:block;margin:13px 0 9px;width:100%;height:22px;cursor:pointer;accent-color:var(--mint)}
+nav{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
+nav button{padding:8px 10px;border:0;border-top:2px solid var(--line);border-radius:0;background:transparent;justify-content:flex-start}
+nav span{font:13px var(--mono);color:var(--sand)}
+nav button[aria-pressed=true]{border-color:var(--mint)}
+footer{border-top:1px solid var(--line);margin-top:20px;padding-top:12px}
+#error{color:var(--sand)}
+@media(max-width:960px){
+ header{justify-content:center;gap:7px}
+ #optics{width:100%}
+}
+@media(max-width:880px){
+ button{padding:5px 10px;font-size:13px}
+ .tools{gap:4px}
+ #play{min-width:72px}
+ #count{font-size:16px}
+ #speed button{min-width:42px}
+ nav{gap:4px}
+ nav button{padding:6px}
+ header{padding:14px 0}
+ figcaption{font-size:14px;padding:6px 9px}
+ figcaption b{margin-right:7px}
+ figcaption strong{font-size:16px}
+}
+@media(max-width:720px) and (orientation:portrait),(max-width:540px){
+ main{width:95%;padding-top:10px}
+ .brand{padding-bottom:7px;font-size:12px}
+ .wide{display:none}
+ h1 small{font-size:13px}
+ header{justify-content:center;padding:9px 0;gap:5px}
+ #optics{width:100%;gap:8px}
+ #optics .tools+.tools{padding-left:8px}
+ button{min-height:32px;padding:4px 8px}
+ #shots{grid-template-columns:1fr;width:min(100%,40vh);margin:auto}
+ figcaption{padding:2px 8px;font-size:13px}
+ figcaption strong{font-size:14px}
+ #transport{margin-top:10px;grid-template-columns:auto 1fr}
+ output{grid-row:1;grid-column:1/-1;text-align:center}
+ nav{grid-template-columns:repeat(3,minmax(0,1fr))}
+ nav button{justify-content:center}
+ #track{margin:7px 0}
+ footer{margin-top:12px;font-size:12px}
+}
+@media(max-width:480px){
+ h1{text-align:center}
+ h1 small{display:block;margin:0}
+ #optics{flex-direction:column;gap:5px}
+ #optics .tools+.tools{padding-left:0;border:0}
+}
+@media(max-width:380px){
+ .tools>span{display:none}
+ #optics button{padding:4px 6px;font-size:12px}
+ #play svg{display:none}
+ #play{min-width:50px}
+ #speed button{min-width:34px}
+}
+</style>
+</head>
+<body>
+<main>
+  <div class="brand"><b>电子好莱坞　/　动作试镜</b><span><span class="wide">960 × 540　·　120 帧　·　</span>24 帧/秒　·　5 秒　·　无声</span></div>
+  <header>
+    <h1>负重对照<small>林舟　/　<span id="viewTitle">三栏同步播放</span></small></h1>
+    <div id="optics">
+      <div class="tools" role="group" aria-label="切换视图">
+        <button data-camera="0" aria-pressed="true" aria-keyshortcuts="A" title="A 键切换全身机位">A　全身</button>
+        <button data-camera="1" aria-pressed="false" aria-keyshortcuts="B" title="B 键切换手部机位">B　手部特写</button>
+        <button data-camera="2" aria-pressed="false" aria-keyshortcuts="C" title="C 键切换 F2 视图，隐藏衣物和道具">C　骨骼肌群</button>
+      </div>
+      <div class="tools" role="group" aria-label="同步缩放">
+        <button data-zoom="1" aria-pressed="true">1×</button>
+        <button data-zoom="2" aria-pressed="false">2×</button>
+        <button data-zoom="3" aria-pressed="false">3×</button>
+      </div>
+    </div>
+  </header>
+  <section id="shots" aria-label="三种模拟负重">
+    <figure>
+      <figcaption><span><b>01</b>空杯子</span><strong>0.16 <small>kg</small></strong></figcaption>
+      <canvas width="960" height="540" aria-label="林舟拿起空杯子"></canvas>
+    </figure>
+    <figure>
+      <figcaption><span><b>02</b>一瓶水</span><strong>1 <small>kg</small></strong></figcaption>
+      <canvas width="960" height="540" aria-label="林舟拿起一瓶水"></canvas>
+    </figure>
+    <figure>
+      <figcaption><span><b>03</b>重箱子</span><strong>14 <small>kg</small></strong></figcaption>
+      <canvas width="960" height="540" aria-label="林舟搬起重箱子"></canvas>
+    </figure>
+  </section>
+  <p id="error" role="alert" hidden></p>
+  <div id="transport">
+    <div class="tools" role="group" aria-label="播放控制">
+      <button id="prev" title="上一帧" aria-label="上一帧"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M4 4v12M16 4 7 10l9 6Z"/></svg></button>
+      <button id="play" aria-pressed="false">
+        <svg aria-hidden="true" viewBox="0 0 20 20"><path class="start" d="M5 2 18 10 5 18Z"/><path class="pause" d="M4 3h4v14H4zM12 3h4v14h-4z"/></svg>
+        <span id="label">播放</span>
+      </button>
+      <button id="next" title="下一帧" aria-label="下一帧"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M16 4v12M4 4l9 6-9 6Z"/></svg></button>
+    </div>
+    <output for="track"><span id="count">第 040 帧</span><span id="time">1.67 / 5.00 秒</span></output>
+    <div id="speed" class="tools" role="group" aria-label="播放速度">
+      <span>速度</span>
+      <button data-rate="0.25" aria-pressed="false">¼×</button>
+      <button data-rate="0.5" aria-pressed="false">½×</button>
+      <button data-rate="1" aria-pressed="true">1×</button>
+    </div>
+  </div>
+  <input id="track" type="range" min="0" max="119" step="1" value="40" aria-label="定位帧号">
+  <nav aria-label="关键帧">
+    <button data-frame="0"><span>000</span>起始</button>
+    <button data-frame="30"><span>030</span>握持</button>
+    <button data-frame="40"><span>040</span>离桌</button>
+    <button data-frame="64"><span>064</span>稳住</button>
+    <button data-frame="91"><span>091</span>落桌</button>
+    <button data-frame="119"><span>119</span>收手</button>
+  </nav>
+  <footer><span>空格播放或暂停　← → 逐帧　A / B / C 切换视图　点击放大，拖动同步平移</span><span>动作由程序模拟，标注的质量为设定值。</span></footer>
+  <noscript>请启用本地 JavaScript 后播放。</noscript>
+</main>
+@@FRAMES@@
+<script>
+'use strict'
+const el=id=>document.getElementById(id)
+const all=selector=>Array.from(document.querySelectorAll(selector))
+const data=all('script[type="application/octet-stream"]')
+const views=all('canvas')
+const contexts=views.map(canvas=>canvas.getContext('2d',{alpha:false}))
+const marks=all('[data-frame]'),rates=all('[data-rate]'),zooms=all('[data-zoom]')
+const cameras=all('[data-camera]')
+const count=120, fps=24, width=960, height=540
+const crops=cameras.map(()=>({zoom:1,cx:width/2,cy:height/2}))
+const clamp=(value,min,max)=>Math.max(min,Math.min(max,value))
+const press=(button,state)=>button.setAttribute('aria-pressed',String(state))
+let current=null,shown=-1,target=40,busy=false,poster=true
+let camera=0,shownCamera=0
+let running=false,tick=0,due=0,rate=1
+let zoom=1,cx=width/2,cy=height/2,drag=null
+
+// A shared source rectangle keeps the same point aligned in all three shots.
+function paint() {
+  if (!current) return
+  const w=width/zoom,h=height/zoom
+  const x=Math.round(cx-w/2),y=Math.round(cy-h/2)
+  contexts.forEach((ctx,i)=>ctx.drawImage(current[i],x,y,w,h,0,0,w,h))
+}
+function center(x,y) {
+  const dx=width/(2*zoom),dy=height/(2*zoom)
+  cx=clamp(x,dx,width-dx)
+  cy=clamp(y,dy,height-dy)
+  paint()
+}
+function magnify(factor,x=cx,y=cy) {
+  // Copy one source pixel per canvas pixel. The layout scales each crop once.
+  if (factor!==zoom) for (const canvas of views) {
+    canvas.width=width/factor
+    canvas.height=height/factor
+  }
+  zoom=factor
+  drag=null
+  el('shots').classList.toggle('pan',zoom>1)
+  zooms.forEach(button=>press(button,Number(button.dataset.zoom)===zoom))
+  center(x,y)
+}
+zooms.forEach(button=>button.onclick=()=>magnify(Number(button.dataset.zoom)))
+function switchCamera(index) {
+  camera=index
+  seek(target)
+}
+cameras.forEach(button=>button.onclick=()=>switchCamera(Number(button.dataset.camera)))
+for (const canvas of views) {
+  canvas.onclick=event=>{
+    if (zoom!==1) return
+    const bounds=canvas.getBoundingClientRect()
+    magnify(2,(event.clientX-bounds.left)*width/bounds.width,(event.clientY-bounds.top)*height/bounds.height)
+  }
+  canvas.onpointerdown=event=>{
+    if (zoom===1||!event.isPrimary||event.button!==0) return
+    canvas.setPointerCapture(event.pointerId)
+    drag={id:event.pointerId,x:event.clientX,y:event.clientY,cx,cy,bounds:canvas.getBoundingClientRect()}
+  }
+  canvas.onpointermove=event=>{
+    if (!drag||drag.id!==event.pointerId) return
+    center(drag.cx-(event.clientX-drag.x)*width/(zoom*drag.bounds.width),
+           drag.cy-(event.clientY-drag.y)*height/(zoom*drag.bounds.height))
+  }
+  canvas.onlostpointercapture=()=>{drag=null}
+}
+
+function decode(shot,index) {
+  return new Promise((resolve,reject)=>{
+    const image=new Image()
+    image.onload=()=>image.naturalWidth===width&&image.naturalHeight===height?resolve(image):reject()
+    image.onerror=reject
+    image.src='data:image/jpeg;base64,'+data[shot*count+index].textContent
+  })
+}
+function error(message) {
+  play(false)
+  el('error').textContent=message
+  el('error').hidden=false
+}
+// Commit a complete triplet only if both camera and frame still match.
+async function seek(index) {
+  target=clamp(index,0,count-1)
+  el('track').value=target
+  if (busy) return
+  if (target===shown&&camera===shownCamera) {
+    el('error').hidden=true
+    return
+  }
+  const requested=target,lens=camera
+  const wanted=()=>requested===target&&lens===camera
+  busy=true
+  try {
+    const trio=await Promise.all(views.map((_,shot)=>decode(lens*views.length+shot,requested)))
+    if (!wanted()) return
+    current=trio
+    shown=requested
+    if (shownCamera!==lens) {
+      crops[shownCamera]={zoom,cx,cy}
+      shownCamera=lens
+      cameras.forEach((button,i)=>press(button,i===lens))
+      el('viewTitle').textContent=lens===2?'F2 视图，已隐藏衣物和道具':'三栏同步播放'
+      const crop=crops[lens]
+      magnify(crop.zoom,crop.cx,crop.cy)
+    } else paint()
+    el('error').hidden=true
+    el('count').textContent='第 '+String(shown).padStart(3,'0')+' 帧'
+    el('time').textContent=(shown/fps).toFixed(2)+' / 5.00 秒'
+    el('prev').disabled=shown===0
+    el('next').disabled=shown===count-1
+    const active=marks.filter(mark=>Number(mark.dataset.frame)<=shown).pop()
+    marks.forEach(mark=>press(mark,mark===active))
+    if (!running||shown===count-1) play(false)
+  } catch {
+    if (wanted()) error('ABC'[lens]+' 视图第 '+requested+' 帧未能完整解码，请检查导出的网页。')
+  } finally {
+    busy=false
+    if (!wanted()) seek(target)
+  }
+}
+function interval(){ return 1000/(fps*rate) }
+function play(on) {
+  cancelAnimationFrame(tick)
+  running=on
+  press(el('play'),on)
+  el('label').textContent=on?'暂停':shown===count-1?'重播':'播放'
+  if (!on) return
+  if (poster||target===count-1) seek(0)
+  poster=false
+  due=performance.now()+interval()
+  tick=requestAnimationFrame(update)
+}
+function update(now) {
+  if (!running) return
+  if (!busy&&now>=due) {
+    if (shown===count-1) return play(false)
+    seek(shown+1)
+    due=Math.max(now,due+interval())
+  }
+  tick=requestAnimationFrame(update)
+}
+function inspect(index) {
+  poster=false
+  play(false)
+  seek(index)
+}
+el('play').onclick=()=>play(!running)
+el('prev').onclick=()=>inspect(target-1)
+el('next').onclick=()=>inspect(target+1)
+el('track').oninput=()=>inspect(Number(el('track').value))
+marks.forEach(mark=>mark.onclick=()=>inspect(Number(mark.dataset.frame)))
+rates.forEach(button=>button.onclick=()=>{
+  rate=Number(button.dataset.rate)
+  due=performance.now()+interval()
+  rates.forEach(item=>press(item,item===button))
+})
+document.onkeydown=event=>{
+  if (event.altKey||event.ctrlKey||event.metaKey) return
+  if (event.key==='ArrowLeft'||event.key==='ArrowRight') inspect(target+(event.key==='ArrowLeft'?-1:1))
+  else if (/^Key[ABC]$/.test(event.code)) switchCamera('ABC'.indexOf(event.code[3]))
+  else if (event.key==='Home') inspect(0)
+  else if (event.key==='End') inspect(count-1)
+  else if (event.key===' ') { if (!event.repeat) play(!running) }
+  else return
+  event.preventDefault()
+}
+document.onvisibilitychange=()=>{if(document.hidden)play(false)}
+if (data.length===count*views.length*cameras.length) seek(target)
+else error('请打开由导出脚本生成的 Load.html。')
+</script>
+</body>
+</html>
