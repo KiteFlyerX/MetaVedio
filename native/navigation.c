@@ -211,15 +211,26 @@ static float blendAngle(float a,float b,float t){
     float delta=b-a;
     while(delta>180)delta-=360;
     while(delta< -180)delta+=360;
-    return a+delta*t*(2-t);
+    return a+delta*t*t*(3-2*t);
 }
-// Use cumulative arc length for the feet. Playback never invokes A* or a model.
-Pose routePose(const Beat *b,const Route *r,int frame,Object *body){
+// Ramp the route speed up and down without changing when a chair is
+// reached. Integrate a linear velocity ramp and normalize the distance.
+float walkProgress(const Beat *b,int frame){
     float t=(float)(frame-b->first)/(b->last-b->first);
-    float walk=b->action==SIT_DOWN?clamp(t/.60f,0,1):
-        b->action==STAND_UP?clamp((t-.45f)/.55f,0,1):t;
+    float u=b->action==SIT_DOWN?t/.60f:b->action==STAND_UP?(t-.45f)/.55f:t;
+    u=clamp(u,0,1);
+    const float ramp=.17f;
+    if(u<ramp)return u*u/(2*ramp*(1-ramp));
+    if(u>1-ramp)return 1-(1-u)*(1-u)/(2*ramp*(1-ramp));
+    return (u-.5f*ramp)/(1-ramp);
+}
+Pose routePose(const Beat *b,const Route *r,int frame,Object *body){
+    return routeSample(b,r,walkProgress(b,frame),(float)(frame-b->first)/(b->last-b->first),body);
+}
+// Foot contact probes and the body use the same polyline and turn angles.
+Pose routeSample(const Beat *b,const Route *r,float walk,float time,Object *body){
     Pose a=b->from;
-    a.angle=blendAngle(a.angle,b->to.angle,clamp(t*4,0,1));
+    a.angle=blendAngle(a.angle,b->to.angle,clamp(time*(b->action==FACE_ACTOR?2.f:4.f),0,1));
     if(b->action!=APPROACH&&b->action!=SIT_DOWN&&b->action!=STAND_UP)return a;
     Vec points[VIA_POINTS+2];
     float accum[VIA_POINTS+2]={0};

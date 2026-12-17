@@ -1,0 +1,313 @@
+#include "motion.h"
+#include "drama.h"
+
+// Work in path distance, not elapsed wall time. At any frame both targets
+// can be recovered from the authored keys, even after a cut or reverse seek.
+typedef struct {
+    const Object *object;
+    const Beat *beat;
+    const Route *route;
+    int first,last;
+    float distance[KEYS],length,progress,amplitude,seatLead;
+    int intervals;
+} Path;
+static float smooth(float t){
+    t=clamp(t,0,1);
+    return t*t*(3-2*t);
+}
+static float absF(float x){return x<0?-x:x;}
+static float angle(float x){
+    while(x>180)x-=360;
+    while(x< -180)x+=360;
+    return x;
+}
+static float horizontal(Vec a,Vec b){
+    Vec d=sub(a,b);
+    return root(d.x*d.x+d.y*d.y);
+}
+static BOOL moving(const Key *key){
+    return !key[0].hold&&horizontal(key[0].pose.position,key[1].pose.position)>.0001f;
+}
+// Deliberate holds and instantaneous cuts start new runs, so a foot never
+// tries to reach across a teleport or stays suspended during a pause.
+static void keyedPath(Path *path,int frame){
+    const Object *o=path->object;
+    int j=0;
+    while(j+1<o->count&&frame>=o->keys[j+1].frame)j++;
+    if(j+1>=o->count||frame<o->keys[j].frame||!moving(o->keys+j))return;
+    int start=j,end=j+1;
+    while(start>0&&moving(o->keys+start-1))start--;
+    while(end+1<o->count&&moving(o->keys+end))end++;
+    path->first=start;path->last=end;
+    for(int i=start;i<end;i++){
+        const Key *a=o->keys+i;
+        float d=horizontal(a[0].pose.position,a[1].pose.position);
+        path->length+=d;
+        path->distance[i+1]=path->length;
+        if(i==j)path->progress=path->distance[i]+d*(frame-a[0].frame)/(a[1].frame-a[0].frame);
+    }
+    path->progress/=path->length;
+}
+static Pose samplePath(const Path *path,float u){
+    const Object *o=path->object;
+    const Beat *b=path->beat;
+    if(b){
+        Pose p=routeSample(b,path->route,u,u,NULL);
+        if(u<=0)p=b->from;
+        if(u>=1)p=b->to;
+        // Walk up to the standing point in front of the cushion.
+        // Preserve this offset through the entire weight transfer.
+        if(b->action==SIT_DOWN||b->action==STAND_UP){
+            BOOL sit=b->action==SIT_DOWN;
+            float w=sit?u:1-u;
+            p.position=add(p.position,turn(vec(0,path->seatLead*w,0),sit?b->to.angle:b->from.angle));
+        }
+        return p;
+    }
+    int j=path->first;
+    float at=u*path->length;
+    while(j+1<path->last&&path->distance[j+1]<at)j++;
+    float t=clamp((at-path->distance[j])/(path->distance[j+1]-path->distance[j]),0,1);
+    const Pose a=o->keys[j].pose,c=o->keys[j+1].pose;
+    return (Pose){mixV(a.position,c.position,t),a.angle+t*angle(c.angle-a.angle),0};
+}
+static Vec local(const Object *o,Pose pose,Vec point,float height){
+    Vec q=turn(sub(point,pose.position),-pose.angle);
+    return vec(q.x/o->size.x,q.y/o->size.y,q.z/(o->size.z*height));
+}
+typedef struct {Vec point;float yaw;} Plant;
+static Plant footprint(const Path *path,int index,float k,float width){
+    int i=limit(index,0,path->intervals);
+    Pose p=samplePath(path,(float)i/path->intervals);
+    const Object *o=path->object;
+    BOOL rest=i==0||i==path->intervals;
+    Vec offset=vec(k*width*(rest?.105f:.085f)*o->size.x,rest?k*.045f*o->size.y:0,0);
+    return (Plant){add(p.position,turn(offset,p.angle)),p.angle};
+}
+// Roll around heel or forefoot without allowing the sole below the support
+// plane. The ankle is a point on this rotating shoe, not its rotation axis.
+static void rollFoot(LegPose *leg,float width){
+    float a=leg->pitch,cs=cosine(a),sn=sine(a);
+    float edge=(a>0?-.069f:.201f)*width;
+    Vec heel=vec(0,edge*(1-cs),-edge*sn);
+    leg->sole=add(leg->sole,turn(heel,leg->yaw));
+    leg->ankle=add(leg->sole,turn(vec(0,-.092f*sn,.092f*cs),leg->yaw));
+}
+static void step(const Path *path,Pose pose,int j,float width,float height,LegPose *leg){
+    float s=path->progress*path->intervals,k=j?1.f:-1.f;
+    // Contact centres alternate. A short double-support interval separates
+    // lift-off from heel strike. First/last swings start/end in a rest pose.
+    int a=(int)s;
+    if((a&1)==j)a--;
+    float begin=a<0?0:a+.55f,end=a+2>path->intervals?(float)path->intervals:a+1.45f;
+    float t=clamp((s-begin)/(end-begin),0,1);
+    Plant from=footprint(path,a,k,width),to=footprint(path,a+2,k,width);
+    float blend=smooth(t);
+    Vec ground=t==0?from.point:t==1?to.point:mixV(from.point,to.point,blend);
+    leg->sole=local(path->object,pose,ground,height);
+    leg->yaw=angle(from.yaw+blend*angle(to.yaw-from.yaw)-pose.angle);
+    if(t>0&&t<1){
+        float arc=sine(PI*t);
+        float weight=arc*arc*path->amplitude;
+        float shortStep=a<0||a+2>path->intervals?.73f:1;
+        leg->flight=weight*shortStep;
+        leg->sole.z+=.067f*leg->flight*(1.18f-.36f*t);
+        leg->sole.x+=.016f*k*leg->flight;
+        leg->pitch=-.38f*sine(2*PI*t)*leg->flight;
+    }
+}
+// A small adjustment of the pelvis precedes the two-link solve. This
+// avoids a knee snapping straight and a stretched thigh at double support.
+static void solveLegs(BodyMotion *m,float width,float rotation){
+    const float length=.455f,reach=.909f;
+    for(int j=0;j<2;j++){
+        float k=j?1.f:-1.f;
+        LegPose *leg=m->leg+j;
+        rollFoot(leg,width);
+        leg->hip=add(m->center,vec(.084f*k*width,.084f*k*width*rotation,0));
+        float span=horizontal(leg->hip,leg->ankle);
+        float cap=leg->ankle.z+root(clamp(reach*reach-span*span,.04f,1));
+        if(m->center.z>cap)m->center.z=cap;
+    }
+    for(int j=0;j<2;j++){
+        LegPose *leg=m->leg+j;
+        leg->hip.z=m->center.z;
+        Vec axis=sub(leg->ankle,leg->hip),n=unit(axis);
+        Vec pole=turn(vec(0,1,0),.42f*leg->yaw);
+        Vec bend=unit(sub(pole,mul(n,dot(pole,n))));
+        float d=root(clamp(length*length-.25f*dot(axis,axis),0,length*length));
+        leg->knee=add(mixV(leg->hip,leg->ankle,.5f),mul(bend,d));
+    }
+}
+static void pivot(BodyMotion *m,const Beat *b,Pose pose,float width,float u){
+    float delta=angle(b->to.angle-b->from.angle);
+    float weight=clamp(absF(delta)/60,0,1);
+    for(int j=0;j<2;j++){
+        LegPose *leg=m->leg+j;
+        float k=j?1.f:-1.f;
+        float t=clamp(2*u-(k*delta<0?0:1),0,1);
+        float lift=sine(PI*t);
+        leg->flight=lift*lift*weight;
+        leg->yaw=angle(b->from.angle+delta*smooth(t)-pose.angle);
+        leg->sole=turn(vec(k*width*(.105f+.016f*leg->flight),.045f*k,.039f*leg->flight),leg->yaw);
+    }
+    float balance=m->leg[0].flight-m->leg[1].flight;
+    m->center.x+=.026f*balance;
+    m->center.z-=.014f*weight*sine(PI*u);
+    m->bank=-.021f*balance;
+}
+BodyMotion bodyMotion(const Object *o,Pose pose,const Beat *beat,const Route *route,
+    int frame,int fps,float width,float height,float seated,float cushion){
+    BodyMotion m={0};
+    Path path={o};
+    float seatZ=clamp(cushion/(height*o->size.z)+.115f,.42f,.88f);
+    m.center=vec(-.009f,0,.994f+seated*(seatZ-.994f));
+    BOOL own=beat&&beat->actor==o->id&&beat->last>beat->first;
+    BOOL sit=own&&beat->action==SIT_DOWN,rise=own&&beat->action==STAND_UP;
+    float lead=.30f;
+    float time=own?clamp((float)(frame-beat->first)/(beat->last-beat->first),0,1):0;
+    float transfer=0;
+    if(sit||rise||(own&&beat->action==APPROACH)){
+        path.beat=beat;path.route=route;
+        path.progress=walkProgress(beat,frame);
+        path.seatLead=lead*o->size.y;
+        Vec last=samplePath(&path,0).position;
+        for(int i=0;i<=route->count;i++){
+            Vec next=i<route->count?route->via[i]:samplePath(&path,1).position;
+            path.length+=horizontal(last,next);last=next;
+        }
+        if(sit||rise)transfer=sit?path.progress:1-path.progress;
+    }else if(seated>0)transfer=1;
+    else if(o->walk&&o->count>=2)keyedPath(&path,frame);
+    if(transfer>0){
+        Vec shift=vec(0,lead*transfer,0);
+        if(own&&(sit||rise))shift=turn(shift,(sit?beat->to.angle:beat->from.angle)-pose.angle);
+        m.center=add(m.center,mul(shift,1-seated));
+        float loading=4*seated*(1-seated);
+        m.lean=loading*(.18f+.19f*seated);
+        m.center.y+=.035f*loading;
+    }
+    for(int j=0;j<2;j++){
+        float k=j?1.f:-1.f;
+        m.leg[j].sole=vec(.105f*k*width,.045f*k+lead*transfer,0);
+    }
+    float rotation=0;
+    if(own&&beat->action==FACE_ACTOR){
+        pivot(&m,beat,pose,width,clamp(time*2,0,1));
+    }else if(path.length>.0001f&&path.progress>0&&path.progress<1){
+        float distance=path.length/o->size.y;
+        path.intervals=maxI(1,(int)(distance/.61f+.5f));
+        if(distance>.68f*path.intervals)path.intervals++;
+        float stride=distance/path.intervals;
+        path.amplitude=clamp(stride/.63f,0,1);
+        float s=path.progress*path.intervals;
+        float active=smooth(s/.63f)*smooth((path.intervals-s)/.63f)*path.amplitude;
+        for(int j=0;j<2;j++)step(&path,pose,j,width,height,m.leg+j);
+        float stance=cosine(PI*s),push=sine(PI*s);
+        m.effort=active;
+        m.center.x+=active*(.009f+.026f*stance);
+        m.center.z-=active*(.017f+.036f*push*push);
+        m.swing=active*sine(PI*s-.20f);
+        m.bank=-.018f*active*stance;
+        rotation=-.105f*active*push;
+        m.twist=.084f*active*sine(PI*s-.17f);
+        m.lean+=.037f*active;
+    }else if(o->walk&&!own&&o->count<2&&!seated){
+        // A walk toggle with no route is a stationary rehearsal.
+        float s=2*PI*frame/maxI(1,fps);
+        for(int j=0;j<2;j++){
+            float t=clamp((j?1.f:-1.f)*sine(s),0,1);
+            m.leg[j].flight=t*t;
+            m.leg[j].sole.z=.086f*t*t;
+        }
+        m.effort=1;m.swing=cosine(s);m.twist=.06f*m.swing;
+        m.center.z-=.031f+.017f*cosine(2*s);m.center.x-=.028f*sine(s);
+    }
+    solveLegs(&m,width,rotation);
+    return m;
+}
+
+// Numerical regressions measure in metres before projection. Quantized
+// screen pixels cannot distinguish a sliding foot from a tracking camera.
+static BOOL lengths(const BodyMotion *m){
+    for(int j=0;j<2;j++){
+        const LegPose *leg=m->leg+j;
+        Vec a=sub(leg->hip,leg->knee),b=sub(leg->knee,leg->ankle);
+        if(absF(dot(a,a)-.455f*.455f)>.00001f||absF(dot(b,b)-.455f*.455f)>.00001f)return FALSE;
+        float edge=leg->pitch>0?-.069f:.201f;
+        if(leg->sole.z+edge*sine(leg->pitch)<-.00001f)return FALSE;
+    }
+    return TRUE;
+}
+static Vec inWorld(Pose actor,Vec q){return add(actor.position,turn(q,actor.angle));}
+static BOOL grounded(const Object *o,const Beat *beat,const Route *route,int frames){
+    Vec last[2]={{0}};
+    BOOL support[2]={FALSE,FALSE};
+    int steps[2]={0};
+    for(int i=0;i<=frames;i++){
+        Pose p=beat?routePose(beat,route,i,NULL):atFrame(o,i);
+        BodyMotion m=bodyMotion(o,p,beat,route,i,24,1,1,0,0);
+        if(!lengths(&m))return FALSE;
+        for(int j=0;j<2;j++){
+            const LegPose *l=m.leg+j;
+            Vec q=inWorld(p,l->sole);
+            if(l->flight==0){
+                if(support[j]&&horizontal(last[j],q)>.00005f)return FALSE;
+                if(absF(q.z)>.00001f)return FALSE;
+                if(!support[j])steps[j]++;
+                last[j]=q;
+            }
+            support[j]=l->flight==0;
+        }
+        if(!support[0]&&!support[1])return FALSE;
+    }
+    return steps[0]>=2&&steps[1]>=2&&support[0]&&support[1];
+}
+BOOL motionTestCases(void){
+    Object o={0};
+    o.type=ACTOR;o.id=1;o.size=vec(1,1,1);
+    Pose start={0},last={vec(0,3,0),0,0};
+    Route route={0};
+    Beat b={1,0,APPROACH,0,96,start,last};
+    if(!grounded(&o,&b,&route,96))return FALSE;
+    route.count=1;route.via[0]=vec(0,1.5f,0);
+    b.to.position=vec(1.5f,1.5f,0);b.to.angle=-90;
+    if(!grounded(&o,&b,&route,96))return FALSE;
+    b.action=FACE_ACTOR;b.to.position=start.position;b.to.angle=95;
+    if(!grounded(&o,&b,&route,96))return FALSE;
+    // Compare the heel anchors while lowering and while pushing up. The
+    // seat height changes the knee angle but not the contact points.
+    route=(Route){0};
+    for(int j=0;j<2;j++){
+        b.action=j?STAND_UP:SIT_DOWN;b.last=100;
+        b.from=start;b.to=start;
+        if(j)b.to.position.y=1;else b.from.position.y=-1;
+        for(int i=j?0:60;i<=(j?45:100);i++){
+            float seat=smooth(j?1-i/45.f:(i-60)/40.f);
+            Pose p=routePose(&b,&route,i,NULL);
+            BodyMotion m=bodyMotion(&o,p,&b,&route,i,24,1,1,seat,.465f);
+            if(!lengths(&m))return FALSE;
+            for(int k=0;k<2;k++){
+                const LegPose *leg=m.leg+k;
+                if(leg->flight||absF(leg->sole.y-(k?.345f:.255f))>.00001f)return FALSE;
+            }
+        }
+    }
+    o.walk=1;o.count=3;
+    o.keys[0]=(Key){0,0,start};
+    o.keys[1]=(Key){48,0,{vec(.36f,1.5f,0),-13,0}};
+    o.keys[2]=(Key){96,0,last};
+    if(!grounded(&o,NULL,NULL,96))return FALSE;
+    o.keys[1].hold=1;
+    BodyMotion hold=bodyMotion(&o,o.keys[1].pose,NULL,NULL,70,24,1,1,0,0);
+    if(hold.effort||hold.leg[0].flight||hold.leg[1].flight)return FALSE;
+    o.keys[1].hold=0;
+    BodyMotion f=bodyMotion(&o,atFrame(&o,37),NULL,NULL,37,24,1,1,0,0);
+    for(int i=1;i<3;i++)o.keys[i].frame=o.keys[i].frame*30/24;
+    BodyMotion a=bodyMotion(&o,atFrame(&o,45),NULL,NULL,45,30,1,1,0,0);
+    o.keys[1].frame=48;o.keys[2].frame=96;
+    BodyMotion c=bodyMotion(&o,atFrame(&o,36),NULL,NULL,36,24,1,1,0,0);
+    BodyMotion again=bodyMotion(&o,atFrame(&o,37),NULL,NULL,37,24,1,1,0,0);
+    return horizontal(a.leg[0].ankle,c.leg[0].ankle)<.00001f&&
+        absF(a.center.z-c.center.z)<.00001f&&digest(&f,sizeof f)==digest(&again,sizeof again);
+}

@@ -78,7 +78,7 @@ typedef struct {
     Vec eye;
     BOOL person,night;
     float speech,greeting,seated,cushion;
-    float lean;
+    float lean,leanScale;
     const Shape *shape;
     const Features *features;
     int headDetail;
@@ -90,6 +90,11 @@ typedef struct {
     float lockTurn[3],collarWidth,collarYaw,collarLean;
     float nodSin,nodCos,tiltSin,tiltCos;
     const FacialFrame *face;
+    Vec pivot;
+    const Beat *action;
+    const Route *route;
+    Vec lockMid[3];
+    float lockMidTurn[3];
 } Rig;
 Features headFeatures(const Rig *r);
 void prepareHead(Rig *r,int longHair,FacialFrame *frame);
@@ -109,19 +114,18 @@ static inline Vec headRotation(const Rig *r,Vec q){
 }
 static inline Vec world(Rig *r,Vec p){
     if(r->nodCos){
-        Vec pivot=vec(0,-.024f,.048f);
-        p=add(pivot,headRotation(r,sub(p,pivot)));
+        p=add(r->pivot,headRotation(r,sub(p,r->pivot)));
     }
     if(r->lean){
         float h=p.z-.975f;
-        p.z-=r->lean*p.y;
-        p.y+=r->lean*h;
+        p.z=.975f+(h-r->lean*p.y)*r->leanScale;
+        p.y=(p.y+r->lean*h)*r->leanScale;
     }
     float x=p.x*r->scale.x,y=p.y*r->scale.y;
     return add(r->origin,vec(x*r->cs-y*r->sn,x*r->sn+y*r->cs,p.z*r->scale.z));
 }
 static inline Vec normalOf(Rig *r,Vec n){
-    if(r->lean)n=vec(n.x,n.y+r->lean*n.z,n.z-r->lean*n.y);
+    if(r->lean)n=vec(n.x,(n.y+r->lean*n.z)*r->leanScale,(n.z-r->lean*n.y)*r->leanScale);
     float x=n.x/r->scale.x,y=n.y/r->scale.y;
     return unit(vec(x*r->cs-y*r->sn,x*r->sn+y*r->cs,n.z/r->scale.z));
 }

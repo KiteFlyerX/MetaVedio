@@ -1,4 +1,5 @@
 #include "anatomy.h"
+#include "motion.h"
 
 enum { BATCH=64 };
 static void reserveMesh(Mesh *mesh,int capacity){
@@ -114,24 +115,46 @@ static Rig rigFor(Surface *s,Mesh *mesh,const Object *o,Pose a){
     return r;
 }
 static BOOL same(Vec a,Vec b){return a.x==b.x&&a.y==b.y&&a.z==b.z;}
-// Replay a bounded interval in timeline order for every exposure. Positions
-// are in metres in the current actor frame. The angular coordinate is in
-// radians. Three pendulum modes model the nape, sweep and outer fringe.
-static void lockMotion(Rig *r,const Project *p,int i,Pose now,int frame){
+// Reconstruct the neck pivot rather than accelerating the hair directly
+// from an actor's floor marker. Coordinates here are actor-local metres.
+static Vec hairPivot(const Project *p,int i,int f,const Object *o,Pose pose,float seat,float cushion,float *gaitTwist){
+    const Shape *shape=&p->profiles[i].shape;
+    float height=shape->height?shape->height/180.f:(o->appearance?.949f:1);
+    float zScale=height*o->size.z;
+    float time=(float)f/p->fps;
+    float width=shape->build?.0096f*shape->build:(o->appearance?.91f:1);
+    const Beat *beat=speakingAt(p,f);
+    const Route *route=beat?p->routes+(beat-p->drama.beats):NULL;
+    BodyMotion move=bodyMotion(o,pose,beat,route,f,p->fps,width,height,seat,cushion);
+    Vec center=move.center;
+    float lean=move.lean,twist=move.twist;
+    float breath=sine(1.64f*time+o->appearance);
+    lean+=seat*((o->appearance?.067f:.115f)+.012f*breath);
+    float scale=1/root(1+lean*lean);
+    float forward=(.032f+lean*(.578f+.003f*breath))*scale;
+    *gaitTwist=.27f*twist;
+    return vec((center.x-forward*sine(twist))*o->size.x,
+        (center.y+forward*cosine(twist))*o->size.y,
+        (center.z+(.578f+.003f*breath-.032f*lean)*scale)*zScale);
+}
+// Bounded replay, with two coupled modes per guide. The part near the
+// ear is stiff and moves first. The free ends follow and settle later.
+static __declspec(noinline) void lockMotion(Rig *r,const Project *p,int i,Pose now,int frame){
     const Object *o=p->obj+i;
     int fps=maxI(1,p->fps),start=maxI(0,frame-2*fps);
     int substeps=(120+fps-1)/fps;
     float dt=1.f/(fps*substeps);
-    Vec velocity[3]={{0}},prior={0},last={0};
-    float spin[3]={0},priorSpin=0,lastYaw=0;
+    Vec velocity[3]={{0}},midSpeed[3]={{0}},prior={0},last={0};
+    float spin[3]={0},midSpin[3]={0},priorSpin=0,lastYaw=0;
     for(int f=start;f<=frame;f++){
-        Pose pose=f==frame?now:stagePose(p,o,f,NULL);
-        float seat=f==frame?r->seated:sittingAt(p,o->id,f,NULL);
-        float time=(float)f/fps;
-        Vec origin=turn(sub(pose.position,now.position),-now.angle);
-        origin.z-=seat*.49f;
-        origin.y+=seat*.039f;
-        float yaw=(pose.angle-now.angle)*DEG+.045f*sine(time*1.81f);
+        Object body;
+        Pose pose=stagePose(p,o,f,&body);
+        float cushion=0;
+        float seat=sittingAt(p,o->id,f,&cushion);
+        float time=(float)f/fps,twist;
+        Vec pivot=hairPivot(p,i,f,&body,pose,seat,cushion,&twist);
+        Vec origin=add(turn(sub(pose.position,now.position),-now.angle),turn(pivot,pose.angle-now.angle));
+        float yaw=(pose.angle-now.angle)*DEG+.045f*sine(time*1.81f)+twist;
         if(p->drama.count)yaw+=focusYaw(p,i,f,pose);
         Vec speed=mul(sub(origin,last),(float)fps);
         float angular=sine(yaw-lastYaw)*fps;
@@ -141,20 +164,29 @@ static void lockMotion(Rig *r,const Project *p,int i,Pose now,int frame){
         float torque=(priorSpin-angular)*fps;
         prior=speed;priorSpin=angular;
         if(f==start+1&&start>0)continue;
+        // Limit the impulse from a discontinuous blocking key, not the
+        // preceding trajectory. A cut cannot fling hair across the face.
         force=vec(clamp(force.x,-9,9),clamp(force.y,-9,9),clamp(force.z,-12,12));
+        torque=clamp(torque,-30,30);
         for(int k=0;k<3;k++){
             float length=.15f+.037f*k;
             float stiffness=9.81f/length+82-29*k;
             float damping=(1.12f-.12f*k)*root(stiffness);
+            float upper=395-46.f*k;
             for(int j=0;j<substeps;j++){
+                Vec m=r->lockMid[k];
+                Vec accel=sub(mul(force,.34f),add(mul(m,upper),mul(midSpeed[k],26)));
+                accel.z-=m.z*250+midSpeed[k].z*7;
+                midSpeed[k]=add(midSpeed[k],mul(accel,dt));
+                r->lockMid[k]=add(m,mul(midSpeed[k],dt));
+                midSpin[k]+=dt*(.46f*torque-upper*r->lockMidTurn[k]-24*midSpin[k]);
+                r->lockMidTurn[k]+=dt*midSpin[k];
                 Vec q=r->lockOffset[k],v=velocity[k];
-                // Equilibrium already includes gravity. Vertical motion
-                // stretches the fibre much less than transverse bending.
-                Vec a=sub(mul(force,.24f),add(mul(q,stiffness),mul(v,damping)));
+                Vec a=sub(mul(force,.18f),add(mul(sub(q,m),stiffness),mul(v,damping)));
                 a.z-=q.z*250+v.z*12;
                 velocity[k]=add(v,mul(a,dt));
                 r->lockOffset[k]=add(q,mul(velocity[k],dt));
-                spin[k]+=dt*(.38f*clamp(torque,-30,30)-stiffness*r->lockTurn[k]-damping*spin[k]);
+                spin[k]+=dt*(.27f*torque-stiffness*(r->lockTurn[k]-r->lockMidTurn[k])-damping*spin[k]);
                 r->lockTurn[k]+=dt*spin[k];
             }
         }
@@ -198,7 +230,7 @@ void inspectBody(Surface *s,const Project *p,int actor,int frame,Inspection view
     r.expression=e;r.features=&p->faces[actor].features;r.shape=shape;
     FacialFrame face;
     Features features;
-    Makeup makeup;
+    static Makeup makeup;
     body.faceOnly=(view.visible&~FACE_MASK)==0;
     body.hair=obj->appearance;
     if(view.visible&FACE_MASK){
@@ -274,7 +306,8 @@ static void drawScene(Surface *s,const Project *p,int frame,int which,int w,int 
         const Object *o=&p->obj[i];
         if(o->type==STREET)continue;
         Object body;
-        Makeup makeup;
+        // Like moving, this scratch belongs to the sequential actor pass.
+        static Makeup makeup;
         Pose a=stagePose(p,o,frame,&body);
         if(o->type==ACTOR)o=&body;
         Rig r=rigFor(s,&moving,o,a);
@@ -301,8 +334,12 @@ static void drawScene(Surface *s,const Project *p,int frame,int which,int w,int 
                 r.expression=expressionAt(p,i,frame,a,beat);
                 r.speech=r.expression.jaw;
                 if(beat&&beat->actor==o->id){
+                    r.action=beat;r.route=p->routes+(beat-p->drama.beats);
                     float t=(float)(frame-beat->first)/(beat->last-beat->first);
-                    if(beat->action==GREET)r.greeting=sine(PI*t);
+                    if(beat->action==GREET){
+                        float reach=sine(PI*t);
+                        r.greeting=reach*reach;
+                    }
                 }
                 r.preview=eyes;
                 buildActor(&r,o,a,frame,p->fps);

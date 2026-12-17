@@ -40,6 +40,8 @@ typedef BOOL (*Completion)(Rehearsal *job,const WCHAR *request,WCHAR *response);
 BOOL planStand(const Project *p,const Observation *s,Beat *b);
 BOOL planRoute(const Project *p,const Observation *s,const Target *target,Beat *beat,Route *route);
 Pose routePose(const Beat *b,const Route *route,int frame,Object *body);
+float walkProgress(const Beat *b,int frame);
+Pose routeSample(const Beat *b,const Route *r,float walk,float time,Object *body);
 BOOL canObserve(const Project *p,int frame,Vec a,Vec b);
 void observeScene(const Project *p,int index,int frame,Observation *s);
 BOOL planBeat(Project *p,const Observation *s,const Decision *d);

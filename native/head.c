@@ -968,19 +968,39 @@ static Vec lockContact(const Rig *r,Vec p,float weight){
     Vec pivot=vec(0,-.024f,.048f);
     Vec q=r->nodCos?add(pivot,headRotation(r,sub(p,pivot))):p;
     float cs=cosine(r->collarYaw),sn=sine(r->collarYaw);
-    float x=cs*q.x-sn*q.y,y=sn*q.x+cs*q.y+.030f-r->collarLean*q.z;
-    float width=r->collarWidth,rad=root(x*x+y*y);
-    float neck=(.053f+.021f*eased((.012f-q.z)/.043f))*width;
-    float push=clamp(neck-rad,0,.026f)/clamp(rad,.001f,1);
-    float dx=x*push,dy=y*push;
-    float top=-.063f-.027f*sq(x/(.145f*width))-.038f*sq(y/(.087f*width));
-    float lift=clamp(top-q.z,0,.036f);
-    // Slide down the shoulder slope instead of flattening the whole
-    // bottom row against a horizontal plane.
-    dx+=lift*x*4.2f;
-    dy+=lift*y*6;
-    float dz=lift*.68f;
-    Vec d=vec(cs*dx+sn*dy,cs*dy-sn*dx,dz);
+    // Collar dimensions live in torso space. Undo head-only scaling
+    // before rotating and account for the rise of the clavicle.
+    float sx=r->shape->face?r->shape->face*.01f:.97f;
+    float sy=r->shape->face?1.f:.96f;
+    float x=cs*q.x*sx-sn*q.y*sy,y=sn*q.x*sx+cs*q.y*sy+.032f-r->collarLean*q.z;
+    float width=r->collarWidth;
+    float side=clamp(x/.13f,-1,1);
+    float roll=r->expression.roll,yaw=r->expression.yaw;
+    float rise=(.017f*r->greeting*clamp(side,0,1)-side*(.007f*yaw+.012f*roll))*side*side;
+    float shoulder=-.067f+rise+.001f*r->expression.inhalation;
+    float py=y+.005f-.018f*r->greeting*clamp(side,0,1);
+    float px=x,dz=0;
+    // Project along the local collar normal, then slide over the slope
+    // of the trapezius. Rechecking the clearance avoids hopping at the
+    // transition between the upright collar and the shoulder.
+    float neck=(.052f+.023f*eased((.012f-q.z)/.043f))*width;
+    float sideCurve=.026f/sq(.145f*width),foreCurve=.041f/sq(.087f*width);
+    float startY=py;
+    for(int j=0;j<2;j++){
+        float radius=root(sq(px)+sq(py));
+        float push=clamp(neck-radius,0,.028f)/clamp(radius,.001f,1);
+        px+=px*push;
+        py+=py*push;
+        float overlap=shoulder-sideCurve*px*px-foreCurve*py*py-q.z-dz;
+        if(overlap<=0)break;
+        float nx=2*sideCurve*px,ny=2*foreCurve*py;
+        float correction=clamp(overlap,0,.04f)/(1+nx*nx+ny*ny);
+        px+=nx*correction;
+        py+=ny*correction;
+        dz+=correction;
+    }
+    float dx=px-x,dy=py-startY;
+    Vec d=vec((cs*dx+sn*dy)/sx,(cs*dy-sn*dx)/sy,dz);
     if(r->nodCos){
         float z=d.x*r->tiltSin+d.z*r->tiltCos;
         d=vec(d.x*r->tiltCos-d.z*r->tiltSin,d.y*r->nodCos+z*r->nodSin,
@@ -1001,16 +1021,23 @@ static Vec bentGuide(const HairShape *h,int section,float u,float t,Vec *n){
     float bend=eased((.104f-p.z)/.193f);
     float weight=bend*(.92f+.08f*sine(21*u+section));
     int k=section-1;
+    // The shorter upper mode reaches its maximum near the jaw. Its
+    // contribution fades smoothly as the slower tip mode takes over.
+    float mid=4*bend*(1-bend)*(.84f+.10f*sine(19*u+section));
     Vec motion=mixV(r->lockOffset[1],r->lockOffset[k],.68f);
-    float angle=weight*clamp(.32f*r->lockTurn[1]+.68f*r->lockTurn[k],-.19f,.19f);
+    Vec shaft=mixV(r->lockMid[1],r->lockMid[k],.68f);
+    float angle=weight*(.32f*r->lockTurn[1]+.68f*r->lockTurn[k]);
+    angle+=mid*(.32f*r->lockMidTurn[1]+.68f*r->lockMidTurn[k]);
+    angle/=root(1+sq(angle/.205f));
     float x=p.x,y=p.y+.018f,cs=cosine(angle),sn=sine(angle);
     // Gravity expressed in the nodding head's coordinates.
     float length=clamp(.104f-p.z,0,.22f);
-    float dx=clamp(motion.x,-.023f,.023f)+length*r->tiltSin;
-    float dy=clamp(motion.y,-.023f,.023f)-length*r->nodSin;
-    p.x=x*cs-y*sn+weight*dx;
-    p.y=y*cs+x*sn-.018f+weight*dy;
-    p.z+=weight*(clamp(motion.z,-.009f,.009f)+(dx*dx+dy*dy)*2.4f);
+    Vec offset=add(mul(shaft,mid),mul(motion,weight));
+    float dx=offset.x/root(1+sq(offset.x/.026f))+weight*length*r->tiltSin;
+    float dy=offset.y/root(1+sq(offset.y/.026f))-weight*length*r->nodSin;
+    p.x=x*cs-y*sn+dx;
+    p.y=y*cs+x*sn-.018f+dy;
+    p.z+=offset.z/root(1+sq(offset.z/.010f))+(dx*dx+dy*dy)*2.4f;
     *n=vec(n->x*cs-n->y*sn,n->y*cs+n->x*sn,n->z);
     return p;
 }

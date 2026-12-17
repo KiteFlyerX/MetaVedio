@@ -1,5 +1,6 @@
 #include "ui.h"
 #include "drama.h"
+#include "motion.h"
 #define CHECK(test) do{if(!(test)){logLine(L"FAILED " #test L"\r\n");return 1;}}while(0)
 static Project p,copy;
 static Surface s;
@@ -454,6 +455,77 @@ static int hairTake(void){
     logLine(L"Fixed-camera hair take, project reload and reverse seek PASS\r\n");
     return 0;
 }
+// A locked side view keeps the paving, chair and both feet in frame.
+// Start from a carried seat, then follow the ordinary rehearsal routes.
+static int movementTake(const WCHAR *stem){
+    enum { W=960,H=540,N=168 };
+    WCHAR path[64],clip[64];
+    wsprintfW(path,L"..\\%s-acting.ehp",stem);
+    logLine(path);logLine(L"\r\n");
+    CHECK(loadProject(path,&copy));
+    CHECK(copy.count==1&&copy.obj[0].type==ACTOR&&copy.profiles[0].photo);
+    setup(&p,0);
+    p.frames=p.cut=p.night=p.fog=N;
+    p.lightAngle=16;
+    p.cam[0].eye=vec(3.24f,4.26f,1.16f);
+    p.cam[0].yaw=90;p.cam[0].pitch=-4;p.cam[0].fov=33;
+    p.cam[1]=p.cam[0];
+    Vec start=vec(-.54f,2.92f,0);
+    CHECK(insertObject(&p,STREET,vec(0,0,0))==0);
+    int chair=insertObject(&p,CHAIR,start),index=insertObject(&p,ACTOR,start);
+    CHECK(chair==1&&index==2);
+    copyLook(&p,index,&copy,0);
+    p.drama.roles[index]=copy.drama.roles[0];
+    lstrcpyW(p.drama.direction,L"从码头的椅子上起身，沿石板路向前走几步，停下，转身望向水面。");
+    Object *o=p.obj+index;
+    p.prior[index].seat=p.obj[chair].id;
+    p.prior[index].cushion=.465f;
+    Pose rise=o->base,stop=o->base,look;
+    rise.position.y+=.94f;stop.position.y+=2.68f;
+    look=stop;look.angle=-72;
+    int id=o->id;
+    Beat *take=p.drama.beats;
+    take[0]=(Beat){id,0,STAND_UP,18,62,o->base,rise};
+    take[1]=(Beat){id,0,APPROACH,63,108,rise,stop};
+    take[2]=(Beat){id,0,FACE_ACTOR,120,N-1,stop,look};
+    p.drama.count=3;
+    CHECK(sittingAt(&p,id,0,NULL)==1&&sittingAt(&p,id,62,NULL)==0);
+    wsprintfW(path,L"%s-movement.ehp",stem);
+    wsprintfW(clip,L"%s-movement.avi",stem);
+    CHECK(saveProject(path,&p));
+    CHECK(openMovie(&movie,clip,&p,W,H));
+    U32 hash[N];
+    for(int j=0;j<N;j++){
+        render(&s,&p,j,0,W,H);
+        // Catch viewport clipping even between the reverse seek samples.
+        int top=H,bottom=-1;
+        for(int y=0;y<H;y++){
+            const int *row=s.ids+y*W;
+            for(int x=0;x<W;x++)if(row[x]==id){
+                if(x<8||x>=W-8){pauseMovie(&movie);return 1;}
+                top=minI(top,y);bottom=y;
+            }
+        }
+        if(top<8||bottom>=H-8||bottom-top<H/2){
+            pauseMovie(&movie);logLine(L"Actor outside the full-body view\r\n");return 1;
+        }
+        hash[j]=digest(s.pixels,W*H*4);
+        if(!appendMovie(&movie,s.pixels)){pauseMovie(&movie);return 1;}
+    }
+    CHECK(finishMovie(&movie)&&checkMovie(clip,W,H,p.fps,N));
+    clearTextureCache();
+    CHECK(loadProject(path,&copy));
+    static const int sample[]={0,29,45,61,71,82,94,108,118,140,N-1};
+    for(int k=COUNT(sample)-1;k>=0;k--){
+        int j=sample[k];
+        render(&s,&copy,j,0,W,H);
+        CHECK(hash[j]==digest(s.pixels,W*H*4));
+        WCHAR image[64];wsprintfW(image,L"%s-movement-%d.bmp",stem,j);
+        CHECK(bitmap(image,W,H,s.pixels));
+    }
+    logLine(L"Seated start, rise, walk, stop, turn and reverse seek PASS\r\n");
+    return 0;
+}
 static int checkAnatomy(void){
     setup(&p,0);
     int i=insertObject(&p,ACTOR,vec(0,0,0));
@@ -499,7 +571,10 @@ int tests(void){
     wsprintfW(msg,L"Host physical %u MiB, available %u MiB\r\n",
         (U32)(memory.ullTotalPhys>>20),(U32)(memory.ullAvailPhys>>20));logLine(msg);
     initSurface(&s);
+    CHECK(motionTestCases());
+    logLine(L"Planted feet, shoe clearance, leg lengths, chair transfer, holds and pivot PASS\r\n");
     if(argument(L"--locks"))return hairTake();
+    if(argument(L"--movement"))return movementTake(L"Lin")||movementTake(L"Zhou");
     if(argument(L"--benchmark"))return benchmark();
     CHECK(!checkAnatomy());
     CHECK(!checkSilhouettes());

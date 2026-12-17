@@ -1,4 +1,5 @@
 #include "anatomy.h"
+#include "motion.h"
 
 // Each section is an elliptical cross-section of a continuous swept mesh.
 // t is the distance along its axis; front is a shift in the sagittal plane.
@@ -55,48 +56,57 @@ static float mound(float x,float z,float width,float height){
     return t*t*(3-2*t);
 }
 static float ratio(int value){return value?value*.01f:1;}
-static Vec palmPoint(Vec wrist,float lift,float lateral,float length){
-    float a=lift*2.94f;
-    Vec down=vec(0,sine(a),-cosine(a));
-    Vec spread=vec(sine(lift*PI*.5f),cosine(a)*cosine(lift*PI*.5f),sine(a)*cosine(lift*PI*.5f));
-    return add(wrist,add(mul(down,length),mul(spread,lateral)));
-}
-static void hand(Rig *r,Vec wrist,float k,U32 skin){
-    float lift=k>0?r->greeting:0;
-    if(r->seated>0&&lift<.01f){
-        float s=r->seated;
-        Vec down=vec(-.24f*k*s,.87f*s,-(1-.77f*s));
-        Vec across=vec(.84f*s,1-.65f*s,0);
-        Vec palm=add(wrist,mul(down,.057f));
-        rod(r,wrist,palm,.023f,.026f,skin,SOLID,9);
-        line(r,add(wrist,mul(down,.018f)),add(palm,vec(-k*.046f,.006f,.004f)),.012f,skin);
-        for(int i=0;i<4;i++){
-            Vec base=add(palm,mul(across,.031f-.020f*i));
-            Vec joint=add(base,mul(down,.04f));
-            line(r,base,joint,.0088f,skin);
-            line(r,joint,add(add(joint,mul(down,.029f-.003f*i)),vec(0,0,-.012f)),.0075f,skin);
+// A single local frame carries the palm, thumb and curled fingers through
+// resting, walking, bracing on the lap and waving. No topology switch at
+// the first frame of a gesture.
+static void hand(Rig *r,Vec wrist,float k,float pendulum,float effort,U32 skin){
+    float wave=k>0?r->greeting:0,lap=r->seated*(1-wave);
+    float tilt=(.13f+.37f*pendulum)*(1-lap-wave)+1.32f*lap+2.94f*wave;
+    Vec down=unit(vec(-.17f*k*lap,sine(tilt),-cosine(tilt)));
+    float roll=1.38f*lap+1.15f*wave;
+    Vec side=vec(k*sine(roll),cosine(tilt)*cosine(roll),sine(tilt)*cosine(roll));
+    side=unit(sub(side,mul(down,dot(side,down))));
+    Vec inward=mul(cross(side,down),k);
+    Vec grip=add(wrist,mul(down,.066f));
+    // Four short rings give the palm different thickness and breadth.
+    static const float stations[]={0,.020f,.049f,.066f,.076f};
+    static const float widths[]={.024f,.033f,.039f,.036f,.026f};
+    static const float depths[]={.020f,.020f,.017f,.014f,.006f};
+    Vertex ring[11];
+    for(int i=0;i<COUNT(stations);i++){
+        Vec centre=add(wrist,mul(down,stations[i]));
+        Vertex prev={0},corner={0};
+        for(int j=0;j<=10;j++){
+            float u=cosine(j*.2f*PI),v=sine(j*.2f*PI);
+            Vec point=add(centre,add(mul(side,u*widths[i]),mul(inward,v*depths[i])));
+            Vec normal=add(mul(side,u/widths[i]),mul(inward,v/depths[i]));
+            if(i==4)normal=add(normal,mul(down,94));
+            Vertex next=sample(r,point,normal,0,0);
+            if(i&&j){
+                emit(r,corner,ring[j],next,skin,SOLID);
+                emit(r,corner,next,prev,skin,SOLID);
+            }
+            if(i)corner=ring[j];
+            ring[j]=prev=next;
         }
-        return;
     }
-    if(lift<.01f){
-        oval(r,add(wrist,vec(0,.012f,-.038f)),vec(.019f,.039f,.055f),skin,SOLID,10,6);
-        line(r,add(wrist,vec(-.015f*k,.029f,-.011f)),add(wrist,vec(-.028f*k,.064f,-.067f)),.011f,skin);
-    }else{
-        rod(r,wrist,palmPoint(wrist,lift,0,.065f),.024f,.029f,skin,SOLID,10);
-        line(r,palmPoint(wrist,lift,.022f,.026f),palmPoint(wrist,lift,.064f,.073f),.013f,skin);
-    }
+    Vec base=add(wrist,add(mul(down,.021f),mul(side,.020f)));
+    Vec joint=add(base,add(mul(down,.027f),mul(side,.022f+.010f*wave)));
+    Vec thumb=add(joint,add(mul(down,.026f),mul(inward,.017f*(1-wave))));
+    line(r,base,joint,.013f,skin);line(r,joint,thumb,.010f,skin);
+    static const float length[]={.071f,.078f,.073f,.061f};
     for(int i=0;i<4;i++){
-        float y=.043f-.019f*i-.013f*lift;
-        Vec base=palmPoint(wrist,lift,y,.061f);
-        Vec knuckle=palmPoint(wrist,lift,y*(1+.24f*lift),.107f);
-        Vec end=palmPoint(wrist,lift,y*(1+.43f*lift),.139f-.004f*i);
-        line(r,base,knuckle,.0088f,skin);
-        line(r,knuckle,add(end,vec(-.019f*k*(1-lift),-.007f*(1-lift),0)),.0075f,skin);
+        float gap=.027f-.018f*i;
+        Vec p=add(grip,mul(side,gap));
+        float curl=(.24f+.062f*i+.14f*effort)*(1-.84f*wave)*(1-.58f*lap);
+        float spread=gap*(.18f+.62f*wave);
+        Vec q=add(p,add(mul(down,.54f*length[i]),mul(side,spread*.54f)));
+        Vec distal=add(mul(down,cosine(curl)),mul(inward,sine(curl)));
+        Vec tip=add(q,add(mul(distal,.46f*length[i]),mul(side,spread*.46f)));
+        line(r,p,q,.0089f,skin);line(r,q,tip,.0076f,skin);
     }
 }
-// Solve a two-link leg with a forward-facing knee. During stance the shoe
-// travels backwards relative to the pelvis at the actor's forward speed.
-static void leg(Rig *r,float k,float phase,float pelvis,float width,U32 trousers,int sides){
+static void leg(Rig *r,const LegPose *pose,float width,U32 trousers,int sides){
     static const Section thigh[]={
         {-.112f,.025f,.037f,0},{0,.071f,.082f,-.004f},{.17f,.079f,.09f,-.005f},
         {.36f,.076f,.082f,-.001f},{.67f,.065f,.073f,.002f},{.9f,.056f,.061f,.004f},
@@ -108,22 +118,7 @@ static void leg(Rig *r,float k,float phase,float pelvis,float width,U32 trousers
         {.82f,.045f,.049f,0},{.877f,.049f,.052f,.002f},{.94f,.045f,.048f,0},
         {.984f,.046f,.05f,.002f},{.989f,.011f,.013f,0}
     };
-    float lift=0,offset=phase<0?.084f*k:0;
-    if(phase>=0){
-        if(phase<.5f)offset=.35f-1.4f*phase;
-        else{
-            float t=2*(phase-.5f);
-            offset=.7f*t*t*(3-2*t)-.35f;
-            lift=.132f*sq(sine(t*PI))*(1.25f-.65f*t);
-        }
-    }
-    // During a sit the knee folds in front while the foot plants on the floor.
-    offset+=r->seated*(.39f+.023f*k-offset);
-    Vec hip=vec(.084f*k*width,0,pelvis);
-    Vec ankle=vec((phase<0?.105f:.087f)*k*width,offset,.092f+lift);
-    Vec axis=sub(ankle,hip),bend=unit(cross(vec(1,0,0),axis));
-    float height=root(clamp(sq(.455f)-dot(axis,axis)*.25f,.0001f,.24f));
-    Vec knee=add(mixV(hip,ankle,.5f),mul(bend,height));
+    Vec hip=pose->hip,knee=pose->knee,ankle=pose->ankle;
     sweep(r,hip,knee,thigh,COUNT(thigh),width,trousers,CLOTH,sides);
     sweep(r,knee,ankle,shin,COUNT(shin),width,trousers,CLOTH,sides);
     // The welt is flat on the ground. The vamp falls towards the toe box.
@@ -136,7 +131,15 @@ static void leg(Rig *r,float k,float phase,float pelvis,float width,U32 trousers
         {0,.047f,.128f,.065f},{.004f,.055f,.135f,.066f},
         {.021f,.055f,.135f,.066f},{.025f,.052f,.132f,.066f}
     };
-    Vec floor=add(ankle,vec(0,0,-.092f)),up=add(floor,vec(0,0,1));
+    // Rotate the entire shoe including its laces about the contact frame.
+    Rig shoe=*r;
+    shoe.origin=world(r,pose->sole);
+    float yaw=pose->yaw*DEG,cs=cosine(yaw),sn=sine(yaw);
+    shoe.cs=r->cs*cs-r->sn*sn;shoe.sn=r->cs*sn+r->sn*cs;
+    shoe.nodCos=cosine(pose->pitch);shoe.nodSin=sine(pose->pitch);
+    shoe.tiltCos=1;
+    r=&shoe;
+    Vec floor={0},up=vec(0,0,1);
     sweep(r,floor,up,upper,COUNT(upper),width,0x513328,LEATHER,18);
     sweep(r,floor,up,sole,COUNT(sole),width,0x251e1b,SOLID,18);
     if(r->detail>0)for(int i=0;i<4;i++){
@@ -145,18 +148,7 @@ static void leg(Rig *r,float k,float phase,float pelvis,float width,U32 trousers
             line(r,lace,add(lace,vec(j*.026f*width,.006f,-.017f)),.002f,0x997356);
     }
 }
-static float gait(const Object *o,Pose pose,int frame,int fps){
-    if(!o->walk)return -1;
-    float distance=0;
-    for(int i=1;i<o->count;i++){
-        Vec previous=o->keys[i-1].pose.position;
-        Vec delta=sub(o->keys[i].frame>frame?pose.position:o->keys[i].pose.position,previous);
-        if(frame>=o->keys[i-1].frame)distance+=root(dot(delta,delta));
-        if(o->keys[i].frame>frame)break;
-    }
-    float t=o->count>=2?distance/(1.4f*o->size.y):(float)frame/fps;
-    return t-(int)t;
-}
+
 // Sample the actual coat profile so trim stays on the fabric when the
 // jacket folds above the lap. u is signed lateral distance in half-widths.
 static Vec jacketPoint(Section s,float width,float u,float ease,int back){
@@ -429,21 +421,14 @@ void buildActor(Rig *r,const Object *o,Pose pose,int frame,int fps){
     U32 coat=r->makeup?o->color:mixColor(o->color,0x503e34,60),trim=mixColor(coat,0x191e23,108);
     U32 trousers=longHair?0x33353c:0x364352;
     if(shape->pants)trousers=shape->pants;
-    float phase=gait(o,pose,frame,fps),a=phase<0?0:phase*2*PI;
-    float pace=phase<0?0:cosine(a),sway=phase<0?0:sine(a);
-    // Hair does not prescribe physique for custom characters.
     float width=shape->build?.96f*ratio(shape->build):(longHair?.91f:1);
-    float pelvis=phase<0?.994f:.93f+.049f*sq(sway);
-    r->scale.z*=shape->height?shape->height/180.f:(longHair?.949f:1);
-    pelvis+=r->seated*(clamp(r->cushion/r->scale.z+.115f,.42f,.88f)-pelvis);
-    for(int side=-1;side<=1;side+=2){
-        float t=side>0?phase:phase+.5f;
-        if(t>=1)t-=1;
-        leg(r,(float)side,phase<0?-1:t,pelvis,width,trousers,sides);
-    }
-    r->origin=world(r,vec(phase<0?-.009f:.012f*sway,0,pelvis-.975f));
+    float height=shape->height?shape->height/180.f:(longHair?.949f:1);
+    BodyMotion motion=bodyMotion(o,pose,r->action,r->route,frame,fps,width,height,r->seated,r->cushion);
+    r->scale.z*=height;
+    for(int j=0;j<2;j++)leg(r,motion.leg+j,width,trousers,sides);
+    r->origin=world(r,sub(motion.center,vec(0,0,.975f)));
     Anatomy organs=anatomyAt(&r->expression,frame,fps,longHair);
-    float twist=pace*.078f,chestTurn=twist+organs.shoulderTurn;
+    float twist=motion.twist,chestTurn=twist+organs.shoulderTurn;
     float cs=cosine(chestTurn),sn=sine(chestTurn);
     float original=r->cs;
     r->cs=original*cs-r->sn*sn;r->sn=original*sn+r->sn*cs;
@@ -461,33 +446,40 @@ void buildActor(Rig *r,const Object *o,Pose pose,int frame,int fps){
     // Keep the head level and the feet planted as the upper body leans in.
     float time=(float)frame/fps;
     float breath=(organs.breath-.5f)/.43f;
-    r->lean=r->seated*((longHair?.067f:.115f)+.012f*breath+.009f*r->speech);
+    r->lean=motion.lean+r->seated*((longHair?.067f:.115f)+.012f*breath+.009f*r->speech);
+    r->leanScale=1/root(1+sq(r->lean));
     float turnTo=organs.shoulderTurn+organs.cervicalTurn;
     tailor(r,longHair,width,coat,trim,trousers,sides,organs.cervicalTurn-.73f*twist+.045f*sine(time*1.81f),&organs);
     for(int side=-1;side<=1;side+=2){
         float k=(float)side;
         float gesture=side>0?r->greeting:0;
-        float arm=k*(pose.pose*DEG-pace*.32f)+(phase<0?k*.115f:0)+gesture*1.22f;
+        float arm=k*(pose.pose*DEG+motion.swing*.34f+.115f*(1-motion.effort))+gesture*1.22f;
+        arm-=.42f*motion.lean;
         arm+=(.113f+k*.057f-arm)*r->seated*(1-gesture);
         Vec shoulder=add(vec(k*.174f*width,-.002f,1.394f),shoulderTravel(r,&organs,k));
-        Vec elbow=add(shoulder,vec(k*.042f*width,.312f*sine(arm)-.036f,-.312f*cosine(arm)));
-        float fore=arm+.28f+(phase<0&&side>0?.32f:0);
+        Vec humerus=vec(k*.042f*width,.312f*sine(arm)-.036f,-.312f*cosine(arm));
+        Vec elbow=add(shoulder,mul(unit(humerus),.316f));
+        float fore=arm+.28f+(side>0?.32f*(1-motion.effort):0)+
+            .16f*motion.effort+.09f*k*motion.swing;
         fore+=gesture*1.16f;
-        fore+=(1.53f+r->lean-.012f*k-fore)*r->seated*(1-gesture);
-        Vec wrist=add(elbow,vec(-k*.016f+gesture*.076f*sine(20.f*frame/fps),.268f*sine(fore),-.268f*cosine(fore)));
-        wrist.x-=k*.104f*r->seated*(1-gesture);
+        float lap=r->seated*(1-gesture);
+        fore+=(1.45f+r->lean-.012f*k-fore)*lap;
+        float wave=gesture*.062f*sine(12.f*time);
+        Vec radius=vec(-k*(.016f+.104f*lap)+wave,.268f*sine(fore),-.268f*cosine(fore));
+        Vec wrist=add(elbow,mul(unit(radius),.271f));
         sweep(r,shoulder,elbow,sleeve,COUNT(sleeve),width,coat,CLOTH,sides);
         sweep(r,elbow,wrist,forearm,COUNT(forearm),width,coat,CLOTH,sides);
         rod(r,mixV(elbow,wrist,.87f),wrist,.04f*width,.036f*width,trim,CLOTH,sides);
-        hand(r,wrist,k,skin);
+        hand(r,wrist,k,arm,motion.effort,skin);
     }
     r->origin=world(r,vec(0,.032f,1.553f+.003f*breath+.0016f*r->expression.inhalation));
     r->lean=0;
     float gaze=pose.angle*DEG+twist*.27f+.045f*sine(time*1.81f)+turnTo;
     r->cs=cosine(gaze);r->sn=sine(gaze);
-    if(r->makeup&&(r->expression.pitch||r->expression.roll)){
+    if(r->makeup&&(r->expression.pitch||r->expression.roll||motion.bank)){
+        r->pivot=vec(0,-.024f,.048f);
         r->nodSin=sine(r->expression.pitch);r->nodCos=cosine(r->expression.pitch);
-        r->tiltSin=sine(r->expression.roll);r->tiltCos=cosine(r->expression.roll);
+        r->tiltSin=sine(r->expression.roll+motion.bank);r->tiltCos=cosine(r->expression.roll+motion.bank);
     }
     if(r->makeup){
         Vec d=sub(r->eye,r->origin);
@@ -509,7 +501,7 @@ void buildActor(Rig *r,const Object *o,Pose pose,int frame,int fps){
     if(longHair&&r->makeup){
         r->collarWidth=width;
         r->collarYaw=gaze-pose.angle*DEG-chestTurn;
-        r->collarLean=r->seated*(.067f+.012f*breath+.009f*r->speech);
+        r->collarLean=motion.lean+r->seated*(.067f+.012f*breath+.009f*r->speech);
     }
     r->detail=r->headDetail;
     faceDetails(r,longHair,r->detail,skin,hair,opening);
