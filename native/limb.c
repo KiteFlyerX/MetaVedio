@@ -4,7 +4,13 @@
 // Preserve its two transverse radii, changing length only along the shaft.
 typedef struct {Vec origin,x,y,z;} Frame;
 typedef struct {Frame rest,posed;} Link;
-typedef struct {Link upper,lower,end;float height;BOOL leg;} Chain;
+typedef struct {
+    Link upper,lower,end;
+    float height,width;
+    BOOL leg;
+    Frame chest;
+    const Shoulder *shoulder;
+} Chain;
 
 static Frame frameAt(Vec origin,Vec axis,Vec side){
     Vec z=unit(axis),y=cross(z,side);
@@ -28,7 +34,7 @@ static Vec alignPoint(const Link *link,Vec p){
 static Chain links(const StudyPose *pose,int j,BOOL leg){
     float sign=j?1.f:-1.f,w=pose->width,h=pose->height,x=sign*w;
     Chain chain={0};
-    chain.leg=leg;chain.height=h;
+    chain.leg=leg;chain.height=h;chain.width=w;
     if(leg){
         const LegPose *a=&pose->motion.leg[j];
         Vec hip=vec(.082f*x,0,.916f*h),knee=vec(.091f*x,.006f*w,.512f*h);
@@ -48,6 +54,13 @@ static Chain links(const StudyPose *pose,int j,BOOL leg){
         chain.upper=linkBetween(shoulder,elbow,a->shoulder,a->elbow,side,TRUE);
         chain.lower=linkBetween(elbow,wrist,a->elbow,a->wrist,side,TRUE);
         chain.end=linkBetween(wrist,sub(wrist,vec(0,0,.066f)),a->wrist,a->palm,side,FALSE);
+        // The deltoid spans two frames. Its origin moves with the
+        // thorax, not with the arm swinging under that shoulder.
+        Rig trunk=pose->trunk;
+        Vec origin=world(&trunk,vec(0,0,0));
+        chain.chest=(Frame){origin,sub(world(&trunk,vec(1,0,0)),origin),
+            sub(world(&trunk,vec(0,1,0)),origin),sub(world(&trunk,vec(0,0,1)),origin)};
+        chain.shoulder=pose->shoulder+j;
         float wave=j?pose->trunk.greeting:0,lap=pose->trunk.seated*(1-wave);
         float roll=sign*(1.38f*lap+1.15f*wave);
         Frame *hand=&chain.end.posed;
@@ -60,10 +73,22 @@ static float blend(float t){
     t=clamp(t,0,1);
     return t*t*(3-2*t);
 }
-static Vec deform(const Chain *chain,int part,Vec p){
+static Vec shoulderFibre(const Chain *chain,Vec p,float t){
+    float side=chain->upper.rest.origin.x<0?-1.f:1.f;
+    Vec rest=vec(p.x/chain->width,p.y/chain->width,p.z/chain->height);
+    Vec anchor=scapulaPoint(chain->shoulder,side,rest);
+    const Frame *chest=&chain->chest;
+    Vec proximal=add(chest->origin,add(mul(chest->x,anchor.x),
+        add(mul(chest->y,anchor.y),mul(chest->z,anchor.z))));
+    // The bundle turns onto the upper arm before the common tendon.
+    // Its cross-section was already driven by deltoidScale in skeleton.c.
+    return mixV(proximal,alignPoint(&chain->upper,p),blend((t-.045f)/.61f));
+}
+static Vec deform(const Chain *chain,int part,Vec p,float along){
     if(part==1)return alignPoint(&chain->upper,p);
     if(part==2)return alignPoint(&chain->lower,p);
     if(part==3)return alignPoint(&chain->end,p);
+    if(part==6)return shoulderFibre(chain,p,along);
     if(part==4){
         // Keep the patella on the outside of the knee as it flexes.
         Vec d=sub(p,chain->lower.rest.origin);
@@ -123,7 +148,7 @@ void poseLimbs(Mesh *mesh,int id,const StudyPose *pose,Vec offset){
         Vec p[3];
         for(int k=0;k<3;k++){
             p[k]=sub(v[k]->p,offset);
-            v[k]->p=add(deform(chain,part,p[k]),offset);
+            v[k]->p=add(deform(chain,part,p[k],v[k]->v),offset);
         }
         Vec n=unit(cross(sub(f->b.p,f->a.p),sub(f->c.p,f->a.p)));
         for(int k=0;k<3;k++)v[k]->v=(float)collect(nodes,heads,&used,p[k],link,n);

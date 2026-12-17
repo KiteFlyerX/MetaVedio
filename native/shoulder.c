@@ -45,10 +45,13 @@ Vec scapulaPoint(const Shoulder *q,float side,Vec rest){
     float lateral=x*c-z*s;
     float oldX=x+.174f,newX=lateral+.174f;
     float curve=1.85f*(newX*newX-oldX*oldX);
-    float glide=smooth(-z/.18f);
-    float travel=curve-.021f*q->protraction*glide;
+    // The anterior socket travels farther forward than the blade. Slide
+    // posterior points tangentially instead of driving them into the ribs.
+    float posterior=smooth((-rest.y-.016f)/.058f);
+    float travel=(1-posterior)*q->socket.y/q->width+
+        posterior*(.80f*curve-.005f*q->protraction);
     return add(rest,vec(side*(lateral-x)+q->socket.x/q->width,
-        travel+q->socket.y/q->width,x*s+z*(c-1)+q->socket.z));
+        travel,x*s+z*(c-1)+q->socket.z));
 }
 // A shortening muscle thickens proximally. Narrow the insertion and
 // displace the crest toward the recruited bundle rather than scaling a limb.

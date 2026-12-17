@@ -127,7 +127,8 @@ static Vec hairPivot(const Project *p,int i,int f,const Object *o,Pose pose,floa
     const Route *route=beat?p->routes+(beat-p->drama.beats):NULL;
     BodyMotion move=bodyMotion(o,pose,beat,route,f,p->fps,width,height,seat,cushion);
     Vec center=move.center;
-    float lean=move.lean,twist=move.twist;
+    float wave=beat&&beat->actor==o->id?reachAt(beat,(float)f):0;
+    float lean=move.lean-.022f*wave,twist=move.twist+.067f*wave;
     float breath=sine(1.64f*time+o->appearance);
     lean+=seat*((o->appearance?.067f:.115f)+.012f*breath);
     float scale=1/root(1+lean*lean);

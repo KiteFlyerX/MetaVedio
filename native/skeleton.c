@@ -35,7 +35,9 @@ static void sweep(Rig *r,const Ring *path,int n,Vec wide,int sides,U32 color,BOO
             Vec p=add(q.p,add(mul(wide,q.w*u),mul(thin,q.d*v)));
             Vec radial=add(mul(wide,u/q.w),mul(thin,v/q.d));
             float slope=((b.w-a.w)*u*u/q.w+(b.d-a.d)*v*v/q.d)/length;
-            Vertex here=sample(r,metres(p),sub(radial,mul(axis,slope)),0,0);
+            // Preserve the longitudinal coordinate on solid muscle
+            // fibres. The shoulder solver uses it before normal welding.
+            Vertex here=sample(r,metres(p),sub(radial,mul(axis,slope)),0,fibre?(float)j/(n-1):0);
             if(i&&j){
                 U32 c=color;
                 if(fibre){
@@ -56,16 +58,23 @@ static Vec lateral(Vec a,Vec b){
     Vec t=unit(sub(b,a));
     return t.x*t.x>.8f?vec(0,0,1):vec(1,0,0);
 }
-static void belly(Rig *r,Vec a,Vec mid,Vec b,float width,float depth,U32 color){
+static void muscleBelly(Rig *r,Vec a,Vec mid,Vec b,float width,float depth,U32 color,
+    const Shoulder *joint,float anterior){
     // Independent origin/insertion tendons and a curved belly.
     static const float profile[]={.025f,.21f,.61f,.92f,1,.90f,.62f,.23f,.025f};
     Ring path[COUNT(profile)];
     for(int i=0;i<COUNT(profile);i++){
         float t=i*.125f;
         Vec p=add(mixV(a,b,t),mul(sub(mid,mixV(a,b,.5f)),4*t*(1-t)));
-        path[i]=ring(p,width*profile[i],depth*profile[i]);
+        // The deltoid inserts about halfway down the humerus. Match
+        // the same contraction profile as the sleeve around this arm.
+        float scale=profile[i]*(joint?deltoidScale(joint,.48f*t,anterior):1);
+        path[i]=ring(p,width*scale,depth*scale);
     }
     sweep(r,path,COUNT(path),lateral(a,b),10,color,TRUE);
+}
+static void belly(Rig *r,Vec a,Vec mid,Vec b,float width,float depth,U32 color){
+    muscleBelly(r,a,mid,b,width,depth,color,NULL,0);
 }
 static void shaft(Rig *r,Vec a,Vec b,float proximal,float stem,float distal,float bow){
     static const float stations[]={0,.024f,.066f,.16f,.37f,.62f,.80f,.91f,.967f,.99f,1};
@@ -111,6 +120,41 @@ static void column(Rig *r){
             11*scale,5*scale,IVORY);
     }
 }
+static Vec shoulderPoint(const Shoulder *joint,float side,Vec rest){
+    return mul(scapulaPoint(joint,side,metres(rest)),1000);
+}
+static void girdle(Rig *r,float s,const Anatomy *body){
+    const Shoulder *q=body->shoulder+(s>0);
+    // The medial end is seated on the manubrium. Distribute the
+    // lateral excursion along the S curve, with a shared distal joint
+    // for the acromion, distal clavicle and deltoid origins.
+    Vec acromion=shoulderPoint(q,s,vec(s*171,10,1411));
+    Vec distal=shoulderPoint(q,s,vec(147*s,32,1415));
+    Vec shift=sub(distal,vec(147*s,32,1415));
+    float lift=body->sternumLift;
+    Ring clavicle[]={
+        ring(vec(13*s,86+lift,1380+2*body->breath),10,10),
+        ring(add(vec(55*s,85+.68f*lift,1394),mul(shift,.31f)),8,8),
+        ring(add(vec(103*s,58+.31f*lift,1405),mul(shift,.68f)),7,7),
+        ring(distal,9,7),ring(acromion,12,10)
+    };
+    sweep(r,clavicle,COUNT(clavicle),vec(0,0,1),9,IVORY,FALSE);
+    Ring blade[]={
+        ring(vec(s*85,-98,1224),2,2),ring(vec(s*94,-97,1275),29,6),
+        ring(vec(s*101,-86,1330),46,8),ring(vec(s*106,-69,1370),55,11),
+        ring(vec(s*94,-58,1401),27,5),ring(vec(s*83,-54,1409),1,1)
+    };
+    Vec edge=shoulderPoint(q,s,vec(s*146,-49,1370));
+    for(int i=0;i<COUNT(blade);i++)blade[i].p=shoulderPoint(q,s,blade[i].p);
+    sweep(r,blade,COUNT(blade),unit(sub(edge,blade[3].p)),11,IVORY,FALSE);
+    Vec ridge=shoulderPoint(q,s,vec(s*144,-64,1386));
+    pin(r,shoulderPoint(q,s,vec(s*56,-103,1348)),ridge,6,10,JOINT);
+    pin(r,ridge,acromion,12,11,IVORY);
+    Vec glenoid=shoulderPoint(q,s,vec(s*158,-22,1381));
+    pin(r,ridge,glenoid,12,15,IVORY);
+    bulge(r,glenoid,14,28,24,JOINT);
+    bulge(r,acromion,12,11,10,JOINT);
+}
 static void cage(Rig *r,const Anatomy *body){
     float breath=body->breath;
     static const int width[]={66,97,119,136,147,155,156,154,150,142,128,113};
@@ -153,23 +197,7 @@ static void cage(Rig *r,const Anatomy *body){
                 pin(r,a,b,5.7f,6.3f,CARTILAGE);
             }
         }
-        // The clavicle bends in two directions. The scapular blade lies
-        // against the posterior wall of the rib cage.
-        Ring clavicle[]={
-            ring(vec(13*s,86,1380),10,10),ring(vec(55*s,85,1394),8,8),
-            ring(vec(103*s,58,1405),7,7),ring(vec(147*s,32,1415),9,7),
-            ring(vec(171*s,10,1411),12,10)
-        };
-        sweep(r,clavicle,COUNT(clavicle),vec(0,0,1),9,IVORY,FALSE);
-        Ring blade[]={
-            ring(vec(s*85,-98,1224),2,2),ring(vec(s*94,-97,1275),29,6),
-            ring(vec(s*101,-86,1330),46,8),ring(vec(s*106,-69,1370),55,11),
-            ring(vec(s*94,-58,1401),27,5),ring(vec(s*83,-54,1409),1,1)
-        };
-        sweep(r,blade,COUNT(blade),vec(s,.49f,0),11,IVORY,FALSE);
-        pin(r,vec(s*52,-103,1348),vec(s*148,-64,1388),6,10,JOINT);
-        pin(r,vec(s*144,-64,1386),vec(s*171,8,1411),12,11,IVORY);
-        bulge(r,vec(s*158,-22,1381),14,28,24,JOINT);
+        girdle(r,s,body);
     }
 }
 static void basin(Rig *r){
@@ -335,17 +363,47 @@ static void limbs(Rig *r,float s,BOOL legs){
     }
     bindSegment(r->mesh,&start,3*s);
 }
+// The three deltoid heads share the insertion on the humerus. The
+// origins coincide with the distal clavicle, acromion and scapular spine
+// used in girdle(). Pose the fibres once, in poseLimbs, after assembly.
+static void deltoid(Rig *r,float s,const Shoulder *q){
+    Vec tendon=vec(210*s,0,1245);
+    muscleBelly(r,vec(147*s,32,1415),vec(185*s,36,1361),
+        add(tendon,vec(-3*s,6,5)),31,26,LIGHT_RED,q,1);
+    muscleBelly(r,vec(171*s,10,1411),vec(204*s,0,1360),
+        tendon,32,35,RED,q,0);
+    muscleBelly(r,vec(144*s,-64,1386),vec(184*s,-37,1353),
+        add(tendon,vec(-3*s,-6,6)),32,25,DARK_RED,q,-1);
+}
 // Endpoints follow the same bony landmarks as the articulated layers.
 static void muscles(Rig *r,float s,int group,const Anatomy *body){
     float b=body->breath;
+    const Shoulder *q=body->shoulder+(s>0);
     if(group==NECK_MUSCLE){
         belly(r,vec(53*s,-8,1620),vec(34*s,31,1512),vec(12*s,81,1388),15,12,RED);
         belly(r,vec(23*s,44,1576),vec(14*s,48+5*body->swallow,1499),vec(7*s,71,1396),10,8,LIGHT_RED);
-        belly(r,vec(22*s,-62,1613),vec(55*s,-64,1474),vec(157*s,-26,1401),37,20,DARK_RED);
+        // Superior trapezius fans from the neck into the spine of
+        // the scapula. Its medial attachments stay on the midline.
+        Vec ridge=shoulderPoint(q,s,vec(144*s,-64,1386));
+        Vec high=shoulderPoint(q,s,vec(157*s,-26,1401));
+        Vec stretch=mul(neckStretch(q,s,.68f,1.474f),1000);
+        belly(r,vec(22*s,-62,1613),add(vec(55*s,-64,1474),stretch),high,
+            37+4*q->activation,20+3*q->activation,DARK_RED);
+        Vec pull=sub(ridge,vec(144*s,-64,1386));
+        belly(r,vec(7*s,-83,1441),add(vec(72*s,-84,1422),mul(pull,.56f)),ridge,24,14,RED);
+        belly(r,vec(8*s,-92,1287),add(vec(60*s,-108,1364),mul(pull,.47f)),ridge,29,11,DARK_RED);
     }else if(group==CHEST_MUSCLE){
+        // The sternal origin expands with breathing, while the lateral
+        // insertion follows the crest just below the humeral head.
+        Vec socket=shoulderPoint(q,s,vec(174*s,-2,1394));
+        float a=1.45f*q->flexion,c=cosine(a),sn=sine(a);
         for(int j=0;j<4;j++){
             float h=1366.f-32*j;
-            belly(r,vec(4*s,96+7*b,h),vec(79*s,98+6*b-j*4,h+10*j),vec(173*s,31,1356.f-j*9),25,23,j%2?RED:LIGHT_RED);
+            float arm=38.f+j*9;
+            Vec end=add(socket,vec((4+.12f*arm)*s,18*c+arm*sn,18*sn-arm*c));
+            Vec pull=sub(end,vec((178+.12f*arm)*s,16,1394-arm));
+            Vec mid=add(vec(79*s,98+6*b-j*4,h+10*j),mul(pull,.37f));
+            belly(r,vec(4*s,96+7*b,h),mid,end,25,23+2*q->activation,j%2?RED:LIGHT_RED);
         }
         belly(r,vec(s*63,-87,1404),vec(s*91,-105,1274),vec(s*33,-82,1040),75,22,DARK_RED);
         belly(r,vec(s*146,26,1234),vec(s*116,46,1126),vec(s*91,30,977),34,45,RED);
@@ -358,7 +416,6 @@ static void muscles(Rig *r,float s,int group,const Anatomy *body){
             belly(r,vec(111*s,67,h),vec(139*s,37,h-24),vec(144*s,-15,h-61),14,15,LIGHT_RED);
         }
     }else if(group==ARM_MUSCLE){
-        belly(r,vec(141*s,5,1415),vec(187*s,4,1369),vec(205*s,0,1245),47,55,RED);
         belly(r,vec(170*s,27,1371),vec(204*s,32,1214),vec(241*s,20,1073),37,28,LIGHT_RED);
         belly(r,vec(168*s,-31,1379),vec(206*s,-33,1220),vec(238*s,-21,1084),39,27,DARK_RED);
         belly(r,vec(215*s,16,1208),vec(234*s,7,1134),vec(239*s,12,1070),29,21,RED);
@@ -394,6 +451,10 @@ void skeleton(Rig *rig,const Anatomy *body){
                 limbs(&part,-1,id==LEG_BONES);limbs(&part,1,id==LEG_BONES);break;
             case ARM_MUSCLE:case LEG_MUSCLE:{
                 int start=part.mesh->count;
+                if(id==ARM_MUSCLE){
+                    deltoid(&part,-1,body->shoulder);bindSegment(part.mesh,&start,-6);
+                    deltoid(&part,1,body->shoulder+1);bindSegment(part.mesh,&start,6);
+                }
                 muscles(&part,-1,id,body);bindSegment(part.mesh,&start,-5);
                 muscles(&part,1,id,body);bindSegment(part.mesh,&start,5);
                 break;

@@ -477,17 +477,7 @@ static void articulate(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyP
     float cs=cosine(chestTurn),sn=sine(chestTurn);
     float original=r->cs;
     r->cs=original*cs-r->sn*sn;r->sn=original*sn+r->sn*cs;
-    static const Section sleeve[]={
-        {-.153f,.001f,.002f,0},{-.121f,.035f,.046f,0},{-.047f,.056f,.068f,0},
-        {.074f,.062f,.071f,0},{.34f,.056f,.065f,0},{.64f,.05f,.055f,0},
-        {.85f,.047f,.052f,.002f},{.93f,.052f,.053f,0},
-        {1.039f,.048f,.048f,0},{1.12f,.032f,.028f,0},{1.14f,.015f,.017f,0}
-    };
-    static const Section forearm[]={
-        {-.125f,.004f,.004f,0},{-.052f,.042f,.043f,0},{.062f,.052f,.052f,0},
-        {.19f,.051f,.052f,0},{.37f,.048f,.049f,0},{.67f,.041f,.043f,0},
-        {.77f,.044f,.046f,.002f},{.851f,.039f,.041f,0},{.973f,.037f,.038f,0},{1,.021f,.023f,0}
-    };
+
     // Keep the head level and the feet planted as the upper body leans in.
     float time=(float)frame/fps;
     float breath=(organs.breath-.5f)/.43f;
@@ -527,9 +517,7 @@ static void articulate(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyP
             hand(r,wrist,k,arm,motion.effort,skin,a);
             continue;
         }
-        sweep(r,shoulder,elbow,sleeve,COUNT(sleeve),width,coat,CLOTH,sides);
-        sweep(r,elbow,wrist,forearm,COUNT(forearm),width,coat,CLOTH,sides);
-        rod(r,mixV(elbow,wrist,.87f),wrist,.04f*width,.036f*width,trim,CLOTH,sides);
+        dressArm(r,shoulder,elbow,wrist,k,joint,coat,trim);
         hand(r,wrist,k,arm,motion.effort,skin,NULL);
     }
     r->origin=world(r,vec(0,.032f,1.553f+.003f*breath+.0016f*r->expression.inhalation));
@@ -569,7 +557,7 @@ static void articulate(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyP
     if(longHair&&r->makeup){
         r->collarWidth=width;
         r->collarYaw=gaze-pose.angle*DEG-chestTurn;
-        r->collarLean=motion.lean+r->seated*(.067f+.012f*breath+.009f*r->speech);
+        r->collarLean=motion.lean-.022f*r->greeting+r->seated*(.067f+.012f*breath+.009f*r->speech);
     }
     r->detail=r->headDetail;
     faceDetails(r,longHair,r->detail,skin,hair,opening);
