@@ -17,7 +17,8 @@ static BOOL poseOK(Pose a){
         a.angle>=-3600&&a.angle<=3600&&a.pose>=-89&&a.pose<=89;
 }
 const WCHAR *actionLabel(int action){
-    static const WCHAR *const labels[]={L"停留",L"转向",L"靠近",L"致意",L"入座",L"起身"};
+    static const WCHAR *const labels[]={L"停留",L"转向",L"靠近",L"致意",L"入座",L"起身",
+        L"拿空杯",L"拿瓶装水",L"搬重箱"};
     return (U32)action<ACTIONS?labels[action]:L"";
 }
 static const Beat *posture(const Project *p,int actor,int frame,int *chair){
@@ -136,6 +137,9 @@ BOOL validDrama(const Project *p){
         }else if(b->action==STAND_UP){
             if(!seats[i])return FALSE;
             seats[i]=0;
+        }else if(lifting(b->action)){
+            if(seats[i]||b->target||route->count||b->from.angle!=b->to.angle||
+               dot(sub(b->to.position,b->from.position),sub(b->to.position,b->from.position))>0)return FALSE;
         }else if(seats[i]&&(b->action==APPROACH||b->action==FACE_ACTOR))return FALSE;
         prev=b->last;
     }
@@ -319,7 +323,8 @@ void observeScene(const Project *p,int index,int frame,Observation *s){
 }
 BOOL planBeat(Project *p,const Observation *s,const Decision *d){
     Drama *dr=&p->drama;
-    if(dr->count>=BEATS||s->frame<0||s->frame+2*p->fps>60*p->fps||
+    int duration=(lifting(d->action)?5:2)*p->fps;
+    if(dr->count>=BEATS||s->frame<0||s->frame+duration>60*p->fps||
        (dr->count&&s->frame<=dr->beats[dr->count-1].last)||(U32)d->action>=ACTIONS||
        !TEXT_OK(d->line)||!TEXT_OK(d->memory)||!validReaction(&d->reaction))return FALSE;
     const Target *target=NULL;
@@ -329,11 +334,11 @@ BOOL planBeat(Project *p,const Observation *s,const Decision *d){
         for(int j=0;j<s->count;j++)if(s->targets[j].actor&&s->targets[j].id==d->reaction.next)present=TRUE;
         if(!present)return FALSE;
     }
-    if(d->target&&(!target||d->action==STAY))return FALSE;
+    if(d->target&&(!target||d->action==STAY||lifting(d->action)))return FALSE;
     if(!target&&(d->action==APPROACH||d->action==FACE_ACTOR))return FALSE;
     Beat b={0};
     b.actor=p->obj[s->index].id;b.target=d->target;b.action=d->action;
-    b.first=s->frame;b.last=b.first+2*p->fps-1;b.from=b.to=s->self;
+    b.first=s->frame;b.last=b.first+duration-1;b.from=b.to=s->self;
     lstrcpyW(b.line,d->line);lstrcpyW(b.memory,d->memory);
     Route route={0};
     if(d->action==STAND_UP){
@@ -376,7 +381,7 @@ BOOL rehearse(Rehearsal *job,Completion complete){
             ok=FALSE;break;
         }
         InterlockedIncrement(&job->completed);
-        frame+=2*p->fps;
+        frame=p->drama.beats[p->drama.count-1].last+1;
         // Addressed actors can answer immediately. An actor who has waited
         // a full extra cycle gets priority, so two speakers cannot starve a cast.
         int requested=job->open?findObject(p,d.reaction.next):-1;

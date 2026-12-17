@@ -156,6 +156,30 @@ static void pivot(BodyMotion *m,const Beat *b,Pose pose,float width,float u){
     m->center.z-=.014f*weight*sine(PI*u);
     m->bank=-.021f*balance;
 }
+// Static equivalent of trunk, legs and outstretched arms around the ankles.
+// Hand force already includes vertical acceleration. Move the pelvis to
+// keep the resultant between the two feet, without dragging either shoe.
+static void balance(BodyMotion *m,float width,float height){
+    const LoadPose *p=&m->load;
+    float kg=72.f*width*width*height;
+    float body=kg*9.81f,total=body+p->force;
+    float slope=p->lean/root(1+p->lean*p->lean);
+    float hands=p->kind==LIFT_CRATE?.10f:.05f;
+    float front=.172f*slope+hands*p->prop.y*p->reach+.027f*p->squat;
+    float lateral=p->kind==LIFT_CRATE?0:.012f*p->reach;
+    float aimY=.088f*p->reach-.038f*p->lift;
+    float aimX=-.009f+.026f*p->reach*(p->kind!=LIFT_CRATE);
+    // A fraction of leg mass stays with the planted shins and feet.
+    float movable=.84f-hands*p->reach;
+    m->center.x=clamp((aimX*total-body*lateral-p->force*p->prop.x)/(body*movable),-.056f,.056f);
+    m->center.y=clamp((aimY*total-body*front-p->force*p->prop.y)/(body*movable),-.153f,.045f);
+    m->center.z-=.183f*p->squat;
+    m->lean=p->lean;m->twist=p->twist;
+    m->bank=-.041f*p->effort*(p->kind!=LIFT_CRATE);
+    m->pressure=vec(((m->center.x*movable+lateral)*body+p->force*p->prop.x)/total,
+        ((m->center.y*movable+front)*body+p->force*p->prop.y)/total,0);
+    m->rightSupport=.5f+m->pressure.x/(.210f*width);
+}
 BodyMotion bodyMotion(const Object *o,Pose pose,const Beat *beat,const Route *route,
     int frame,int fps,float width,float height,float seated,float cushion){
     BodyMotion m={0};
@@ -192,7 +216,10 @@ BodyMotion bodyMotion(const Object *o,Pose pose,const Beat *beat,const Route *ro
         m.leg[j].sole=vec(.105f*k*width,.045f*k+lead*transfer,0);
     }
     float rotation=0;
-    if(own&&beat->action==FACE_ACTOR){
+    if(own&&lifting(beat->action)){
+        m.load=beatLoad(beat,frame,fps);
+        if(m.load.kind)balance(&m,width,height);
+    }else if(own&&beat->action==FACE_ACTOR){
         pivot(&m,beat,pose,width,clamp(time*2,0,1));
     }else if(path.length>.0001f&&path.progress>0&&path.progress<1){
         float distance=path.length/o->size.y;
@@ -269,6 +296,27 @@ BOOL motionTestCases(void){
     Pose start={0},last={vec(0,3,0),0,0};
     Route route={0};
     Beat b={1,0,APPROACH,0,96,start,last};
+    float peak=0,depth=0;
+    for(int kind=LIFT_CUP;kind<=LIFT_CRATE;kind++){
+        Beat take={1,0,kind,0,119};
+        float force=0,squat=0;
+        for(int i=0;i<=119;i++){
+            BodyMotion m=bodyMotion(&o,start,&take,NULL,i,24,1,1,0,0);
+            const LoadPose *p=&m.load;
+            if(!lengths(&m)||m.leg[0].flight||m.leg[1].flight||
+                absF(m.leg[0].sole.y+.045f)>.00001f||absF(m.leg[1].sole.y-.045f)>.00001f)return FALSE;
+            float shoeY=.045f*(2*m.rightSupport-1);
+            if(m.rightSupport<0||m.rightSupport>1||m.pressure.y-shoeY<-.069f||
+               m.pressure.y-shoeY>.201f)return FALSE;
+            if(p->prop.z<.8f||(p->lift>.0001f&&(p->grip<.999f||p->reach<.999f)))return FALSE;
+            if((i==0||i==119)&&(p->grip||p->lift||p->force||p->squat))return FALSE;
+            if(i==64&&absF(p->force-9.81f*p->mass)>.001f)return FALSE;
+            if(force<p->force)force=p->force;
+            if(squat<p->squat)squat=p->squat;
+        }
+        if(force<=peak||squat<=depth)return FALSE;
+        peak=force;depth=squat;
+    }
     if(!grounded(&o,&b,&route,96))return FALSE;
     route.count=1;route.via[0]=vec(0,1.5f,0);
     b.to.position=vec(1.5f,1.5f,0);b.to.angle=-90;

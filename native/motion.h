@@ -1,5 +1,6 @@
 #pragma once
 #include "core.h"
+#include "load.h"
 
 // Local metres, prior to instance scaling. The support shoe is anchored
 // in world space, with its ankle derived from the sole and pitch.
@@ -11,6 +12,9 @@ typedef struct {
     LegPose leg[2];
     Vec center;
     float twist,lean,swing,effort,bank;
+    LoadPose load;
+    Vec pressure;
+    float rightSupport;
 } BodyMotion;
 BodyMotion bodyMotion(const Object *o,Pose pose,const Beat *beat,const Route *route,
     int frame,int fps,float width,float height,float seated,float cushion);

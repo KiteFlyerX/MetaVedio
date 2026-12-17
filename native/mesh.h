@@ -1,5 +1,6 @@
 #pragma once
 #include "core.h"
+#include "load.h"
 #include "expression.h"
 #include "reconstruct.h"
 
@@ -95,6 +96,7 @@ typedef struct {
     const Route *route;
     Vec lockMid[3];
     float lockMidTurn[3];
+    LoadPose load;
 } Rig;
 Features headFeatures(const Rig *r);
 void prepareHead(Rig *r,int longHair,FacialFrame *frame);
