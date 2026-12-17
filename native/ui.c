@@ -281,7 +281,13 @@ static void timeline(int y){
     button(159,y+9,32,29,L"›",NEXT,0);button(195,y+9,32,29,L"›|",END_FRAME,0);
     WCHAR t[128];wsprintfW(t,L"%04d / %04d   ·   %d fps",app.frame,p->frames-1,p->fps);
     label(249,y+7,240,32,t,TEXT_MAIN,app.mono,0);
-    label(app.w-455,y+7,440,32,L"空格  播放      ← →  逐帧      K  关键帧      Ctrl + S  保存",MUTED,app.small,0);
+    Object *o=selected();
+    if(o&&o->type==ACTOR){
+        int left=app.w-455;
+        button(left,y+9,137,29,L"拿空杯   Ctrl+1",LOCAL_CUP,0);
+        button(left+145,y+9,150,29,L"拿瓶装水   Ctrl+2",LOCAL_BOTTLE,0);
+        button(left+303,y+9,137,29,L"搬重箱   Ctrl+3",LOCAL_CRATE,0);
+    }else label(app.w-455,y+7,440,32,L"空格  播放      ← →  逐帧      K  关键帧      Ctrl + S  保存",MUTED,app.small,0);
     int x=110,w=app.w-x-27;
     int span=maxI(1,p->frames-1);
     for(int i=0;i<=10;i++){
@@ -297,7 +303,7 @@ static void timeline(int y){
     if(split<w){rect(x+split,y+63,w-split,20,0x345b50);label(x+split+8,y+62,w-split-8,22,L"B",TEXT_MAIN,app.mono,0);}
     rect(x,y+90,w,19,LAYER);
     if(p->night<p->frames)rect(x+w*p->night/span,y+90,w-w*p->night/span,19,0x433e61);
-    Object *o=selected();Camera *c=&p->cam[activeCam()];
+    Camera *c=&p->cam[activeCam()];
     Key *keys=app.tab==1?c->keys:o?o->keys:NULL;
     int n=app.tab==1?c->count:o?o->count:0;
     for(int i=0;i<n;i++)if(keys[i].frame<p->frames)

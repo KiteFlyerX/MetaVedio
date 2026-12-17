@@ -354,6 +354,11 @@ BOOL planBeat(Project *p,const Observation *s,const Decision *d){
     p->reactions[dr->count]=d->reaction;
     p->routes[dr->count]=route;
     dr->beats[dr->count++]=b;
+    if(lifting(b.action)&&p->frames<b.last+1){
+        if(p->cut==p->frames)p->cut=b.last+1;
+        if(p->night==p->frames)p->night=b.last+1;
+        if(p->fog==p->frames)p->fog=b.last+1;
+    }
     p->frames=maxI(p->frames,b.last+1);
     return TRUE;
 }

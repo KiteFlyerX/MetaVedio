@@ -156,6 +156,7 @@ static void guide(void){
         L"4   在镜头面板设置入夜和起雾帧。保存工程后可导出单帧、序列或 1080p 无声视频。停止后用原工程和原输出路径继续视频。\n\n"
         L"5   选中演员按 A，编辑角色档案、载入定妆照或调整三维造型。每位演员可分别选择表演、设计和图像连接。开放排演后可离线回放。\n\n"
         L"6   点击「+ 座椅」增加可交互的道具。镜头菜单中选「接续排演」，新镜头将继承站位、座位与每人的记忆。\n\n"
+        L"7   选中站立的演员，在已有排演之后定位到空帧。按 Ctrl+1 拿空杯、Ctrl+2 拿瓶装水、Ctrl+3 搬重箱。每次追加 5 秒本地排演，无需联网。排演期间由排演层控制演员，原关键帧保留。\n\n"
         L"快捷键    左右键逐帧，Home 回到开头，Ctrl+Z 撤销，Ctrl+Y 重做，Ctrl+S 保存，Esc 停止导出。\n"
         L"资产文件包含所选对象和动画。发布时会写入 Windows 用户名，请只分享你有权分发的内容。",
         L"使用指南   /   电子好莱坞",MB_OK);
@@ -365,6 +366,30 @@ static void assetAction(int id){
             L"已写入新版本并更新当前实例。":L"发布失败。已有版本不可覆盖，请使用新文件名。");
     }
 }
+static void localLift(Project *p,const Object *o,int kind){
+    if(!o||o->type!=ACTOR){tell(L"请先选中一位站立的演员。");return;}
+    const Drama *dr=&p->drama;
+    if(dr->count>=BEATS){tell(L"本镜头的排演已满，请接续到新镜头。");return;}
+    if(dr->count){
+        int first=dr->beats[dr->count-1].last+1;
+        if(app.frame<first){
+            if(first>=p->frames)tell(L"已有排演占到镜头末尾。请先延长镜头或选择「接续排演」。");
+            else wsprintfW(app.notice,L"已有排演，请从第 %d 帧起选择空帧追加。",first);
+            return;
+        }
+    }
+    if(seatAt(p,o->id,app.frame)){tell(L"演员已入座，请在起身后再拿取道具。");return;}
+    Decision d={0};
+    d.action=kind;
+    Observation *s=allocate(sizeof *s);
+    observeScene(p,app.selected,app.frame,s);
+    BOOL added=planBeat(p,s,&d);
+    release(s);
+    if(!added){tell(L"请为动作留出 5 秒，镜头最长 60 秒。");return;}
+    const Beat *b=&dr->beats[dr->count-1];
+    wsprintfW(app.notice,L"本地排演   ·   %s   第 %d–%d 帧。排演层接管演员动作，原关键帧保留。空格播放，Ctrl+Z 撤销。",
+        actionLabel(kind),b->first,b->last);
+}
 static void edit(int id){
     Project *p=&app.project;
     Camera *c=&p->cam[activeCam()];
@@ -450,6 +475,8 @@ static void edit(int id){
                 int i=0;while(i<COUNT(colors)&&colors[i]!=o->color)i++;
                 o->color=colors[(i+1)%COUNT(colors)];
             }break;
+        case LOCAL_CUP:case LOCAL_BOTTLE:case LOCAL_CRATE:
+            localLift(p,o,LIFT_CUP+id-LOCAL_CUP);break;
         case AI_CAST:
             if(!o||o->type!=ACTOR){tell(L"请先选中一位演员，再打开 AI 排演。");break;}
             if(castDialog(app.window,p,app.selected,&app.frame)){
@@ -605,7 +632,7 @@ void dispatch(int id,int x,int y){
         app.frame>=app.project.drama.beats[0].first&&
         (id==KEY_ADD||id==KEY_DELETE||id==WALK||id==MOTION_LOAD||id==INTERPOLATION||
          (id>=LESS&&id%100<=JOINT))){
-        tell(L"该帧由 AI 排演控制。按 A 清空排演后可调整原始轨道。");invalidate();return;
+        tell(L"该帧由排演层控制。按 A 清空排演后可调整原始轨道。");invalidate();return;
     }
     int wasPlaying=app.playing;app.playing=0;
     Project *p=&app.project;
@@ -670,9 +697,12 @@ static void action(int id,int x,int y){
     if(modal||(app.drag==2&&id!=SEEK))return;
     modal=1;dispatch(id,x,y);modal=0;
 }
-static int shortcut(WPARAM key){
-    if(GetKeyState(VK_CONTROL)&0x8000){
+static int shortcut(WPARAM key,BOOL control){
+    if(control){
         switch(key){
+            case '1':return LOCAL_CUP;
+            case '2':return LOCAL_BOTTLE;
+            case '3':return LOCAL_CRATE;
             case 'O':return OPEN;
             case 'N':return NEW_PROJECT;
             case 'S':return SAVE;
@@ -801,7 +831,7 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             return 0;
         case WM_KEYDOWN:
             if(modal)return 0;
-            if(!(lp&(1L<<30))||wp==VK_LEFT||wp==VK_RIGHT)action(shortcut(wp),0,0);
+            if(!(lp&(1L<<30))||wp==VK_LEFT||wp==VK_RIGHT)action(shortcut(wp,GetKeyState(VK_CONTROL)&0x8000),0,0);
             return 0;
         case WM_CLOSE:
             if(modal)return 0;
@@ -853,7 +883,7 @@ int studio(void){
     return 0;
 }
 // Click actual hit targets so an obscured control fails the UI check.
-static BOOL clickStudyControl(HWND w,int id){
+static BOOL clickControl(HWND w,int id){
     for(int i=0;i<app.hitCount;i++)if(app.hits[i].id==id){
         RECT r=app.hits[i].rect;
         int x=(r.left+r.right)/2,y=(r.top+r.bottom)/2;
@@ -863,6 +893,47 @@ static BOOL clickStudyControl(HWND w,int id){
         return TRUE;
     }
     return FALSE;
+}
+static BOOL localLiftTest(HWND w){
+    Project *p=&app.project;
+    setup(p,1);resetEditor();
+    p->fps=25;p->frames=p->night=p->fog=300;
+    dispatch(CHOOSE,0,0);
+    U32 initial=digest(p,sizeof *p);
+    dispatch(LOCAL_CUP,0,0);
+    if(app.history||initial!=digest(p,sizeof *p))return FALSE;
+    dispatch(CHOOSE+1,0,0);
+    p->prior[1].seat=SEAT_BASE;p->prior[1].cushion=.465f;
+    U32 seated=digest(p,sizeof *p);
+    dispatch(LOCAL_BOTTLE,0,0);
+    if(app.history||seated!=digest(p,sizeof *p))return FALSE;
+    p->prior[1]=(Continuity){0};
+    app.w=1040;app.h=675;paint();
+    U32 tracks=digest(p->obj,sizeof p->obj),saved=initial;
+    for(int i=0;i<3;i++){
+        int start=11+i*5*p->fps,end=start+5*p->fps;
+        seekTo(start);
+        int id=shortcut('1'+i,TRUE);
+        if(shortcut('1'+i,FALSE)||id!=LOCAL_CUP+i||!clickControl(w,id))return FALSE;
+        const Beat *b=&p->drama.beats[i];
+        if(p->drama.count!=i+1||b->action!=LIFT_CUP+i||b->actor!=p->obj[1].id||
+           b->first!=start||b->last!=end-1||p->frames!=maxI(300,end)||app.frame!=start||
+           p->cut!=48||p->night<p->frames||p->fog<p->frames||tracks!=digest(p->obj,sizeof p->obj))return FALSE;
+        U32 added=digest(p,sizeof *p);
+        dispatch(id,0,0); // An overlap must not replace a beat or consume an undo.
+        if(app.history!=i+1||added!=digest(p,sizeof *p))return FALSE;
+        dispatch(UNDO,0,0);
+        if(saved!=digest(p,sizeof *p))return FALSE;
+        dispatch(REDO,0,0);
+        if(added!=digest(p,sizeof *p))return FALSE;
+        saved=added;
+    }
+    changeDuration(p,60*p->fps);seekTo(55*p->fps+1);
+    saved=digest(p,sizeof *p);
+    dispatch(LOCAL_CRATE,0,0);
+    if(app.history!=3||saved!=digest(p,sizeof *p))return FALSE;
+    logLine(L"Local lift controls, five-second beats, overlap, seating, trim and undo PASS\r\n");
+    return TRUE;
 }
 BOOL drawTest(const WCHAR *path){
     initEditor(FALSE);app.w=1366;app.h=705;paint();GdiFlush();
@@ -899,16 +970,16 @@ BOOL drawTest(const WCHAR *path){
     HWND w=CreateWindowW(wc.lpszClassName,L"Smoke",WS_OVERLAPPEDWINDOW,0,0,1366,740,NULL,NULL,inst,NULL);
     if(!w)return FALSE;
     app.window=w;
-    if(!castControlTest(w)||shortcut('A')!=AI_CAST||hitAt(450,78)!=AI_CAST)return FALSE;
+    if(!castControlTest(w)||shortcut('A',FALSE)!=AI_CAST||hitAt(450,78)!=AI_CAST)return FALSE;
     U32 saved=digest(&app.project,sizeof app.project);
     int past=app.history,ahead=app.future,edited=app.dirty;
     SendMessageW(w,WM_KEYDOWN,VK_F2,0);
     if(!app.studying||!app.body.follow)return FALSE;
     paint();GdiFlush();
     if(!bitmap(L"Anatomy.bmp",app.w,app.h,app.image))return FALSE;
-    if(!clickStudyControl(w,STUDY_REST)||app.body.follow||!app.renderNeeded)return FALSE;
+    if(!clickControl(w,STUDY_REST)||app.body.follow||!app.renderNeeded)return FALSE;
     dispatch(STUDY_IN,0,0);dispatch(STUDY_SIDE,0,0);
-    if(!clickStudyControl(w,STUDY_FOLLOW)||!app.body.follow)return FALSE;
+    if(!clickControl(w,STUDY_FOLLOW)||!app.body.follow)return FALSE;
     SendMessageW(w,WM_KEYDOWN,'F',0);
     if(app.body.follow||app.body.zoom<=1||app.body.yaw!=90)return FALSE;
     dispatch(STUDY_RESET,0,0);dispatch(STUDY_OPEN,0,0);dispatch(STUDY_CLOSE,0,0);
@@ -988,6 +1059,6 @@ BOOL drawTest(const WCHAR *path){
     dispatch(UNDO,0,0);
     if(seatAt(&app.project,2,0)!=-4||app.project.obj[1].base.position.x!=seatX)return FALSE;
     dispatch(ADD+CHAIR,0,0);
-    if(!selected()||selected()->type!=CHAIR)return FALSE;
+    if(!selected()||selected()->type!=CHAIR||!localLiftTest(w))return FALSE;
     DestroyWindow(w);disposeUI();return TRUE;
 }
