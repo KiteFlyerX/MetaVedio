@@ -89,7 +89,10 @@ typedef struct {
     Vec lockOffset[3];
     float lockTurn[3],collarWidth,collarYaw,collarLean;
     float nodSin,nodCos,tiltSin,tiltCos;
+    const FacialFrame *face;
 } Rig;
+Features headFeatures(const Rig *r);
+void prepareHead(Rig *r,int longHair,FacialFrame *frame);
 void lidLashes(Rig *r,Vec start,Vec end,int upper,int index);
 void fitEyes(Rig *r,float opening);
 void anchorEye(Makeup *m,Vec a,Vec b);

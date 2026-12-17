@@ -670,6 +670,7 @@ static BOOL closeShot(Project *p,int i){
 }
 int auditionTest(Surface *s){
     VERIFY(muscleTest()&&oralTest()&&tissueTest());
+    logLine(L"Actor-specific hinge, muscle origins and cheek fat transport PASS\r\n");
     logLine(L"Cheek patch compression, stretch, rigid motion and degeneration PASS\r\n");
     VERIFY(globeTest());
     logLine(L"Corneal depth and occlusion by closed lids PASS\r\n");

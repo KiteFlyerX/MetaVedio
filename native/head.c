@@ -265,43 +265,107 @@ static float anatomy(const Features *f,float x,float z,float eyeCenter){
 // The neutral pose is shared by every camera. Width has a zero derivative
 // at the midline, relief vanishes on both axes. The nose and frontal
 // silhouette therefore stay anchored as the diagonal sections change.
+static Vec restPoint(Rig *r,float a,float z,int longHair,float t,Vec d,Correction fit){
+    const Makeup *m=r->makeup;
+    if(!m)return headPoint(r,a,z,longHair);
+    const Features *f=r->features;
+    Vec rest=fittedPoint(r,a,z,longHair,fit);
+    float k=sq(sine(a)),fore=eased((cosine(a)+.55f)/.55f);
+    rest.x+=k*fore*(rest.x>0?d.x:-d.y);
+    if(cosine(a)>0){
+        float x=absF(rest.x);
+        float eye=absF(x-m->eyeCenter*.001f);
+        float orbit=contour(eye,z-f->eyeZ*.001f,.020f,.014f);
+        float cheek=contour(x-.034f,z-f->eyeZ*.001f+.024f,.029f,.023f);
+        float fold=contour(x-.018f-.37f*(f->noseZ*.001f-z),z-f->lipZ*.001f-.016f,.0045f,.016f);
+        float y=4*k*(1-k)*d.z;
+        // Protect the globes from a large cheek correction. Form the
+        // lower orbital rim, upper cheek and nasolabial transition.
+        float local=depthCorrection(m->surface,sine(a),t);
+        y=y*(1-.65f*orbit)+.00145f*cheek-.00066f*fold;
+        y+=local*(1-.82f*orbit);
+        // Let the lateral lip recede gradually towards the commissure.
+        // The profile remains pinned in the sagittal plane.
+        float lip=contour(x-.011f,z-.001f*f->lipZ,.012f,.0023f);
+        y-=.00125f*lip;
+        y*=eased((rest.y-.014f)/.032f)*eased(x/.018f);
+        if(fit.weight>0&&y>0)y*=eased((fit.ceiling-rest.y)/.005f);
+        rest.y+=y;
+        float relief=.001f*anatomy(f,x*1000,z*1000,m->eyeCenter);
+        if(relief>0&&fit.weight>0)relief*=eased((fit.ceiling-rest.y)/.0038f);
+        rest.y+=relief*eased((rest.y-.022f)*38);
+    }
+    return rest;
+}
+// Sample the same fitted surface as the film at a fixed lateral position.
+// Solve X independently on each side, including the measured width residual.
+// This is done once per actor pose, independent of camera tessellation.
+static Vec landmark(Rig *r,int hair,float x,float h){
+    float z=.001f*h;
+    float t=(r->features->eyeZ-h)/(r->features->eyeZ+3.f);
+    Vec d=surfaceAdjustment(r->makeup?r->makeup->surface:NULL,t);
+    float sign=x<0?-1.f:1.f;
+    float w=headSection(r,z,hair).width,bias=x<0?d.y:d.x;
+    float low=0,high=.5f*PI;
+    for(int i=0;i<12;i++){
+        float a=.5f*(low+high),k=sine(a);
+        if(k*(w+k*bias)<.001f*absF(x))low=a;else high=a;
+    }
+    float a=x?sign*.5f*(low+high):0;
+    Correction fit=r->makeup?sectionFit(r,z,hair):(Correction){0};
+    return mul(restPoint(r,a,z,hair,t,d,fit),1000);
+}
+void prepareHead(Rig *r,int hair,FacialFrame *face){
+    const Features *f=r->features;
+    if(r->makeup){
+        FitContext ctx={r,hair};
+        r->makeup->surface=reconstruct(r->makeup,r->shape,measureRow,&ctx);
+    }
+    float eye=r->makeup?r->makeup->eyeCenter:31*ratio(r->shape->eyes);
+    float floor=(float)f->lipZ;
+    float jawH=clamp(.71f*floor,23,36);
+    face->lip=landmark(r,hair,0,floor);
+    face->nasal=add(landmark(r,hair,0,(float)f->noseZ),vec(0,-12,3));
+    face->chin=add(landmark(r,hair,0,.38f*floor),vec(0,-11,0));
+    // Condyles share a transverse axis so the jaw rotates as one piece.
+    Section hinge=headSection(r,.001f*(f->eyeZ-21),hair);
+    face->hinge=vec(0,1000*hinge.front,clamp(f->eyeZ-21.f,78,102));
+    r->expression.hinge=mul(face->hinge,.001f);
+    for(int j=0;j<2;j++){
+        float k=j?1.f:-1.f;
+        FaceSide *s=face->side+j;
+        Vec upper=landmark(r,hair,k*(eye+9),f->eyeZ-23.f);
+        Vec lower=landmark(r,hair,k*(f->mouth+10),floor+13);
+        Vec corner=landmark(r,hair,k*f->mouth,floor);
+        Vec lip=landmark(r,hair,k*.48f*f->mouth,floor+6);
+        Vec maxilla=landmark(r,hair,k*(f->wing+1),f->noseZ+9.f);
+        s->orbit=add(landmark(r,hair,k*eye,(float)f->eyeZ),vec(0,-9,0));
+        s->malar=add(upper,vec(-k*4,-9,-1));
+        s->temple=add(landmark(r,hair,90*k,f->eyeZ-20.f),vec(-12*k,0,0));
+        s->angle=add(landmark(r,hair,90*k,jawH),vec(-10*k,0,2));
+        // The high pad overlies the malar eminence. The lower pad fills
+        // the span between the oral commissure and the masseter.
+        s->highPad=add(upper,vec(-4*k,0,-5));
+        s->lowPad=lower;
+        s->highDepth=clamp(5+.28f*f->cheekOffset+.10f*(upper.y-s->orbit.y-5),2.4f,8);
+        s->lowDepth=clamp(4+.12f*(absF(s->angle.x)-36)+.06f*(lower.y-corner.y),2,7);
+        attachLines(s,corner,lip,add(maxilla,vec(0,-7,0)),r->expression.muscle+j);
+    }
+    r->face=face;
+}
 static void facialRing(Rig *r,FacePoint *ring,int sides,float z,int longHair,float opening,BOOL lower){
     const Makeup *m=r->makeup;
     const Features *f=r->features;
-    float t=(m->eye-z*1000)/(m->eye+3);
-    Vec d=surfaceAdjustment(m->surface,t);
-    Correction fit=sectionFit(r,z,longHair);
+    float t=(f->eyeZ-z*1000)/(f->eyeZ+3.f);
+    Vec d=surfaceAdjustment(m?m->surface:NULL,t);
+    Correction fit=m?sectionFit(r,z,longHair):(Correction){0};
     for(int i=0;i<=sides;i++){
         float a=((float)i/sides-.5f)*2*PI;
         a-=.50f*sine(a);
-        Vec rest=fittedPoint(r,a,z,longHair,fit);
-        float k=sq(sine(a)),fore=eased((cosine(a)+.55f)/.55f);
-        rest.x+=k*fore*(rest.x>0?d.x:-d.y);
-        if(cosine(a)>0){
-            float x=absF(rest.x);
-            float eye=absF(x-m->eyeCenter*.001f);
-            float orbit=contour(eye,z-f->eyeZ*.001f,.020f,.014f);
-            float cheek=contour(x-.034f,z-f->eyeZ*.001f+.024f,.029f,.023f);
-            float fold=contour(x-.018f-.37f*(f->noseZ*.001f-z),z-f->lipZ*.001f-.016f,.0045f,.016f);
-            float y=4*k*(1-k)*d.z;
-            // Protect the globes from a large cheek correction. Form the
-            // lower orbital rim, upper cheek and nasolabial transition.
-            float local=depthCorrection(m->surface,sine(a),t);
-            y=y*(1-.65f*orbit)+.00145f*cheek-.00066f*fold;
-            y+=local*(1-.82f*orbit);
-            // Let the lateral lip recede gradually towards the commissure.
-            // The profile remains pinned in the sagittal plane.
-            float lip=contour(x-.011f,z-.001f*f->lipZ,.012f,.0023f);
-            y-=.00125f*lip;
-            y*=eased((rest.y-.014f)/.032f)*eased(x/.018f);
-            if(fit.weight>0&&y>0)y*=eased((fit.ceiling-rest.y)/.005f);
-            rest.y+=y;
-            float relief=.001f*anatomy(f,x*1000,z*1000,m->eyeCenter);
-            if(relief>0&&fit.weight>0)relief*=eased((fit.ceiling-rest.y)/.0038f);
-            rest.y+=relief*eased((rest.y-.022f)*38);
-        }
-        int eyePatch=m->iris[rest.x>0].valid&&rest.y>.029f&&absF(z*1000-m->eye)<14;
-        ring[i].posed=expressPoint(&r->expression,rest,z,lower,f,m->eyeCenter,eyePatch?1.f:opening);
+        Vec rest=restPoint(r,a,z,longHair,t,d,fit);
+        int eyePatch=m&&m->iris[rest.x>0].valid&&rest.y>.029f&&absF(z*1000-m->eye)<14;
+        float center=m?m->eyeCenter:31*ratio(r->shape->eyes);
+        ring[i].posed=expressPoint(&r->expression,r->face,rest,z,lower,f,center,eyePatch?1.f:opening);
         if(eyePatch)shapeEye(m,&ring[i].posed,z*1000-m->eye);
         ring[i].neutral=vec(rest.x*1000,rest.y*1000,z*1000);
     }
@@ -309,8 +373,7 @@ static void facialRing(Rig *r,FacePoint *ring,int sides,float z,int longHair,flo
 static void fittedMesh(Rig *r,int longHair,int detail,float opening){
     const Features *f=r->features;
     Makeup *m=r->makeup;
-    FitContext ctx={r,longHair};
-    m->surface=reconstruct(m,r->shape,measureRow,&ctx);
+    // prepareHead has fitted the shared cranial frame.
     fitEyes(r,opening);
     if(m->grain.pixels){
         // Front UVs decrease along local X and Z. Keep both tangent
@@ -363,7 +426,7 @@ static void fittedMesh(Rig *r,int longHair,int detail,float opening){
             if(k<=rows){
                 FacePoint *lo=raw[(!k||k==seam?k:k-1)%3];
                 FacePoint *hi=raw[(k==rows||k==seam-1?k:k+1)%3];
-                conserveCheek(rings[k%3],raw[k%3],lo,hi,sides,f,&r->expression);
+                conserveCheek(rings[k%3],raw[k%3],lo,hi,sides,f,&r->expression,r->face);
             }
             if(!k)continue;
             int n=k-1;
@@ -1352,9 +1415,8 @@ static void earMesh(Rig *r,float k,U32 skin,int detail){
         oval(r,vec(k*.071f,-.002f,.079f),vec(.004f,.007f,.007f),skin,SOLID,8,5);
     }
 }
-void faceDetails(Rig *r,int longHair,int detail,U32 skin,U32 hair,float opening){
+Features headFeatures(const Rig *r){
     Features base=*r->features;
-    const Features *saved=r->features;
     if(!base.eyeZ)base.eyeZ=111;
     if(!base.lid)base.lid=9;
     if(!base.brow)base.brow=16;
@@ -1367,8 +1429,18 @@ void faceDetails(Rig *r,int longHair,int detail,U32 skin,U32 hair,float opening)
         base.noseZ=(int)(r->makeup->nose+.5f);
         base.lipZ=(int)(r->makeup->mouth+.5f);
     }
+    return base;
+}
+void faceDetails(Rig *r,int longHair,int detail,U32 skin,U32 hair,float opening){
+    Features base=headFeatures(r);
+    const Features *saved=r->features;
     r->features=&base;
-    if(r->makeup)fittedMesh(r,longHair,detail,opening);
+    if(r->makeup){
+        FacialFrame frame;
+        prepareHead(r,longHair,&frame);
+        fittedMesh(r,longHair,detail,opening);
+        r->face=NULL;
+    }
     else headMesh(r,longHair,skin,detail);
     for(int side=-1;side<=1;side+=2){
         float k=(float)side;

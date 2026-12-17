@@ -7,6 +7,23 @@ typedef struct {
     float frontalis,corrugator,orbital,zygomatic,levator,risorius,depressor;
     float cheek,lipRing;
 } Muscles;
+// In the head's neutral frame, in mm. The two sides are measured
+// independently. Insertion points move with the skin, origins with bone.
+enum { SMILE_LINE, WIDEN_LINE, LOWER_LINE, LIFT_LINE, FACE_LINES };
+typedef struct {
+    Vec origin,insertion,axis;
+    float length,travel,radius;
+} FaceLine;
+typedef struct {
+    Vec orbit,malar,angle,temple;
+    Vec highPad,lowPad;
+    float highDepth,lowDepth;
+    FaceLine line[FACE_LINES];
+} FaceSide;
+typedef struct {
+    Vec hinge,chin,lip,nasal;
+    FaceSide side[2];
+} FacialFrame;
 typedef struct {
     float jaw,round,spread;
     float smile,brow,inner,squint,asymmetry;
@@ -17,6 +34,7 @@ typedef struct {
     float cheekLoad,lipLead;
     float swallow,inhalation,avert,lidDrop;
     Muscles muscle[2];
+    Vec hinge;
 } Expression;
 Vec jawPoint(const Expression *e,Vec rest);
 float microAct(Expression *e,const Project *p,int index,int frame,Pose pose,const Beat *beat,U32 seed);
@@ -25,5 +43,8 @@ BOOL muscleTest(void);
 float blinkAperture(float seconds,U32 identity,int longHair);
 float focusYaw(const Project *p,int index,int frame,Pose pose);
 Expression expressionAt(const Project *p,int index,int frame,Pose pose,const Beat *beat);
-Vec expressPoint(const Expression *e,Vec rest,float rowZ,BOOL lower,const Features *f,
+Vec expressPoint(const Expression *e,const FacialFrame *face,Vec rest,float rowZ,BOOL lower,const Features *f,
     float eyeCenter,float opening);
+void attachLines(FaceSide *side,Vec corner,Vec lip,Vec maxilla,const Muscles *muscle);
+Vec musclePull(const FaceSide *side,Vec rest);
+Vec movePad(const FacialFrame *face,Vec q,const Features *f,const Expression *e);

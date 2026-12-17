@@ -1,4 +1,4 @@
-#include "expression.h"
+#include "mesh.h"
 #include "drama.h"
 
 static float magnitude(float v){return v<0?-v:v;}
@@ -224,9 +224,10 @@ static void actuate(Expression *e,float lead){
 Vec jawPoint(const Expression *e,Vec rest){
     if(e->jaw<=0)return rest;
     // Hinge in the local head frame. The condyles glide slightly forward.
-    float y=rest.y+.015f,z=rest.z-.090f;
-    return vec(rest.x,y*e->jawCos+z*e->jawSin-.015f+.0014f*e->jaw*e->jaw,
-        z*e->jawCos-y*e->jawSin+.090f);
+    Vec pivot=e->hinge.z?e->hinge:vec(0,-.015f,.090f);
+    float y=rest.y-pivot.y,z=rest.z-pivot.z;
+    return vec(rest.x,y*e->jawCos+z*e->jawSin+pivot.y+.0014f*e->jaw*e->jaw,
+        z*e->jawCos-y*e->jawSin+pivot.z);
 }
 Expression expressionAt(const Project *p,int index,int frame,Pose pose,const Beat *beat){
     Expression e={0};
@@ -310,23 +311,24 @@ Expression expressionAt(const Project *p,int index,int frame,Pose pose,const Bea
     return e;
 }
 
-// Elliptical support aligned with a muscle's insertion-to-origin vector.
-// Contract the tissue towards the fixed end, with a small outward bulge.
-// Local +X always points laterally, on both sides of the face.
-static Vec pull(float x,float z,float dx,float dz,float radius,float travel,float bulge){
-    float u=x*dx+z*dz,v=x*dz-z*dx;
-    float along=u/(radius*(u>0?1.72f:1.23f));
-    float across=v/radius;
-    float w=ease(1-along*along-across*across);
-    return vec(dx*travel*w,bulge*w,dz*travel*w);
-}
+
 
 // Work on actual skin vertices, preserving rest-space texture anchors.
 // All dimensions below are in mm. Both sides of the split lip ring
 // receive identical offsets except where the mouth opens.
-Vec expressPoint(const Expression *e,Vec rest,float rowZ,BOOL lower,const Features *f,
+Vec expressPoint(const Expression *e,const FacialFrame *face,Vec rest,float rowZ,BOOL lower,const Features *f,
     float eyeCenter,float opening){
-    if(rest.y<=.018f)return rest;
+    // The mandibular angle can be behind the frontal skin mask. Blend
+    // into the jaw rotation there to keep the profile attached in speech.
+    const FaceSide *support=face->side+(rest.x>0);
+    Vec jawMove=vec(0,0,0);
+    if(lower&&e->jaw>0){
+        float height=ease((f->lipZ-rowZ*1000)/20);
+        float lateral=ease((magnitude(rest.x)*1000-magnitude(support->angle.x)+17)/22);
+        float plane=ease((rest.y*1000-support->angle.y+32)/35);
+        jawMove=mul(sub(jawPoint(e,rest),rest),height*lateral*plane);
+    }
+    if(rest.y<=.018f)return add(rest,jawMove);
     float front=ease((rest.y-.018f)*42);
     float x=magnitude(rest.x)*1000,z=rowZ*1000;
     float side=rest.x<0?-1.f:1.f;
@@ -374,23 +376,14 @@ Vec expressPoint(const Expression *e,Vec rest,float rowZ,BOOL lower,const Featur
         float furrow=bell(dxWing-3+.39f*(n+9),6.2f)*bell(n+16,16);
         move.y-=furrow*(.83f*smile+.38f*e->squint);
     }
-    float cheek=bell(x-eyeCenter-8,26)*bell(eye+26,25);
-    move.y+=cheek*(2.01f*m->cheek-.45f*e->cheekLoad);
-    move.z+=cheek*(2.78f*m->cheek-.43f*m->depressor);
-    float band=bell(x-width-5-.28f*mouth,15)*bell(mouth-15,23);
-    move.x+=side*band*(.87f*m->cheek-.68f*m->lipRing);
-    move.y+=band*(.77f*m->cheek-.75f*e->cheekLoad);
-    move.z+=band*(1.05f*m->cheek-.74f*e->cheekLoad);
-    if(mouth>-24&&mouth<48&&x<57){
-        // The modiolus is shared by three differently directed pulls.
-        Vec v=pull(x-width,mouth,.60f,.80f,18,4.4f*m->zygomatic,.82f*m->zygomatic);
-        v=add(v,pull(x-width,mouth,1,0,14,2.35f*m->risorius,-.44f*m->risorius));
-        v=add(v,pull(x-width,mouth,.23f,-.973f,14,3.95f*m->depressor,.46f*m->depressor));
-        v=add(v,pull(x-width*.48f,mouth-6,.18f,.984f,11,1.72f*m->levator,.44f*m->levator));
-        move.x+=side*v.x*ease(x/10);
-        move.y+=v.y;
-        move.z+=v.z;
+    if(eye< -8&&mouth> -29&&x<72){
+        Vec pull=musclePull(support,mul(rest,1000));
+        // Blend the two half-faces into a single centreline.
+        move=add(move,mul(pull,ease(x/10)*ease((-eye-8)/8)*ease((mouth+29)/9)*ease((72-x)/9)));
     }
+    // Evaluate transport before taking surface derivatives for the
+    // thickness correction. Keep the photo anchored to the rest position.
+    move=add(move,movePad(face,mul(rest,1000),f,e));
     if(mouth<30){
         // A relaxed centre and the outward pull of the cheeks form a
         // broad smile. Preserve the bow of the upper lip at the midline.
@@ -427,7 +420,7 @@ Vec expressPoint(const Expression *e,Vec rest,float rowZ,BOOL lower,const Featur
             move.z+=(lower?1.f:-1.f)*open*roll*pad*.46f;
         }
         if(lower){
-            float jaw=ease(-mouth/19)*ease((61-x)/27);
+            float jaw=ease(-mouth/19);
             Vec delta=mul(sub(jawPoint(e,rest),rest),1000);
             move.z+=delta.z*(jaw+arc*(1-jaw)*.94f);
             move.y+=delta.y*(jaw+arc*(1-jaw)*.55f);
@@ -439,28 +432,41 @@ Vec expressPoint(const Expression *e,Vec rest,float rowZ,BOOL lower,const Featur
             move.z+=e->jaw*lift*ease((16-mouth)/16);
         }
     }
-    return add(rest,mul(move,.001f*front));
+    return add(add(rest,mul(jawMove,1-front)),mul(move,.001f*front));
 }
 
 BOOL muscleTest(void){
     Features f={111,10,15,70,14,36,23,12,0,0};
     Vec corner=vec(.023f,.066f,.036f);
-    Expression e={0};
-    Vec neutral=expressPoint(&e,corner,corner.z,FALSE,&f,31,1);
+    Rig rig={0};Shape shape={0};FacialFrame face;
+    rig.features=&f;rig.shape=&shape;
+    Expression *e=&rig.expression;
+    prepareHead(&rig,0,&face);
+    Vec neutral=expressPoint(e,&face,corner,corner.z,FALSE,&f,31,1);
     if(neutral.z!=corner.z||neutral.x!=corner.x)return FALSE;
-    e.smile=1;
-    actuate(&e,.09f);
-    Vec right=expressPoint(&e,corner,corner.z,FALSE,&f,31,1);
-    Vec left=expressPoint(&e,vec(-corner.x,corner.y,corner.z),corner.z,FALSE,&f,31,1);
+    e->smile=1;
+    actuate(e,.09f);prepareHead(&rig,0,&face);
+    Vec right=expressPoint(e,&face,corner,corner.z,FALSE,&f,31,1);
+    Vec left=expressPoint(e,&face,vec(-corner.x,corner.y,corner.z),corner.z,FALSE,&f,31,1);
     if(!(right.z>left.z&&left.z>corner.z&&right.x>corner.x))return FALSE;
-    e.smile=-1;actuate(&e,0);
-    if(expressPoint(&e,corner,corner.z,FALSE,&f,31,1).z>=corner.z)return FALSE;
+    Vec before=movePad(&face,face.side[1].highPad,&f,e);
+    Vec axis=face.side[1].line[SMILE_LINE].axis;
+    float angle=face.side[1].angle.x;
+    if(before.z<=0)return FALSE;
+    f.cheekOffset=4;f.eyeZ=116;shape.jaw=116;shape.eyes=110;
+    prepareHead(&rig,0,&face);
+    Vec after=movePad(&face,face.side[1].highPad,&f,e);
+    if(after.z<=before.z||face.side[1].angle.x<=angle||e->hinge.z<.094f||
+        dot(axis,face.side[1].line[SMILE_LINE].axis)>.99999f)return FALSE;
+    f.cheekOffset=0;f.eyeZ=111;shape=(Shape){0};
+    e->smile=-1;actuate(e,0);prepareHead(&rig,0,&face);
+    if(expressPoint(e,&face,corner,corner.z,FALSE,&f,31,1).z>=corner.z)return FALSE;
     for(int k=0;k<=10;k++){
-        e.jaw=k*.1f;actuate(&e,0);
+        e->jaw=k*.1f;actuate(e,0);prepareHead(&rig,0,&face);
         for(int x=0;x<=30;x++){
             Vec p=vec(x*.001f,.070f,.036f);
-            Vec a=expressPoint(&e,p,p.z,FALSE,&f,31,1);
-            Vec b=expressPoint(&e,p,p.z,TRUE,&f,31,1);
+            Vec a=expressPoint(e,&face,p,p.z,FALSE,&f,31,1);
+            Vec b=expressPoint(e,&face,p,p.z,TRUE,&f,31,1);
             if(a.z<b.z||((!k||x>=23)&&a.z!=b.z))return FALSE;
         }
     }
