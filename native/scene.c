@@ -362,6 +362,7 @@ static void drawScene(Surface *s,const Project *p,int frame,int which,int w,int 
         s->makeup=NULL;
     }
     develop(s);
+    groundContact(s,p,frame);
     drawDialogue(s,p,frame);
 }
 void render(Surface *s,const Project *p,int frame,int which,int w,int h){

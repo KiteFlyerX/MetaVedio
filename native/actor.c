@@ -138,6 +138,7 @@ static void leg(Rig *r,const LegPose *pose,float width,U32 trousers,int sides){
     shoe.cs=r->cs*cs-r->sn*sn;shoe.sn=r->cs*sn+r->sn*cs;
     shoe.nodCos=cosine(pose->pitch);shoe.nodSin=sine(pose->pitch);
     shoe.tiltCos=1;
+    soleContact(&shoe,width);
     r=&shoe;
     Vec floor={0},up=vec(0,0,1);
     sweep(r,floor,up,upper,COUNT(upper),width,0x513328,LEATHER,18);

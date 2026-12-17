@@ -87,7 +87,87 @@ static Vec lightPoint(const Surface *s,Vec v){
     Vec d=sub(v,center);
     return vec(MAP*.5f+dot(d,s->sunRight),MAP*.5f+dot(d,s->sunUp),dot(d,s->light));
 }
+// Shadow-map bias is wider than a sole. Keep the actual heel-to-toe
+// frame and apply short-range occlusion only to visible ground pixels.
+typedef struct {
+    Vec middle,along;
+    float radius,span,rise;
+} Footprint;
+static Footprint soles[OBJECTS*2];
+static int soleCount;
+void soleContact(Rig *shoe,float width){
+    if(soleCount==COUNT(soles))return;
+    Vec mid=world(shoe,vec(0,.065f*width,0));
+    Vec edge=sub(world(shoe,vec(0,.193f*width,0)),mid);
+    float rise=edge.z;edge.z=0;
+    float span=root(dot(edge,edge));
+    if(span<.001f)return;
+    soles[soleCount++]=(Footprint){mid,mul(edge,1/span),.055f*width*shoe->scale.x,span,rise};
+}
+static void shadeSole(Surface *s,const Footprint *foot,int id,float floor){
+    float height=foot->middle.z-floor;
+    float halfRise=foot->rise<0?-foot->rise:foot->rise;
+    if(height-halfRise>.16f||height+halfRise<-.01f||s->eye.z<=floor)return;
+    Vec along=foot->along,side=vec(along.y,-along.x,0);
+    Vec base=sub(foot->middle,s->eye);base.z=floor-s->eye.z;
+    int x0=s->w,y0=s->h,x1=-1,y1=-1;
+    // Tight projected bounds. Off-screen feet cost only four points,
+    // even for a portrait filling an entire 1080p frame.
+    for(int j=0;j<4;j++){
+        Vec q=add(base,mul(side,(j&1?1.f:-1.f)*(foot->radius+.22f)));
+        q=add(q,mul(along,(j&2?1.f:-1.f)*(foot->span+.22f)));
+        float d=dot(q,s->forward);
+        if(d<.075f)return;
+        float scale=s->focal/d;
+        int x=(int)(s->w*.5f+dot(q,s->right)*scale);
+        int y=(int)(s->h*.5f-dot(q,s->up)*scale);
+        x0=minI(x0,x-1);x1=maxI(x1,x+1);y0=minI(y0,y-1);y1=maxI(y1,y+1);
+    }
+    x0=maxI(x0,0);x1=minI(x1,s->w-1);y0=maxI(y0,0);y1=minI(y1,s->h-1);
+    if(x0>x1||y0>y1)return;
+    float lateral=dot(s->light,side),axial=dot(s->light,along);
+    for(int y=y0;y<=y1;y++){
+        Vec line=sub(s->skyline,mul(s->up,(float)y));
+        for(int x=x0;x<=x1;x++){
+            int i=y*s->w+x;
+            if(s->ids[i]!=id||s->depth[i]<=0)continue;
+            float normal=s->diffuse[i]-s->light.z-.13f;
+            if(normal<-.002f||normal>.002f)continue;
+            Vec ray=add(line,mul(s->right,(float)x));
+            Vec offset=sub(mul(ray,1/(s->depth[i]*s->focal)),base);
+            if(offset.z<-.001f||offset.z>.001f)continue;
+            float reach=dot(offset,along);
+            // Pitch lifts the heel and toe independently. A swinging
+            // foot has a wider, fainter penumbra displaced from the key.
+            float gap=height+foot->rise*clamp(reach/foot->span,-1,1);
+            if(gap>=.16f||gap<-.01f)continue;
+            gap=clamp(gap,0,.16f);
+            float lift=1-gap/.16f;
+            float pitch=.012f+.55f*gap;
+            float spread=.053f+.63f*gap;
+            float dx=(dot(offset,side)+pitch*lateral)/(foot->radius+spread);
+            float dy=(reach+pitch*axial)/(foot->span+spread);
+            float a=1-dx*dx-dy*dy;
+            if(a<=0)continue;
+            float weight=a*a*(3-2*a)*lift*lift;
+            s->pixels[i]=mixColor(s->pixels[i],0x161116,(int)(156*weight));
+        }
+    }
+}
+void groundContact(Surface *s,const Project *p,int frame){
+    if(!soleCount)return;
+    for(int i=0;i<p->count;i++){
+        const Object *o=p->obj+i;
+        if(o->type!=GROUND&&o->type!=STREET)continue;
+        float z=atFrame(o,frame).position.z;
+        for(int j=0;j<soleCount;j++){
+            shadeSole(s,soles+j,o->id,z);
+            if(o->type==STREET)shadeSole(s,soles+j,o->id,z+.093f*o->size.z);
+        }
+    }
+}
 void shadowBegin(Surface *s,Vec origin,BOOL changed){
+    soleCount=0;
     center=origin;
     Vec side=unit(cross(s->light,vec(0,0,1)));
     s->sunRight=mul(side,56);
