@@ -1,0 +1,1344 @@
+#include "oral.h"
+
+// Each section is an elliptical cross-section of a continuous swept mesh.
+// t is the distance along its axis; front is a shift in the sagittal plane.
+typedef struct {float t,width,depth,front;} Section;
+static float absF(float v){return v<0?-v:v;}
+static float sq(float x){return x*x;}
+static void line(Rig *r,Vec a,Vec b,float radius,U32 color){
+    rod(r,a,b,radius,radius*.83f,color,SOLID,5);
+}
+// Compact-support falloff for sculpting the shared skin topology in metres.
+static float mound(float x,float z,float width,float height){
+    float t=clamp(1-sq(x/width)-sq(z/height),0,1);
+    return t*t*(3-2*t);
+}
+static float ratio(int value){return value?value*.01f:1;}
+// A rounded peak and smoothly fading shoulders avoid a flat spot at the
+// nose tip or ridges where the alae meet the bridge.
+static float contour(float x,float z,float width,float height){
+    float d=sq(x/width)+sq(z/height);
+    return 1/(1+d*(1+d*(.5f+d*.16667f)));
+}
+// The same millimetre measurements drive both the skin surface and the
+// attached eye, nostril and lip geometry, including in profile.
+static float frontShape(Rig *r,float x,float z){
+    const Features *f=r->features;
+    float eye=f->eyeZ*.001f,n=f->noseZ*.001f,l=f->lipZ*.001f,ax=absF(x);
+    float cheek=(.0034f+.001f*f->cheekOffset)*mound(ax-.039f,z-(eye-.022f),.044f,.038f)
+        -.0008f*mound(ax-.046f,z-.051f,.025f,.030f);
+    float center=r->makeup?.001f*r->makeup->eyeCenter:.031f*ratio(r->shape->eyes);
+    float socket=-.0056f*mound(ax-center,z-eye,.032f,.021f);
+    float brow=.0026f*mound(ax-.029f,z-eye-.001f*f->brow,.041f,.018f);
+    float bridge=.0106f*contour(x,z-(n+eye)*.5f,.012f,(eye-n)*.56f+.018f);
+    float wing=f->wing*.001f;
+    float nose=.0113f*contour(x,z-n,.005f+wing*.27f,.011f)
+        +.0063f*contour(ax-wing*.69f,z-n+.005f,.47f*wing,.0078f);
+    float philtrum=.0008f*mound(ax-.003f,z-(l+n)*.5f,.0027f,.011f);
+    float mouth=.0085f*mound(x,z-l-.003f,.04f,.030f)
+        -.0022f*mound(x,z-l+.014f,.023f,.009f)+.0037f*mound(x,z-.017f,.027f,.015f);
+    float chin=.001f*f->chinOffset*mound(x,z-.016f,.046f,.029f);
+    // A shallow crease joining the nostril and cheek and dimples at the
+    // two mouth corners follow the measured width during articulation.
+    chin-=.00094f*contour(ax-f->mouth*.001f,z-l,.004f,.005f);
+    cheek-=.00085f*contour(ax-.021f+.48f*(z-n+.012f),z-n+.012f,.006f,.017f);
+    return cheek+socket+brow+(bridge+nose)*ratio(r->shape->nose)+mouth+philtrum+chin;
+}
+// Smooth through the jaw, cheek and brow profiles with cubic Hermite segments.
+static Section headSection(Rig *rig,float z,int longHair){
+    static const Section face[]={
+        {-.003f,.006f,.012f,.041f},{.001f,.019f,.025f,.037f},{.01f,.032f,.039f,.030f},
+        {.026f,.043f,.055f,.014f},{.046f,.052f,.069f,.001f},{.068f,.061f,.081f,-.009f},
+        {.093f,.067f,.09f,-.015f},{.116f,.069f,.092f,-.017f},{.137f,.071f,.093f,-.016f},
+        {.165f,.072f,.092f,-.017f},{.188f,.068f,.087f,-.018f},{.215f,.048f,.067f,-.018f},
+        {.232f,.006f,.008f,-.018f}
+    };
+    int k=1;
+    while(k<COUNT(face)-1&&face[k].t<z)k++;
+    Section u=face[k-1],v=face[k];
+    float w=clamp((z-u.t)/(v.t-u.t),0,1);
+    Section a=face[maxI(k-2,0)],b=face[minI(k+1,COUNT(face)-1)];
+    float m=w*w*(3-2*w);
+    float l=w*sq(1-w)*(v.t-u.t)/(v.t-a.t);
+    float r=w*w*(w-1)*(v.t-u.t)/(b.t-u.t);
+    float rx=u.width+m*(v.width-u.width)+l*(v.width-a.width)+r*(b.width-u.width);
+    float ry=u.depth+m*(v.depth-u.depth)+l*(v.depth-a.depth)+r*(b.depth-u.depth);
+    float cy=u.front+m*(v.front-u.front)+l*(v.front-a.front)+r*(b.front-u.front);
+    if(!longHair&&z<.083f)rx+=.003f*mound(0,z-.04f,1,.045f);
+    rx+=.0046f*mound(0,z-.042f,1,.038f);
+    float jaw=ratio(rig->shape->jaw)-1;
+    if(rig->makeup&&jaw>0){
+        float spread=clamp(jaw*8,0,1);
+        rx+=spread*.0031f*mound(0,z-.032f,1,.041f);
+        rx+=jaw*.014f*mound(0,z-.045f,1,.050f);
+    }else rx*=1+jaw*mound(0,z-.038f,1,.058f);
+    if(rig->makeup&&rig->makeup->cropped){
+        // Round the mandibular angle without producing a notch just
+        // above it on wide jaw settings.
+        rx-=.0027f*mound(0,z-.044f,1,.055f);
+        rx-=.0015f*mound(0,z-.029f,1,.033f);
+    }
+    return (Section){z,rx,ry,cy};
+}
+static Vec onFace(Rig *r,float x,float z,float raised,int longHair){
+    Section p=headSection(r,z,longHair);
+    float lateral=sq(x/p.width);
+    float y=p.front+root(clamp(1-lateral,0,1))*p.depth*(1+.17f*lateral);
+    return vec(x,y+frontShape(r,x,z)+raised,z);
+}
+static Vec headPoint(Rig *r,float a,float z,int longHair){
+    Section p=headSection(r,z,longHair);
+    float x=sine(a)*p.width,y=p.front+cosine(a)*p.depth;
+    if(cosine(a)>0)y+=frontShape(r,x,z)+p.depth*cosine(a)*.17f*sq(sine(a));
+    return vec(x,y,z);
+}
+static void headMesh(Rig *r,int longHair,U32 skin,int detail){
+    // A denser patch through the nose and eyes; no attached nose primitive.
+    int sides=detail==2?88:detail?40:20,rows=detail==2?72:detail?28:16;
+    Vertex prior[89];
+    for(int j=0;j<=rows;j++){
+        float z=-.003f+.235f*(float)j/rows;
+        Vertex left={0},corner={0};
+        for(int i=0;i<=sides;i++){
+            float a=((float)i/sides-.5f)*2*PI;
+            if(detail)a-=.57f*sine(a);
+            Vec p=headPoint(r,a,z,longHair);
+            Vec du=sub(headPoint(r,a+.048f,z,longHair),headPoint(r,a-.048f,z,longHair));
+            Vec dv=sub(headPoint(r,a,z+.0035f,longHair),headPoint(r,a,z-.0035f,longHair));
+            Vertex v=sample(r,p,cross(dv,du),p.x*5.f,z*5.f);
+            float e=r->features->eyeZ*.001f,n=r->features->noseZ*.001f;
+            float x=absF(p.x);
+            if(p.y>.02f){
+                v.bounce-=.114f*mound(x-.031f,z-e,.033f,.022f);
+                v.bounce+=.041f*mound(x-.034f,z-e+.025f,.025f,.014f);
+                v.bounce+=.032f*mound(x,z-.018f,.024f,.014f);
+                v.bounce-=.049f*mound(x-.031f,z-e+.011f,.025f,.007f);
+                v.bounce-=.042f*mound(x-.02f,z-n+.004f,.007f,.008f);
+                v.bounce-=.042f*mound(x-.011f,z-n-.008f,.007f,.026f);
+                v.bounce+=.042f*mound(x,z-n-.015f,.008f,.028f);
+                v.bounce+=.069f*mound(x,z-n,.007f,.007f);
+                v.bounce-=.105f*mound(x,z-n+.010f,.016f,.008f);
+                v.bounce-=.16f*contour(x-r->features->wing*.00054f,z-n+.0075f,.0036f,.0026f);
+                v.bounce-=.036f*mound(x-.047f,z-.059f,.026f,.023f);
+                if(!longHair)v.bounce-=.085f*clamp((.031f+x*.54f-z)*80,0,1);
+            }
+            if(i&&j){
+                // A diffuse flush over the cheekbone. Use the same
+                // tint for both triangles of a patch.
+                float flush=p.y>.02f?mound(x-.04f,z-.086f,.038f,.028f):0;
+                float lips=p.y>.02f?mound(x,z-.001f*r->features->lipZ,.035f,.016f):0;
+                float shadow=p.y>.02f?mound(x-.033f,z-e,.029f,.018f):0;
+                U32 tint=mixColor(skin,0xb24b40,(int)(30*flush+16*lips+22*shadow))|SKIN;
+                int surface=detail==2?PORE:SOLID;
+                emit(r,corner,prior[i],v,tint,surface);
+                emit(r,corner,v,left,tint,surface);
+            }
+            if(j)corner=prior[i];
+            prior[i]=v;left=v;
+        }
+    }
+}
+// On fitted actors the neutral face itself carries the lids and lips. The
+// neutral XYZ is a three-component texture coordinate, retained as the
+// vertices move. Splitting the ring at the lip seam opens an actual gap.
+static Vec neutralPoint(Rig *r,float a,float z,int longHair){
+    Vec q=headPoint(r,a,z,longHair);
+    const Features *f=r->features;
+    float x=absF(q.x),l=f->lipZ*.001f,n=f->noseZ*.001f,e=f->eyeZ*.001f;
+    if(q.y>.012f){
+        float eye=x-.001f*r->makeup->eyeCenter;
+        q.y+=.0051f*contour(eye,z-e,.017f,.010f);
+        q.y+=.004f*contour(x,z-n,.014f,.014f)+.0033f*contour(x,z-n-.016f,.016f,.027f);
+        float wing=f->wing*.001f;
+        q.y+=.0019f*contour(x-.79f*wing,z-n+.005f,.0043f,.0047f)
+            -.0014f*contour(x-.56f*wing,z-n+.008f,.0032f,.0024f);
+        float lip=.001f*f->lip;
+        float width=.001f*f->mouth;
+        float bow=.0014f*contour(x-.005f,0,.0037f,1);
+        q.y+=.006f*contour(x,z-l-.25f*lip-bow,width*.78f,.40f*lip)
+            +.0063f*contour(x,z-l+.41f*lip,width*.79f,.44f*lip);
+        q.y+=.010f*contour(x,z-.016f,.034f,.017f);
+    }
+    // Blend the bottom of the jaw into the underside of the chin.
+    if(z<.040f)q.z+=.008f*clamp((.05f-q.y)*22,0,1)*sq(1-z/.040f);
+    return q;
+}
+static float eased(float t){t=clamp(t,0,1);return t*t*(3-2*t);}
+typedef struct {float shift,width,ceiling,weight;} Correction;
+// Fit one sagittal section before articulation. Apply a narrower correction
+// at the nasal bridge than at the lips and chin. Every point in a ring uses
+// the same residual, including the finite-difference samples for normals.
+static Correction sectionFit(Rig *r,float z,int longHair){
+    const Makeup *m=r->makeup;
+    const ProfileTrace *p=&m->trace;
+    float t=(m->eye-z*1000)/(m->eye+3);
+    if(!p->rows||t<-.18f||t>=1)return (Correction){0};
+    float row=clamp(t*p->rows,0,p->rows-.001f);
+    int j=(int)row;
+    // A linear interpolation of digitised rows produces a visible kink in
+    // the normals every 1-2 mm. Cubic B-splines preserve a continuous slope.
+    float u=row-j,v=1-u;
+    float x=(p->edge[maxI(j-1,0)]*v*v*v+p->edge[j]*(4-6*u*u+3*u*u*u)
+        +p->edge[j+1]*(4-6*v*v+3*v*v*v)+p->edge[minI(j+2,p->rows)]*u*u*u)/6;
+    // A traced profile starts at the bridge. Extending its first
+    // sample as a flat line into the forehead creates a horizontal
+    // crease where the trace begins. Ease into the measured slope.
+    x=p->edge[0]+(x-p->edge[0])*eased(t/.065f);
+    float depth=80+(x-p->edge[0])*m->length/p->rows;
+    depth+=m->noseAdjust*mound(0,t-p->tip,1,.23f);
+    depth+=m->chinAdjust*mound(0,t-.86f,1,.22f);
+    float base=neutralPoint(r,0,z,longHair).y;
+    float shift=clamp(.001f*depth-base,-.019f,.022f);
+    float fade=eased((t+.20f)/.20f)*eased((1-t)/.046f);
+    float width=.019f+.011f*eased((t-.36f)/.23f)+.019f*eased((t-.63f)/.26f);
+    return (Correction){shift,width,base+shift,fade};
+}
+static Vec fittedPoint(Rig *r,float a,float z,int longHair,Correction fit){
+    Vec q=neutralPoint(r,a,z,longHair);
+    if(fit.weight>0&&q.y>.012f){
+        float v=q.y+fit.shift*mound(q.x,0,fit.width,1);
+        // A deep nasal notch may otherwise expose the old surface around
+        // the midline. Keep a rounded falloff around the fitted contour.
+        float cap=fit.ceiling-sq(q.x)*1.95f;
+        float blend=.0045f*eased(absF(q.x)/.012f);
+        if(v>=cap+blend)v=cap;
+        else if(v>cap-blend)v-=sq(v-cap+blend)/(.000001f+4*blend);
+        q.y+=fit.weight*(v-q.y);
+    }
+    return q;
+}
+// Measure the support of the current neutral surface, including the
+// profile-constrained nose and chin, before fitting the two other views.
+typedef struct {Rig *rig;int longHair;} FitContext;
+static void measureRow(void *context,float t,Vec *arc){
+    const FitContext *c=context;
+    Rig *r=c->rig;
+    float z=.001f*(r->makeup->eye-t*(r->makeup->eye+3));
+    Correction fit=sectionFit(r,z,c->longHair);
+    for(int j=0;j<=FIT_ARC;j++)
+        arc[j]=mul(fittedPoint(r,j*(.5f*PI/FIT_ARC),z,c->longHair,fit),1000);
+}
+// Finer relief in anatomical coordinates. The photographed sagittal
+// contour still owns the centreline. All measurements here are mm.
+static float anatomy(const Features *f,float x,float z,float eyeCenter){
+    float n=z-f->noseZ,l=z-f->lipZ,h=z-f->eyeZ;
+    float wing=(float)f->wing,width=(float)f->mouth,depth=0;
+    if(x<32&&n>-24&&n<42){
+        // A continuous nasal wall joins the paired domes, the alar rim
+        // and a recessed opening on either side of the columella.
+        float a=x/wing;
+        float arch=n+8.6f-2.6f*(a-.55f);
+        depth+=1.4f*contour(a-.27f,n+.1f,.27f,5.6f);
+        depth-=1.9f*contour(a-.56f,n+1.6f,.16f,4.6f);
+        depth+=2.55f*contour(a-.86f,n+5.5f,.22f,4.0f);
+        depth-=3.8f*contour(a-.62f,arch,.24f,1.94f);
+        depth-=1.45f*contour(a-1.05f+.0038f*sq(n+5),n+5,.137f,5.4f);
+        depth-=1.08f*contour(a-.35f,n+10,.22f,3.8f);
+        depth-=1.18f*contour(x-9.8f-.125f*n,n-12,4.5f,14);
+    }
+    if(x<37&&l>-25&&l<29){
+        float u=x/width;
+        float lip=f->lip*(1-.45f*clamp(u*u,0,1));
+        float bow=.94f*contour(u-.27f,0,.19f,1);
+        float join=l+.65f-1.6f*u*u+.63f*bow;
+        float span=eased((1.06f-u)*3.4f);
+        // Philtral columns, Cupid's bow, lip contact groove and lower
+        // tubercles taper independently as they approach the corners.
+        depth+=.97f*contour(x-3.4f+.094f*(l-12),l-13,1.95f,6.3f);
+        depth+=span*(1.44f*contour(u-.34f,join-.32f*lip-bow,.31f,2.85f)
+            -1.30f*contour(0,join,1,1.64f)
+            +1.05f*contour(u-.31f,join+.34f*lip,.42f,3.06f));
+        depth-=1.34f*contour(u-.96f,join,.156f,3.02f);
+        depth-=.65f*contour(u-.57f,l+11.6f-4*u*u,.51f,4.5f);
+        depth+=1.04f*contour(x-14,l+20,11,7.5f);
+    }
+    if(h>-64&&h<36){
+        float orbit=x-eyeCenter;
+        float rim=h+12.5f-.012f*sq(orbit);
+        depth-=.79f*contour(orbit+6,rim,13.8f,3.9f);
+        depth+=1.54f*contour(orbit-9,h+20-.28f*orbit,17,13);
+        depth-=1.01f*contour(orbit-13,h+44,16,16);
+        depth+=1.06f*contour(orbit+6,h-f->brow+.018f*sq(orbit),20,6);
+    }
+    return depth*eased(x/5.6f)*eased((x<56?56-x:0)*.1f);
+}
+// The neutral pose is shared by every camera. Width has a zero derivative
+// at the midline, relief vanishes on both axes. The nose and frontal
+// silhouette therefore stay anchored as the diagonal sections change.
+static void facialRing(Rig *r,FacePoint *ring,int sides,float z,int longHair,float opening,BOOL lower){
+    const Makeup *m=r->makeup;
+    const Features *f=r->features;
+    float t=(m->eye-z*1000)/(m->eye+3);
+    Vec d=surfaceAdjustment(m->surface,t);
+    Correction fit=sectionFit(r,z,longHair);
+    for(int i=0;i<=sides;i++){
+        float a=((float)i/sides-.5f)*2*PI;
+        a-=.50f*sine(a);
+        Vec rest=fittedPoint(r,a,z,longHair,fit);
+        float k=sq(sine(a)),fore=eased((cosine(a)+.55f)/.55f);
+        rest.x+=k*fore*(rest.x>0?d.x:-d.y);
+        if(cosine(a)>0){
+            float x=absF(rest.x);
+            float eye=absF(x-m->eyeCenter*.001f);
+            float orbit=contour(eye,z-f->eyeZ*.001f,.020f,.014f);
+            float cheek=contour(x-.034f,z-f->eyeZ*.001f+.024f,.029f,.023f);
+            float fold=contour(x-.018f-.37f*(f->noseZ*.001f-z),z-f->lipZ*.001f-.016f,.0045f,.016f);
+            float y=4*k*(1-k)*d.z;
+            // Protect the globes from a large cheek correction. Form the
+            // lower orbital rim, upper cheek and nasolabial transition.
+            float local=depthCorrection(m->surface,sine(a),t);
+            y=y*(1-.65f*orbit)+.00145f*cheek-.00066f*fold;
+            y+=local*(1-.82f*orbit);
+            // Let the lateral lip recede gradually towards the commissure.
+            // The profile remains pinned in the sagittal plane.
+            float lip=contour(x-.011f,z-.001f*f->lipZ,.012f,.0023f);
+            y-=.00125f*lip;
+            y*=eased((rest.y-.014f)/.032f)*eased(x/.018f);
+            if(fit.weight>0&&y>0)y*=eased((fit.ceiling-rest.y)/.005f);
+            rest.y+=y;
+            float relief=.001f*anatomy(f,x*1000,z*1000,m->eyeCenter);
+            if(relief>0&&fit.weight>0)relief*=eased((fit.ceiling-rest.y)/.0038f);
+            rest.y+=relief*eased((rest.y-.022f)*38);
+        }
+        int eyePatch=m->iris[rest.x>0].valid&&rest.y>.029f&&absF(z*1000-m->eye)<14;
+        ring[i].posed=expressPoint(&r->expression,rest,z,lower,f,m->eyeCenter,eyePatch?1.f:opening);
+        if(eyePatch)shapeEye(m,&ring[i].posed,z*1000-m->eye);
+        ring[i].neutral=vec(rest.x*1000,rest.y*1000,z*1000);
+        if(i&&eyePatch&&absF(z*1000-m->eye)<.01f)
+            anchorEye(r->makeup,ring[i-1].neutral,ring[i].neutral);
+    }
+}
+static void fittedMesh(Rig *r,int longHair,int detail,float opening){
+    const Features *f=r->features;
+    Makeup *m=r->makeup;
+    FitContext ctx={r,longHair};
+    m->surface=reconstruct(m,r->shape,measureRow,&ctx);
+    fitEyes(r,opening);
+    if(m->grain.pixels){
+        // Front UVs decrease along local X and Z. Keep both tangent
+        // directions aligned with the actor through head tilt and nod.
+        Vec tx=vec(m->grain.mirror?-1.f:1.f,0,0),tz=vec(0,0,1);
+        if(r->nodCos){tx=headRotation(r,tx);tz=headRotation(r,tz);}
+        tx=normalOf(r,tx);tz=normalOf(r,tz);
+        Vec halfVector=unit(add(unit(sub(r->eye,r->origin)),r->light));
+        m->lightX=dot(tx,r->light);m->lightZ=dot(tz,r->light);
+        m->halfX=dot(tx,halfVector);m->halfZ=dot(tz,halfVector);
+    }
+    float l=f->lipZ*.001f,e=f->eyeZ*.001f;
+    float aperture=clamp(f->lid*.00060f,.005f,.007f);
+    float cuts[]={-.003f,l,l,e-aperture,e+aperture,.232f};
+    // Spend the extra tessellation only where a pixel can resolve it.
+    // The same fitted field and neutral UVs drive every level.
+    enum { CLOSE_SIDES=160 };
+    BOOL close=detail==2&&r->projectedHead>=210;
+    int sides=close?CLOSE_SIDES:detail==2?112:detail?56:32;
+    int divisions[]={close?35:detail==2?24:9,1,close?56:detail==2?38:16,
+        close?12:detail==2?8:4,close?46:detail==2?32:14};
+    // Submission is synchronous on the render thread. Three rings suffice
+    // to compute normals after expression deformation without reevaluating
+    // the whole skin at four offset samples per vertex.
+    static FacePoint rings[3][CLOSE_SIDES+1];
+    static Vertex prior[CLOSE_SIDES+1];
+    int seam=divisions[0]+1,row=0;
+    int bottom=seam+divisions[2],top=bottom+divisions[3];
+    int rows=0;
+    for(int b=0;b<COUNT(divisions);b++)rows+=divisions[b];
+    for(int band=0;band<COUNT(divisions);band++){
+        int steps=divisions[band];
+        for(int j=band?1:0;j<=steps+(band==COUNT(divisions)-1);j++,row++){
+            if(row<=rows){
+                float z=cuts[band]+(cuts[band+1]-cuts[band])*j/steps;
+                facialRing(r,rings[row%3],sides,z,longHair,opening,!band);
+            }
+            if(!row)continue;
+            int n=row-1;
+            FacePoint *ring=rings[n%3];
+            if(n==seam)oralCavity(r,rings[(n+2)%3],ring,sides,close);
+            FacePoint *prev=!n||n==seam?ring:rings[(n+2)%3];
+            FacePoint *next=n==rows||n==seam-1?ring:rings[(n+1)%3];
+            Vertex left={0},corner={0};
+            for(int i=0;i<=sides;i++){
+                Vec du=sub(ring[i==sides?1:i+1].posed,ring[i?i-1:sides-1].posed);
+                Vec dv=sub(next[i].posed,prev[i].posed);
+                Vec uv=ring[i].neutral;
+                Vec normal=cross(dv,du);
+                Vertex v=sample(r,ring[i].posed,normal,uv.x,uv.y);
+                if(uv.y>25&&v.light>0){
+                    // The dry cheek has a broader, dimmer reflection than
+                    // the T-zone. Follow the deformed normal and the camera.
+                    if(r->nodCos)normal=headRotation(r,normal);
+                    Vec view=unit(sub(r->eye,v.p)),nrm=normalOf(r,normal);
+                    Vec halfVector=unit(add(view,r->light));
+                    float h=clamp(dot(nrm,halfVector),0,1);
+                    float fresnel=1-clamp(dot(view,halfVector),0,1);
+                    float oil=.32f+.31f*contour(uv.x,uv.z-m->nose,18,37)
+                        +.16f*contour(uv.x,uv.z-m->eye-35,43,26);
+                    // Two areas of roughness, with bounded grazing gain.
+                    float slope=1-h*h;
+                    float lobe=.58f/sq(1+6*slope)+.42f/sq(1+27*slope);
+                    v.sheen=eased((uv.y-25)/21)*oil*lobe*(1+7*sq(sq(fresnel)))*eased(v.light*4);
+                    // Moist lip ridges use the same deformed surface normal.
+                    float dz=uv.z-f->lipZ;
+                    if(absF(dz)<11&&uv.y>32){
+                        float height=clamp(.5f*f->lip,4.2f,8);
+                        float rim=contour(uv.x,dz+(dz<0?.43f:-.29f)*height,f->mouth*.85f,height*.65f);
+                        float wet=dz<0?.72f:.47f;
+                        v.sheen+=wet*rim*eased(v.light*4)*(.28f/sq(1+4*slope)+.72f/sq(1+36*slope));
+                    }
+                }
+                v.bounce=uv.z;
+                if(i&&close&&(n==top||n==bottom)&&uv.y>29)
+                    lidLashes(r,ring[i-1].posed,ring[i].posed,n==top,i);
+                if(i&&n&&n!=seam){
+                    int mat=n>bottom&&n<=top?CORNEA_MAP:FACE_MAP;
+                    emit(r,corner,prior[i],v,0,mat);
+                    emit(r,corner,v,left,0,mat);
+                }
+                if(n)corner=prior[i];
+                prior[i]=v;left=v;
+            }
+        }
+    }
+}
+// The eyelids meet along the same curved surface. Iris coordinates are in
+// metres relative to the pupil, so the upper lid can occlude it mid-blink.
+static void strip(Rig *r,Vertex previous[2],int j,Vertex a,Vertex b,U32 color,int material){
+    if(j){
+        emit(r,previous[0],previous[1],b,color,material);
+        emit(r,previous[0],b,a,color,material);
+    }
+    previous[0]=a;previous[1]=b;
+}
+static void eyeMesh(Rig *r,float k,int longHair,U32 skin,U32 hair,float opening){
+    int steps=r->detail>1?20:9;
+    Vertex eye[2],brow[2],upper[2],lower[2],lash[2];
+    const Features *f=r->features;
+    float center=.0305f*ratio(r->shape->eyes),level=f->eyeZ*.001f;
+    Vec previous={0};
+    for(int j=0;j<=steps;j++){
+        float t=2.f*j/steps-1,arc=1-t*t;
+        float x=k*(center+.0147f*t);
+        float height=level+.00105f*t;
+        float low=height-.00040f*f->lid*arc;
+        float high=low+opening*.00088f*f->lid*arc*(1-.12f*t);
+        Vec a=onFace(r,x,high,.0008f+.0034f*arc,longHair);
+        Vec b=onFace(r,x,low,.0008f+.0034f*arc,longHair);
+        Vec n=vec(k*(.32f+t*.65f),1,0);
+        Vertex top=sample(r,a,n,x-k*center,high-level-.00075f);
+        Vertex bottom=sample(r,b,n,x-k*center,low-level-.00075f);
+        strip(r,eye,j,top,bottom,0,EYE);
+        Vec fold=onFace(r,x,high+.0043f*arc,.0006f+.001f*arc,longHair);
+        Vec rim=onFace(r,x,high+.0011f*arc,.001f+.0036f*arc,longHair);
+        Vec bag=onFace(r,x,low-.0034f*arc,.0007f,longHair);
+        Vertex edge=sample(r,rim,n,t,0),crease=sample(r,fold,add(n,vec(0,0,-.32f)),t,1);
+        U32 lineColor=mixColor(skin,0x452019,88)|SKIN;
+        strip(r,lash,j,top,edge,mixColor(hair,0x1d120f,149),SOLID);
+        strip(r,upper,j,edge,crease,mixColor(skin,0x734339,95)|SKIN,SOLID);
+        strip(r,lower,j,bottom,sample(r,bag,add(n,vec(0,0,.24f)),t,1),mixColor(skin,0x944d43,64)|SKIN,SOLID);
+        if(j&&r->detail>1)line(r,previous,fold,.00033f,lineColor);
+        previous=fold;
+        float bx=k*(.033f*ratio(r->shape->eyes)+.021f*t);
+        float bz=level+f->brow*.001f+.003f*arc+.0013f*t-.002f;
+        float span=(.0003f+.0017f*arc)*(1-.40f*t);
+        Vertex left=sample(r,onFace(r,bx,bz+span,.0011f,longHair),n,t*.4f,0);
+        Vertex right=sample(r,onFace(r,bx,bz-span,.0011f,longHair),n,t*.4f,.01f);
+        U32 tint=mixColor(hair,skin,65+(int)(134*t*t))|SKIN;
+        strip(r,brow,j,left,right,tint,HAIR_FIBER);
+        if(r->detail==2&&j&&j<steps){
+            Vec tip=onFace(r,bx+k*.0026f,bz+span+.0004f*sine(17*t),.0015f,longHair);
+            Vec start=onFace(r,bx,bz-span,.00145f,longHair);
+            line(r,start,tip,.00021f,mixColor(tint,hair,75));
+        }
+    }
+}
+static void lips(Rig *r,int longHair){
+    const Features *f=r->features;
+    Vertex upper[2],lower[2],gap[2];
+    Vec last={0};
+    U32 tint=(longHair?0xb15c55:0xb97760)|SKIN;
+    if(r->shape->skin)tint=mixColor(r->shape->skin,0x8d2735,125)|SKIN;
+    for(int i=0;i<=26;i++){
+        float t=i/13.f-1,arc=1-t*t;
+        float x=t*f->mouth*.001f,z=f->lipZ*.001f+.0017f*t*t-.00042f*cosine(t*PI*2);
+        float top=z+f->lip*.00047f*arc+.00185f*mound(absF(t)-.26f,0,.31f,1);
+        float drop=r->speech*.008f*arc;
+        float low=z-f->lip*.00061f*arc-drop;
+        Vec m=onFace(r,x,z,.0008f+.0027f*arc,longHair);
+        Vec a=onFace(r,x,top,.0011f,longHair);
+        Vec edge=onFace(r,x,z-drop,.0008f+.0027f*arc,longHair);
+        Vec b=onFace(r,x,low,.001f,longHair);
+        Vec n=vec(t*.6f,1,0);
+        Vertex mid=sample(r,m,add(n,vec(0,0,-.3f)),t,0);
+        Vertex rim=sample(r,edge,add(n,vec(0,0,.22f)),t,0);
+        strip(r,upper,i,sample(r,a,n,t,.01f),mid,tint,PORE);
+        strip(r,gap,i,mid,rim,0x431f26,SOLID);
+        strip(r,lower,i,rim,sample(r,b,add(n,vec(0,0,-.4f)),t,.01f),mixColor(tint,0xf4ae93,39)|SKIN,PORE);
+        if(i)line(r,last,m,.00051f,0x6c3831);
+        last=m;
+    }
+}
+// The hairline, parted crown and locks share the same root surface.
+static Vec crown(Rig *r,float a,float t,int longHair,Vec *normal){
+    float front=cosine(a),side=sine(a);
+    float border=.86f*front-.435f+.029f*side+.027f*sine(4*a);
+    border+=.055f*clamp(2*front,0,1)-.084f*mound(side+.28f,front-1,.22f,.32f);
+    // Lift the hair at the temples to pass behind the ear. The longer
+    // section sweeps over the part and down the far side of the face.
+    float tuck=mound(0,front-.03f,1,.66f);
+    float parted=mound(side+.225f,front-1,.47f,.5f);
+    border=border*(1-tuck)+.118f*tuck;
+    if(longHair)border+=.086f*parted-.074f*mound(side-.52f,front-.90f,.41f,.37f);
+    float lat=border+(PI*.5f-border)*t;
+    a+=sine(PI*t)*((longHair?-.38f:.24f)+.041f*sine(5*a));
+    if(longHair)lat+=.014f*sine(25*a)*sq(1-t);
+    float sn=sine(a),cs=cosine(a),c=cosine(lat),s=sine(lat);
+    float sweep=sine(21*a-4*lat);
+    float wave=(.0016f*sweep+.002f*sine(5*a+2*lat))*c;
+    float quiff=(longHair?.004f:.011f)*clamp(front,0,1)*sine(PI*t);
+    *normal=vec(sn*c+.09f*sweep*cs,cs*c-.09f*sweep*sn,s);
+    float z=.122f+s*(.122f+wave+quiff);
+    // Follow the same cranium profile at the temples and above the ears.
+    Section skull=headSection(r,z,longHair);
+    float x=(.081f+wave)*c,y=(.109f+wave+quiff)*c;
+    if(z<.231f){
+        if(x<skull.width+.005f)x=skull.width+.005f;
+        if(y<skull.depth+.005f)y=skull.depth+.005f;
+    }
+    return vec(x*sn+.002f*s,y*cs+(z>.06f?-.017f:skull.front),z);
+}
+static Vec cubic(Vec a,Vec b,Vec c,Vec d,float t){
+    float u=1-t;
+    return add(add(mul(a,u*u*u),mul(b,3*u*u*t)),add(mul(c,3*u*t*t),mul(d,t*t*t)));
+}
+// Locks fan out from one part, follow the temples, then fall in front
+// of the collar on one side and behind the ear on the other.
+static void partedHair(Rig *r,U32 hair,int detail){
+    U32 seed=90872;
+    for(int side=0;side<2;side++){
+        int count=detail==2?34:16,steps=detail==2?24:12;
+        Vertex cover[25];
+        float k=side?-1.f:1.f;
+        for(int j=0;j<count;j++){
+            float u=(float)j/(count-1),wave=random01(&seed)*2-1;
+            float thick=(j%4==0?.00059f:.0038f)*(.78f+.42f*random01(&seed));
+            if(detail<2)thick=.007f;
+            float offset=.0014f*wave;
+            Vec part=vec(-.014f+.002f*k,.074f-u*.11f,.196f+.048f*sine(2.07f*u)+offset);
+            Vec crest=vec(k*(.037f+.012f*u),.075f-u*.093f,.218f+.019f*u+offset);
+            Vec turnPoint=vec(k*(.070f+.007f*u),.065f-u*.068f,.184f+.022f*u+offset);
+            Vec temple=vec(k*(.071f+.013f*u+offset),.052f-u*.058f,.124f+.037f*u);
+            if(side){
+                crest.x*=.85f;crest.z-=.012f;
+                temple.x*=.93f;
+                temple.y-=.026f;temple.z+=.020f;
+            }
+            Vec middle=vec(k*(.064f+.027f*u+offset),.047f-.084f*u,.088f+.014f*u);
+            Vec drape=vec(k*(.079f+.020f*u),.044f-.074f*u,.003f);
+            Vec end=vec(k*(.069f+.025f*u+.004f*wave),.066f-.095f*u,-.061f-.019f*wave);
+            if(side){
+                middle.y=-.056f-.023f*u;middle.x*=1.014f;
+                drape.y-=.041f;end.y-=.043f;
+            }else{
+                temple.y=.030f-.060f*u;temple.z+=.031f;
+                middle.y=-.040f-.032f*u;middle.x*=1.04f;middle.z+=.043f;
+                drape.y=-.027f-.040f*u;end.y=.036f-.094f*u;
+            }
+            U32 shade=mixColor(hair,0x966546,(int)(7+random01(&seed)*(j%4==0?68:32)));
+            Vertex pair[2],last={0},corner={0};
+            for(int j2=0;j2<=steps;j2++){
+                float t=(float)j2/steps,b=clamp((t-.43f)/.57f,0,1);
+                Vec p=t<.43f?cubic(part,crest,turnPoint,temple,t/.43f):cubic(temple,middle,drape,end,b);
+                p.x+=.0026f*k*sine(14*t+u*5+wave)*sine(t*PI);
+                float h=clamp(2*t,0,1);
+                Vec normal=unit(vec(k*(.2f+.6f*h),1-.48f*h-.52f*u,.76f-h));
+                Vertex q=sample(r,sub(p,mul(normal,.0012f)),normal,u,t*.6f);
+                if(j&&j2){
+                    emit(r,last,corner,cover[j2],hair,HAIR_FIBER);
+                    emit(r,last,cover[j2],q,hair,HAIR_FIBER);
+                }
+                if(j)corner=cover[j2];
+                last=cover[j2]=q;
+                Vec lateral=unit(vec(-.23f*k,sine(PI*t*.64f),1-clamp(3*t,0,1)));
+                Vec d=mul(lateral,thick*clamp(t*11,.04f,1)*clamp((1-t)*5,.03f,1));
+                strip(r,pair,j2,sample(r,sub(p,d),normal,u,t*.6f),sample(r,add(p,d),normal,u+.035f,t*.6f),shade,HAIR_FIBER);
+            }
+        }
+    }
+}
+static Vertex hairVertex(Rig *r,Vec p,Vec n){
+    Vertex v=sample(r,p,n,p.x*1000,p.y*1000);
+    v.bounce=p.z*1000;
+    return v;
+}
+// Sample the 256-square original analysis map, not the projected texture.
+// A focal-length change or eviction must not change the haircut.
+typedef struct {
+    float line[25],lateral[2][17],height,part,drop,sign;
+    int shortCut;
+    Rig *rig;
+    float separate[2][4][9];
+} HairShape;
+static int strandLuma(U32 q){return (int)(((q>>16)*3+((q>>8)&255)*6+(q&255))/10);}
+static int hairTone(const Makeup *m,int x,int y){
+    return strandLuma(m->hairGuide[256*limit(y,0,255)+limit(m->map->mirror?255-x:x,0,255)]);
+}
+static void measureHair(HairShape *h,const Makeup *m){
+    const Projection *a=m->map;
+    float px=clamp(m->span*1.06f,.27f,1.25f);
+    int skin=strandLuma(m->skin),hair=strandLuma(m->hair);
+    int threshold=hair+limit((skin-hair)*4/10,22,62);
+    BOOL dark=m->hairGuide&&skin-hair>45;
+    h->shortCut=m->cropped;
+    h->sign=m->sweep;
+    h->drop=0;
+    h->part=m->cropped?0:-.017f*h->sign;
+    h->height=m->cropped?.245f:.248f;
+    int top=256,ok=0;
+    float defaults[25];
+    for(int i=0;i<25;i++){
+        float x=(i-12)*5.f,offset=x*h->sign;
+        float z=(m->cropped?181:185)-.006f*x*x-(m->cropped?0:.15f*offset);
+        defaults[i]=h->line[i]=z*.001f;
+        if(!dark)continue;
+        int col=(int)(a->u-x*px),run=0;
+        if(col<3||col>252)continue;
+        for(int y=1;y<a->v-16*a->scale;y++){
+            if(hairTone(m,col,y)<threshold)run++;else run=0;
+            if(run==5){top=minI(top,y-4);break;}
+        }
+        // Work up from the forehead, above even a thick eyebrow.
+        int start=(int)(a->v-30*a->scale);
+        run=0;
+        for(int y=start;y>=2;y--){
+            int c=hairTone(m,col-1,y)+hairTone(m,col,y)+hairTone(m,col+1,y);
+            run=c<3*threshold?run+1:0;
+            if(run<3)continue;
+            // The first opaque row lies above the roots. Follow the
+            // transition into skin at the scale of the analysis image.
+            float height=m->eye+(a->v-y-2.5f)/a->scale;
+            float rootBand=clamp(2.f/a->scale,1.6f,4.f);
+            height-=rootBand*(h->shortCut?.76f:1.1f);
+            if(height<219){
+                h->line[i]=.001f*clamp(height,z-24,z+24);
+                ok++;
+            }
+            break;
+        }
+    }
+    if(ok<9){dark=FALSE;memcpy(h->line,defaults,sizeof defaults);}
+    for(int blur=0;blur<2;blur++){
+        float last=h->line[0];
+        for(int i=1;i<24;i++){
+            float v=h->line[i];
+            h->line[i]=.25f*(last+2*v+h->line[i+1]);
+            last=v;
+        }
+    }
+    if(dark&&top>1&&top<62){
+        float observed=.001f*(m->eye+(a->v-top)/a->scale);
+        h->height=clamp(observed,.245f,.256f);
+    }
+    if(dark&&!m->cropped){
+        int high=7;
+        for(int i=8;i<=17;i++)if(h->line[i]>h->line[high])high=i;
+        h->part=(high-12)*.005f;
+    }
+    for(int side=0;side<2;side++){
+        float k=side?1.f:-1.f;
+        for(int i=0;i<=16;i++){
+            float z=.10f+(h->height-.1f)*i/16;
+            float w=(m->cropped?.079f:.086f)*root(clamp(1-sq((z-.129f)/(h->height-.129f)),0,1));
+            h->lateral[side][i]=w;
+            if(!dark||i==16)continue;
+            int y=(int)(a->v+(m->eye-z*1000)*a->scale);
+            if(y<1||y>252)continue;
+            int run=0;
+            for(int j=(int)(px*121);j>5;j--){
+                int x=(int)(a->u-k*j);
+                if(x<1||x>254)continue;
+                run=hairTone(m,x,y)<threshold?run+1:0;
+                if(run==4){
+                    float width=.001f*(j+3)/px;
+                    h->lateral[side][i]=clamp(width,w-.009f,w+.016f);
+                    break;
+                }
+            }
+        }
+    }
+    if(dark&&!m->cropped){
+        int coverage=0;
+        for(int i=0;i<10;i++){
+            int x=(int)(a->u-h->sign*(57+2*i)*px);
+            int y=(int)(a->v+12*a->scale);
+            if(hairTone(m,x,y)<threshold)coverage++;
+        }
+        h->drop=eased((coverage-2)*.16f);
+    }
+}
+// Blend two neighbouring silhouette measurements across a vertical section.
+static float strandCurve(const float *line,int last,float u){
+    u=clamp(u,0,last-.0001f);
+    int j=(int)u;
+    float a=line[j],b=line[j+1],t=u-j;
+    return a+(b-a)*t+.20f*((line[maxI(0,j-1)]-2*a+b)*(1-t)+(a-2*b+line[minI(last,j+2)])*t);
+}
+static Vec hairCap(const HairShape *h,float a,float t,Vec *normal){
+    float sn=sine(a),cs=cosine(a);
+    float front=strandCurve(h->line,24,12+14*sn);
+    float edge=.041f+.092f*eased((cs+.92f)/.78f);
+    edge+=(front-edge)*eased((cs-.11f)/.52f);
+    // A heavy sweep also covers the gap between the top of the
+    // sideburn and the outermost reliable hairline measurement.
+    edge-=.0065f*h->drop*mound(a-h->sign*1.07f,0,.38f,1);
+    if(h->shortCut){
+        edge-=.014f*mound(0,cs-.30f,1,.22f);
+        edge+=.021f*eased(-cs);
+        // Follow the rim behind the ear instead of ending the crown
+        // high above a solid patch of dark scalp.
+        edge-=.014f*mound(0,cs+.50f,1,.41f);
+    }
+    edge+=.0012f*sine(17*a)+.0007f*sine(29*a);
+    float z=edge+(h->height-edge)*sine(clamp(t,0,1)*PI*.5f);
+    float lat=(z-.119f)/(h->height-.119f),c=root(clamp(1-lat*lat,0,1));
+    float measured=strandCurve(h->lateral[sn>0],16,16*(z-.1f)/(h->height-.1f));
+    float wave=.0014f*sine(9*a+4*t)+.0008f*sine(26*a+12*t)+.0007f*sine(57*a-6*t);
+    float lift=mound(0,z-.194f,1,.064f);
+    float x=(.081f+wave)*c+.007f*lift;
+    x+=.51f*(measured-x);
+    if(h->shortCut)x+=.003f*lift;
+    else x+=(.005f+.003f*h->drop*sn*h->sign)*c;
+    x=clamp(x,(.078f+.005f*lift)*c,.108f*c);
+    float y=(.109f+wave)*c+.010f*lift;
+    if(h->shortCut){
+        float nape=eased((.136f-z)/.088f)*eased(-cs);
+        y-=.022f*nape;
+        // Taper the last few rows into the scalp instead of leaving a
+        // horizontal shelf at the nape or above the forehead.
+        float end=1-eased(t*4.5f);
+        y-=end*(.010f*nape+.008f*eased(cs));
+        x-=end*.005f;
+        z+=.0035f*end*sine(7*a);
+    }
+    // Tuck the root against the scalp. Start the growth parallel to
+    // the forehead before bending outward into the swept crown.
+    float rootInset=(h->shortCut?.007f:.004f)*(1-eased(t*5))*eased(cs+.22f);
+    y-=rootInset*.94f;
+    x-=rootInset*.1f;
+    float u=clamp(t,0,1);
+    z+=(wave*1.8f+.001f*sine(15*a))*c*eased(u*5);
+    if(!h->shortCut){
+        // A shallow part separates the two arcs of the crown.
+        float part=sn*x+.004f*h->sign*u-h->part;
+        float valley=mound(part,0,.008f,1)*eased(.48f+cs*c);
+        z-=.005f*valley;
+        y-=.003f*c*valley;
+        float tuck=(1-eased(t*4))*eased(cs*1.8f);
+        y-=.011f*tuck;
+        x-=.007f*tuck;
+    }
+    Vec p=vec(sn*x+.004f*h->sign*u,y*cs-.018f,z);
+    float base=eased(u*(h->shortCut?3.8f:6.5f));
+    if(base<1){
+        Vec scalp=headPoint(h->rig,a,z,!h->shortCut);
+        float raise=t<0?-.003f:.00045f+.0035f*eased(u*9);
+        scalp=add(scalp,vec(sn*raise,cs*raise,0));
+        p=add(scalp,mul(sub(p,scalp),base));
+    }
+    *normal=vec(sn*c,cs*c,lat);
+    return p;
+}
+static Vec fallPoint(float u,float t,Vec *normal){
+    float a=1.84f+u*(2*PI-3.68f),front=cosine(u*PI);
+    float turn=.078f*eased(t/.28f)-.50f*eased((t-.34f)/.45f);
+    a+=front*turn+.039f*sine(8*t+u*13)+.029f*sine(6*t+u*31);
+    float wave=.0024f*sine(13*t+23*u)+.0014f*sine(97*u-5*t);
+    float end=.095f+.003f*front+.008f*sine(22*u)+.005f*sine(49*u)+.002f*sine(91*u);
+    float z=.164f-(.164f+end)*t;
+    float w=.085f+.007f*sine(6*t)+.014f*t+.018f*t*t*t+wave;
+    w+=.003f*front*eased(t*4)*sine(PI*t);
+    float d=.098f+.009f*sine(PI*t)+.004f*t*t+wave;
+    *normal=vec(sine(a),cosine(a),.21f-.36f*t);
+    return vec(w*sine(a),d*cosine(a)-.019f,z);
+}
+// The lock at the more covered temple follows the subject's part. A
+// broad front lock stays clear of the ear; rear strands pass behind it.
+static Vec sweepPoint(const HairShape *h,float u,float t,Vec *normal){
+    float k=h->sign,wave=sine(24*u),drop=h->drop;
+    Vec start=vec(h->part,.062f-.054f*u,.191f+.044f*u);
+    Vec ridge=vec(.034f*k,.081f-.050f*u,.219f+.027f*u);
+    Vec bend=vec(.069f*k,.076f-.056f*u,.163f+.053f*u);
+    Vec temple=vec(k*(.065f+.018f*u),.033f-.089f*u,.138f+.018f*u);
+    Vec fold=vec(k*(.070f+.028f*u),-.040f-.04f*u,.091f);
+    Vec curl=vec(k*(.071f+.019f*u),-.021f-.054f*u,-.020f);
+    Vec tip=vec(k*(.064f+.034f*u+.004f*wave),.023f-.070f*u,
+        -.080f+.011f*u+.006f*wave+.003f*cosine(39*u));
+    Vec p=t<.41f?cubic(start,ridge,bend,temple,t/.41f):
+        cubic(temple,fold,curl,tip,(t-.41f)/.59f);
+    float drape=eased((.18f-p.z)/.045f);
+    float tuck=eased((.141f-p.z)/.021f)*eased((p.z-.060f)/.017f);
+    // Carry the main sweep over the temple and behind the ear.
+    float lower=eased((.170f-p.z)/.099f);
+    float width=sine(u*PI*.78f),roll=eased((u-.58f)*2.8f);
+    float y=.043f-.037f*u-.006f*roll+.003f*sine(11*t+u*2);
+    float x=.059f+.031f*width-.010f*roll+.002f*sine(13*t+8*u);
+    float ends=eased((.028f-p.z)/.097f);
+    x+=lower*(.004f*width-.003f+.002f*wave)+ends*(.019f*u+.005f*wave);
+    y-=lower*(.085f-.006f*u)+ends*(-.058f+.021f*u+.004f*sine(11*t+u*15));
+    x+=tuck*.004f*eased((.124f-p.z)/.021f);
+    p.y+=tuck*clamp(-.045f-p.y,-.08f,0);
+    p.x+=drop*drape*(k*x-p.x);
+    p.y+=drop*drape*(y-p.y);
+    p.z+=drop*ends*(.006f*sine(15*u+1.1f)+.003f*sine(64*u));
+    p.x+=k*(.0020f*sine(13*t+3*u)+.0006f*sine(10*t+56*u))*sine(t*PI);
+    *normal=unit(vec(k*(.35f+u*.71f),1-.93f*u,.47f-.66f*t));
+    return p;
+}
+static Vec guidePoint(const HairShape *h,int section,float u,float t,Vec *n){
+    if(section==3){
+        // Comb separate locks from the temple. Adjacent locks follow
+        // slightly different curves around the ear, then flare at the tips.
+        float strand=sine(16*u+1.2f),turn=eased(t*2.15f),tip=eased((t-.55f)*2.22f);
+        float z=.182f-t*(.256f+.008f*sine(11*u)+.003f*sine(22*u)+.009f);
+        float blend=eased(t*5);
+        float x=.048f+.019f*u+.003f*sine(10*t+1.7f*u)+.009f*turn;
+        x+=(.008f+.016f*u)*blend;
+        x+=.002f*strand*turn+.003f*sine(15*t+4*u)*tip;
+        float y=.008f+.039f*(1-eased(t*3))-.010f*u+.002f*sine(13*t+5*u);
+        y+=.003f*strand-.036f*eased((t-.35f+.14f*u)*3.7f)+(.050f-.049f*u)*tip;
+        y-=.003f*(1-blend);
+        x+=.005f*(1-blend);
+        y+=.006f*mound(t-.21f,0,.16f,1);
+        // Inner wisps pass the temple, outer locks pass over the ear
+        // and join the back before their ends turn over the shoulder.
+        float around=eased((t-.08f)*5)*eased((.78f-t)*3);
+        float back=eased((u-.09f)*1.4f);
+        y-=around*back*(.046f-.028f*turn);
+        x+=around*.002f*eased((u-.22f)*5);
+        float ear=eased((.143f-z)/.028f)*eased((z-.045f)/.022f);
+        x+=ear*.005f*eased((u-.12f)*5);
+        x+=tip*(.007f*u-.007f+.004f*strand);
+        *n=unit(vec(h->sign*(.19f+u*.60f),1,.33f-.43f*t));
+        return vec(x*h->sign,y,z);
+    }
+    if(section==2)return sweepPoint(h,u,t,n);
+    if(section==1)return fallPoint(u,t,n);
+    return hairCap(h,(u-.5f)*2*PI,t,n);
+}
+// Resolve the lock against the collar and shoulders in torso space.
+// Transform just the correction back to the head, keeping the follicle
+// and the rigid part of the crown in their original coordinates.
+static Vec lockContact(const Rig *r,Vec p,float weight){
+    if(!r->collarWidth||weight<=0)return p;
+    Vec pivot=vec(0,-.024f,.048f);
+    Vec q=r->nodCos?add(pivot,headRotation(r,sub(p,pivot))):p;
+    float cs=cosine(r->collarYaw),sn=sine(r->collarYaw);
+    float x=cs*q.x-sn*q.y,y=sn*q.x+cs*q.y+.030f-r->collarLean*q.z;
+    float width=r->collarWidth,rad=root(x*x+y*y);
+    float neck=(.053f+.021f*eased((.012f-q.z)/.043f))*width;
+    float push=clamp(neck-rad,0,.026f)/clamp(rad,.001f,1);
+    float dx=x*push,dy=y*push;
+    float top=-.063f-.027f*sq(x/(.145f*width))-.038f*sq(y/(.087f*width));
+    float lift=clamp(top-q.z,0,.036f);
+    // Slide down the shoulder slope instead of flattening the whole
+    // bottom row against a horizontal plane.
+    dx+=lift*x*4.2f;
+    dy+=lift*y*6;
+    float dz=lift*.68f;
+    Vec d=vec(cs*dx+sn*dy,cs*dy-sn*dx,dz);
+    if(r->nodCos){
+        float z=d.x*r->tiltSin+d.z*r->tiltCos;
+        d=vec(d.x*r->tiltCos-d.z*r->tiltSin,d.y*r->nodCos+z*r->nodSin,
+            z*r->nodCos-d.y*r->nodSin);
+    }
+    return add(p,mul(d,weight));
+}
+// All strands on the same guide share a continuous bending field.
+// Limit layer separation to keep fine strands attached to their lock.
+static Vec bentGuide(const HairShape *h,int section,float u,float t,Vec *n){
+    if(section){
+        float end=eased((t-.58f)*2.55f);
+        t+=end*(.012f+.016f*sine(17*u+section*3)+.012f*sine(37*u+section));
+    }
+    Vec p=guidePoint(h,section,u,t,n);
+    if(!section||p.z>=.104f)return p;
+    const Rig *r=h->rig;
+    float bend=eased((.104f-p.z)/.193f);
+    float weight=bend*(.92f+.08f*sine(21*u+section));
+    int k=section-1;
+    Vec motion=mixV(r->lockOffset[1],r->lockOffset[k],.68f);
+    float angle=weight*clamp(.32f*r->lockTurn[1]+.68f*r->lockTurn[k],-.19f,.19f);
+    float x=p.x,y=p.y+.018f,cs=cosine(angle),sn=sine(angle);
+    // Gravity expressed in the nodding head's coordinates.
+    float length=clamp(.104f-p.z,0,.22f);
+    float dx=clamp(motion.x,-.023f,.023f)+length*r->tiltSin;
+    float dy=clamp(motion.y,-.023f,.023f)-length*r->nodSin;
+    p.x=x*cs-y*sn+weight*dx;
+    p.y=y*cs+x*sn-.018f+weight*dy;
+    p.z+=weight*(clamp(motion.z,-.009f,.009f)+(dx*dx+dy*dy)*2.4f);
+    *n=vec(n->x*cs-n->y*sn,n->y*cs+n->x*sn,n->z);
+    return p;
+}
+// Broad phase for the two crossing curtains. Sample directed separation
+// at four stations down the shaft and push neighbours apart in the
+// front/back direction. Interpolate the same corrections onto all fibres.
+static __declspec(noinline) void separateLocks(HairShape *h){
+    memset(h->separate,0,sizeof h->separate);
+    for(int j=0;j<4;j++){
+        Vec layer[2][9],n;
+        for(int k=0;k<2;k++)for(int i=0;i<9;i++){
+            float t=(k?.38f:.57f)+(k?.205f:.143f)*j;
+            layer[k][i]=bentGuide(h,2+k,i*.125f,t,&n);
+        }
+        for(int i=0;i<9;i++)for(int l=0;l<9;l++){
+            Vec d=sub(layer[1][i],layer[0][l]);
+            float radius=.015f;
+            float distance=sq(d.x)+sq(d.z)*.24f;
+            if(distance>=sq(radius))continue;
+            float push=.48f*clamp(root(sq(radius)-distance)-d.y,0,.011f);
+            push*=1-distance/sq(radius);
+            if(push>h->separate[0][j][l])h->separate[0][j][l]=push;
+            if(push>h->separate[1][j][i])h->separate[1][j][i]=push;
+        }
+    }
+}
+static Vec tuft(const HairShape *h,int section,float u,float t,Vec *n){
+    Vec p=bentGuide(h,section,u,t,n);
+    if(section&&p.z<.104f){
+        float bend=eased((.104f-p.z)/.193f);
+        if(section>=2&&h->drop>.72f){
+            int k=section-2;
+            float v=clamp((t-(k?.38f:.57f))/(k?.205f:.143f),0,2.9999f);
+            int j=(int)v;
+            float a=strandCurve(h->separate[k][j],8,u*8);
+            float b=strandCurve(h->separate[k][j+1],8,u*8);
+            p.y+=bend*(k?1:-1)*(a+(b-a)*(v-j));
+        }
+        p=lockContact(h->rig,p,bend);
+    }
+    return p;
+}
+// Longitudinal reflection from a strand. Tangents include the posed
+// head rotation and non-uniform scale. Two shifted lobes approximate
+// the cuticle reflection and the broader internal reflection.
+static float strandSheen(Rig *r,Vec point,Vec tangent,Vec normal,float shift){
+    if(r->nodCos){
+        tangent=headRotation(r,tangent);
+        normal=headRotation(r,normal);
+    }
+    float x=tangent.x*r->scale.x,y=tangent.y*r->scale.y;
+    Vec t=unit(vec(x*r->cs-y*r->sn,x*r->sn+y*r->cs,tangent.z*r->scale.z));
+    Vec n=normalOf(r,normal),v=unit(sub(r->eye,point));
+    Vec halfWay=unit(add(v,r->light));
+    float along=dot(t,halfWay),across=dot(n,halfWay);
+    float primary=clamp(1-sq(along+(.052f+shift)*across),0,1);
+    float secondary=clamp(1-sq(along-(.151f-shift)*across),0,1);
+    primary=sq(sq(sq(primary)));
+    primary=sq(sq(sq(primary)));
+    secondary=sq(sq(sq(sq(secondary))));
+    float facing=clamp(dot(n,v),0,1),lit=dot(n,r->light);
+    float rim=sq(1-facing),transmit=rim*eased(.2f-lit)*eased(.24f-dot(v,r->light));
+    float spec=(primary*.77f+secondary*.33f)*eased(.65f+lit)*(.82f+.18f*rim);
+    return spec+.84f*transmit;
+}
+// Small convex sections give locks thickness and rounded shoulders.
+// Keep the edges buried in the undercoat and split their tips at
+// different lengths, with a separate deterministic seed per section.
+static void hairLocks(Rig *r,const HairShape *h,int section,U32 hair){
+    int count=section==0?60:section==1?40:section==2?20:18;
+    int steps=section==0?14:18;
+    U32 seed=9187+113*section;
+    for(int i=0;i<count;i++){
+        float u=(i+.22f+.56f*random01(&seed))/count;
+        float phase=6.28f*random01(&seed);
+        float span=(section==0?.0058f:section==1?.0049f:.0037f)*(.66f+.55f*random01(&seed));
+        float lift=.0015f+.0025f*random01(&seed);
+        float length=section?.965f+.117f*random01(&seed):.64f+.31f*random01(&seed);
+        float comb=section?.014f*sine(phase):h->shortCut?.116f:(u>.5f?-.082f:.082f);
+        float shade=.13f+.68f*random01(&seed);
+        Vertex prev[4];
+        Vec prior={0};
+        for(int j=0;j<=steps;j++){
+            float t=(float)j/steps;
+            float s=u+comb*t+.003f*sine(phase+t*7);
+            float taper=eased(t*6)*eased((1-t)*4);
+            float along=section?t*length:.174f+t*(length-.174f);
+            Vec n,p=tuft(h,section,s,along,&n);
+            Vec tangent=j?sub(p,prior):vec(0,0,section?-1.f:1.f);
+            Vec width=unit(cross(n,tangent));
+            prior=p;
+            Vertex last={0},corner={0};
+            for(int k=0;k<4;k++){
+                float a=(k-1.5f)/1.5f;
+                Vec q=add(p,mul(width,a*span*taper));
+                q=add(q,mul(n,(lift*(1-a*a)-.00065f)*taper-(section?0:.005f*(1-eased(5*t)))));
+                Vec normal=unit(add(n,mul(width,a*.65f)));
+                Vertex v=hairVertex(r,q,normal);
+                v.sheen=taper*(.63f+.35f*shade)*strandSheen(r,v.p,tangent,normal,.035f*a);
+                if(section){
+                    v.u=shade+a*.052f;v.v=t;v.bounce=0;
+                }
+                if(j&&k){
+                    int mat=section?LOCK_MAP:HAIR_MAP;
+                    emit(r,corner,prev[k],v,hair,mat);
+                    emit(r,corner,v,last,hair,mat);
+                }
+                if(j)corner=prev[k];
+                last=prev[k]=v;
+            }
+        }
+    }
+}
+// Grow tapered ribbons along scalp, nape and temple guides. The width
+// vector is transported in strand space. No camera-facing billboards or
+// per-frame random seed, so the geometry stays fixed during a head turn.
+static void strands(Rig *r,const HairShape *h,int section,U32 *seed,U32 hair){
+    int count=section==0?196:section==1?264:section==2?166:102;
+    for(int i=0;i<count;i++){
+        float u=(i+random01(seed))/count;
+        float phase=random01(seed)*6.28f,drift=random01(seed)-.5f;
+        float loose=.00025f+.00135f*random01(seed);
+        float length=.988f+.068f*random01(seed);
+        float size=.00014f+.00017f*random01(seed);
+        if(section==3)size*=.75f;
+        if(section){length+=.070f*random01(seed);loose*=1.1f;}
+        if(i%7==0){loose*=2.0f;size*=.83f;}
+        if(section==2&&i%5==0){loose+=.003f;length+=.035f;}
+        float tilt=h->shortCut?.16f:(u>.5f?-.14f:.14f);
+        float shade=random01(seed);
+        int steps=section==2?24:section==3?22:16;
+        Vertex strand[2];
+        Vec prior={0};
+        for(int j=0;j<=steps;j++){
+            float t=(float)j/steps;
+            float curve=.0035f*sine(phase+8*t)+drift*.012f*t;
+            if(!section)curve+=tilt*t*eased((.38f-absF(u-.5f))/.24f);
+            Vec n,p=tuft(h,section,u+curve,t*length,&n);
+            p=add(p,mul(n,loose*(.62f+.38f*sine(phase+t*7))*eased(t*10)));
+            Vec tangent=j?sub(p,prior):vec(0,0,section?-1.f:1.f);
+            Vec d=mul(unit(cross(n,tangent)),size*eased((1-t)*8)*eased(t*12));
+            prior=p;
+            Vertex left=sample(r,sub(p,d),n,shade,t),right=sample(r,add(p,d),n,shade,t);
+            left.bounce=right.bounce=-1;
+            left.sheen=right.sheen=(.48f+.75f*shade)*strandSheen(r,left.p,tangent,n,.13f*drift);
+            strip(r,strand,j,left,right,hair,LOCK_MAP);
+        }
+    }
+}
+// A few small hairs emerge from the skin before the dense crown begins.
+// Their feet follow the same cross-sections as the head. Direction and
+// length vary per follicle, staying fixed in the actor's coordinates.
+static void hairlineFibres(Rig *r,const HairShape *h,int detail){
+    U32 seed=0x59bc;
+    int count=detail==2?364:82,steps=detail==2?6:3;
+    for(int i=0;i<count;i++){
+        float a=3.36f*((i+random01(&seed))/count-.5f);
+        float side=a>0?1.f:-1.f;
+        float temple=mound(absF(a)-1.19f,0,.38f,1);
+        float spread=.0014f+.007f*random01(&seed)+.003f*temple;
+        float angle=side*(-.01f+.16f*random01(&seed))-.035f*h->sign;
+        float width=.00012f+.00019f*random01(&seed);
+        float height=.00045f+.0013f*random01(&seed);
+        float phase=random01(&seed)*6.28f;
+        Vec n,base=hairCap(h,a,0,&n);
+        float endZ=base.z+.004f+.006f*random01(&seed);
+        float offset=.6f+random01(&seed)*2.3f;
+        Vertex prev[2];
+        Vec last={0};
+        for(int j=0;j<=steps;j++){
+            float t=(float)j/steps;
+            float z=base.z-spread+t*(endZ-base.z+spread);
+            float arc=a+angle*(t-.35f)+.018f*sine(phase+t*5);
+            Vec axis=vec(sine(arc),cosine(arc),0);
+            Vec p=headPoint(r,arc,z,!h->shortCut);
+            p=add(p,mul(axis,.00045f+height*sine(t*PI)));
+            Vec tangent=j?sub(p,last):vec(0,0,1);
+            Vec d=mul(unit(cross(axis,tangent)),width*sine(PI*t));
+            last=p;
+            // Sample slightly higher along the photographed hairline for
+            // local root pigment without high-contrast stippling.
+            Vertex left=hairVertex(r,sub(p,d),axis),right=hairVertex(r,add(p,d),axis);
+            left.sheen=right.sheen=.34f*strandSheen(r,left.p,tangent,axis,0);
+            left.bounce+=offset*(.3f+1.8f*t);
+            right.bounce=left.bounce;
+            strip(r,prev,j,left,right,r->makeup->hair,ROOT_MAP);
+        }
+    }
+}
+// The small hairs below a swept part fall towards the ear. Anchor
+// them on the measured hairline and let them end at different heights.
+static void templeFibres(Rig *r,const HairShape *h,U32 hair){
+    U32 seed=51879;
+    for(int i=0;i<130;i++){
+        float u=(i+random01(&seed))/130;
+        float a=h->sign*(.62f+.55f*u);
+        Vec n,root=hairCap(h,a,0,&n);
+        float reach=.010f+.017f*u+.012f*random01(&seed);
+        float drift=.14f+.23f*random01(&seed);
+        float lift=.0009f+.0016f*random01(&seed);
+        float width=.00013f+.00023f*random01(&seed);
+        float offset=2+9*random01(&seed);
+        float phase=6.28f*random01(&seed);
+        Vertex prev[2];
+        Vec last={0};
+        for(int j=0;j<=10;j++){
+            float t=.1f*j;
+            float z=root.z+.008f-t*reach;
+            float arc=a+h->sign*(drift*t+.019f*sine(phase+5*t));
+            Vec axis=vec(sine(arc),cosine(arc),0);
+            Vec p=headPoint(r,arc,z,TRUE);
+            p=add(p,mul(axis,.0008f+lift*sine(PI*t*.86f)));
+            Vec tangent=j?sub(p,last):vec(0,0,-1);
+            Vec d=mul(unit(cross(axis,tangent)),width*sine(PI*t));
+            last=p;
+            Vertex left=hairVertex(r,sub(p,d),axis),right=hairVertex(r,add(p,d),axis);
+            left.sheen=right.sheen=.42f*strandSheen(r,left.p,tangent,axis,0);
+            left.bounce+=offset*(1.4f-.7f*t);
+            right.bounce=left.bounce;
+            strip(r,prev,j,left,right,hair,ROOT_MAP);
+        }
+    }
+}
+static void fittedHair(Rig *r,int detail,U32 hair){
+    HairShape h;
+    measureHair(&h,r->makeup);
+    h.rig=r;
+    if(!h.shortCut&&h.drop>.72f)separateLocks(&h);
+    int samples=detail==2?100:40;
+    static Vertex ring[101];
+    U32 seed=425;
+    hairlineFibres(r,&h,detail);
+    if(detail==2&&h.drop>.72f)templeFibres(r,&h,hair);
+    for(int section=0;section<(h.shortCut?1:h.drop>.72f?4:3);section++){
+        int steps=detail==2?26:11;
+        int first=section?0:-1;
+        int count=section==3?samples/2:section==2?samples/2:samples;
+        int mat=section?LOCK_MAP:HAIR_MAP;
+        for(int row=first;row<=steps;row++){
+            Vertex prev={0},last={0};
+            for(int j=0;j<=count;j++){
+                float u=(float)j/count,t=(float)row/steps;
+                Vec n,p=tuft(&h,section,u,t,&n);
+                Vertex v=hairVertex(r,p,n);
+                if(row>1){
+                    Vec unused;
+                    Vec prior=tuft(&h,section,u,t-.5f/steps,&unused);
+                    float coverage=section?.26f*eased((t-.05f)*5):.45f;
+                    v.sheen=coverage*strandSheen(r,v.p,sub(p,prior),n,0);
+                }
+                if(section){
+                    v.u=section==1?.5f+.46f*cosine(6*PI*u)+.029f*sine(11*t+7*u):u;
+                    v.v=t;v.bounce=0;
+                }
+                if(row>first&&j){
+                    int layer=!section&&row<=1&&v.v>0?FACE_MAP:mat;
+                    emit(r,last,ring[j],v,hair,layer);
+                    emit(r,last,v,prev,hair,layer);
+                }
+                if(row>first)last=ring[j];
+                prev=ring[j]=v;
+            }
+        }
+        if(detail==2){
+            hairLocks(r,&h,section,hair);
+            strands(r,&h,section,&seed,hair);
+        }
+    }
+}
+static void hairMesh(Rig *r,int longHair,int detail,U32 hair){
+    if(r->makeup){fittedHair(r,detail,hair);return;}
+    int sides=detail==2?64:detail?36:20,rows=detail==2?14:9;
+    Vertex ring[65];
+    for(int i=0;i<=rows;i++){
+        Vertex prev={0},last={0};
+        for(int j=0;j<=sides;j++){
+            float u=(float)j/sides,t=(float)i/rows;
+            Vec n;
+            Vec p=crown(r,(u-.5f)*2*PI,t,longHair,&n);
+            Vertex v=sample(r,p,n,3*u+.042f*sine(PI*t),t*.58f);
+            if(i&&j){
+                U32 strand=mixColor(hair,0xa57251,(j*19%7)*(r->shape->hair?3:5));
+                emit(r,last,ring[j],v,strand,HAIR_FIBER);emit(r,last,v,prev,strand,HAIR_FIBER);
+            }
+            if(i)last=ring[j];
+            ring[j]=v;prev=v;
+        }
+    }
+    // Tapered hairline fibres cover the hard boundary of the base cap.
+    if(detail>1){
+        U32 seed=711;
+        for(int j=0;j<140;j++){
+            float alpha=-1.58f+(j+random01(&seed))*.0225f;
+            float distance=.20f+.29f*random01(&seed);
+            U32 color=mixColor(hair,0x98684a,(int)(random01(&seed)*62));
+            Vertex pair[2];
+            for(int i=0;i<=8;i++){
+                float t=i/8.f,v=t*distance-.012f*sine(j*.51f);
+                float a=alpha+.025f*sine(PI*t+j);
+                Vec n;
+                Vec q=crown(r,a,v,longHair,&n);
+                q=add(q,mul(n,.00035f+.0005f*sine(t*PI)));
+                Vec d=mul(vec(cosine(a),-sine(a),0),.00008f+.00026f*sine(t*PI));
+                strip(r,pair,i,sample(r,sub(q,d),n,0,v),sample(r,add(q,d),n,.01f,v),color,HAIR_FIBER);
+            }
+        }
+    }
+    if(!longHair){
+        for(int k=-1;k<=1;k+=2)
+            rod(r,vec(k*.065f,.019f,.15f),vec(k*.068f,.018f,.105f),.009f,.002f,hair,WOOD,8);
+        return;
+    }
+    partedHair(r,hair,detail);
+    // Layer curved, tapered locks from the temples to the nape. Each strip
+    // has a rounded crest and a separate tip, following the head in motion.
+    int locks=detail>1?63:26;
+    for(int j=0;j<locks;j++){
+        float a=1.51f+(2*PI-3.09f)*j/(locks-1);
+        float wave=sine(7.12f*j),fall=.077f+.008f*wave+.005f*cosine(1.71f*j);
+        float len=.171f+.019f*cosine(a);
+        Vertex previous[5];
+        for(int i=0;i<=13;i++){
+            float t=i/13.f;
+            float sweep=(PI-a)/1.7f;
+            float angle=a+.058f*sine(8*t+a*4)+sweep*(.37f*mound(0,t-.27f,1,.28f)-.24f*t*t);
+            float radius=.074f+.006f*sine(PI*t)+.004f*sine(9*t+j)+.003f*wave+.012f*t*t;
+            float width=.105f*clamp((1-t)*3.8f,.03f,1);
+            Vertex corner={0},left={0};
+            for(int m=0;m<5;m++){
+                float f=(m-2)*.5f,b=angle+f*width;
+                float dx=sine(b),dy=cosine(b);
+                float h=radius+.004f*(1-f*f);
+                Vec p=vec(dx*h,dy*(h+.015f)-.017f+.009f*t*t,len-(len+fall)*t-.007f*f*f);
+                Vec n=vec(dx+.42f*f*dy,dy-.42f*f*dx,.2f-.34f*t);
+                Vertex v=sample(r,p,n,f*.055f+.013f*sine(4*t),t*.45f);
+                if(i&&m){
+                    U32 tint=mixColor(hair,0xae7053,8+((j*5+3*m)%9)*(r->shape->hair?2:4));
+                    emit(r,corner,previous[m],v,tint,HAIR_FIBER);emit(r,corner,v,left,tint,HAIR_FIBER);
+                }
+                if(i)corner=previous[m];
+                previous[m]=v;left=v;
+            }
+        }
+    }
+}
+static void earMesh(Rig *r,float k,U32 skin,int detail){
+    if(r->makeup&&r->makeup->map[SIDE_REF].pixels){
+        // The root is flush against the temporal bone. Tilt the bowl so
+        // its posterior rim is visible from the front. The curled helix
+        // returns under itself, merging into a fleshy lobe at its base.
+        static const float radius[]={0,.19f,.36f,.49f,.61f,.72f,.80f,.89f,.96f,1,.96f,.935f};
+        static const float relief[]={2.2f,2.4f,4.1f,6.4f,5.3f,4.7f,6.4f,8.7f,8.4f,6.5f,3.2f,-6.f};
+        int points=detail==2?40:detail?20:12;
+        float grow=clamp(r->makeup->length/109.f,.96f,1.06f);
+        Vertex prior[41];
+        for(int i=0;i<COUNT(radius);i++){
+            Vertex last={0},prev={0};
+            for(int j=0;j<=points;j++){
+                float a=2*PI*j/points,c=cosine(a),s=sine(a);
+                float u=c*radius[i],v=s*radius[i],lobe=eased((-v-.46f)*2.3f);
+                float z=.0955f+.0275f*v*grow;
+                float y=-.019f+(.0155f*u*(1+.13f*v)-.0058f*v)*grow;
+                Section skull=headSection(r,z,!r->makeup->cropped);
+                float surface=skull.width*root(clamp(1-sq((y-skull.front)/skull.depth),0,1));
+                float rise=relief[i]-6.7f*u+1.25f*v;
+                float bulb=1.3f+11.f*root(clamp(1.f-v*v,0,1))-4.f*u;
+                rise+=(bulb-rise)*lobe;
+                rise+=2.8f*mound(u-.55f,v+.12f,.34f,.25f);
+                rise+=1.8f*mound(u+.56f,v-.75f,.7f,.8f);
+                if(i==COUNT(radius)-2)rise-=2*lobe;
+                if(i==COUNT(radius)-1)rise=-6;
+                float x=surface+.001f*grow*rise;
+                float curl=i>=9?1.3f:i==8?.48f:i==7?-.35f:0;
+                Vec normal=vec(k,c*curl+.43f,s*curl-.16f);
+                Vertex current=sample(r,vec(k*x,y,z),normal,rise,u);
+                current.bounce=v;
+                if(i&&j){
+                    emit(r,last,prior[j],current,skin,EAR_MAP);
+                    emit(r,last,current,prev,skin,EAR_MAP);
+                }
+                if(i)last=prior[j];
+                prior[j]=current;prev=current;
+            }
+        }
+        return;
+    }
+    int n=detail==2?24:12;
+    // A pinna with a curled outer rim, tilted bowl, inner fold and lobe.
+    static const float radius[]={0,.29f,.48f,.66f,.83f,1,.91f};
+    static const float rise[]={.069f,.07f,.074f,.072f,.077f,.074f,.060f};
+    Vertex ring[25];
+    for(int i=0;i<COUNT(radius);i++){
+        Vertex last={0},prev={0};
+        for(int j=0;j<=n;j++){
+            float a=2*PI*j/n,c=cosine(a),s=sine(a),v=radius[i];
+            float z=.101f+.027f*s*v;
+            float y=-.003f+.015f*c*v*(1+.19f*s)-.006f*s*v;
+            float x=rise[i]-.005f*c*v+.002f*s*v;
+            float rim=i>=5?1.2f:i==4?.3f:i==3?-.4f:.2f;
+            Vec normal=vec(k,c*rim+.2f,s*rim-.18f);
+            if(r->makeup){
+                y-=.019f;
+                float grow=clamp(r->makeup->length/109.f,.95f,1.08f);
+                z=.101f+(z-.101f)*grow;
+                x+=(grow-1)*.047f*v;
+                // Keep the ear bowl outside the skull even on a broad head.
+                // Only the last return ring is allowed to dip into the skin.
+                if(i<COUNT(radius)-1){
+                    Section skull=headSection(r,z,1);
+                    float surface=skull.width*root(clamp(1-sq((y-skull.front)/skull.depth),0,1));
+                    float clearance=surface+.001f+(i==4?.0025f:0);
+                    if(x<clearance)x=clearance;
+                }
+            }
+            Vertex current=sample(r,vec(k*x,y,z),normal,c*v*.2f,s*v*.2f);
+            if(i&&j){
+                U32 tint=mixColor(skin,0x7c3825,i<3?104:i==4?42:8)|SKIN;
+                emit(r,last,ring[j],current,tint,PORE);
+                emit(r,last,current,prev,tint,PORE);
+            }
+            if(i)last=ring[j];
+            prev=ring[j]=current;
+        }
+    }
+    if(detail==2&&!r->makeup){
+        oval(r,vec(k*.072f,.003f,.096f),vec(.003f,.004f,.005f),skin,SOLID,8,5);
+        oval(r,vec(k*.071f,-.002f,.079f),vec(.004f,.007f,.007f),skin,SOLID,8,5);
+    }
+}
+void faceDetails(Rig *r,int longHair,int detail,U32 skin,U32 hair,float opening){
+    Features base=*r->features;
+    const Features *saved=r->features;
+    if(!base.eyeZ)base.eyeZ=111;
+    if(!base.lid)base.lid=9;
+    if(!base.brow)base.brow=16;
+    if(!base.noseZ)base.noseZ=76;
+    if(!base.wing)base.wing=17;
+    if(!base.lipZ)base.lipZ=43;
+    if(!base.mouth)base.mouth=25;
+    if(!base.lip)base.lip=12;
+    if(r->makeup&&r->makeup->trace.rows){
+        base.noseZ=(int)(r->makeup->nose+.5f);
+        base.lipZ=(int)(r->makeup->mouth+.5f);
+    }
+    r->features=&base;
+    if(r->makeup)fittedMesh(r,longHair,detail,opening);
+    else headMesh(r,longHair,skin,detail);
+    for(int side=-1;side<=1;side+=2){
+        float k=(float)side;
+        earMesh(r,k,skin,detail);
+        if(!detail||r->makeup)continue;
+        eyeMesh(r,k,longHair,skin,hair,opening);
+        // Inset the nostril along the nasal surface so that it cannot float
+        // past the silhouette when the head rotates.
+        Vertex rim[2];
+        for(int j=0;j<=10;j++){
+            float t=j*.2f-1,x=k*(base.wing*.00055f+t*.0034f);
+            float z=base.noseZ*.001f-.0072f+.0007f*t,h=.00115f*(1-t*t);
+            Vec n=vec(.1f*k,.6f,-.55f);
+            strip(r,rim,j,sample(r,onFace(r,x,z+h,.00055f,longHair),n,t,0),
+                sample(r,onFace(r,x,z-h,.00055f,longHair),n,t,0),0x502e24,SOLID);
+        }
+    }
+    if(detail&&!r->makeup)lips(r,longHair);
+    hairMesh(r,longHair,detail,hair);
+    r->features=saved;
+}

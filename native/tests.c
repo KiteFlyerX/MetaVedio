@@ -1,0 +1,606 @@
+#include "ui.h"
+#include "drama.h"
+#define CHECK(test) do{if(!(test)){logLine(L"FAILED " #test L"\r\n");return 1;}}while(0)
+static Project p,copy;
+static Surface s;
+static Movie movie;
+
+// Fixed model replies exercise the actual data path offline, without credentials.
+static const WCHAR *const sceneReplies[]={
+    L"{\"choices\":[{\"message\":{\"content\":\"{\\\"action\\\":\\\"approach\\\",\\\"target\\\":3,\\\"line\\\":\\\"那阵船笛，还是老渡船？\\\",\\\"memory\\\":\\\"她也许还留着船钥匙。\\\"}\"}}]}",
+    L"{\"id\":\"fake\",\"choices\":[{\"message\":{\"content\":\"{\\\"target\\\":2,\\\"action\\\":\\\"greet\\\",\\\"line\\\":\\\"哥？你还听得出来！\\\",\\\"memory\\\":\\\"他认出了船笛。\\\"}\"}}],\"usage\":{\"tokens\":17}}",
+    L"{\"choices\":[{\"message\":{\"content\":\"{\\\"action\\\":\\\"face\\\",\\\"target\\\":3,\\\"line\\\":\\\"左边那只汽笛，还漏气呢。\\\",\\\"memory\\\":\\\"林夏认出了我。\\\"}\"}}]}",
+    L"{\"choices\":[{\"message\":{\"content\":\"{\\\"action\\\":\\\"wait\\\",\\\"target\\\":0,\\\"line\\\":\\\"那就留下修好它。钥匙给你。\\\",\\\"memory\\\":\\\"终于能把钥匙还给哥哥了。\\\"}\"}}]}"
+};
+static BOOL contains(const WCHAR *str,const WCHAR *part){
+    for(;*str;str++){
+        int i=0;
+        while(part[i]&&str[i]==part[i])i++;
+        if(!part[i])return TRUE;
+    }
+    return FALSE;
+}
+static BOOL scripted(Rehearsal *job,const WCHAR *request,WCHAR *response){
+    int i=job->completed;
+    if(i<0||i>=COUNT(sceneReplies)||!contains(request,L"visible")||contains(request,L"secret-token"))return FALSE;
+    if(i==0&&(!contains(request,L"林夏")||contains(request,L"一直随身带着")||!contains(request,L"咖啡馆外")))return FALSE;
+    if(i==1&&(!contains(request,L"那阵船笛")||contains(request,L"她也许还留着船钥匙")))return FALSE;
+    if(i==2&&(!contains(request,L"她也许还留着船钥匙")||contains(request,L"他认出了船笛")))return FALSE;
+    lstrcpyW(response,sceneReplies[i]);return TRUE;
+}
+static BOOL failedTurn(Rehearsal *job,const WCHAR *request,WCHAR *response){
+    if(!job->completed)return scripted(job,request,response);
+    lstrcpyW(response,L"{\"choices\":[]}");return TRUE;
+}
+static int checkDrama(BOOL movieDemo){
+    static Rehearsal job;
+    static Observation observation;
+    static WCHAR request[REQUEST_CHARS];
+    Decision choice={0};
+    lstrcpyW(job.provider.endpoint,L"https://example.invalid/v1/chat/completions");
+    lstrcpyW(job.provider.model,L"test");
+    lstrcpyW(job.provider.token,L"secret-token");
+    CHECK(validProvider(&job.provider));
+    lstrcpyW(job.provider.endpoint,L"http://example.invalid/chat/completions");
+    CHECK(!validProvider(&job.provider));
+    lstrcpyW(job.provider.endpoint,L"https://user@example.invalid/chat/completions");
+    CHECK(!validProvider(&job.provider));
+    CHECK(!readDecision(L"{\"choices\":[{\"message\":{\"content\":\"{}\"}}]}",&choice));
+    CHECK(!readDecision(L"{\"choices\":[{\"message\":{\"content\":\"{\\\"action\\\":\\\"bad\\\"}\"}}]}",&choice));
+    CHECK(readDecision(L"{\"choices\":[{\"message\":{\"content\":\"{\\\"action\\\":\\\"wait\\\",\\\"target\\\":0,\\\"line\\\":\\\"\\\\u8239\\\",\\\"memory\\\":\\\"\\\"}\"}}]}",&choice));
+    CHECK(!lstrcmpW(choice.line,L"船"));
+    CHECK(!readDecision(L"{\"choices\":[{\"message\":{\"content\":\"{\\\"action\\\":\\\"wait\\\",\\\"action\\\":\\\"face\\\",\\\"target\\\":0,\\\"line\\\":\\\"abc\\\",\\\"memory\\\":\\\"\\\"}\"}}]}",&choice));
+    setup(&p,1);
+    int wall=insertObject(&p,BOX,vec(0,1,0));
+    p.obj[wall].size=vec(2,.2f,3);
+    observeScene(&p,1,0,&observation);
+    for(int i=0;i<observation.count;i++)CHECK(observation.targets[i].id!=3);
+    choice.action=APPROACH;choice.target=3;
+    CHECK(!planBeat(&p,&observation,&choice)&&!p.drama.count);
+    p.obj[wall].size.z=.55f;
+    observeScene(&p,1,0,&observation);
+    CHECK(planBeat(&p,&observation,&choice));
+    // The low wall does not obstruct vision. The path must go around it.
+    CHECK(p.routes[0].count>0&&p.drama.beats[0].to.position.y>.8f);
+    for(int frame=0;frame<=47;frame++){
+        Vec v=stagePose(&p,&p.obj[1],frame,NULL).position;
+        CHECK(v.y<.61f||v.y>1.39f||v.x< -1.28f||v.x>1.28f);
+    }
+    setup(&p,1);
+    job.project=p;job.rounds=4;job.index=1;
+    CHECK(!rehearse(&job,failedTurn)&&job.completed==1&&p.drama.count==0);
+    job.project=p;job.completed=0;job.error[0]=0;
+    CHECK(rehearse(&job,scripted)&&job.completed==4);
+    copy=job.project;
+    // The recorded demo uses an offset camera for a two-shot.
+    copy.cam[1].mode=OFFSET;copy.cam[1].offset=vec(1.77f,-3.55f,1.48f);
+    copy.cam[1].fov=34;
+    CHECK(copy.frames==192&&copy.drama.count==4&&validProject(&copy));
+    CHECK(copy.drama.beats[0].to.position.y>1);
+    CHECK(continueShot(&copy,&p));
+    CHECK(contains(p.prior[1].notes,L"她也许还留着船钥匙")&&!contains(p.prior[2].notes,L"她也许还留着船钥匙"));
+    CHECK(contains(p.prior[1].notes,L"你还听得出来"));
+    observeScene(&p,2,0,&observation);
+    CHECK(makeRequest(&p,&observation,L"test",request)&&!contains(request,L"她也许还留着船钥匙"));
+    CHECK(p.night==0&&p.cut==0&&p.fog==0);
+    CHECK(stagePose(&copy,&copy.obj[1],95,NULL).position.y==copy.drama.beats[0].to.position.y);
+    CHECK(speakingAt(&copy,47)->actor==2&&speakingAt(&copy,48)->actor==3);
+    CHECK(saveProject(L"Harbor-AI.ehp",&copy)&&loadProject(L"Harbor-AI.ehp",&p));
+    CHECK(digest(&p,sizeof p)==digest(&copy,sizeof copy));
+    render(&s,&p,66,1,640,360);
+    U32 stamp=digest(s.pixels,640*360*4);
+    render(&s,&p,140,1,640,360);
+    render(&s,&p,66,1,640,360);
+    CHECK(digest(s.pixels,640*360*4)==stamp);
+    copy.drama.beats[1].line[0]=0;
+    render(&s,&copy,66,1,640,360);
+    CHECK(digest(s.pixels,640*360*4)!=stamp);
+    copy=p;copy.drama.beats[1].first=10;
+    CHECK(!validProject(&copy));
+    copy=p;removeObject(&copy,1);
+    CHECK(!copy.drama.count&&!lstrcmpW(copy.drama.roles[1].name,L"林夏"));
+    copy=p;clearBeats(&copy);
+    CHECK(stagePose(&copy,&copy.obj[1],119,NULL).position.y==6);
+    lstrcpyW(copy.drama.direction,L"招呼\"老朋友\"，留意 \\ 号。");
+    observeScene(&copy,1,0,&observation);
+    CHECK(makeRequest(&copy,&observation,L"test",request));
+    CHECK(contains(request,L"\\\\\\\"老朋友"));
+    render(&s,&p,66,1,1280,720);
+    CHECK(bitmap(L"Rehearsal.bmp",1280,720,s.pixels));
+    if(movieDemo){
+        U64 started=ticks();
+        CHECK(openMovie(&movie,L"Harbor-AI.avi",&p,1920,1080));
+        for(int i=0;i<p.frames;i++){
+            render(&s,&p,i,i>=p.cut,1920,1080);
+            if(i==66||i==155)CHECK(bitmap(i==66?L"AI-day.bmp":L"AI-night.bmp",1920,1080,s.pixels));
+            CHECK(appendMovie(&movie,s.pixels));
+        }
+        CHECK(finishMovie(&movie)&&checkMovie(L"Harbor-AI.avi",1920,1080,24,192));
+        WCHAR info[100];wsprintfW(info,L"AI replay 1080p 192 frames %u ms\r\n",(U32)(ticks()-started));logLine(info);
+    }
+    logLine(L"AI scene, model fixtures, memory isolation and offline playback PASS\r\n");
+    return 0;
+}
+static const Target *observed(const Observation *obs,int id){
+    for(int i=0;i<obs->count;i++)if(obs->targets[i].id==id)return &obs->targets[i];
+    return NULL;
+}
+static BOOL cafeReply(Rehearsal *job,const WCHAR *request,WCHAR *response){
+    static const WCHAR *const action[]={L"sit",L"sit",L"wait",L"stand"};
+    static const int target[]={-4,-5,0,0};
+    static const WCHAR *const lines[]={
+        L"还记得这张桌子吗？",L"你以前总坐靠海的那边。",L"船修好以后，一起出海吧。",L"说定了。我去拿钥匙。"};
+    int i=job->completed;
+    if(!contains(request,L"can_sit")||!contains(request,L"座椅"))return FALSE;
+    if(i==1&&!contains(request,L"\\\"occupied\\\":true"))return FALSE;
+    if(i==2&&!contains(request,L"\\\"seat\\\":-4"))return FALSE;
+    wsprintfW(response,L"{\"choices\":[{\"message\":{\"content\":\"{\\\"action\\\":\\\"%s\\\",\\\"target\\\":%d,\\\"line\\\":\\\"%s\\\",\\\"memory\\\":\\\"%s\\\"}\"}}]}",
+        action[i],target[i],lines[i],lines[i]);
+    return TRUE;
+}
+static int checkCafe(BOOL exportVideo){
+    static Rehearsal job;
+    static Observation sight;
+    Decision d={0};
+    setup(&p,0);
+    int one=insertObject(&p,ACTOR,vec(1,0,0));
+    int two=insertObject(&p,ACTOR,vec(0,-1.25f,0));
+    int index=insertObject(&p,CHAIR,vec(0,0,0));
+    int chair=p.obj[index].id;
+    p.obj[index].base.angle=90;
+    d.action=SIT_DOWN;d.target=chair;
+    observeScene(&p,one,0,&sight);
+    CHECK(observed(&sight,chair)&&observed(&sight,chair)->canSit);
+    CHECK(planBeat(&p,&sight,&d));
+    CHECK(seatOwner(&p,chair,47)==p.obj[one].id&&stagePose(&p,&p.obj[one],47,NULL).angle==90);
+    observeScene(&p,two,48,&sight);
+    CHECK(observed(&sight,chair)->occupant==p.obj[one].id&&!observed(&sight,chair)->canSit);
+    CHECK(!planBeat(&p,&sight,&d));
+    observeScene(&p,one,48,&sight);
+    d.action=APPROACH;d.target=p.obj[two].id;
+    CHECK(!planBeat(&p,&sight,&d));
+    d.action=STAND_UP;d.target=0;
+    CHECK(planBeat(&p,&sight,&d));
+    CHECK(!seatOwner(&p,chair,95)&&!sittingAt(&p,p.obj[one].id,95,NULL));
+    observeScene(&p,two,96,&sight);
+    CHECK(observed(&sight,chair)->canSit);
+    d.action=SIT_DOWN;d.target=chair;
+    CHECK(planBeat(&p,&sight,&d)&&validProject(&p));
+    copy=p;copy.drama.beats[1].action=STAY;
+    CHECK(!validProject(&copy));
+    copy=p;copy.routes[1].count=VIA_POINTS+1;
+    CHECK(!validProject(&copy));
+    clearBeats(&p);
+    CHECK(!seatOwner(&p,chair,143));
+    p.obj[one].base.position=vec(6,0,0);
+    observeScene(&p,one,0,&sight);
+    CHECK(!observed(&sight,chair)->canSit&&!planBeat(&p,&sight,&d));
+
+    setup(&p,1);
+    p.obj[1].count=p.obj[1].walk=0;
+    p.obj[1].base.position=vec(-1.41f,-2.66f,0);p.obj[1].base.angle=52;
+    p.obj[2].base.position=vec(-1.37f,-.94f,0);p.obj[2].base.angle=136;
+    p.frames=192;p.cut=96;p.night=p.fog=MAX_FRAMES;
+    p.cam[0].eye=vec(1.77f,-1.8f,1.37f);p.cam[0].yaw=90;p.cam[0].pitch=-7.6f;p.cam[0].fov=38;
+    p.cam[1]=p.cam[0];p.cam[1].eye=vec(.82f,-1.35f,1.19f);p.cam[1].yaw=97;
+    p.cam[1].pitch=-6.5f;p.cam[1].fov=35;
+    lstrcpyW(p.drama.direction,L"兄妹回到童年常去的海边咖啡馆。两个人在同一张桌子两侧找空座，聊一次出海的约定。林舟先坐下，最后林夏起身去拿船钥匙。");
+    CHECK(saveProject(L"Cafe-stage.ehp",&p));
+    job.project=p;job.rounds=4;job.index=1;
+    lstrcpyW(job.provider.model,L"fixture");
+    CHECK(rehearse(&job,cafeReply));
+    CHECK(saveProject(L"Cafe.ehp",&job.project)&&loadProject(L"Cafe.ehp",&p));
+    CHECK(digest(&p,sizeof p)==digest(&job.project,sizeof p));
+    CHECK(sittingAt(&p,2,0,NULL)==0&&sittingAt(&p,2,40,NULL)>.1f&&sittingAt(&p,2,47,NULL)==1);
+    CHECK(sittingAt(&p,2,110,NULL)==1&&sittingAt(&p,3,110,NULL)==1);
+    CHECK(sittingAt(&p,3,191,NULL)==0&&seatOwner(&p,-5,191)==0);
+    CHECK(seatOwner(&p,-4,191)==2&&seatOwner(&p,-5,100)==3);
+    CHECK(continueShot(&p,&copy)&&!copy.drama.count&&seatOwner(&copy,-4,0)==2);
+    CHECK(sittingAt(&copy,2,0,NULL)==1&&sittingAt(&copy,3,0,NULL)==0);
+    CHECK(contains(copy.prior[1].notes,L"我去拿钥匙"));
+    observeScene(&copy,1,0,&sight);
+    d.action=STAND_UP;d.target=0;
+    CHECK(planBeat(&copy,&sight,&d)&&validProject(&copy)&&seatOwner(&copy,-4,47)==0);
+    p.frames=170;
+    CHECK(continueShot(&p,&copy)&&sittingAt(&copy,3,0,NULL)==1);
+    CHECK(!contains(copy.prior[1].notes,L"我去拿钥匙"));
+    p.frames=192;
+    int frames[]={0,40,110,190,110};
+    U32 stamp=0;
+    for(int j=0;j<COUNT(frames);j++){
+        int frame=frames[j];
+        render(&s,&p,frame,frame>=p.cut,1280,720);
+        if(j==2)stamp=digest(s.pixels,1280*720*4);
+        if(j==4)CHECK(stamp==digest(s.pixels,1280*720*4));
+        else{
+            WCHAR name[64];wsprintfW(name,L"cafe-%d.bmp",frame);
+            CHECK(bitmap(name,1280,720,s.pixels));
+        }
+    }
+    if(exportVideo){
+        U64 start=ticks();
+        CHECK(openMovie(&movie,L"Cafe.avi",&p,1920,1080));
+        for(int frame=0;frame<p.frames;frame++){
+            render(&s,&p,frame,frame>=p.cut,1920,1080);
+            if(frame==110)CHECK(bitmap(L"Cafe.bmp",1920,1080,s.pixels));
+            CHECK(appendMovie(&movie,s.pixels));
+        }
+        CHECK(finishMovie(&movie)&&checkMovie(L"Cafe.avi",1920,1080,24,192));
+        WCHAR info[96];wsprintfW(info,L"Cafe 1080p 192 frames %u ms\r\n",(U32)(ticks()-start));logLine(info);
+    }
+    logLine(L"Chair occupancy, sit/stand, rejection and replay PASS\r\n");
+    return 0;
+}
+static int benchmark(void){
+    setup(&p,1);
+    static U32 buckets[1001];
+    U32 frames=0,worst=0;
+    U64 start=ticks(),now=start;
+    while(now-start<60000){
+        int k=(int)(frames%120);
+        render(&s,&p,k,k>=p.cut,640,360);
+        U64 end=ticks();
+        U32 ms=(U32)(end-now);
+        if(ms>worst)worst=ms;
+        ++buckets[ms>=1000?1000:ms];frames++;now=end;
+    }
+    U32 sum=0,p95=0;
+    while(p95<1000){
+        sum+=buckets[p95];
+        if(sum*100>=frames*95)break;
+        p95++;
+    }
+    WCHAR msg[256];
+    wsprintfW(msg,L"Headless 640x360: %u frames / %u ms, render p95 %u ms (cap 1000), worst %u ms\r\n",
+        frames,(U32)(now-start),p95,worst);
+    logLine(msg);return 0;
+}
+static int verifyFiles(void){
+    setup(&p,1);
+    Object *actor=&p.obj[1];
+    CHECK(publishVersion(L"First.eha",actor,FALSE,L"harbor",L"init",0));
+    U64 id=actor->source;
+    actor->appearance=1;
+    CHECK(publishVersion(L"Second.eha",actor,FALSE,L"harbor",L"edit",0));
+    Asset a;CHECK(readAsset(L"Second.eha",&a));
+    CHECK(a.id==id&&a.version==2&&a.parentVersion==1&&a.parent==id);
+    setup(&copy,1);
+    CHECK(importAsset(L"Second.eha",&copy));
+    CHECK(copy.obj[3].appearance==1&&copy.obj[3].id!=actor->id);
+    copy.obj[3].appearance=2;
+    CHECK(!validProject(&copy));
+    CHECK(publishVersion(L"Branch.eha",actor,TRUE,L"street",L"derive",0));
+    CHECK(readAsset(L"Branch.eha",&a)&&a.parent==id&&a.version==1&&a.id!=id);
+    CHECK(motionPreset(L"Walk.ehm",actor,TRUE));
+    CHECK(!motionPreset(L"Walk.ehm",&p.obj[0],FALSE));
+    CHECK(motionPreset(L"Walk.ehm",&p.obj[2],FALSE)&&p.obj[2].walk&&p.obj[2].count==2);
+    p.lightAngle=45;
+    CHECK(lightingPreset(L"Dusk.ehl",&p,TRUE));
+    CHECK(saveCamera(L"Chase.ehc",&p.cam[1]));
+    setup(&copy,0);
+    CHECK(lightingPreset(L"Dusk.ehl",&copy,FALSE)&&copy.lightAngle==45&&copy.night==72);
+    CHECK(loadCamera(L"Chase.ehc",&copy.cam[0])&&copy.cam[0].mode==CHASE);
+    CHECK(!loadCamera(L"Walk.ehm",&copy.cam[0]));
+    CHECK(delKey(actor->keys,&actor->count,119)&&actor->count==1);
+    CHECK(setKey(actor->keys,&actor->count,0,actor->base,1)==0);
+    Pose end=actor->base;end.position.y=4;
+    CHECK(setKey(actor->keys,&actor->count,80,end,0)==1);
+    CHECK(atFrame(actor,79).position.y==actor->base.position.y);
+    CHECK(atFrame(actor,80).position.y==4);
+    return 0;
+}
+static int verifyRaster(void){
+    View view={ {0,0,0},{0,1,0},60,0 };
+    for(int pass=0;pass<2;pass++){
+        startFrame(&s,320,180,view,0,0);
+        for(int k=0;k<2;k++){
+            int nearFace=pass^k;
+            float y=nearFace?2.f:3.f;
+            triangle(&s,(Vertex){{-1,y,-1},0,0},(Vertex){{1,y,-1},1,0},
+                (Vertex){{0,y,1},0,1},nearFace?0xff0000:0xff,-1);
+        }
+        CHECK(s.pixels[90*320+160]==0xff0000);
+        triangle(&s,(Vertex){{-1,-1,0},0,0},(Vertex){{1,1,-1},1,0},(Vertex){{1,1,1},0,1},0xffffff,1);
+        for(int i=0;i<320*180;i++)CHECK(s.depth[i]>=0&&s.depth[i]<13.35f);
+    }
+    return 0;
+}
+// Measure a single, unoccluded actor at a fixed lens and distance. This catches
+// swollen shoulders and hems as well as seams accidentally transformed twice.
+static int checkSilhouettes(void){
+    setup(&p,0);
+    int index=insertObject(&p,ACTOR,vec(0,0,0));
+    CHECK(index==0);
+    Object *actor=&p.obj[index];
+    p.cam[0].eye=vec(0,3,.91f);
+    p.cam[0].yaw=180;
+    p.cam[0].pitch=0;
+    p.cam[0].fov=37;
+    for(int look=0;look<2;look++){
+        actor->appearance=look;
+        render(&s,&p,0,0,512,640);
+        float scale=s.focal/3;
+        int shoulder=0;
+        for(int y=0;y<s.h;y++){
+            int left=s.w,right=-1;
+            for(int x=0;x<s.w;x++)if(s.ids[y*s.w+x]==actor->id){
+                left=minI(left,x);right=x;
+            }
+            if(right<0)continue;
+            CHECK(left>0&&right<s.w-1);
+            float height=(.91f+(320-y)/scale)/(look?.949f:1);
+            if(height>1.24f&&height<1.46f)shoulder=maxI(shoulder,right-left+1);
+            if(height>1.59f)CHECK(right-left<.255f*scale);
+            if(height>.19f&&height<.41f)CHECK(right-left<.39f*scale);
+        }
+        CHECK(shoulder>.38f*scale&&shoulder<.53f*scale);
+        // Translate both actor and camera. Doubly transformed details will
+        // appear a second 65 cm away, outside the full-body silhouette.
+        p.cam[0].eye.x=actor->base.position.x=.65f;
+        render(&s,&p,0,0,512,640);
+        for(int y=0;y<s.h;y++)for(int x=0;x<s.w;x++)
+            if(s.ids[y*s.w+x])CHECK(x>128&&x<384);
+        p.cam[0].eye.x=actor->base.position.x=0;
+    }
+    logLine(L"Actor proportions and attached clothing PASS\r\n");
+    return 0;
+}
+static BOOL customTurn(Rehearsal *job,const WCHAR *request,WCHAR *reply){
+    int i=job->current;
+    int slot=job->project.profiles[i].acting;
+    if(i!=(job->completed%2?2:1)||lstrcmpW(job->provider.model,job->channels[slot].model)||
+       lstrcmpW(job->provider.token,job->channels[slot].token)||!contains(request,job->provider.model)||
+       !contains(request,L"潮汐")||contains(request,L"test-key")||
+       contains(request,L"藏在书里")!=(i==2)||contains(request,L"信在抽屉")!=(i==1))return FALSE;
+    if(i==1&&job->completed>=2&&(!contains(request,L"去码头")||!contains(request,L"释然")))return FALSE;
+    lstrcpyW(reply,i==1?
+        L"{\"choices\":[{\"message\":{\"content\":\"{\\\"action\\\":\\\"wait\\\",\\\"target\\\":0,\\\"line\\\":\\\"走吗？\\\",\\\"memory\\\":\\\"等她回应\\\",\\\"next\\\":3,\\\"mood\\\":\\\"释然\\\",\\\"goal\\\":\\\"去码头\\\"}\"}}]}":
+        L"{\"choices\":[{\"message\":{\"content\":\"{\\\"action\\\":\\\"wait\\\",\\\"target\\\":0,\\\"line\\\":\\\"走吧。\\\",\\\"memory\\\":\\\"明天再说\\\",\\\"next\\\":2}\"}}]}");
+    return TRUE;
+}
+static int checkCasting(void){
+    static Rehearsal job;
+    static Provider channels[CHANNELS]={
+        {L"https://a.invalid/v1",L"alpha",L"test-key-A"},{L"https://b.invalid/v1",L"beta",L"test-key-B"}
+    };
+    setup(&p,1);
+    lstrcpyW(p.world,L"海港小镇");
+    lstrcpyW(p.profiles[1].publicFacts,L"熟悉潮汐");
+    lstrcpyW(p.profiles[1].privateFacts,L"信在抽屉");
+    lstrcpyW(p.profiles[2].privateFacts,L"藏在书里");
+    for(int k=0;k<3;k++){
+        p.profiles[1].acting=k==1?1:0;
+        p.profiles[2].acting=k==0?1:0;
+        job.channels=channels;job.index=1;job.open=TRUE;job.rounds=6;job.completed=0;job.project=p;
+        CHECK(rehearse(&job,customTurn)&&job.completed==6);
+        CHECK(continueShot(&job.project,&copy)&&!lstrcmpW(copy.drama.roles[1].goal,L"去码头"));
+        CHECK(!contains(copy.prior[2].notes,L"释然"));
+    }
+    CHECK(saveProject(L"Open.ehp",&job.project)&&loadProject(L"Open.ehp",&copy));
+    CHECK(copy.reactions[0].next==3&&contains(copy.profiles[2].privateFacts,L"藏在书里"));
+    removeObject(&copy,1);
+    CHECK(copy.obj[1].id==3&&contains(copy.profiles[1].privateFacts,L"藏在书里")&&!copy.profiles[2].privateFacts[0]);
+    copy.profiles[1].acting=CHANNELS;CHECK(!validProject(&copy));
+    logLine(L"Per-role routing, swap, shared model, private goals and continuation PASS\r\n");
+    return 0;
+}
+// The other fixtures deliberately start without portraits to test the
+// offline path. Before shipping them, give every scene the same approved
+// look as the turntable. Do this only inside our isolated output folder.
+static BOOL dressSamples(void){
+    if(!loadProject(L"Casting.ehp",&copy)||!copy.faces[2].guides[0].enabled)return FALSE;
+    const WCHAR *const names[]={L"Harbor",L"Harbor-AI",L"Cafe",L"Cafe-stage",L"Cafe-series"};
+    Book *book=allocate(sizeof *book);
+    BOOL ok=TRUE;
+    for(int j=0;j<COUNT(names)&&ok;j++){
+        WCHAR path[60];wsprintfW(path,L"%s.ehp",names[j]);
+        if(!loadBook(path,book)){ok=FALSE;break;}
+        for(int k=0;k<book->count;k++){
+            Project *shot=&book->shots[k];
+            if(shot->count<3||shot->obj[2].type!=ACTOR||
+               lstrcmpW(shot->drama.roles[2].name,copy.drama.roles[2].name)){ok=FALSE;break;}
+            copyLook(shot,2,&copy,2);
+            if(copy.faces[1].guides[FRONT_REF].enabled){
+                if(shot->obj[1].type!=ACTOR||lstrcmpW(shot->drama.roles[1].name,copy.drama.roles[1].name)){ok=FALSE;break;}
+                copyLook(shot,1,&copy,1);
+            }
+        }
+        if(!ok)break;
+        if(book->count>1){ok=saveBook(path,book);continue;}
+        ok=saveProject(path,book->shots)&&loadProject(path,&p)&&p.profiles[2].photo==copy.profiles[2].photo;
+        if(!ok||j>=3||!argument(L"--casting"))continue;
+        wsprintfW(path,L"%s.avi",names[j]);
+        logLine(path);logLine(L"\r\n");
+        if(!openMovie(&movie,path,&p,1920,1080)){ok=FALSE;break;}
+        for(int f=0;f<p.frames;f++){
+            render(&s,&p,f,f>=p.cut,1920,1080);
+            if(!appendMovie(&movie,s.pixels)){pauseMovie(&movie);ok=FALSE;break;}
+        }
+        ok=ok&&finishMovie(&movie)&&checkMovie(path,1920,1080,p.fps,p.frames);
+    }
+    release(book);
+    return ok;
+}
+// The turntable moves the camera, so it cannot demonstrate inertia.
+// Hold the camera fixed instead. Stop twice and allow the ends to settle.
+static int hairTake(void){
+    CHECK(loadProject(L"..\\Lin-acting.ehp",&p));
+    CHECK(p.count==1&&p.obj[0].type==ACTOR&&p.obj[0].appearance&&p.profiles[0].photo);
+    clearBeats(&p);
+    p.frames=72;p.fps=24;p.cut=p.night=p.fog=p.frames;
+    Object *o=p.obj;
+    o->count=p.cam[0].count=0;
+    static const int frames[]={0,6,18,33,46,71};
+    static const int yaw[]={0,0,54,54,0,0};
+    for(int j=0;j<COUNT(frames);j++){
+        Pose pose=o->base;pose.angle=(float)yaw[j];
+        CHECK(setKey(o->keys,&o->count,frames[j],pose,0)>=0);
+    }
+    CHECK(saveProject(L"Lin-hair.ehp",&p));
+    CHECK(openMovie(&movie,L"Lin-hair.avi",&p,960,540));
+    U32 hash[72];
+    for(int j=0;j<p.frames;j++){
+        render(&s,&p,j,0,960,540);
+        hash[j]=digest(s.pixels,960*540*4);
+        CHECK(appendMovie(&movie,s.pixels));
+    }
+    CHECK(finishMovie(&movie)&&checkMovie(L"Lin-hair.avi",960,540,24,p.frames));
+    clearTextureCache();
+    CHECK(loadProject(L"Lin-hair.ehp",&copy));
+    for(int j=68;j>=0;j-=4){
+        render(&s,&copy,j,0,960,540);
+        CHECK(hash[j]==digest(s.pixels,960*540*4));
+    }
+    logLine(L"Fixed-camera hair take, project reload and reverse seek PASS\r\n");
+    return 0;
+}
+int tests(void){
+    WCHAR name[256],msg[256];
+    BOOL demo=argument(L"--demo");
+    wsprintfW(name,L"%s-%08X-%08X",demo?L"demo":L"test",GetCurrentProcessId(),GetTickCount());
+    if(!CreateDirectoryW(name,NULL)||!SetCurrentDirectoryW(name))return 2;
+    logLine(name);logLine(L"\r\n");
+    MEMORYSTATUSEX memory={0};
+    memory.dwLength=sizeof memory;
+    CHECK(GlobalMemoryStatusEx(&memory));
+    wsprintfW(msg,L"Host physical %u MiB, available %u MiB\r\n",
+        (U32)(memory.ullTotalPhys>>20),(U32)(memory.ullAvailPhys>>20));logLine(msg);
+    initSurface(&s);
+    if(argument(L"--locks"))return hairTake();
+    if(argument(L"--benchmark"))return benchmark();
+    CHECK(!checkSilhouettes());
+    CHECK(!checkCasting());
+    if(argument(L"--cafe"))return checkCafe(TRUE);
+    CHECK(!checkCafe(FALSE));
+    CHECK(!auditionTest(&s));
+    if(argument(L"--gallery")){
+        CHECK(!checkDrama(FALSE));
+        setup(&p,1);
+        int frames[]={0,28,48,85,68,119};
+        for(int i=0;i<COUNT(frames);i++){
+            int k=frames[i];
+            U64 start=ticks();
+            render(&s,&p,k,k>=p.cut,1920,1080);
+            wsprintfW(msg,L"Frame %d: %u ms, %d triangles\r\n",k,(U32)(ticks()-start),s.triangles);
+            logLine(msg);
+            wsprintfW(name,L"shot%d.bmp",i);
+            CHECK(bitmap(name,1920,1080,s.pixels));
+        }
+        for(int i=0;i<2;i++){
+            Object *a=&p.obj[i+1];
+            Vec pos=a->base.position;
+            Camera *c=&p.cam[0];
+            c->mode=FREE;c->eye=add(pos,turn(vec(-.25f,1.25f,1.58f),a->base.angle));
+            c->yaw=a->base.angle+191.31f;c->pitch=-2;c->fov=28;
+            render(&s,&p,0,0,1280,720);
+            CHECK(bitmap(i?L"portrait1.bmp":L"portrait0.bmp",1280,720,s.pixels));
+        }
+        return 0;
+    }
+    CHECK(!checkDrama(demo));
+    CHECK(!verifyRaster());CHECK(!verifyFiles());CHECK(catalogTest());
+    setup(&p,1);CHECK(validProject(&p));
+    setup(&copy,0);CHECK(validProject(&copy));
+    CHECK(insertObject(&copy,BOX,vec(0,0,0))==0);
+    CHECK(insertObject(&copy,GROUND,vec(0,0,0))==1);
+    CHECK(insertObject(&copy,COLUMN,vec(1,0,0))==2);
+    render(&s,&copy,0,0,320,180);
+    CHECK(s.triangles>100);
+    CHECK(saveProject(L"Harbor.ehp",&p)&&loadProject(L"Harbor.ehp",&copy));
+    CHECK(digest(&p,sizeof p)==digest(&copy,sizeof copy));
+    CHECK(publish(L"Walker.eha",&p.obj[1],FALSE));
+    CHECK(!publish(L"Walker.eha",&p.obj[1],FALSE));
+    CHECK(importAsset(L"Walker.eha",&copy)&&copy.obj[3].id!=copy.obj[1].id);
+    CHECK(publish(L"Fork.eha",&copy.obj[3],TRUE));
+    CHECK(saveProject(L"Backup.ehp",&copy)&&saveProject(L"Backup.ehp",&p));
+    CHECK(loadProject(L"Backup.ehp.bak",&copy)&&copy.count==4);
+    removeObject(&copy,1);
+    CHECK(cameraAt(&copy,100,1).missing);
+    copy.obj[0].count=KEYS+1;
+    CHECK(!saveProject(L"Bad.ehp",&copy));
+    HANDLE bad=CreateFileW(L"Bad.ehp",GENERIC_WRITE,0,NULL,CREATE_NEW,0,NULL);
+    CHECK(writeAll(bad,"BAD",3));CloseHandle(bad);
+    CHECK(!loadProject(L"Bad.ehp",&p)&&validProject(&p));
+    CHECK(atFrame(&p.obj[1],119).position.y==6);
+    CHECK(cameraAt(&p,119,1).eye.y>cameraAt(&p,48,1).eye.y);
+    U32 hashes[120];U64 t=ticks();
+    U32 longest=0;
+    for(int i=0;i<120;i++){
+        U64 start=ticks();
+        render(&s,&p,i,i>=p.cut,640,360);
+        U32 duration=(U32)(ticks()-start);
+        if(duration>longest)longest=duration;
+        hashes[i]=digest(s.pixels,640*360*4);
+        // The follow shot must keep the lead in view for the entire walk.
+        if(i>=p.cut)CHECK(s.ids[180*640+320]==p.obj[1].id);
+    }
+    wsprintfW(msg,L"640x360: 120 frames %u ms, longest render %u ms, %u submitted triangles\r\n",(U32)(ticks()-t),longest,s.triangles);
+    logLine(msg);CHECK(s.triangles>=50000);
+    int frames[]={119,0,72,47,48,71};
+    for(int i=0;i<COUNT(frames);i++){
+        int k=frames[i];
+        render(&s,&p,k,k>=p.cut,640,360);
+        CHECK(hashes[k]==digest(s.pixels,640*360*4));
+    }
+    // Changing environment must invalidate the cached street and shadow layers.
+    copy=p;
+    int total=s.triangles;
+    U32 depths=digest(s.depth,640*360*4);
+    copy.night=0;
+    render(&s,&copy,71,1,640,360);
+    CHECK(depths==digest(s.depth,640*360*4)&&hashes[71]!=digest(s.pixels,640*360*4));
+    copy.season=3;
+    render(&s,&copy,71,1,640,360);
+    CHECK(s.triangles<total);
+    copy=p;copy.lightAngle=90;
+    render(&s,&copy,71,1,640,360);
+    CHECK(hashes[71]!=digest(s.pixels,640*360*4));
+    copy=p;copy.obj[2].appearance=0;
+    render(&s,&copy,71,1,640,360);
+    CHECK(hashes[71]!=digest(s.pixels,640*360*4));
+    render(&s,&p,71,1,640,360);
+    CHECK(hashes[71]==digest(s.pixels,640*360*4));
+    int w=demo?1920:320,h=demo?1080:180;
+    t=ticks();
+    CHECK(openMovie(&movie,L"Harbor.avi",&p,w,h));
+    for(int i=0;i<120;i++){
+        render(&s,&p,i,i>=p.cut,w,h);
+        if(i==0||i==48||i==92){
+            wsprintfW(name,L"frame-%04d.bmp",i);
+            CHECK(bitmap(name,w,h,s.pixels));
+        }
+        CHECK(appendMovie(&movie,s.pixels));
+        if(i==16){
+            pauseMovie(&movie);
+            copy=p;copy.fog=70;
+            CHECK(!openMovie(&movie,L"Harbor.avi",&copy,w,h));
+            CHECK(openMovie(&movie,L"Harbor.avi",&p,w,h)&&movie.next==17);
+        }
+    }
+    CHECK(finishMovie(&movie));
+    wsprintfW(msg,L"%dx%d: MJPEG 120 frames %u ms\r\n",w,h,(U32)(ticks()-t));logLine(msg);
+    CHECK(checkMovie(L"Harbor.avi",w,h,24,120));
+    CHECK(!checkMovie(L"Harbor.avi",w,h,30,120));
+    // A torn record must roll back only the damaged suffix.
+    p.frames=3;
+    CHECK(openMovie(&movie,L"Torn.avi",&p,w,h));
+    CHECK(appendMovie(&movie,s.pixels)&&appendMovie(&movie,s.pixels));
+    LARGE_INTEGER shortEnd;shortEnd.QuadPart=(LONGLONG)movie.offset-5;
+    CHECK(SetFilePointerEx(movie.file,shortEnd,NULL,FILE_BEGIN)&&SetEndOfFile(movie.file));
+    pauseMovie(&movie);
+    CHECK(openMovie(&movie,L"Torn.avi",&p,w,h)&&movie.next==1);
+    CHECK(appendMovie(&movie,s.pixels)&&appendMovie(&movie,s.pixels)&&finishMovie(&movie));
+    CHECK(checkMovie(L"Torn.avi",w,h,24,3));
+    CHECK(openSegment(&movie,L"Section.avi",&p,w,h,1,2));
+    CHECK(appendMovie(&movie,s.pixels));pauseMovie(&movie);
+    CHECK(!openSegment(&movie,L"Section.avi",&p,w,h,0,2));
+    CHECK(openSegment(&movie,L"Section.avi",&p,w,h,1,2)&&movie.next==1);
+    CHECK(appendMovie(&movie,s.pixels)&&finishMovie(&movie));
+    CHECK(checkMovie(L"Section.avi",w,h,24,2));
+    CHECK(drawTest(L"Studio.bmp"));
+    if(argument(L"--fit")||argument(L"--casting")){
+        CHECK(dressSamples());
+        logLine(L"Calibrated cast across all sample projects PASS\r\n");
+    }
+    logLine(L"PASS\r\n");return 0;
+}

@@ -1,0 +1,151 @@
+#pragma once
+#include "core.h"
+#include "expression.h"
+#include "reconstruct.h"
+
+// World coordinates are metres, Z up. Only the street mesh is retained between frames.
+enum { PLASTER, STONE, TILE, FOLIAGE, WOOD, GLASS, LEATHER, CLOTH, PAVER, BARK, PORE, HAIR_FIBER, RIB, EYE, FACE_MAP, EAR_MAP, HAIR_MAP, LOCK_MAP, NECK_MAP, CORNEA_MAP, ROOT_MAP, SOLID=-1 };
+enum { UNLIT=0x1000000, METAL=0x2000000, SKIN=0x4000000, LEAF=0x8000000, WATER=0x10000000, PERSON=0x20000000, INTERIOR=0x40000000 };
+#define TERRACE 0x80000000u
+// Outside the physical range of sample(). Negative tags distinguish
+// photographed hair and skin. The skin interval [-4,-3] also carries
+// the interpolated specular lobe without another full-screen buffer.
+#define PHOTO_FILL (-2.f)
+#define PHOTO_SKIN (-3.f)
+// The interval [-2,-1.25] stores the longitudinal hair highlight.
+static inline BOOL hairSample(float value){return value>=PHOTO_FILL&&value<=PHOTO_FILL+.75f;}
+// Ordinary reflected light is below 1. Oral surfaces carry the amount
+// of light scattered back from the buccal walls above this threshold.
+#define ORAL_FILL 2.f
+static inline BOOL oralSample(float value){return value>1.f;}
+typedef struct { Vertex a,b,c; U32 color; int material; } Facet;
+typedef struct { Vec lo,hi; } Bounds;
+typedef struct {
+    Facet *faces;
+    Bounds *bounds;
+    int count,capacity;
+} Mesh;
+typedef struct {
+    const U32 *pixels;
+    const float *gain;
+    int side,mirror;
+    float u,v,scale;
+} Projection;
+typedef struct {
+    float x,z,radius,glintX,glintZ;
+    int valid;
+    Vec center,axis,right,up;
+    float aimX,squeeze,lift;
+    U32 pigment,sclera;
+} Iris;
+typedef struct Makeup {
+    Projection map[VIEW_TOTAL];
+    Projection grain;
+    float grainWeight,lightX,lightZ,halfX,halfZ;
+    const U32 *hairGuide;
+    const FaceSet *source;
+    U64 frontId;
+    const FaceSurface *surface;
+    float gazeX,gazeZ;
+    Iris iris[2];
+    Vec camera,key,inverse[3];
+    float aperture,opening,squint,spark;
+    ProfileTrace trace;
+    float length,eyeSpan,eyeCenter,noseAdjust,chinAdjust;
+    int cropped;
+    float eye,nose,mouth,span;
+    float lipV,noseV,tilt,profile,sweep;
+    float skinGain[3];
+    U32 skin,hair;
+} Makeup;
+BOOL bindMakeup(Makeup *out,const Project *p,int i,float pixels);
+BOOL exposureTest(void);
+U32 sampleMakeup(const Makeup *face,int part,float x,float y,float z,float *diffuse,float *specular);
+U32 readPortrait(const Projection *p,float u,float v);
+typedef struct {
+    Mesh *mesh;
+    Vec origin,scale,light;
+    float cs,sn;
+    int detail;
+    Vec eye;
+    BOOL person,night;
+    float speech,greeting,seated,cushion;
+    float lean;
+    const Shape *shape;
+    const Features *features;
+    int headDetail;
+    float projectedHead;
+    Makeup *makeup;
+    Expression expression;
+    const EyePreview *preview;
+    Vec lockOffset[3];
+    float lockTurn[3],collarWidth,collarYaw,collarLean;
+    float nodSin,nodCos,tiltSin,tiltCos;
+} Rig;
+void lidLashes(Rig *r,Vec start,Vec end,int upper,int index);
+void fitEyes(Rig *r,float opening);
+void anchorEye(Makeup *m,Vec a,Vec b);
+void traceEye(const Makeup *m,Vec ray,float x,float h,float *depth,float *diffuse,U32 *color);
+BOOL globeTest(void);
+BOOL lockResponseTest(const Project *p,int i);
+void shapeEye(const Makeup *m,Vec *point,float h);
+U32 shadeEye(const Makeup *m,U32 skin,float x,float y,float z,int part);
+static inline Vec headRotation(const Rig *r,Vec q){
+    float y=q.y*r->nodCos-q.z*r->nodSin;
+    float z=q.y*r->nodSin+q.z*r->nodCos;
+    return vec(q.x*r->tiltCos+z*r->tiltSin,y,z*r->tiltCos-q.x*r->tiltSin);
+}
+static inline Vec world(Rig *r,Vec p){
+    if(r->nodCos){
+        Vec pivot=vec(0,-.024f,.048f);
+        p=add(pivot,headRotation(r,sub(p,pivot)));
+    }
+    if(r->lean){
+        float h=p.z-.975f;
+        p.z-=r->lean*p.y;
+        p.y+=r->lean*h;
+    }
+    float x=p.x*r->scale.x,y=p.y*r->scale.y;
+    return add(r->origin,vec(x*r->cs-y*r->sn,x*r->sn+y*r->cs,p.z*r->scale.z));
+}
+static inline Vec normalOf(Rig *r,Vec n){
+    if(r->lean)n=vec(n.x,n.y+r->lean*n.z,n.z-r->lean*n.y);
+    float x=n.x/r->scale.x,y=n.y/r->scale.y;
+    return unit(vec(x*r->cs-y*r->sn,x*r->sn+y*r->cs,n.z/r->scale.z));
+}
+static inline float sunTerm(Rig *r,Vec n){
+    return dot(n,r->light)+n.z*.13f;
+}
+static inline Vertex sample(Rig *r,Vec p,Vec n,float u,float v){
+    if(r->nodCos)n=headRotation(r,n);
+    Vec norm=normalOf(r,n);
+    Vertex out={world(r,p),u,v,sunTerm(r,norm),0};
+    if(r->person){
+        Vec view=unit(sub(r->eye,out.p));
+        float facing=clamp(dot(view,norm),0,1);
+        float fill=dot(norm,vec(-.47f,-.34f,.75f));
+        float rim=1-facing;
+        out.bounce=.22f*fill+.095f*facing+.21f*rim*rim*rim;
+    }
+    return out;
+}
+static inline float random01(U32 *seed){
+    *seed=1664525u*(*seed)+1013904223u;
+    return (float)(*seed>>8)*(1.f/16777216.f);
+}
+void emit(Rig *r,Vertex a,Vertex b,Vertex c,U32 color,int mat);
+void quad(Rig *r,Vec a,Vec b,Vec c,Vec d,U32 color,int mat,float u,float v);
+void box(Rig *r,Vec center,Vec size,U32 color,int mat);
+void rod(Rig *r,Vec a,Vec b,float ra,float rb,U32 color,int mat,int sides);
+void oval(Rig *r,Vec center,Vec radii,U32 color,int mat,int sides,int rows);
+void buildCafe(Rig *r,int index);
+void buildChair(Rig *r,U32 wood);
+void buildHarbor(Rig *r,U32 wall,int season);
+void buildActor(Rig *r,const Object *o,Pose pose,int frame,int fps);
+void faceDetails(Rig *r,int longHair,int detail,U32 skin,U32 hair,float opening);
+void shadowBegin(Surface *s,Vec center,BOOL changed);
+void castShadow(Surface *s,const Mesh *mesh,int fixed);
+void develop(Surface *s);
+void initMaterials(void);
+U32 materialColor(int material,U32 color,int x,int y);
+void drawSky(Surface *s);

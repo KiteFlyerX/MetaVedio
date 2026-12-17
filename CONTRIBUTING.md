@@ -55,7 +55,13 @@ By making a contribution to this project, I certify that:
     this project or the open source license(s) involved.
 ```
 
-## 开发约定
+## 原生版开发约定
+
+- 按 [PRD](docs/Electronic_Hollywood_V1.0_PRD.md) 的依赖边界和 16 GB 基准机验收。离线运行 `build.cmd test`，不得引入额外运行库。
+- 变更工程格式时更新版本和兼容测试。变更渲染或导出时用固定镜头验证帧序、画面和内存占用。
+- 运行时新增系统接口须说明用途，同时更新导入审计清单。
+
+## 旧 Web 原型开发约定
 
 - 按 `docs/DEVELOPMENT_PLAN.md` 的阶段实现，不把后续阶段的功能提前做成空壳。
 - 服务地址、数据库和对象存储都从环境变量读取。

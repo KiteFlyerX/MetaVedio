@@ -1,0 +1,455 @@
+#include "expression.h"
+#include "drama.h"
+
+static float magnitude(float v){return v<0?-v:v;}
+static float ease(float t){
+    t=clamp(t,0,1);
+    return t*t*(3-2*t);
+}
+static float bell(float x,float radius){
+    return ease(1-magnitude(x)/radius);
+}
+// Address individual events by time. No random stream or simulation needs
+// to be rewound when an editor seeks to a frame or renders out of order.
+static float noiseAt(U32 seed,int step){
+    U32 u=seed+0x9e3779b9u*(U32)(step+1);
+    u^=u>>16;u*=0x7feb352du;u^=u>>15;u*=0x846ca68bu;u^=u>>16;
+    return (int)(u>>8)*(2.f/16777215.f)-1;
+}
+float blinkAperture(float seconds,U32 identity,int longHair){
+    // Keep the first contact at the existing audition cue. Vary the
+    // succeeding intervals, with a quicker close than recovery.
+    float t=seconds-(longHair?1.194f:2.394f);
+    int k=maxI(0,(int)(t/3.8f+.5f));
+    float phase=t-3.8f*k;
+    if(k)phase-=.84f*noiseAt(identity,k);
+    float duration=1+.13f*noiseAt(identity^0x3475u,k);
+    float gap=phase<0?(-phase-.016f)/(.098f*duration):(phase-.023f)/(.146f*duration);
+    return ease(gap);
+}
+static float glance(U32 seed,float time){
+    float a=time*(1.55f+.31f*noiseAt(seed,0));
+    int k=(int)a;
+    float from=noiseAt(seed,k),to=noiseAt(seed,k+1);
+    return from+(to-from)*ease((a-k-.71f)*6.1f);
+}
+static BOOL member(WCHAR c,const WCHAR *list){
+    while(*list)if(c==*list++)return TRUE;
+    return FALSE;
+}
+static WCHAR lowerCase(WCHAR c){return c>=L'A'&&c<=L'Z'?(WCHAR)(c+32):c;}
+static BOOL mentions(const WCHAR *str,const WCHAR *word){
+    for(;*str;str++){
+        int n=0;
+        while(word[n]&&lowerCase(str[n])==word[n])n++;
+        if(!word[n])return TRUE;
+    }
+    return FALSE;
+}
+
+// Small, bounded text cues for a silent take. Unrecognised syllables get
+// a neutral vowel. Actual phoneme timing would require an audio track.
+typedef struct {float open,round,spread,closure;} Mouth;
+static Mouth articulation(WCHAR raw){
+    WCHAR c=lowerCase(raw);
+    if(!c||member(c,L" .,!?;:，、。！？；：…—\r\n\t"))return (Mouth){0};
+    if(member(c,L"bmp吗没么妈吧不别办把买明怕跑忙门卖每面"))
+        return (Mouth){.58f,.08f,.04f,1};
+    if(member(c,L"ou我说过哦屋路去做舟出书住都送走好后有会修钥"))
+        return (Mouth){.54f,.95f,0,0};
+    if(member(c,L"ah啊呀大拿他她那开看下船家海还来张发"))
+        return (Mouth){.90f,.04f,.14f,0};
+    if(member(c,L"iey一你起以谢请这记定前里边见喜心"))
+        return (Mouth){.39f,0,.88f,0};
+    if(member(c,L"fvsz是试只时事师知匙吃直再子"))
+        return (Mouth){.33f,.23f,.28f,.44f};
+    return (Mouth){.64f,.10f,.16f,0};
+}
+// Tongue targets, blended at syllable boundaries independently of lip
+// closure. The tip rises towards the alveolar ridge for a coronal sound.
+static Vec lingual(WCHAR raw){
+    WCHAR c=lowerCase(raw);
+    if(member(c,L"tdnlsz你来那里哪天了能他她灯拿这走再子钥匙是试只时事师知吃直"))
+        return vec(.92f,.96f,0);
+    if(member(c,L"iey一以前边见喜心"))return vec(.56f,.74f,0);
+    if(member(c,L"kgq开可看给个过去港"))return vec(.44f,.07f,0);
+    return vec(.10f,.28f,0);
+}
+static void speak(Expression *e,const WCHAR *line,float t,float seconds,float gain){
+    int n=lstrlenW(line);
+    if(!n||t<=0||t>=1)return;
+    // Group long lines to avoid strobing the jaw above a useful rate.
+    int slots=minI(n,maxI(1,(int)(seconds*6)));
+    float u=t*slots;
+    int k=minI(slots-1,(int)u);
+    float phase=u-k;
+    Mouth cur=articulation(line[k*n/slots]);
+    Mouth prev=k?articulation(line[(k-1)*n/slots]):(Mouth){0};
+    Mouth next=k+1<slots?articulation(line[(k+1)*n/slots]):(Mouth){0};
+    // Anticipate the next vowel with the lips. Briefly close for a
+    // bilabial, then lower the jaw. Pauses retain a closed centre.
+    float before=.5f*ease((.34f-phase)/.34f),after=.5f*ease((phase-.66f)/.34f);
+    float now=1-before-after;
+    float accent=.48f+.52f*sine(PI*phase);
+    float contact=cur.closure*ease((.42f-phase)/.28f)+next.closure*ease((phase-.79f)/.21f);
+    float envelope=ease(t*14)*ease((1-t)*14);
+    e->jaw=clamp((prev.open*before+cur.open*now+next.open*after)*accent*
+        (1-contact)*gain*envelope,0,1);
+    e->spread=(prev.spread*before+cur.spread*now+next.spread*after)*envelope;
+    e->round=(prev.round*before+cur.round*now+next.round*after)*envelope;
+    e->press=clamp(contact,0,1)*envelope;
+    Vec tongue=lingual(line[k*n/slots]);
+    if(k+1<slots)tongue=mixV(tongue,lingual(line[(k+1)*n/slots]),ease((phase-.51f)*1.8f));
+    e->tongueUp=tongue.x*envelope*(1-.72f*contact);
+    e->tongueFront=tongue.y*envelope;
+}
+
+// Weights are intentionally independent of the measured rest shape.
+// An explicit mood overrides punctuation. Listeners react to public
+// dialogue only, never to the speaker's private state.
+typedef struct {float smile,brow,inner,squint,asymmetry;} Affect;
+static Affect emotion(const WCHAR *mood,const Beat *b){
+    if(mentions(mood,L"怒")||mentions(mood,L"生气")||mentions(mood,L"气愤")||mentions(mood,L"angry"))
+        return (Affect){-.55f,-.26f,-.93f,.59f,.12f};
+    if(mentions(mood,L"悲")||mentions(mood,L"难过")||mentions(mood,L"失落")||
+       mentions(mood,L"伤心")||mentions(mood,L"不开心")||mentions(mood,L"不高兴")||
+       mentions(mood,L"sad")||mentions(mood,L"unhappy"))
+        return (Affect){-.94f,-.12f,.87f,.27f,.08f};
+    if(mentions(mood,L"惊")||mentions(mood,L"诧异")||mentions(mood,L"surpris"))
+        return (Affect){.06f,.96f,.28f,-.86f,.14f};
+    if(mentions(mood,L"高兴")||mentions(mood,L"喜")||mentions(mood,L"开心")||
+       mentions(mood,L"愉快")||mentions(mood,L"笑")||mentions(mood,L"happy"))
+        return (Affect){1,.24f,.05f,.60f,.13f};
+    if(mentions(mood,L"释然")||mentions(mood,L"轻松")||mentions(mood,L"欣慰")||mentions(mood,L"reliev"))
+        return (Affect){.68f,.12f,.1f,.32f,.1f};
+    if(mentions(mood,L"紧张")||mentions(mood,L"害怕")||mentions(mood,L"担心")||
+       mentions(mood,L"不安")||mentions(mood,L"nervous"))
+        return (Affect){-.33f,.18f,.71f,-.27f,.06f};
+    if(mentions(mood,L"疑")||mentions(mood,L"试探")||mentions(mood,L"犹豫")||
+       mentions(mood,L"curious")||mentions(mood,L"confus"))
+        return (Affect){-.14f,.21f,-.44f,.19f,.73f};
+    if(mentions(b->line,L"？")||mentions(b->line,L"?"))
+        return (Affect){.08f,.34f,.22f,-.16f,.32f};
+    if(mentions(b->line,L"！")||mentions(b->line,L"!"))
+        return (Affect){.08f,.45f,.21f,-.18f,.14f};
+    if(b->action==GREET)return (Affect){.52f,.28f,0,.13f,.13f};
+    return (Affect){0};
+}
+static Vec eyeLevel(const Project *p,int i,int frame,Pose pose){
+    const Object *o=&p->obj[i];
+    float height=p->profiles[i].shape.height*.01f;
+    if(!height)height=o->appearance?1.71f:1.8f;
+    float cushion=0;
+    float seated=sittingAt(p,o->id,frame,&cushion);
+    pose.position.z+=o->size.z*(height*.93f-seated*(height*.48f-cushion));
+    return pose.position;
+}
+// Track the previous and present speaker through the change of turn.
+// Interpolate inverse distance so the eyes converge continuously from
+// infinity, and let the neck catch up after the initial saccade.
+static void attend(Expression *e,const Project *p,int i,int frame,Pose pose,
+    int partner,float eyes,float neck,BOOL listener){
+    int j=findObject(p,partner);
+    if(j<0||j==i||p->obj[j].type!=ACTOR||(eyes<=0&&neck<=0))return;
+    Vec own=eyeLevel(p,i,frame,pose);
+    Vec other=eyeLevel(p,j,frame,stagePose(p,p->obj+j,frame,NULL));
+    Vec local=turn(sub(other,own),-pose.angle);
+    float d=root(dot(local,local));
+    if(d<.15f||d>9||local.y<=0||!canObserve(p,frame,own,other))return;
+    float weight=ease((9-d)*.5f)*ease(local.y/d*3);
+    eyes*=weight;neck*=weight;
+    if(listener){
+        e->brow+=.15f*neck;
+        e->squint+=.08f*neck;
+    }
+    float inv=eyes/clamp(d,.45f,9)+(e->focusMeters>0?1/e->focusMeters:0);
+    e->focusMeters=inv>0?1/inv:0;
+    e->yaw-=neck*clamp(.54f*local.x/d,-.265f,.265f);
+    e->gazeX+=eyes*clamp(local.x/d*10.9f,-5.6f,5.6f);
+    e->gazeZ+=eyes*clamp(local.z/d*10.9f,-1.72f,1.72f);
+}
+static void fixation(Expression *e,const Project *p,int i,int frame,Pose pose){
+    float eyeRemaining=1,neckRemaining=1;
+    int role=p->obj[i].id;
+    for(int j=p->drama.count-1;j>=0;j--){
+        const Beat *b=p->drama.beats+j;
+        if(frame<b->first)continue;
+        float past=(float)(frame-b->last)/p->fps;
+        if(past>.72f)break;
+        BOOL hearing=b->actor!=role;
+        if(hearing&&!*b->line)continue;
+        int target=hearing?b->actor:b->target>0?b->target:p->reactions[j].next;
+        if(target<=0||target==role)continue;
+        float dt=(float)(minI(frame,b->last)-b->first)/p->fps;
+        float eyes=ease((dt-(hearing?.063f:.022f))/.108f);
+        float head=ease((dt-(hearing?.159f:.105f))/.34f);
+        float release=ease((.72f-past)/.48f);
+        attend(e,p,i,frame,pose,target,eyes*eyeRemaining*release,head*neckRemaining*release,hearing);
+        eyeRemaining*=1-eyes;neckRemaining*=1-head;
+        if(eyeRemaining+neckRemaining<=0)break;
+    }
+    // Counter-rotate in the local head frame during a tracked head turn.
+    e->gazeX=clamp(e->gazeX+10.9f*e->yaw,-3.45f,3.45f);
+}
+float focusYaw(const Project *p,int index,int frame,Pose pose){
+    Expression e={0};
+    fixation(&e,p,index,frame,pose);
+    return e.yaw;
+}
+// Solve the paired drives once per actor and frame. The cheek and the
+// corner of the mouth have different responses even within one smile.
+static void actuate(Expression *e,float lead){
+    float smile=clamp(e->smile,0,1),frown=clamp(-e->smile,0,1);
+    e->purse=e->round*(1-.55f*smile);
+    e->mentalis=clamp(.57f*frown+.46f*e->press+.19f*e->round,0,1);
+    float angle=.096f*e->jaw;
+    e->jawSin=sine(angle);e->jawCos=cosine(angle);
+    for(int j=0;j<2;j++){
+        float side=j?1.f:-1.f;
+        float phase=1+side*lead;
+        Muscles *a=e->muscle+j;
+        a->frontalis=clamp(e->brow+.88f*side*e->asymmetry,-.62f,1.16f);
+        a->corrugator=clamp(-e->inner+.22f*frown,-1,1);
+        a->orbital=clamp(.77f*e->squint+.31f*smile*phase-.06f*e->cheekLoad,-1,1);
+        a->zygomatic=clamp(smile*phase,0,1.1f);
+        a->levator=clamp(.7f*smile+.28f*e->jaw+.31f*e->flare,0,1)*phase;
+        a->risorius=clamp(.47f*smile+.77f*e->spread-.32f*e->round,0,1);
+        a->depressor=clamp(frown*(2-phase)+.10f*e->jaw,0,1);
+        a->cheek=clamp(.69f*a->zygomatic+.28f*a->orbital+.17f*a->levator
+            -.23f*a->depressor-.14f*e->cheekLoad,-.55f,1.12f);
+        a->lipRing=clamp(.68f*e->purse+.48f*e->press+.21f*e->lipLead
+            -.15f*a->risorius,0,1);
+    }
+}
+Vec jawPoint(const Expression *e,Vec rest){
+    if(e->jaw<=0)return rest;
+    // Hinge in the local head frame. The condyles glide slightly forward.
+    float y=rest.y+.015f,z=rest.z-.090f;
+    return vec(rest.x,y*e->jawCos+z*e->jawSin-.015f+.0014f*e->jaw*e->jaw,
+        z*e->jawCos-y*e->jawSin+.090f);
+}
+Expression expressionAt(const Project *p,int index,int frame,Pose pose,const Beat *beat){
+    Expression e={0};
+    if(!p->drama.count)return e;
+    const Object *o=p->obj+index;
+    // The same role keeps its timing through cuts, seeks and replays.
+    U32 seed=(U32)p->profiles[index].photo;
+    if(!seed)seed=(U32)o->id*2654435761u;
+    float gain=.89f+.18f*(float)(seed&255)/255;
+    float side=(seed&256)?1.f:-1.f;
+    int role=o->id;
+    fixation(&e,p,index,frame,pose);
+    float rate=1.f/p->fps,remaining=1;
+    for(int j=p->drama.count-1;j>=0;j--){
+        const Beat *b=p->drama.beats+j;
+        if(frame<b->first)continue;
+        if((frame-b->last)*rate>1.3f)break;
+        if(b->actor!=role)continue;
+        const Reaction *r=p->reactions+j;
+        // Crossfade from the previous reaction across consecutive turns.
+        // Very short beats return only the fraction they reached on screen.
+        float attack=ease((minI(frame,b->last)-b->first)*rate*3.1f);
+        float fade=ease(1-(frame-b->last)*rate/1.3f);
+        float strength=gain*attack*fade*remaining;
+        Affect a=emotion(r->mood,b);
+        e.smile+=a.smile*strength;
+        e.brow+=a.brow*strength;
+        e.inner+=a.inner*strength;
+        e.squint+=a.squint*strength;
+        e.asymmetry+=a.asymmetry*strength*side;
+        remaining*=1-attack;
+        if(remaining<=0)break;
+    }
+    if(beat){
+        float duration=maxI(1,beat->last-beat->first)*rate;
+        float t=clamp((frame-beat->first)*rate/duration,0,1);
+        float weight=ease(t*7)*ease((1-t)*7);
+        if(beat->actor==role){
+            speak(&e,beat->line,t,duration,gain);
+            // Anticipation at the mouth and delayed mass in the cheek.
+            // Evaluate in time rather than sampling previous rendered frames.
+            Expression prior={0},next={0};
+            speak(&prior,beat->line,t-.067f/duration,duration,gain);
+            speak(&next,beat->line,t+.046f/duration,duration,gain);
+            e.cheekLoad=weight*(.68f*prior.jaw+.32f*e.jaw);
+            e.lipLead=weight*clamp(next.round+.74f*next.press,0,1);
+            e.brow+=.14f*e.jaw;
+        }
+        if(*beat->line){
+            BOOL listening=beat->actor!=role;
+            float elapsed=(frame-beat->first)*rate;
+            float phase=noiseAt(seed,beat->first);
+            float accent=bell(t-(.32f+.07f*phase),.17f);
+            float release=bell(t-.74f,.22f);
+            // Pitch and tilt are applied about the neck after building
+            // the body. Listeners acknowledge a phrase slightly later.
+            float nod=listening?-.037f*bell(t-.64f,.16f)+.011f*bell(t-.80f,.17f):
+                (.014f*e.brow+.015f*e.smile-.024f)*accent+.015f*release-.012f*e.jaw;
+            float pitch=nod+.006f*sine(elapsed*4.1f+phase);
+            e.pitch=weight*pitch;
+            e.roll=weight*(.027f*e.asymmetry+.012f*side*release+.009f*phase*accent);
+            // Fixate, then saccade. The eyes counter-rotate a little
+            // during a nod, even if the partner remains stationary.
+            float time=frame*rate;
+            float search=e.focusMeters>0?.52f:1;
+            e.gazeX+=weight*search*.43f*glance(seed,time);
+            e.gazeZ+=weight*search*.21f*glance(seed^0x13acu,time)-9*e.pitch;
+            e.brow+=weight*(listening?.072f*release:.088f*accent);
+            e.flare=weight*(.44f*e.jaw+.21f*e.smile+.19f*accent+.08f*sine(3.7f*time));
+        }
+    }
+    float lead=.06f*side*(.55f+.45f*sine(frame*rate*5))+.10f*e.asymmetry;
+    actuate(&e,lead);
+    return e;
+}
+
+// Elliptical support aligned with a muscle's insertion-to-origin vector.
+// Contract the tissue towards the fixed end, with a small outward bulge.
+// Local +X always points laterally, on both sides of the face.
+static Vec pull(float x,float z,float dx,float dz,float radius,float travel,float bulge){
+    float u=x*dx+z*dz,v=x*dz-z*dx;
+    float along=u/(radius*(u>0?1.72f:1.23f));
+    float across=v/radius;
+    float w=ease(1-along*along-across*across);
+    return vec(dx*travel*w,bulge*w,dz*travel*w);
+}
+
+// Work on actual skin vertices, preserving rest-space texture anchors.
+// All dimensions below are in mm. Both sides of the split lip ring
+// receive identical offsets except where the mouth opens.
+Vec expressPoint(const Expression *e,Vec rest,float rowZ,BOOL lower,const Features *f,
+    float eyeCenter,float opening){
+    if(rest.y<=.018f)return rest;
+    float front=ease((rest.y-.018f)*42);
+    float x=magnitude(rest.x)*1000,z=rowZ*1000;
+    float side=rest.x<0?-1.f:1.f;
+    const Muscles *m=&e->muscle[rest.x>0];
+    float eye=z-f->eyeZ,dx=x-eyeCenter;
+    float mouth=z-f->lipZ,width=f->mouth?(float)f->mouth:25.f;
+    Vec move={0};
+    if(eye> -34&&eye<48){
+        float inner=bell(dx+11,18);
+        float brow=bell(dx,29)*bell(eye-f->brow,16)*ease((eye-2)*.11f);
+        float browAction=3.9f*m->frontalis+4*inner*e->inner;
+        move.z+=browAction*brow;
+        float groove=bell(x-7,7)*bell(eye-f->brow,16);
+        move.x-=side*1.95f*m->corrugator*inner*brow;
+        move.y+=m->corrugator*(.87f*brow-.57f*groove);
+        float fold=bell(eye-f->brow-11,8)*bell(dx,30);
+        move.y+=fold*clamp(m->frontalis,0,1)*.37f*sine(.96f*eye-.04f*dx);
+        float orbit=bell(eye+11,10)*bell(dx-2,20);
+        move.y+=orbit*.75f*m->orbital;
+        move.z+=orbit*1.1f*m->orbital;
+        float gap=clamp(f->lid*.6f,5,7);
+        float mask=ease((24-magnitude(dx))*.125f)*ease((17-magnitude(eye))/(17-gap));
+        float close=1-opening;
+        float lid=clamp(eye,-gap,gap);
+        // Bias squint and surprise toward the lid margins. Moving the
+        // entire iris by the same factor stretches it vertically.
+        float margin=.10f+.18f*ease(magnitude(lid)/gap);
+        move.z-=mask*(.98f*close*(lid+.54f*gap)+opening*(margin*e->squint*lid-.2f*e->gazeZ));
+        move.y+=mask*close*.8f;
+    }
+    float smile=e->smile;
+    // The alar base is lifted with the upper lip. The fold lengthens
+    // towards the mouth corner as the cheek rises on a smile.
+    if(x<42&&z>f->lipZ&&z<f->noseZ+15){
+        float n=z-f->noseZ,dxWing=x-f->wing;
+        float wing=bell(dxWing+2,9)*bell(n+7,12);
+        move.x+=side*(e->flare+.65f*smile)*wing;
+        move.z+=wing*(1.1f*m->levator+.32f*e->flare);
+        float furrow=bell(dxWing-3+.39f*(n+9),6.2f)*bell(n+16,16);
+        move.y-=furrow*(.83f*smile+.38f*e->squint);
+    }
+    float cheek=bell(x-eyeCenter-8,26)*bell(eye+26,25);
+    move.y+=cheek*(2.01f*m->cheek-.45f*e->cheekLoad);
+    move.z+=cheek*(2.78f*m->cheek-.43f*m->depressor);
+    float band=bell(x-width-5-.28f*mouth,15)*bell(mouth-15,23);
+    move.x+=side*band*(.87f*m->cheek-.68f*m->lipRing);
+    move.y+=band*(.77f*m->cheek-.75f*e->cheekLoad);
+    move.z+=band*(1.05f*m->cheek-.74f*e->cheekLoad);
+    if(mouth>-24&&mouth<48&&x<57){
+        // The modiolus is shared by three differently directed pulls.
+        Vec v=pull(x-width,mouth,.60f,.80f,18,4.4f*m->zygomatic,.82f*m->zygomatic);
+        v=add(v,pull(x-width,mouth,1,0,14,2.35f*m->risorius,-.44f*m->risorius));
+        v=add(v,pull(x-width,mouth,.23f,-.973f,14,3.95f*m->depressor,.46f*m->depressor));
+        v=add(v,pull(x-width*.48f,mouth-6,.18f,.984f,11,1.72f*m->levator,.44f*m->levator));
+        move.x+=side*v.x*ease(x/10);
+        move.y+=v.y;
+        move.z+=v.z;
+    }
+    if(mouth<30){
+        // A relaxed centre and the outward pull of the cheeks form a
+        // broad smile. Preserve the bow of the upper lip at the midline.
+        float u=clamp(x/width,0,1);
+        float corner=ease((u-.19f)/.81f)*bell(x>width?x-width:0,22)*bell(mouth,25);
+        float lip=bell(x,width+9)*bell(mouth,17);
+        float positive=clamp(smile,0,1);
+        float purse=e->purse;
+        float seal=bell(x,width)*bell(mouth,9);
+        move.y+=e->press*.80f*seal;
+        move.z-=e->press*mouth*.18f*seal;
+        move.x-=side*(3.45f*purse+.81f*m->depressor)*corner;
+        move.z+=corner*side*.51f*e->asymmetry;
+        move.z+=positive*lip*(.72f+.46f*e->jaw);
+        move.y+=lip*2.65f*purse-corner*1.6f*smile;
+        move.y-=bell(x-width-2,8)*bell(mouth-2,8)*positive*1.02f;
+        float arc=ease((1-u*u)*(1.05f-.33f*purse))*(1-.16f*u*u);
+        // Rotate the vermilion out of the slit as the jaw opens. The
+        // paired lower lobes spread under tension. Both halves share
+        // the same closed contact line, including during a bilabial.
+        if(u<1&&mouth>-16&&mouth<16){
+            float height=clamp(f->lip*.50f,4.2f,8);
+            float radial=magnitude(mouth)/height;
+            float roll=bell(radial-(lower?.51f:.39f),.64f);
+            float bow=bell(x-5,4.7f)-.55f*bell(x,3.6f);
+            float pad=lower?.84f+.22f*bell(x-6,6):.87f+.21f*bow;
+            float open=arc*e->jaw;
+            float rounded=.78f*m->lipRing+.36f*e->press;
+            float tension=.29f*m->risorius+.19f*m->zygomatic;
+            float bulge=arc*(rounded-tension)*ease(radial*2)+open*(lower?1.62f:1.09f);
+            move.y+=pad*roll*bulge+arc*.55f*m->lipRing*bell(mouth,6);
+            float curl=arc*bell(mouth,6)*(.37f*bow-.21f*bell(x,3));
+            move.z+=curl*((lower?.08f:1.f)*e->jaw+.6f*e->purse);
+            move.z+=(lower?1.f:-1.f)*open*roll*pad*.46f;
+        }
+        if(lower){
+            float jaw=ease(-mouth/19)*ease((61-x)/27);
+            Vec delta=mul(sub(jawPoint(e,rest),rest),1000);
+            move.z+=delta.z*(jaw+arc*(1-jaw)*.94f);
+            move.y+=delta.y*(jaw+arc*(1-jaw)*.55f);
+            float chin=bell(x,18)*bell(mouth+17,16)*e->mentalis;
+            move.y+=chin*1.2f;
+            move.z+=chin*1.68f;
+        }else{
+            float lift=(1.8f+.61f*positive+.19f*bell(x-6,7))*arc;
+            move.z+=e->jaw*lift*ease((16-mouth)/16);
+        }
+    }
+    return add(rest,mul(move,.001f*front));
+}
+
+BOOL muscleTest(void){
+    Features f={111,10,15,70,14,36,23,12,0,0};
+    Vec corner=vec(.023f,.066f,.036f);
+    Expression e={0};
+    Vec neutral=expressPoint(&e,corner,corner.z,FALSE,&f,31,1);
+    if(neutral.z!=corner.z||neutral.x!=corner.x)return FALSE;
+    e.smile=1;
+    actuate(&e,.09f);
+    Vec right=expressPoint(&e,corner,corner.z,FALSE,&f,31,1);
+    Vec left=expressPoint(&e,vec(-corner.x,corner.y,corner.z),corner.z,FALSE,&f,31,1);
+    if(!(right.z>left.z&&left.z>corner.z&&right.x>corner.x))return FALSE;
+    e.smile=-1;actuate(&e,0);
+    if(expressPoint(&e,corner,corner.z,FALSE,&f,31,1).z>=corner.z)return FALSE;
+    for(int k=0;k<=10;k++){
+        e.jaw=k*.1f;actuate(&e,0);
+        for(int x=0;x<=30;x++){
+            Vec p=vec(x*.001f,.070f,.036f);
+            Vec a=expressPoint(&e,p,p.z,FALSE,&f,31,1);
+            Vec b=expressPoint(&e,p,p.z,TRUE,&f,31,1);
+            if(a.z<b.z||((!k||x>=23)&&a.z!=b.z))return FALSE;
+        }
+    }
+    return TRUE;
+}

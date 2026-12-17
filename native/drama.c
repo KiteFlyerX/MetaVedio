@@ -1,0 +1,398 @@
+#include "drama.h"
+
+static BOOL textOK(const WCHAR *s,int cap){
+    for(int i=0;i<cap;i++){
+        if(!s[i])return TRUE;
+        if(s[i]<32||(s[i]>=0xdc00&&s[i]<=0xdfff))return FALSE;
+        if(s[i]>=0xd800&&s[i]<=0xdbff){
+            if(++i>=cap||s[i]<0xdc00||s[i]>0xdfff)return FALSE;
+        }
+    }
+    return FALSE;
+}
+#define TEXT_OK(field) textOK(field,COUNT(field))
+static BOOL poseOK(Pose a){
+    Vec v=a.position;
+    return dot(v,v)<=750000&&v.x>=-500&&v.x<=500&&v.y>=-500&&v.y<=500&&v.z>=-500&&v.z<=500&&
+        a.angle>=-3600&&a.angle<=3600&&a.pose>=-89&&a.pose<=89;
+}
+const WCHAR *actionLabel(int action){
+    static const WCHAR *const labels[]={L"停留",L"转向",L"靠近",L"致意",L"入座",L"起身"};
+    return (U32)action<ACTIONS?labels[action]:L"";
+}
+static const Beat *posture(const Project *p,int actor,int frame,int *chair){
+    *chair=0;
+    for(int j=p->drama.count-1;j>=0;j--){
+        const Beat *b=&p->drama.beats[j];
+        if(b->actor!=actor||b->first>frame)continue;
+        if(b->action==STAND_UP&&b->last<=frame)return NULL;
+        if(b->action==SIT_DOWN){*chair=b->target;return b;}
+    }
+    int index=findObject(p,actor);
+    if(index>=0&&frame>=0)*chair=p->prior[index].seat;
+    return NULL;
+}
+int seatAt(const Project *p,int actor,int frame){
+    int seat;
+    posture(p,actor,frame,&seat);return seat;
+}
+int seatOwner(const Project *p,int seat,int frame){
+    if(!seat)return 0;
+    for(int j=p->drama.count-1;j>=0;j--){
+        const Beat *b=&p->drama.beats[j];
+        if(b->first<=frame&&b->action==SIT_DOWN&&b->target==seat)
+            return seatAt(p,b->actor,frame)==seat?b->actor:0;
+    }
+    for(int i=0;i<p->count;i++)if(p->prior[i].seat==seat&&seatAt(p,p->obj[i].id,frame)==seat)
+        return p->obj[i].id;
+    return 0;
+}
+float sittingAt(const Project *p,int actor,int frame,float *cushion){
+    int seat;
+    const Beat *sit=posture(p,actor,frame,&seat);
+    if(!seat)return 0;
+    if(cushion)*cushion=sit?p->routes[sit-p->drama.beats].cushion:p->prior[findObject(p,actor)].cushion;
+    float t=sit?clamp(((float)(frame-sit->first)/(sit->last-sit->first)-.60f)/.40f,0,1):1;
+    const Beat *now=speakingAt(p,frame);
+    if(now&&now->actor==actor&&now->action==STAND_UP)
+        t=clamp(1-(float)(frame-now->first)/(.45f*(now->last-now->first)),0,1);
+    return t*t*(3-2*t);
+}
+static BOOL validSeat(const Project *p,int seat){
+    if(seat<=SEAT_BASE&&seat>=LAST_SEAT){
+        for(int k=0;k<p->count;k++)if(p->obj[k].type==STREET)return TRUE;
+        return FALSE;
+    }
+    int i=findObject(p,seat);
+    return i>=0&&p->obj[i].type==CHAIR;
+}
+BOOL usedSeat(const Project *p,const Object *o){
+    if(o->type!=STREET&&o->type!=CHAIR)return FALSE;
+    for(int k=0;k<p->count;k++){
+        int seat=p->prior[k].seat;
+        if(seat==o->id||(seat<0&&o->type==STREET))return TRUE;
+    }
+    for(int j=0;j<p->drama.count;j++){
+        const Beat *b=&p->drama.beats[j];
+        if(b->action==SIT_DOWN&&(b->target==o->id||(b->target<0&&o->type==STREET)))return TRUE;
+    }
+    return FALSE;
+}
+static BOOL percent(int v,int low,int high){return v==0||(v>=low&&v<=high);}
+BOOL validShape(const Shape *s){
+    return percent(s->height,150,205)&&percent(s->build,80,120)&&percent(s->face,85,115)&&
+        percent(s->jaw,85,115)&&percent(s->eyes,90,110)&&percent(s->nose,80,120)&&
+        s->skin<=0xffffff&&s->hair<=0xffffff&&s->pants<=0xffffff;
+}
+int actingChannel(const Project *p,int index){return p->profiles[index].acting;}
+const WCHAR *currentGoal(const Project *p,int index,int frame){
+    for(int i=p->drama.count-1;i>=0;i--){
+        const Beat *b=&p->drama.beats[i];
+        if(b->actor==p->obj[index].id&&b->last<frame&&*p->reactions[i].goal)return p->reactions[i].goal;
+    }
+    return p->drama.roles[index].goal;
+}
+static BOOL validReaction(const Reaction *x){
+    return TEXT_OK(x->goal)&&TEXT_OK(x->mood)&&(U32)x->next<1000000;
+}
+BOOL validDrama(const Project *p){
+    const Drama *d=&p->drama;
+    if((U32)d->count>BEATS||!TEXT_OK(d->direction)||!TEXT_OK(p->world))return FALSE;
+    for(int i=0;i<p->count;i++){
+        const Role *r=&d->roles[i];
+        const Profile *a=&p->profiles[i];
+        if(!validFaceSet(p,i)||(U32)a->acting>=CHANNELS||(U32)a->design>CHANNELS||(U32)a->image>=CHANNELS||
+            (U32)a->locks>15||!TEXT_OK(a->publicFacts)||!TEXT_OK(a->privateFacts)||
+            !TEXT_OK(a->persona)||!TEXT_OK(a->style)||!validShape(&a->shape)||
+            (a->photo&&(p->obj[i].type!=ACTOR||!getPhoto(a->photo))))return FALSE;
+        if(!TEXT_OK(r->name)||!TEXT_OK(r->identity)||!TEXT_OK(r->goal)||!TEXT_OK(r->memory))return FALSE;
+    }
+    int prev=-1,seats[OBJECTS]={0};
+    for(int i=0;i<p->count;i++){
+        const Continuity *c=&p->prior[i];
+        if(!TEXT_OK(c->notes))return FALSE;
+        if(!c->seat)continue;
+        if(p->obj[i].type!=ACTOR||!validSeat(p,c->seat)||!(c->cushion>0&&c->cushion<=24))return FALSE;
+        for(int j=0;j<i;j++)if(seats[j]==c->seat)return FALSE;
+        seats[i]=c->seat;
+    }
+    for(int j=0;j<d->count;j++){
+        const Beat *b=&d->beats[j];
+        int i=findObject(p,b->actor);
+        if(i<0||p->obj[i].type!=ACTOR||b->first<=prev||b->first>=b->last||b->last>=MAX_FRAMES||
+           (U32)b->action>=ACTIONS||b->target<LAST_SEAT||b->target>=1000000||
+           !poseOK(b->from)||!poseOK(b->to)||!TEXT_OK(b->line)||!TEXT_OK(b->memory))return FALSE;
+        if(!validReaction(&p->reactions[j]))return FALSE;
+        const Route *route=&p->routes[j];
+        if((U32)route->count>VIA_POINTS||!(route->cushion>=0&&route->cushion<=24))return FALSE;
+        for(int k=0;k<route->count;k++){
+            Pose point={route->via[k],0,0};
+            if(!poseOK(point))return FALSE;
+        }
+        if(b->action==SIT_DOWN){
+            if(seats[i]||!validSeat(p,b->target)||route->cushion<=0)return FALSE;
+            for(int k=0;k<p->count;k++)if(seats[k]==b->target)return FALSE;
+            seats[i]=b->target;
+        }else if(b->action==STAND_UP){
+            if(!seats[i])return FALSE;
+            seats[i]=0;
+        }else if(seats[i]&&(b->action==APPROACH||b->action==FACE_ACTOR))return FALSE;
+        prev=b->last;
+    }
+    return TRUE;
+}
+void clearBeats(Project *p){
+    p->drama.count=0;
+    memset(p->reactions,0,sizeof p->reactions);
+    memset(p->routes,0,sizeof p->routes);
+    memset(p->drama.beats,0,sizeof p->drama.beats);
+}
+// Keep recent, whole entries, never fragments of UTF-16 text. The actor's
+// original backstory remains separate, even after many shot transitions.
+static void retain(Continuity *c,const WCHAR *who,const WCHAR *what){
+    if(!*what)return;
+    WCHAR entry[180];
+    wsprintfW(entry,L"%s「%s」  ",who,what);
+    int keep=lstrlenW(entry);
+    while(lstrlenW(c->notes)+keep>=COUNT(c->notes)){
+        int drop=0;
+        while(c->notes[drop]&&c->notes[drop]!=L'」')drop++;
+        if(c->notes[drop])drop++;
+        while(c->notes[drop]==' ')drop++;
+        for(int j=0;;j++){
+            c->notes[j]=c->notes[drop+j];
+            if(!c->notes[j])break;
+        }
+    }
+    lstrcatW(c->notes,entry);
+}
+BOOL continueShot(const Project *src,Project *dest){
+    if(src==dest||!validProject(src))return FALSE;
+    int last=src->frames-1;
+    const Beat *partial=speakingAt(src,last);
+    if(partial&&partial->last>last)last=partial->first-1;
+    if(last<0)return FALSE;
+    *dest=*src;
+    clearBeats(dest);
+    for(int i=0;i<src->count;i++){
+        const Object *o=&src->obj[i];
+        Object *out=&dest->obj[i];
+        out->base=stagePose(src,o,last,NULL);
+        out->count=out->walk=0;
+        memset(out->keys,0,sizeof out->keys);
+        if(o->type!=ACTOR)continue;
+        lstrcpyW(dest->drama.roles[i].goal,currentGoal(src,i,last+1));
+        Continuity *carry=&dest->prior[i];
+        carry->seat=seatAt(src,o->id,last);
+        carry->cushion=0;
+        sittingAt(src,o->id,last,&carry->cushion);
+        for(int j=0;j<src->drama.count;j++){
+            const Beat *b=&src->drama.beats[j];
+            if(b->last>last)break;
+            Vec listener=stagePose(src,o,b->last,NULL).position;
+            Vec delta=sub(listener,b->to.position);
+            if(b->actor==o->id||dot(delta,delta)<=81){
+                const Role *speaker=&src->drama.roles[findObject(src,b->actor)];
+                retain(carry,speaker->name,b->line);
+            }
+            if(b->actor==o->id){
+                retain(carry,L"我的记忆",b->memory);
+                retain(carry,L"心情",src->reactions[j].mood);
+            }
+        }
+    }
+    dest->night=last>=src->night?0:MAX_FRAMES;
+    dest->fog=last>=src->fog?0:MAX_FRAMES;
+    dest->cut=last>=src->cut?0:MAX_FRAMES;
+    for(int i=0;i<2;i++){
+        Camera *c=&dest->cam[i];
+        Pose base={c->eye,c->yaw,c->pitch};
+        Pose end=evaluate(&base,c->keys,c->count,last);
+        c->eye=end.position;c->yaw=end.angle;c->pitch=end.pose;
+        c->count=0;memset(c->keys,0,sizeof c->keys);
+    }
+    return validProject(dest);
+}
+const Beat *speakingAt(const Project *p,int frame){
+    const Drama *d=&p->drama;
+    for(int j=0;j<d->count;j++){
+        const Beat *b=&d->beats[j];
+        if(b->first>frame)break;
+        if(frame<=b->last)return b;
+    }
+    return NULL;
+}
+// AI performances overlay the original animation. Removing the take restores it.
+Pose stagePose(const Project *p,const Object *o,int frame,Object *body){
+    if(o->type!=ACTOR)return atFrame(o,frame);
+    if(body)*body=*o;
+    const Drama *d=&p->drama;
+    if(!d->count||frame<d->beats[0].first)return atFrame(o,frame);
+    if(body){body->walk=0;body->count=0;}
+    for(int j=d->count-1;j>=0;j--){
+        const Beat *b=&d->beats[j];
+        if(b->actor!=o->id||frame<b->first)continue;
+        if(frame>=b->last)return b->to;
+        return routePose(b,&p->routes[j],frame,body);
+    }
+    return atFrame(o,d->beats[0].first);
+}
+static float distanceTo(Vec a,Vec b){Vec v=sub(a,b);return root(dot(v,v));}
+static Vec local(const Object *o,Pose pose,Vec v){
+    Vec a=turn(sub(v,pose.position),-pose.angle);
+    return vec(a.x/o->size.x,a.y/o->size.y,a.z/o->size.z);
+}
+// Clip each axis of a segment against an oriented prop in its local coordinates.
+static BOOL slab(float a,float b,float lo,float hi,float *first,float *last){
+    float d=b-a;
+    if(d>-.00001f&&d<.00001f)return a>=lo&&a<=hi;
+    float x=(lo-a)/d,y=(hi-a)/d;
+    if(x>y){float temp=x;x=y;y=temp;}
+    if(x>*first)*first=x;
+    if(y<*last)*last=y;
+    return *first<=*last;
+}
+static BOOL blocked(const Project *p,int frame,Vec a,Vec b,int ignore,float pad){
+    for(int i=0;i<p->count;i++){
+        const Object *o=&p->obj[i];
+        if((o->type!=BOX&&o->type!=COLUMN)||o->id==ignore)continue;
+        Pose pose=atFrame(o,frame);
+        Vec u=local(o,pose,a),v=local(o,pose,b);
+        float x=.5f+pad/o->size.x,y=.5f+pad/o->size.y,first=0,last=1;
+        if(slab(u.x,v.x,-x,x,&first,&last)&&slab(u.y,v.y,-y,y,&first,&last)&&
+           slab(u.z,v.z,0,1,&first,&last))return TRUE;
+    }
+    return FALSE;
+}
+BOOL canObserve(const Project *p,int frame,Vec a,Vec b){
+    return !blocked(p,frame,a,b,0,0);
+}
+static void see(const Project *p,Observation *s,int id,Vec point,const WCHAR *name,BOOL actor){
+    Vec a=s->self.position,b=point;
+    float distance=distanceTo(a,b);
+    a.z+=s->seated?1.17f:1.55f;b.z+=actor?(seatAt(p,id,s->frame)?1.17f:1.55f):.7f;
+    if(distance>14||blocked(p,s->frame,a,b,id,0))return;
+    s->targets[s->count++]=(Target){id,point,distance,name,actor};
+}
+static void seeSeat(const Project *p,Observation *s,int id,Vec point,float yaw,float height,BOOL fixed){
+    int old=s->count;
+    see(p,s,id,point,L"座椅",FALSE);
+    if(s->count==old)return;
+    Target *t=&s->targets[old];
+    t->seat=TRUE;t->occupant=seatOwner(p,id,s->frame);
+    t->yaw=yaw;t->cushion=height;
+    if(!s->seated&&!t->occupant&&fixed&&t->distance<=1.87f&&height>=.26f&&height<=.75f){
+        Beat trial={0};Route route={0};
+        trial.from=trial.to=s->self;trial.action=SIT_DOWN;
+        t->canSit=planRoute(p,s,t,&trial,&route);
+    }
+}
+void observeScene(const Project *p,int index,int frame,Observation *s){
+    s->index=index;s->frame=frame;s->count=0;
+    s->self=stagePose(p,&p->obj[index],frame,NULL);
+    s->seated=seatAt(p,p->obj[index].id,frame);
+    for(int i=0;i<p->count;i++){
+        const Object *o=&p->obj[i];
+        if(i==index||o->type==GROUND)continue;
+        Pose a=stagePose(p,o,frame,NULL);
+        if(o->type==STREET){
+            static const Vec anchors[]={{-1.18f,1.8f,0},{1.92f,3.4f,0},{.12f,7.2f,0}};
+            static const WCHAR *const names[]={L"咖啡馆外",L"临水观景处",L"林荫步道"};
+            for(int j=0;j<COUNT(anchors);j++){
+                Vec v=vec(anchors[j].x*o->size.x,anchors[j].y*o->size.y,0);
+                see(p,s,-1-j,add(a.position,turn(v,a.angle)),names[j],FALSE);
+            }
+            for(int j=0;j<CAFE_TABLES*2;j++){
+                Vec q=cafeChair(j);
+                q=vec(q.x*o->size.x,q.y*o->size.y,q.z*o->size.z);
+                float yaw=a.angle+chairYaw(j);
+                if(yaw>3600)yaw-=360;
+                seeSeat(p,s,SEAT_BASE-j,add(a.position,turn(q,a.angle)),yaw,.465f*o->size.z,!o->count);
+            }
+        }else if(o->type==CHAIR){
+            seeSeat(p,s,o->id,a.position,a.angle,.465f*o->size.z,!o->count);
+        }else{
+            const WCHAR *name=p->drama.roles[i].name;
+            see(p,s,o->id,a.position,*name?name:typeName[o->type],o->type==ACTOR);
+        }
+    }
+}
+BOOL planBeat(Project *p,const Observation *s,const Decision *d){
+    Drama *dr=&p->drama;
+    if(dr->count>=BEATS||s->frame<0||s->frame+2*p->fps>60*p->fps||
+       (dr->count&&s->frame<=dr->beats[dr->count-1].last)||(U32)d->action>=ACTIONS||
+       !TEXT_OK(d->line)||!TEXT_OK(d->memory)||!validReaction(&d->reaction))return FALSE;
+    const Target *target=NULL;
+    for(int j=0;j<s->count;j++)if(s->targets[j].id==d->target)target=&s->targets[j];
+    if(d->reaction.next){
+        BOOL present=FALSE;
+        for(int j=0;j<s->count;j++)if(s->targets[j].actor&&s->targets[j].id==d->reaction.next)present=TRUE;
+        if(!present)return FALSE;
+    }
+    if(d->target&&(!target||d->action==STAY))return FALSE;
+    if(!target&&(d->action==APPROACH||d->action==FACE_ACTOR))return FALSE;
+    Beat b={0};
+    b.actor=p->obj[s->index].id;b.target=d->target;b.action=d->action;
+    b.first=s->frame;b.last=b.first+2*p->fps-1;b.from=b.to=s->self;
+    lstrcpyW(b.line,d->line);lstrcpyW(b.memory,d->memory);
+    Route route={0};
+    if(d->action==STAND_UP){
+        if(!s->seated||d->target||!planStand(p,s,&b))return FALSE;
+    }else if(s->seated){
+        if(d->action!=STAY&&d->action!=GREET)return FALSE;
+    }else{
+        if(d->action==SIT_DOWN&&(!target||!target->seat||!target->canSit||
+           seatOwner(p,target->id,s->frame)))return FALSE;
+        if(target&&!planRoute(p,s,target,&b,&route))return FALSE;
+    }
+    if(!poseOK(b.to))return FALSE;
+    p->reactions[dr->count]=d->reaction;
+    p->routes[dr->count]=route;
+    dr->beats[dr->count++]=b;
+    p->frames=maxI(p->frames,b.last+1);
+    return TRUE;
+}
+BOOL rehearse(Rehearsal *job,Completion complete){
+    Project *p=&job->project;
+    int actor=job->index,frame=job->start;
+    if(!validProject(p)||actor<0||actor>=p->count||p->obj[actor].type!=ACTOR||
+       job->rounds<1||job->rounds>30||frame<0||frame>60*p->fps-2*p->fps*job->rounds||
+       job->rounds+p->drama.count>BEATS||
+       (p->drama.count&&frame<=p->drama.beats[p->drama.count-1].last)){
+        lstrcpyW(job->error,L"镜头没有足够的剩余时间。请清空排演、缩短轮次或新建镜头。");
+        return FALSE;
+    }
+    Observation *s=allocate(sizeof *s);
+    WCHAR *request=allocate(REQUEST_CHARS*sizeof(WCHAR)),*reply=allocate(RESPONSE_BYTES*sizeof(WCHAR));
+    BOOL ok=TRUE;
+    for(int i=0;i<job->rounds;i++){
+        Decision d={0};
+        job->current=actor;
+        if(job->channels)job->provider=job->channels[actingChannel(p,actor)];
+        observeScene(p,actor,frame,s);
+        if(job->stop||!makeRequest(p,s,job->provider.model,request)||!complete(job,request,reply)||
+           job->stop||!readDecision(reply,&d)||!planBeat(p,s,&d)){
+            if(!*job->error)lstrcpyW(job->error,L"模型输出不符合动作格式，或选择了不可见目标。未写入本次排演。");
+            ok=FALSE;break;
+        }
+        InterlockedIncrement(&job->completed);
+        frame+=2*p->fps;
+        // Addressed actors can answer immediately. An actor who has waited
+        // a full extra cycle gets priority, so two speakers cannot starve a cast.
+        int requested=job->open?findObject(p,d.reaction.next):-1;
+        int next=-1,cast=0,oldest=BEATS,waiting=-1;
+        for(int k=1;k<=p->count;k++){
+            int idx=(actor+k)%p->count;
+            if(p->obj[idx].type!=ACTOR)continue;
+            if(next<0)next=idx;
+            ++cast;
+            int last=p->drama.count-1;
+            while(last>=0&&p->drama.beats[last].actor!=p->obj[idx].id)--last;
+            if(last<oldest){oldest=last;waiting=idx;}
+        }
+        actor=requested>=0?requested:next;
+        if(job->open&&p->drama.count-1-oldest>=2*cast)actor=waiting;
+    }
+    release(reply);release(request);release(s);
+    return ok&&validProject(p);
+}

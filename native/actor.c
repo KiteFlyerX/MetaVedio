@@ -1,0 +1,424 @@
+#include "mesh.h"
+
+// Each section is an elliptical cross-section of a continuous swept mesh.
+// t is the distance along its axis; front is a shift in the sagittal plane.
+typedef struct {float t,width,depth,front;} Section;
+static float sq(float x){return x*x;}
+static void sweep(Rig *r,Vec from,Vec to,const Section *sections,int count,
+                  float width,U32 color,int material,int sides){
+    Vec axis=sub(to,from);
+    Vec dir=unit(axis);
+    // Project the lateral axis onto the joint plane. A seated thigh can be
+    // parallel to +Y, so using +Y as the reference would collapse the ring.
+    Vec across=unit(sub(vec(1,0,0),mul(dir,dir.x)));
+    Vec front=cross(dir,across);
+    if(dir.z<0)front=mul(front,-1);
+    Vertex ring[33];
+    float length=root(dot(axis,axis));
+    for(int k=0;k<count;k++){
+        Section s=sections[k],a=sections[maxI(k-1,0)],b=sections[minI(k+1,count-1)];
+        float inv=width/((b.t-a.t)*length);
+        Vec origin=add(mixV(from,to,s.t),mul(front,s.front*width));
+        Vertex last={0},prev={0};
+        for(int j=0;j<=sides;j++){
+            float u=(float)j/(float)sides;
+            float cs=cosine(2*PI*u),sn=sine(2*PI*u);
+            float crease=material==CLOTH?.008f*sine(12*PI*u+7*s.t):material==RIB?.022f*sine(10*PI*u+40*s.t):0;
+            // Give the low hem ease over both hips, fading out by the waist.
+            float ease=material==CLOTH&&s.width>.14f?clamp((1.03f-s.t)*4,0,.38f):0;
+            Vec offset=add(mul(across,cs*s.width),mul(front,sn*s.depth*(1+ease*cs*cs)));
+            Vec radial=add(mul(across,cs/s.width),mul(front,sn/s.depth));
+            float slope=(cs*cs*(b.width-a.width)/s.width+sn*(sn*(b.depth-a.depth)+b.front-a.front)/s.depth)*inv;
+            if(material==CLOTH&&s.width<.082f&&s.t>.65f&&s.t<1){
+                float fold=cosine(37*s.t+4*cs+1.7f*sn);
+                crease+=.037f*fold;
+                slope+=.2f*fold/s.width;
+            }
+            Vec normal=sub(radial,mul(dir,slope));
+            Vertex p=sample(r,add(origin,mul(offset,width*(1+crease))),normal,u,material==RIB?s.t*.8f:s.t*length*2);
+            if(material==NECK_MAP){p.u=cs;p.v=sn;p.bounce=s.t*1000;}
+            if(k&&j){
+                emit(r,last,ring[j],p,color,material);
+                emit(r,last,p,prev,color,material);
+            }
+            if(k)last=ring[j];
+            ring[j]=p;prev=p;
+        }
+    }
+}
+static void line(Rig *r,Vec a,Vec b,float radius,U32 color){
+    rod(r,a,b,radius,radius*.83f,color,SOLID,5);
+}
+// Compact-support falloff for sculpting the shared skin topology in metres.
+static float mound(float x,float z,float width,float height){
+    float t=clamp(1-sq(x/width)-sq(z/height),0,1);
+    return t*t*(3-2*t);
+}
+static float ratio(int value){return value?value*.01f:1;}
+static Vec palmPoint(Vec wrist,float lift,float lateral,float length){
+    float a=lift*2.94f;
+    Vec down=vec(0,sine(a),-cosine(a));
+    Vec spread=vec(sine(lift*PI*.5f),cosine(a)*cosine(lift*PI*.5f),sine(a)*cosine(lift*PI*.5f));
+    return add(wrist,add(mul(down,length),mul(spread,lateral)));
+}
+static void hand(Rig *r,Vec wrist,float k,U32 skin){
+    float lift=k>0?r->greeting:0;
+    if(r->seated>0&&lift<.01f){
+        float s=r->seated;
+        Vec down=vec(-.24f*k*s,.87f*s,-(1-.77f*s));
+        Vec across=vec(.84f*s,1-.65f*s,0);
+        Vec palm=add(wrist,mul(down,.057f));
+        rod(r,wrist,palm,.023f,.026f,skin,SOLID,9);
+        line(r,add(wrist,mul(down,.018f)),add(palm,vec(-k*.046f,.006f,.004f)),.012f,skin);
+        for(int i=0;i<4;i++){
+            Vec base=add(palm,mul(across,.031f-.020f*i));
+            Vec joint=add(base,mul(down,.04f));
+            line(r,base,joint,.0088f,skin);
+            line(r,joint,add(add(joint,mul(down,.029f-.003f*i)),vec(0,0,-.012f)),.0075f,skin);
+        }
+        return;
+    }
+    if(lift<.01f){
+        oval(r,add(wrist,vec(0,.012f,-.038f)),vec(.019f,.039f,.055f),skin,SOLID,10,6);
+        line(r,add(wrist,vec(-.015f*k,.029f,-.011f)),add(wrist,vec(-.028f*k,.064f,-.067f)),.011f,skin);
+    }else{
+        rod(r,wrist,palmPoint(wrist,lift,0,.065f),.024f,.029f,skin,SOLID,10);
+        line(r,palmPoint(wrist,lift,.022f,.026f),palmPoint(wrist,lift,.064f,.073f),.013f,skin);
+    }
+    for(int i=0;i<4;i++){
+        float y=.043f-.019f*i-.013f*lift;
+        Vec base=palmPoint(wrist,lift,y,.061f);
+        Vec knuckle=palmPoint(wrist,lift,y*(1+.24f*lift),.107f);
+        Vec end=palmPoint(wrist,lift,y*(1+.43f*lift),.139f-.004f*i);
+        line(r,base,knuckle,.0088f,skin);
+        line(r,knuckle,add(end,vec(-.019f*k*(1-lift),-.007f*(1-lift),0)),.0075f,skin);
+    }
+}
+// Solve a two-link leg with a forward-facing knee. During stance the shoe
+// travels backwards relative to the pelvis at the actor's forward speed.
+static void leg(Rig *r,float k,float phase,float pelvis,float width,U32 trousers,int sides){
+    static const Section thigh[]={
+        {-.112f,.025f,.037f,0},{0,.071f,.082f,-.004f},{.17f,.079f,.09f,-.005f},
+        {.36f,.076f,.082f,-.001f},{.67f,.065f,.073f,.002f},{.9f,.056f,.061f,.004f},
+        {1,.054f,.056f,.002f},{1.075f,.043f,.044f,0},{1.114f,.017f,.019f,0}
+    };
+    static const Section shin[]={
+        {-.105f,.024f,.026f,0},{-.04f,.049f,.052f,0},{.09f,.054f,.056f,0},
+        {.29f,.058f,.065f,-.008f},{.43f,.055f,.063f,-.009f},{.68f,.047f,.053f,-.005f},
+        {.82f,.045f,.049f,0},{.877f,.049f,.052f,.002f},{.94f,.045f,.048f,0},
+        {.984f,.046f,.05f,.002f},{.989f,.011f,.013f,0}
+    };
+    float lift=0,offset=phase<0?.084f*k:0;
+    if(phase>=0){
+        if(phase<.5f)offset=.35f-1.4f*phase;
+        else{
+            float t=2*(phase-.5f);
+            offset=.7f*t*t*(3-2*t)-.35f;
+            lift=.132f*sq(sine(t*PI))*(1.25f-.65f*t);
+        }
+    }
+    // During a sit the knee folds in front while the foot plants on the floor.
+    offset+=r->seated*(.39f+.023f*k-offset);
+    Vec hip=vec(.084f*k*width,0,pelvis);
+    Vec ankle=vec((phase<0?.105f:.087f)*k*width,offset,.092f+lift);
+    Vec axis=sub(ankle,hip),bend=unit(cross(vec(1,0,0),axis));
+    float height=root(clamp(sq(.455f)-dot(axis,axis)*.25f,.0001f,.24f));
+    Vec knee=add(mixV(hip,ankle,.5f),mul(bend,height));
+    sweep(r,hip,knee,thigh,COUNT(thigh),width,trousers,CLOTH,sides);
+    sweep(r,knee,ankle,shin,COUNT(shin),width,trousers,CLOTH,sides);
+    // The welt is flat on the ground. The vamp falls towards the toe box.
+    static const Section upper[]={
+        {.02f,.052f,.132f,.066f},{.032f,.053f,.132f,.066f},{.047f,.052f,.125f,.06f},
+        {.061f,.05f,.108f,.047f},{.08f,.048f,.081f,.023f},{.107f,.046f,.061f,.005f},
+        {.126f,.042f,.051f,.001f},{.136f,.033f,.036f,0}
+    };
+    static const Section sole[]={
+        {0,.047f,.128f,.065f},{.004f,.055f,.135f,.066f},
+        {.021f,.055f,.135f,.066f},{.025f,.052f,.132f,.066f}
+    };
+    Vec floor=add(ankle,vec(0,0,-.092f)),up=add(floor,vec(0,0,1));
+    sweep(r,floor,up,upper,COUNT(upper),width,0x513328,LEATHER,18);
+    sweep(r,floor,up,sole,COUNT(sole),width,0x251e1b,SOLID,18);
+    if(r->detail>0)for(int i=0;i<4;i++){
+        Vec lace=add(floor,vec(0,(.056f+.014f*i)*width,.105f-.008f*i));
+        for(int j=-1;j<=1;j+=2)
+            line(r,lace,add(lace,vec(j*.026f*width,.006f,-.017f)),.002f,0x997356);
+    }
+}
+static float gait(const Object *o,Pose pose,int frame,int fps){
+    if(!o->walk)return -1;
+    float distance=0;
+    for(int i=1;i<o->count;i++){
+        Vec previous=o->keys[i-1].pose.position;
+        Vec delta=sub(o->keys[i].frame>frame?pose.position:o->keys[i].pose.position,previous);
+        if(frame>=o->keys[i-1].frame)distance+=root(dot(delta,delta));
+        if(o->keys[i].frame>frame)break;
+    }
+    float t=o->count>=2?distance/(1.4f*o->size.y):(float)frame/fps;
+    return t-(int)t;
+}
+// Sample the actual coat profile so trim stays on the fabric when the
+// jacket folds above the lap. u is signed lateral distance in half-widths.
+static Vec jacketPoint(Section s,float width,float u,float ease,int back){
+    float y=root(1-u*u)*(back?-1:1);
+    Vec p=vec(u*s.width*width,(y*s.depth+s.front)*width+ease*(back?-1:1),s.t);
+    return p;
+}
+static Vertex drape(Rig *r,Section s,float width,float u,float ease){
+    Vec p=jacketPoint(s,width,u,ease,0);
+    return sample(r,p,vec(u,root(1-u*u)*s.width/s.depth,.27f),u,s.t);
+}
+// Build the neck and the folded collar as separate continuous surfaces.
+// Their irregular profiles need derivatives along both mesh directions.
+static void neckline(Rig *r,float width,float yaw,int sides,U32 skin,U32 shirt,int fabric){
+    static const Section neck[]={
+        {1.453f,.071f,.064f,-.003f},{1.488f,.062f,.058f,-.002f},
+        {1.505f,.056f,.055f,0},{1.52f,.051f,.053f,.001f},
+        {1.535f,.046f,.051f,.003f},{1.551f,.043f,.050f,.005f},
+        {1.567f,.042f,.051f,.007f},{1.584f,.043f,.052f,.009f},
+        {1.598f,.046f,.055f,.011f},{1.624f,.050f,.055f,.013f}
+    };
+    static const Section collar[]={
+        {1.450f,.079f,.070f,0},{1.468f,.082f,.073f,.002f},
+        {1.479f,.077f,.072f,.002f},{1.487f,.071f,.069f,.001f},
+        {1.496f,.067f,.066f,.001f},{1.504f,.065f,.064f,.001f},
+        {1.511f,.066f,.065f,.001f},{1.516f,.064f,.064f,.002f},
+        {1.523f,.063f,.064f,.003f},{1.53f,.062f,.063f,.003f},
+        {1.534f,.060f,.061f,.003f},{1.536f,.056f,.058f,.003f},
+        {1.535f,.051f,.054f,.003f},{1.532f,.046f,.050f,.003f},
+        {1.526f,.043f,.047f,.003f}
+    };
+    Vec rings[3][40];
+    Vertex previous[41];
+    for(int cloth=0;cloth<=1;cloth++){
+        int count=cloth?COUNT(collar):COUNT(neck);
+        for(int row=0;row<=count;row++){
+            if(row<count){
+                Section s=cloth?collar[row]:neck[row];
+                for(int j=0;j<sides;j++){
+                    float a=2*PI*j/sides,c=cosine(a),d=sine(a);
+                    float h=clamp((s.t-1.485f)*8,0,1);
+                    float z=s.t,rx=s.width,ry=s.depth;
+                    if(cloth){
+                        // Lower the front roll under the chin and let
+                        // each diagonal fold flatten as it turns inward.
+                        float roll=clamp((s.t-1.462f)*16,0,1);
+                        z+=roll*(-.009f*d-.004f+.0021f*sine(3*a+.42f));
+                        float wrinkle=.0016f*sine((s.t-1.49f)*142+2.6f*c+.9f*d)*
+                            mound(0,s.t-1.504f,1,.029f);
+                        rx+=wrinkle;ry+=wrinkle;
+                    }else{
+                        // The sternomastoids run back towards the ears.
+                        // The lower insertion stays fixed during a turn.
+                        float phase=a-yaw*h;
+                        float muscle=cosine(phase);
+                        float ridge=mound((muscle<0?-muscle:muscle)-.11f-.92f*h,h-.48f,.31f,.56f);
+                        float throat=mound(c,s.t-1.551f,.31f,.020f)*clamp(d,0,1);
+                        rx+=.0041f*ridge;
+                        ry+=.0042f*ridge+.0031f*throat;
+                    }
+                    rings[row%3][j]=vec(c*rx*width,(s.front+d*ry)*width,z);
+                }
+            }
+            if(!row)continue;
+            int i=row-1;
+            Vec *curr=rings[i%3],*lo=rings[maxI(0,i-1)%3],*hi=rings[minI(i+1,count-1)%3];
+            Vertex last={0},prev={0};
+            for(int j=0;j<=sides;j++){
+                int k=j%sides;
+                Vec tangent=sub(curr[(k+1)%sides],curr[(k+sides-1)%sides]);
+                Vec normal=cross(tangent,sub(hi[k],lo[k]));
+                float u=(float)j/sides;
+                Vertex v=sample(r,curr[k],normal,u,curr[k].z*.8f);
+                int material=cloth?fabric:r->makeup?NECK_MAP:SOLID;
+                if(material==NECK_MAP){v.u=cosine(2*PI*u);v.v=sine(2*PI*u);v.bounce=curr[k].z*1000;}
+                if(i&&j){
+                    emit(r,last,previous[j],v,cloth?shirt:skin,material);
+                    emit(r,last,v,prev,cloth?shirt:skin,material);
+                }
+                if(i)last=previous[j];
+                previous[j]=prev=v;
+            }
+        }
+    }
+}
+static void tailor(Rig *r,int longHair,float width,U32 coat,U32 trim,U32 pants,int sides,float yaw){
+    // Pelvis and jacket fold independently. Keep the seat of the trousers
+    // in contact with the cushion instead of flaring the coat over the legs.
+    static const Section seat[]={
+        {.851f,.052f,.045f,-.024f},{.863f,.112f,.081f,-.017f},
+        {.894f,.152f,.104f,-.008f},{.96f,.163f,.113f,-.003f},
+        {1.014f,.149f,.098f,0},{1.062f,.118f,.088f,0}
+    };
+    static const Section torso[]={
+        {.916f,.186f,.143f,.001f},{.924f,.186f,.143f,.001f},{.963f,.181f,.135f,0},
+        {1.019f,.161f,.112f,-.002f},{1.095f,.148f,.105f,-.004f},{1.14f,.153f,.11f,0},
+        {1.19f,.154f,.107f,0},{1.256f,.169f,.117f,0},{1.317f,.18f,.124f,.002f},
+        {1.364f,.19f,.116f,0},{1.406f,.195f,.103f,-.004f},{1.444f,.181f,.090f,-.005f},
+        {1.463f,.143f,.077f,-.005f},{1.486f,.074f,.061f,-.002f},{1.49f,.04f,.045f,0}
+    };
+    Vec base=vec(0,0,0),up=vec(0,0,1);
+    sweep(r,base,up,seat,COUNT(seat),width,pants,CLOTH,sides);
+    Section fitted[COUNT(torso)];
+    for(int j=0;j<COUNT(torso);j++){
+        Section s=torso[j];
+        if(longHair){
+            s.width+=.014f*mound(0,s.t-.94f,1,.135f)-.012f*mound(0,s.t-1.125f,1,.117f);
+            s.front+=.009f*mound(0,s.t-1.304f,1,.115f);
+        }
+        if(j<4){
+            s.t+=r->seated*(j<2?.092f:j==2?.07f:.037f);
+            s.depth+=r->seated*(j<2?-.008f:-.002f);
+            s.width-=r->seated*(j<2?.02f:.009f);
+        }
+        fitted[j]=s;
+    }
+    // Round off the shoulder cap, then ease into the trapezius above
+    // the clavicle. Keep the original lapel anchors on the coat.
+    Section back[COUNT(torso)+4];
+    int used=0;
+    for(int j=0;j<COUNT(torso);j++){
+        if(j==11)back[used++]=(Section){1.428f,.193f,.096f,-.005f};
+        if(j==12)back[used++]=(Section){1.456f,.162f,.083f,-.005f};
+        if(j==13){
+            back[used++]=(Section){1.470f,.116f,.073f,-.004f};
+            back[used++]=(Section){1.478f,.091f,.067f,-.003f};
+        }
+        back[used++]=fitted[j];
+    }
+    sweep(r,base,up,back,used,width,coat,CLOTH,sides+6);
+    U32 shirt=longHair?0xc3ad92:0x323e48;
+    U32 skin=r->shape->skin?mixColor(r->shape->skin,0x452917,36):(longHair?0xd5a180:0xba8565);
+    neckline(r,width,yaw,r->headDetail==2?40:sides,skin|SKIN,shirt,longHair?RIB:CLOTH);
+    U32 facing=mixColor(coat,trim,197),thread=mixColor(coat,trim,109);
+    for(int i=1;i<=13;i++){
+        Section p=fitted[i-1],q=fitted[i];
+        line(r,jacketPoint(p,width,0,.001f,1),jacketPoint(q,width,0,.001f,1),.0014f,thread);
+        if(i<8){
+            line(r,jacketPoint(p,width,-.065f,.001f,0),jacketPoint(q,width,-.065f,.001f,0),.002f,trim);
+            if(i>=3&&i%2==1)oval(r,jacketPoint(q,width,.036f,.003f,0),
+                vec(.007f,.004f,.007f),0xb9884b|METAL,SOLID,8,4);
+        }
+        for(int k=-1;k<=1;k+=2){
+            if(i==3||i==4){
+                float a=i==3?.47f:.65f,b=i==3?.65f:.73f;
+                line(r,jacketPoint(p,width,k*a,.002f,0),jacketPoint(q,width,k*b,.002f,0),.004f,trim);
+            }
+            if(i<8)continue;
+            const float inside[]={0,.135f,.224f,.285f,.367f,.444f,.612f};
+            const float outside[]={.03f,.376f,.554f,.507f,.615f,.584f,.751f};
+            int j=i-8;
+            // Follow the chest in narrow strips, including the inset shirt.
+            Vertex a=drape(r,p,width,0,.005f),b=drape(r,q,width,0,.005f);
+            for(int m=0;m<=3;m++){
+                float v=m/3.f;
+                float x=inside[j]+v*(outside[j]-inside[j]);
+                float y=inside[j+1]+v*(outside[j+1]-inside[j+1]);
+                Vertex c=drape(r,p,width,k*x,.007f+.002f*v);
+                Vertex d=drape(r,q,width,k*y,.007f+.002f*v);
+                U32 color=m?facing:shirt;
+                int fabric=m||!longHair?CLOTH:RIB;
+                emit(r,a,c,d,color,fabric);emit(r,a,d,b,color,fabric);
+                if(m==3){
+                    Vec start=jacketPoint(p,width,k*x,.009f,0);
+                    Vec end=jacketPoint(q,width,k*y,.009f,0);
+                    line(r,start,i==13?mixV(start,end,.76f):end,.0017f,trim);
+                }
+                a=c;b=d;
+            }
+        }
+    }
+}
+void buildActor(Rig *r,const Object *o,Pose pose,int frame,int fps){
+    // Appearance is part of the asset and independent of its instance ID.
+    int longHair=o->appearance,sides=r->detail==2?20:r->detail?14:10;
+    U32 skin=(longHair?0xeaba96:0xd39c77)|SKIN,hair=longHair?0x462a22:0x281f1c;
+    const Shape *shape=r->shape;
+    if(shape->skin)skin=shape->skin|SKIN;
+    if(shape->hair)hair=shape->hair;
+    U32 coat=r->makeup?o->color:mixColor(o->color,0x503e34,60),trim=mixColor(coat,0x191e23,108);
+    U32 trousers=longHair?0x33353c:0x364352;
+    if(shape->pants)trousers=shape->pants;
+    float phase=gait(o,pose,frame,fps),a=phase<0?0:phase*2*PI;
+    float pace=phase<0?0:cosine(a),sway=phase<0?0:sine(a);
+    // Hair does not prescribe physique for custom characters.
+    float width=shape->build?.96f*ratio(shape->build):(longHair?.91f:1);
+    float pelvis=phase<0?.994f:.93f+.049f*sq(sway);
+    r->scale.z*=shape->height?shape->height/180.f:(longHair?.949f:1);
+    pelvis+=r->seated*(clamp(r->cushion/r->scale.z+.115f,.42f,.88f)-pelvis);
+    for(int side=-1;side<=1;side+=2){
+        float t=side>0?phase:phase+.5f;
+        if(t>=1)t-=1;
+        leg(r,(float)side,phase<0?-1:t,pelvis,width,trousers,sides);
+    }
+    r->origin=world(r,vec(phase<0?-.009f:.012f*sway,0,pelvis-.975f));
+    float twist=pace*.078f,cs=cosine(twist),sn=sine(twist);
+    float original=r->cs;
+    r->cs=original*cs-r->sn*sn;r->sn=original*sn+r->sn*cs;
+    static const Section sleeve[]={
+        {-.153f,.001f,.002f,0},{-.121f,.035f,.046f,0},{-.047f,.056f,.068f,0},
+        {.074f,.062f,.071f,0},{.34f,.056f,.065f,0},{.64f,.05f,.055f,0},
+        {.85f,.047f,.052f,.002f},{.93f,.052f,.053f,0},
+        {1.039f,.048f,.048f,0},{1.12f,.032f,.028f,0},{1.14f,.015f,.017f,0}
+    };
+    static const Section forearm[]={
+        {-.125f,.004f,.004f,0},{-.052f,.042f,.043f,0},{.062f,.052f,.052f,0},
+        {.19f,.051f,.052f,0},{.37f,.048f,.049f,0},{.67f,.041f,.043f,0},
+        {.77f,.044f,.046f,.002f},{.851f,.039f,.041f,0},{.973f,.037f,.038f,0},{1,.021f,.023f,0}
+    };
+    // Keep the head level and the feet planted as the upper body leans in.
+    float time=(float)frame/fps;
+    float breath=sine(time*1.64f+longHair);
+    r->lean=r->seated*((longHair?.067f:.115f)+.012f*breath+.009f*r->speech);
+    float turnTo=r->makeup?r->expression.yaw:0;
+    tailor(r,longHair,width,coat,trim,trousers,sides,turnTo-.73f*twist+.045f*sine(time*1.81f));
+    for(int side=-1;side<=1;side+=2){
+        float k=(float)side;
+        float gesture=side>0?r->greeting:0;
+        float arm=k*(pose.pose*DEG-pace*.32f)+(phase<0?k*.115f:0)+gesture*1.22f;
+        arm+=(.113f+k*.057f-arm)*r->seated*(1-gesture);
+        Vec shoulder=vec(k*.174f*width,-.002f,1.394f);
+        Vec elbow=add(shoulder,vec(k*.042f*width,.312f*sine(arm)-.036f,-.312f*cosine(arm)));
+        float fore=arm+.28f+(phase<0&&side>0?.32f:0);
+        fore+=gesture*1.16f;
+        fore+=(1.53f+r->lean-.012f*k-fore)*r->seated*(1-gesture);
+        Vec wrist=add(elbow,vec(-k*.016f+gesture*.076f*sine(20.f*frame/fps),.268f*sine(fore),-.268f*cosine(fore)));
+        wrist.x-=k*.104f*r->seated*(1-gesture);
+        sweep(r,shoulder,elbow,sleeve,COUNT(sleeve),width,coat,CLOTH,sides);
+        sweep(r,elbow,wrist,forearm,COUNT(forearm),width,coat,CLOTH,sides);
+        rod(r,mixV(elbow,wrist,.87f),wrist,.04f*width,.036f*width,trim,CLOTH,sides);
+        hand(r,wrist,k,skin);
+    }
+    r->origin=world(r,vec(0,.032f,1.553f+.003f*breath));
+    r->lean=0;
+    float gaze=pose.angle*DEG+twist*.27f+.045f*sine(time*1.81f)+turnTo;
+    r->cs=cosine(gaze);r->sn=sine(gaze);
+    if(r->makeup&&(r->expression.pitch||r->expression.roll)){
+        r->nodSin=sine(r->expression.pitch);r->nodCos=cosine(r->expression.pitch);
+        r->tiltSin=sine(r->expression.roll);r->tiltCos=cosine(r->expression.roll);
+    }
+    if(r->makeup){
+        Vec d=sub(r->eye,r->origin);
+        float along=r->cs*d.y-r->sn*d.x;
+        r->makeup->profile=along/clamp(root(d.x*d.x+d.y*d.y),.001f,10000);
+    }
+    r->scale.x*=shape->face?ratio(shape->face):(longHair?.97f:1.012f);
+    r->scale.y*=shape->face?1:(longHair?.96f:1);
+    U32 identity=r->makeup?(U32)r->makeup->frontId:(U32)o->id;
+    float opening=blinkAperture(time,identity,longHair);
+    if(r->preview){
+        if(r->preview->aim||r->preview->x||r->preview->z){
+            r->expression.focusMeters=0;
+            r->expression.gazeX=clamp(r->preview->x,-3.8f,3.8f);
+            r->expression.gazeZ=clamp(r->preview->z,-2.1f,2.1f);
+        }
+        if(r->preview->opening>=0)opening=clamp(r->preview->opening,0,1);
+    }
+    if(longHair&&r->makeup){
+        r->collarWidth=width;
+        r->collarYaw=gaze-pose.angle*DEG-twist;
+        r->collarLean=r->seated*(.067f+.012f*breath+.009f*r->speech);
+    }
+    r->detail=r->headDetail;
+    faceDetails(r,longHair,r->detail,skin,hair,opening);
+}

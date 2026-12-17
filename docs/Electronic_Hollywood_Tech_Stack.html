@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Electronic Hollywood V1.0 技术栈与技术路线评审</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0;
+    --head: #f6f8fa; --accent: #0969da; --red: #cf222e; --amber: #9a6700; --green: #1a7f37;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d;
+      --head: #151b23; --accent: #4493f8; --red: #f85149; --amber: #d29922; --green: #3fb950; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+    font: 15px/1.7 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+  main { max-width: 1080px; margin: 0 auto; padding: 32px 24px 64px; }
+  h1 { font-size: 28px; margin: 0 0 4px; }
+  h2 { font-size: 21px; margin: 40px 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  h3 { font-size: 17px; margin: 24px 0 8px; }
+  p.meta { color: var(--muted); margin: 0 0 24px; }
+  nav { background: var(--head); border: 1px solid var(--line); border-radius: 8px; padding: 12px 20px; }
+  nav ol { margin: 0; padding-left: 20px; columns: 2; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0 16px; font-size: 14px; }
+  th, td { border: 1px solid var(--line); padding: 7px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--head); white-space: nowrap; }
+  code { font-family: Consolas, "SFMono-Regular", monospace; font-size: 13px;
+    background: var(--head); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+  pre { background: var(--head); border: 1px solid var(--line); border-radius: 6px;
+    padding: 12px 16px; overflow-x: auto; font-size: 13px; line-height: 1.5; }
+  .tag { display: inline-block; font-size: 12px; font-weight: 600; padding: 0 8px;
+    border-radius: 10px; border: 1px solid currentColor; white-space: nowrap; }
+  .high { color: var(--red); } .mid { color: var(--amber); } .ok { color: var(--green); }
+  .finding { border: 1px solid var(--line); border-left: 4px solid var(--line);
+    border-radius: 6px; padding: 10px 16px; margin: 12px 0; }
+  .finding.high { border-left-color: var(--red); }
+  .finding.mid { border-left-color: var(--amber); }
+  .finding h3 { margin: 4px 0 6px; color: var(--fg); }
+  .finding p, .finding ul { color: var(--fg); margin: 6px 0; }
+  .summary { background: var(--head); border: 1px solid var(--line); border-radius: 8px; padding: 12px 20px; }
+  footer { margin-top: 48px; color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+<h1>Electronic Hollywood V1.0 技术栈与技术路线评审</h1>
+<p class="meta">依据：docs/Electronic_Hollywood_V1.0_PRD.md（V1.0，2026-11-17）　｜　整理日期：2026-11-18　｜　状态：供技术评审使用，版本号须在技术验证后锁定</p>
+
+<nav>
+<ol>
+  <li><a href="#conclusion">评审结论</a></li>
+  <li><a href="#findings">需要修正的技术路线问题</a></li>
+  <li><a href="#arch">修正后的总体架构</a></li>
+  <li><a href="#web">Web 与业务平台技术栈</a></li>
+  <li><a href="#data">数据、存储与消息</a></li>
+  <li><a href="#ue">UE5 引擎层技术栈</a></li>
+  <li><a href="#pipeline">资产入库与 Cook 流水线</a></li>
+  <li><a href="#cloud">云端会话与渲染</a></li>
+  <li><a href="#ops">工程、测试与运维</a></li>
+  <li><a href="#versions">版本锁定建议</a></li>
+  <li><a href="#risks">待验证事项与风险</a></li>
+  <li><a href="#sources">参考来源</a></li>
+</ol>
+</nav>
+
+<h2 id="conclusion">1. 评审结论</h2>
+<div class="summary">
+<p><strong>大方向正确，但有几处会直接卡住 V1.0 闭环的问题需要先修正。</strong>选用 UE5 + Sequencer + Movie Render Queue + Pixel Streaming，配合 Next.js / NestJS / PostgreSQL / Redis / 消息队列 / S3 对象存储，是这一类产品的主流组合，业务层技术选型没有错误。</p>
+<p>问题集中在“用户在哪里操作 UE5”和“用户上传的资产如何进入 UE5 运行时”这两件事上。PRD 默认浏览器云端工作台可以使用 Editor 级能力（Sequencer 编辑、资源导入、MRQ），而 Pixel Streaming 面向打包后的运行时程序，向终端用户提供 Unreal Editor 还涉及 EULA 的 Engine Tools 限制。PRD 也没有设计“用户上传资源 → Cook → 运行时挂载”的流水线，而这是 UE 加载第三方内容的必经环节。</p>
+<p>建议把 V1.0 的 P0 操作载体明确为“本地 UE5 Editor 插件 + Web 门户 + 平台内部渲染节点”，云端工作台作为 P1，按“打包运行时程序 + 自研运行时编辑工具”实现。</p>
+</div>
+
+<h2 id="findings">2. 需要修正的技术路线问题</h2>
+<p><span class="tag high">高</span> 会阻塞 V1.0 闭环或带来法律风险，立项前必须决策。<span class="tag mid">中</span> 不阻塞启动，但须在对应阶段前写入设计。</p>
+
+<div class="finding high">
+<h3><span class="tag high">高</span> 1. 云端工作台默认具备 Editor 能力，但 Pixel Streaming 面向打包运行时程序</h3>
+<p><strong>PRD 位置：</strong>10.1 云端模式、12.2 云端交互、17.3 云端闭环。</p>
+<p><strong>问题：</strong>Pixel Streaming 的标准用法是把打包后的 UE 应用跑在 GPU 服务器上，通过 WebRTC 推流到浏览器。打包程序里没有 Editor 模块：不能导入 FBX，不能使用 Sequencer 编辑器，也没有资源浏览器。另一方面，向未签署 EULA 的终端用户提供 Unreal Editor（包括远程推流的 Editor）触及 EULA 中“产品不得包含 Engine Tools”的限制，需要向 Epic 书面确认或申请定制授权。</p>
+<p><strong>建议：</strong></p>
+<ul>
+  <li>V1.0 P0：用户在<strong>本地 UE5 Editor + 平台插件</strong>中完成场景布置和镜头编辑，Web 门户负责资产与项目管理，渲染由平台内部节点执行。</li>
+  <li>P1 云端工作台：开发一个<strong>打包的运行时“摄影棚”程序</strong>，自行实现角色摆放、摄影机控制、时间轴关键帧等运行时编辑工具，再用 Pixel Streaming 2 推流。</li>
+  <li>立项前就 Editor 云端推流和平台商业模式向 Epic 咨询授权。</li>
+</ul>
+</div>
+
+<div class="finding high">
+<h3><span class="tag high">高</span> 2. 缺少“用户上传资产 → Cook → 运行时挂载”的流水线</h3>
+<p><strong>PRD 位置：</strong>13 场景包与资产标准、EH-046～EH-048。</p>
+<p><strong>问题：</strong>UE 打包程序不能直接加载 FBX/OBJ 等源文件，也不能加载未 Cook 的 <code>.uasset</code>。<code>.uasset</code> 还与引擎小版本强绑定。PRD 中的 <code>content/meshes</code>、<code>entryPoint</code> 没有说明存放的是源文件、未 Cook 的 UE 资源还是 Cook 后的 Pak/IoStore 包。另外，用户上传的 Blueprint 会在云端实例中执行逻辑，存在安全风险。</p>
+<p><strong>建议：</strong></p>
+<ul>
+  <li>资产包分为两层：<strong>源包</strong>（glTF / USD / FBX 或 UE 纯内容插件 <code>.uplugin</code>，引擎版本固定）和<strong>派生产物</strong>（平台构建节点 Cook 出的分平台 Pak/IoStore 包、缩略图、预览视频）。</li>
+  <li>运行时通过 Game Feature Plugin 或 Pak 挂载加载派生产物；Manifest 记录两层各自的哈希。</li>
+  <li>V1.0 只接受纯内容资源，拒绝 C++ 模块，对 Blueprint 做白名单或禁止，渲染与云端实例用隔离容器运行。</li>
+  <li>在阶段 3 和阶段 6 之间新增“资产构建流水线”任务（导入、校验、Cook、缩略图、报告）。</li>
+</ul>
+</div>
+
+<div class="finding high">
+<h3><span class="tag high">高</span> 3. 镜头数据存在两个“事实来源”</h3>
+<p><strong>PRD 位置：</strong>7.5 摄影机时间轴、8.4 镜头保存、14.2 的 camera_configs / camera_tracks / shot_tracks。</p>
+<p><strong>问题：</strong>PRD 同时要求在数据库保存摄影机轨道和关键帧，又要求“通过 UE5 Sequencer 管理”。Level Sequence 是 UE 二进制资产，如果两边都可编辑，就需要双向同步，冲突难以处理。数据模型上 camera_configs 挂在 PROJECTS 下，与“摄影机属于项目或镜头”的表述也不一致。</p>
+<p><strong>建议：</strong>以平台的<strong>镜头文档（Shot Document，JSON，带 schemaVersion，按版本不可覆盖）</strong>作为唯一事实来源，UE 插件负责“镜头文档 ⇄ Level Sequence”的转换：本地编辑后导出回文档，渲染前由文档生成 Level Sequence。camera_configs 增加 shot_id 外键，项目级摄影机作为预设引用。</p>
+</div>
+
+<div class="finding high">
+<h3><span class="tag high">高</span> 4. 开源仓库与 Epic / Fab 内容许可冲突</h3>
+<p><strong>PRD 位置：</strong>9.1 开源原则、10.2 本地模式下载资产包。</p>
+<p><strong>问题：</strong>平台自研代码（包括 UE 插件源码）可以开源，但 UE 引擎本身不是开源软件。Fab 商城资产、Megascans、引擎自带的 Starter Content 都不能以未 Cook 的源格式再分发。如果 UE 工程或社区资产包里混入这类内容，公开下载即违反许可。天气系统如果使用 Ultra Dynamic Sky 之类的 Fab 插件，也不能放进开源仓库。</p>
+<p><strong>建议：</strong>开源仓库只包含自研代码和自有或 CC0 资源；上传流程要求声明来源，并检测引擎内置内容与 Fab 来源的资源；下载源包需要用户确认已接受 UE EULA；天气、天空优先基于引擎内置功能自研。</p>
+</div>
+
+<div class="finding mid">
+<h3><span class="tag mid">中</span> 5. MRQ 不能直接输出 MP4，渲染节点需要 Editor 和未 Cook 的工程</h3>
+<p><strong>PRD 位置：</strong>11.1 输出格式、EH-076。</p>
+<p><strong>问题：</strong>Movie Render Queue 原生输出图像序列（PNG/EXR/JPEG）以及 ProRes、DNxHR。MP4（H.264/H.265）需要启用 Command Line Encoder 并调用 FFmpeg，或者渲染后再单独转码。MRQ 运行在 Editor 二进制中（命令行 <code>UnrealEditor-Cmd -game -MoviePipelineConfig=...</code>），所以渲染节点要有完整的 UE 工程和源资源，而不是 Cook 后的包。平台内部使用 Editor 符合授权，只是不能对外提供。</p>
+<p><strong>建议：</strong>渲染流程定为“MRQ / Movie Render Graph 输出 PNG 或 EXR 序列，再由 Worker 调用 FFmpeg 转成 MP4”，FFmpeg 作为独立容器运行，避免 GPL 编码库影响仓库许可证。渲染节点从对象存储同步源包到本地 UE 工程后再渲染。</p>
+</div>
+
+<div class="finding mid">
+<h3><span class="tag mid">中</span> 6. 跟随摄影机的预览结果和渲染结果可能不一致</h3>
+<p><strong>PRD 位置：</strong>7.3 摄影机跟随模式、7.6 验收标准。</p>
+<p><strong>问题：</strong>如果跟随和平滑在 Tick 中用与帧率相关的插值实现，实时预览（可变帧率）和 MRQ 渲染（固定时间步长、子帧采样、预热帧）得到的摄影机轨迹会不同。</p>
+<p><strong>建议：</strong>平滑采用与帧率无关的阻尼算法，或者渲染前把跟随结果烘焙成 Sequencer 关键帧。Look At 优先使用 CineCameraActor 自带的 Lookat Tracking，轨道运动优先使用 Camera Rig Rail / Crane，减少重复开发。验收标准增加“预览与渲染输出的摄影机轨迹误差在阈值内”。</p>
+</div>
+
+<div class="finding mid">
+<h3><span class="tag mid">中</span> 7. UE5 版本需要现在锁定，并考虑 UE6</h3>
+<p><strong>问题：</strong>PRD 只写“UE5，具体版本待验证”。<code>.uasset</code> 只能向高版本迁移，社区资产一旦用不同小版本制作就无法互通。UE 5.8 于 2026 年发布，Epic 称其为 UE5 最后一个计划内的大版本，之后重心转向 UE6。</p>
+<p><strong>建议：</strong>统一锁定 UE 5.8.x 最新热修复版本，上传时校验 <code>.uplugin</code> / <code>.uasset</code> 的引擎版本；Manifest 的 <code>engine.version</code> 使用实际版本号；源包优先采用 glTF / USD 等与引擎无关的格式，降低今后迁移到 UE6 的成本。</p>
+</div>
+
+<div class="finding mid">
+<h3><span class="tag mid">中</span> 8. 天气、季节系统需要自研，工作量被低估</h3>
+<p><strong>问题：</strong>UE 没有内置的天气或季节系统。PRD 把昼夜、天气、季节列为 P0，但没有说明实现方式。</p>
+<p><strong>建议：</strong>组合 Sun Position Calculator、Sky Atmosphere、Volumetric Clouds、Exponential Height Fog、Niagara（雨、雪）和 Material Parameter Collection（湿润、积雪）实现。V1.0 P0 只做昼夜和晴、雨、雾三种天气，季节以参数预设和材质切换实现，并由场景声明支持范围。</p>
+</div>
+
+<div class="finding mid">
+<h3><span class="tag mid">中</span> 9. 历史年代变体的实现方式需要统一</h3>
+<p><strong>问题：</strong>PRD 列出 Data Layers、Level Instances、独立场景变体三种方式。如果混用，年代变体会难以版本化和组合。</p>
+<p><strong>建议：</strong>场景必须使用 World Partition；年代变体统一采用 <strong>External Data Layers</strong>（UE 5.4 起支持，可以由插件向世界注入内容），每个年代变体作为一个独立的内容插件进行版本管理，与 scene_variants 表一一对应。</p>
+</div>
+
+<div class="finding mid">
+<h3><span class="tag mid">中</span> 10. 本地开发环境中的对象存储不宜使用 MinIO</h3>
+<p><strong>问题：</strong>PRD 只写了“S3 兼容存储”，团队在 Docker Compose 中通常会默认使用 MinIO。MinIO 社区版已于 2025 年 10 月停止发布二进制和镜像，同年 12 月进入维护模式，之后仓库归档，Docker Hub 镜像也已删除。</p>
+<p><strong>建议：</strong>开发和自托管环境使用 Garage 或 SeaweedFS（Ceph RGW 适合大规模部署），生产环境使用云厂商对象存储。代码只依赖 S3 API，通过配置切换。</p>
+</div>
+
+<div class="finding mid">
+<h3><span class="tag mid">中</span> 11. 其他需要补充的设计</h3>
+<ul>
+  <li><strong>UE 工程本身的版本管理：</strong>PRD 禁止把大型资源提交到普通 Git，但没有给出替代方案。建议 UE 工程使用 Git LFS（开启文件锁）；如果团队有预算可以使用 Perforce。社区资产统一走平台对象存储，按 SHA-256 内容寻址去重。</li>
+  <li><strong>Web 端 3D 预览：</strong>4.2 节和 P1 的差异预览都需要在浏览器中查看模型。资产流水线应额外导出轻量 glTF，由 three.js 或 &lt;model-viewer&gt; 展示。</li>
+  <li><strong>坐标与单位：</strong>UE 使用 Z 轴向上、左手坐标系、厘米单位；glTF 使用 Y 轴向上、右手坐标系、米单位。Manifest 中的 <code>coordinateSystem</code> 需要定义为枚举值，并由导入器负责转换。</li>
+  <li><strong>云端成本：</strong>Pixel Streaming 基本是一个用户占用一个 UE 实例和 GPU。公开资料中的估算约为每用户每小时 1～3 欧元，商业模式和免费额度需要据此设计。</li>
+  <li><strong>admin 应用：</strong>V1.0 可以先作为 web 应用中按角色控制访问的路由，等需要时再拆分为独立应用。</li>
+</ul>
+</div>
+
+<h2 id="arch">3. 修正后的总体架构</h2>
+<p>与 PRD 12.1 相比，这里新增了资产入库流水线、镜头文档和 FFmpeg 转码，并把云端工作台定位为 P1 的打包运行时程序。</p>
+<pre>
+用户
+ ├── Web 门户（Next.js）：资产库、社区、项目与镜头管理、glTF 3D 预览、渲染结果
+ ├── 本地 UE5 Editor + 平台插件 [P0]：布置场景和角色、编辑镜头、导出镜头文档、上传资产
+ └── 云端摄影棚 [P1]：打包运行时程序 + 自研运行时编辑工具，经 Pixel Streaming 2 推流到浏览器
+          │
+          ▼
+业务 API（NestJS）：用户、资产、版本、项目、镜头文档、权限、任务、审计
+          │
+          ├── PostgreSQL：业务元数据（镜头文档以版本化 JSONB 保存）
+          ├── Redis：缓存、会话、任务进度
+          ├── 消息队列：资产处理和渲染任务
+          └── S3 兼容对象存储：源包、Cook 产物、glTF 预览、渲染输出
+          │
+          ▼
+平台内部生产层（全部运行在隔离环境中，不对外提供 Editor）
+ ├── 资产入库 Worker：校验 → 导入为 UE 内容插件 → Cook 为 Pak/IoStore → 缩略图和 glTF 预览
+ ├── 渲染节点：UnrealEditor-Cmd + MRQ/MRG → PNG/EXR 序列 → FFmpeg → MP4
+ └── 云端会话节点 [P1]：摄影棚程序 + Pixel Streaming 2 信令 / TURN
+</pre>
+<p>数据流的核心约定：<strong>镜头文档是唯一事实来源</strong>。UE 插件和渲染节点在本地生成 Level Sequence，生成结果不回写为权威数据。</p>
+
+<h2 id="web">4. Web 与业务平台技术栈</h2>
+<p>版本列为 2026 年 11 月的主版本，具体小版本在阶段 1 初始化时锁定，并写入 lockfile。</p>
+<table>
+<tr><th>层级</th><th>技术</th><th>建议版本</th><th>用途与说明</th></tr>
+<tr><td>Monorepo</td><td>pnpm workspaces + Turborepo</td><td>pnpm 10.x</td><td>管理 apps/web、apps/api、apps/worker 和 packages/*，与 PRD 18.2 的仓库结构一致</td></tr>
+<tr><td>语言</td><td>TypeScript（strict 模式）</td><td>5.x</td><td>前端、后端和 Worker 统一使用</td></tr>
+<tr><td>运行时</td><td>Node.js LTS</td><td>24 LTS</td><td>API 和 Worker；Docker 基础镜像固定到具体小版本</td></tr>
+<tr><td>Web 前端</td><td>Next.js（App Router）+ React</td><td>Next.js 16.x，React 19.x</td><td>门户、社区、资产库、项目管理；管理后台 V1.0 先作为按角色控制访问的路由</td></tr>
+<tr><td>UI</td><td>Tailwind CSS + shadcn/ui（或团队熟悉的组件库）</td><td>—</td><td>放在 packages/ui</td></tr>
+<tr><td>Web 3D 预览</td><td>three.js 或 Google &lt;model-viewer&gt;</td><td>—</td><td>加载流水线生成的轻量 glTF（Draco / Meshopt 压缩）；场景资产以预览视频为主</td></tr>
+<tr><td>后端</td><td>NestJS</td><td>11.x（NestJS 12 发布后再评估升级）</td><td>REST API，按 PRD 第 15 章划分模块</td></tr>
+<tr><td>参数校验</td><td>Zod（或 class-validator）</td><td>—</td><td>Manifest、镜头文档等 JSON 使用 JSON Schema + Ajv 校验，Schema 放在 packages/asset-spec，前后端共用</td></tr>
+<tr><td>API 文档</td><td>OpenAPI 3 + @nestjs/swagger</td><td>—</td><td>满足 EH-009；用 openapi-typescript 生成 packages/api-client</td></tr>
+<tr><td>认证</td><td>短期 Access Token + 可轮换 Refresh Token（HttpOnly Cookie）</td><td>—</td><td>密码使用 Argon2id 哈希；以后可接入 OIDC 第三方登录</td></tr>
+<tr><td>授权</td><td>RBAC + 资源所有权检查</td><td>—</td><td>V1.0 角色：管理员、创作者、游客；私有资产在服务端统一鉴权（满足 EH-015）</td></tr>
+<tr><td>大文件上传</td><td>S3 Multipart 预签名 URL（前端可选 Uppy）</td><td>—</td><td>浏览器直传对象存储，满足 EH-023 的可恢复上传；API 只签发 URL 和登记分片</td></tr>
+<tr><td>实时状态</td><td>WebSocket（Socket.IO 或原生 ws）</td><td>—</td><td>渲染进度、资产处理状态推送</td></tr>
+</table>
+
+<h2 id="data">5. 数据、存储与消息</h2>
+<table>
+<tr><th>层级</th><th>技术</th><th>建议版本</th><th>用途与说明</th></tr>
+<tr><td>数据库</td><td>PostgreSQL</td><td>17 或 18</td><td>业务元数据。UUID 主键，资产版本不可覆盖（数据库触发器或约束保证）；镜头文档以 JSONB 加 schemaVersion 保存</td></tr>
+<tr><td>ORM / 迁移</td><td>Prisma 或 Drizzle（二选一）</td><td>—</td><td>迁移脚本纳入版本控制；回滚策略按所选框架能力设计</td></tr>
+<tr><td>全文搜索</td><td>PostgreSQL 全文检索 + pg_trgm</td><td>—</td><td>V1.0 足够；中文分词效果不够时再引入 Meilisearch 或 OpenSearch</td></tr>
+<tr><td>缓存</td><td>Redis 或 Valkey</td><td>Redis 8 / Valkey 8</td><td>Redis 8 采用 AGPL / RSAL / SSPL 多许可；如果希望全部依赖为宽松许可，可以用 BSD 许可的 Valkey，客户端代码不需要改</td></tr>
+<tr><td>任务队列</td><td>V1.0 推荐 BullMQ（基于 Redis）；规模扩大后再用 RabbitMQ</td><td>RabbitMQ 4.x</td><td>V1.0 任务量小，复用 Redis 可以少维护一个组件。渲染任务时间长，必须实现心跳、超时、重试和幂等</td></tr>
+<tr><td>对象存储（开发 / 自托管）</td><td>SeaweedFS（Apache-2.0）或 Garage（AGPL-3.0）</td><td>—</td><td>替代已停止维护的 MinIO 社区版；Docker Compose 默认推荐 SeaweedFS</td></tr>
+<tr><td>对象存储（生产）</td><td>云厂商 S3 兼容服务（AWS S3、阿里云 OSS、腾讯云 COS、Cloudflare R2 等）</td><td>—</td><td>代码只使用 S3 API；按 SHA-256 内容寻址存储，相同文件只存一份</td></tr>
+<tr><td>CDN</td><td>对象存储前置 CDN</td><td>—</td><td>公开资产的下载和预览；私有资产使用短期签名 URL</td></tr>
+</table>
+
+<h2 id="ue">6. UE5 引擎层技术栈</h2>
+<table>
+<tr><th>模块</th><th>技术与版本</th><th>锁定要求</th><th>用途与说明</th></tr>
+<tr><td>引擎版本</td><td><strong>Unreal Engine 5.8</strong></td><td>所有用户、插件、构建节点、渲染节点统一使用当前最新 Hotfix</td><td>UE 5.8 于 2026 年 6 月发布，Epic 称其为 UE5 最后一个计划内的大版本。<code>.uasset</code> 只能被同版本或更高版本打开，所有资产必须使用同一版本制作才能互通。</td></tr>
+<tr><td>场景管理</td><td>World Partition + One File Per Actor</td><td>所有场景资产必须使用 WP</td><td>分区和流式加载；场景包结构：<code>Worlds/{SceneName}/{SceneName}.umap</code> + <code>__ExternalActors__/</code> + <code>__ExternalObjects__/</code></td></tr>
+<tr><td>年代变体</td><td>External Data Layers (UE 5.4+)</td><td>每个年代变体作为独立内容插件（Content-Only Plugin）</td><td>实现方式：场景基础为插件 A，年代变体为插件 B、C、D，年代插件以 Game Feature 形式通过 External Data Layer 把内容注入基础场景，切换年代即激活或停用对应插件</td></tr>
+<tr><td>角色骨骼</td><td>Skeletal Mesh + Skeleton</td><td>每个角色包在 Manifest 和 <code>character_rigs</code> 表中记录 Skeleton Asset Path</td><td>动画兼容基于 Skeleton 一致性或 IK Retargeter Asset；V1.0 简化为"Skeleton 路径一致则兼容"</td></tr>
+<tr><td>动画重定向</td><td>IK Rig + IK Retargeter</td><td>不同骨骼体系的动画通过 Retargeter 手工配置后使用</td><td>V1.0 可暂不实现；用户只能使用已标记为兼容的动画</td></tr>
+<tr><td>镜头与时间轴</td><td>Sequencer + Level Sequence Asset</td><td>Level Sequence 不是数据主本，<strong>镜头文档（Shot Document JSON）是主本</strong></td><td>平台插件提供"镜头文档 → Level Sequence"导入和"Level Sequence → 镜头文档"导出。本地编辑后导出到平台；渲染节点从镜头文档生成 Level Sequence</td></tr>
+<tr><td>摄影机</td><td>Cine Camera Actor + Lookat Tracking</td><td>Look At 使用内置功能，环绕和轨道优先用 Camera Rig Rail / Camera Rig Crane</td><td>跟随算法与帧率无关；关键验收标准：预览与渲染结果一致（满足 PRD 7.6）</td></tr>
+<tr><td>昼夜与天空</td><td>Sun Position Calculator + Sky Atmosphere + Volumetric Clouds</td><td>V1.0 P0 只支持昼夜和晴/雨/雾三种天气；季节作为材质参数预设</td><td>不使用 Fab 市场插件（如 Ultra Dynamic Sky），自研基于引擎内置功能的环境系统；环境配置保存在 <code>environment_presets</code> 表，场景包声明支持范围</td></tr>
+<tr><td>天气</td><td>Niagara（雨、雪）+ Exponential Height Fog + MPC（湿润、积雪材质）</td><td>平台环境系统统一实现；场景只需声明支持哪些状态</td><td>场景包在 Manifest 的 <code>capabilities.weather</code> 中声明支持的天气；未声明的状态不能切换</td></tr>
+<tr><td>渲染</td><td>Movie Render Queue + Movie Render Graph</td><td>命令行模式：<code>UnrealEditor-Cmd MyProject.uproject -game -MoviePipelineConfig=...</code></td><td>输出 PNG 或 EXR 序列（无损），不直接输出 MP4；MRG 是新的节点式配置，本质通过 MRQ 执行</td></tr>
+<tr><td>资产互换</td><td>Interchange Framework<br>优先格式：glTF 2.0、USD</td><td>V1.0 接受 glTF（<code>.glb</code> / <code>.gltf</code> + bin + 纹理）、USD（<code>.usdc</code> / <code>.usd</code>）、FBX 或 <code>.uplugin</code>（Content-Only）</td><td>glTF / USD 与引擎无关，方便未来迁移到 UE6。<code>.uasset</code> 不能跨版本，禁止用户直接提交</td></tr>
+<tr><td>资产挂载</td><td>Pak Mount 或 Game Feature Plugin</td><td>Cook 流水线为每个资产版本构建独立 Pak/IoStore 包</td><td>运行时通过 <code>FPakPlatformFile::Mount</code> 或 UGameFeaturesSubsystem 加载。V1.0 用 Pak Mount 简单直接；后续扩展为 Game Feature</td></tr>
+<tr><td>云端推流</td><td>Pixel Streaming 2（支持 Windows 和 Linux）</td><td>V1.0 P1；面向打包的运行时应用，不是 Editor</td><td>打包"摄影棚"程序（自研运行时编辑工具 + Sequencer 播放接口），通过 PS2 + WebRTC 推流到浏览器</td></tr>
+<tr><td>自动化</td><td>Unreal Automation Tool（UAT）、RunUAT 命令行、Python Editor Utility</td><td>资产入库流水线和渲染节点通过命令行调用</td><td>Cook：<code>RunUAT BuildCookRun -project=... -cook -pak -stage</code>；缩略图生成：<code>UnrealEditor-Cmd -run=...</code> 或 Python 脚本</td></tr>
+<tr><td>平台插件</td><td>自研，C++ + Blueprint</td><td>模块：PlatformBridge（API 通信）、AssetRuntime（Manifest 读取）、CameraSystem（跟随）、ShotSystem（镜头文档 ↔ Sequencer）</td><td>插件源代码开源，但不包含 UE 引擎二进制。避免包含 Fab 商城内容或引擎自带内容</td></tr>
+</table>
+
+<h3>UE5 许可与资产重分发限制</h3>
+<ul>
+  <li><strong>EULA 核心限制：</strong>"产品不得包含 Engine Tools"。Engine Tools 包括 Unreal Editor、构建工具和开发者模块（<code>Developer/</code>、<code>Editor/</code> 目录下的模块）。<a href="https://www.unrealengine.com/eula">Unreal Engine EULA</a></li>
+  <li><strong>云端工作台的限制：</strong>平台内部的资产入库 Worker 和渲染节点可以使用 Editor（平台运营方已接受 EULA）。但向<strong>未签署 EULA 的终端用户提供 Editor 访问权限</strong>（包括远程推流 Editor 画面）需要向 Epic 申请定制授权。V1.0 P1 云端工作台必须采用打包运行时程序，不能推流 Editor。</li>
+  <li><strong>Fab 商城资产：</strong>按 <a href="https://www.fab.com/cla">Fab Standard License</a>，不能以源格式（未 Cook 的 <code>.uasset</code>）再分发。可以打包到你的产品（Cook 后）再分发，但不能提取后作为独立资产分享。</li>
+  <li><strong>Megascans：</strong>2024 年底前已在 Quixel.com 免费领取的资产按 Epic Content EULA；之后 Fab 上的 Megascans 为付费资产，按 Fab 许可。不能再分发源文件；可以打包到你的产品中。</li>
+  <li><strong>引擎自带内容：</strong>Starter Content、Engine Content、模板工程内容不能提取后独立分发；只能作为引擎的一部分使用。</li>
+  <li><strong>对 Electronic Hollywood 的影响：</strong>平台必须校验上传的资产，禁止包含 <code>/Engine/</code>、<code>/Game/StarterContent/</code> 路径，也禁止包含未经授权的 Fab 商城资产。天气、天空系统优先基于引擎内置组件自研，不使用第三方插件。</li>
+</ul>
+
+<h2 id="pipeline">7. 资产入库与 Cook 流水线</h2>
+<p>建议在 PRD 阶段 3（资产中心）和阶段 6（UE5 运行基础）之间新增本阶段。处理步骤如下：</p>
+<ol>
+  <li><strong>上传：</strong>浏览器或 UE 插件通过预签名 URL 分片上传源包，API 登记 asset_version，状态为 <code>UPLOADED</code>。</li>
+  <li><strong>静态校验（Node Worker）：</strong>按 JSON Schema 校验 Manifest，逐个核对文件的路径、大小和 SHA-256；检查扩展名白名单、压缩包路径穿越、压缩炸弹，以及许可证 SPDX 标识。</li>
+  <li><strong>内容校验（UE Worker）：</strong>拒绝 C++ 模块和带代码的插件，Blueprint 按白名单处理；扫描是否引用 <code>/Engine/</code>、StarterContent 或 Fab 来源资源；确认引擎版本为锁定版本。</li>
+  <li><strong>导入：</strong>glTF / USD / FBX 经 Interchange 导入为 UE 内容插件，<code>.uplugin</code> 源包直接校验。</li>
+  <li><strong>Cook：</strong>使用 UAT（<code>BuildCookRun</code>）按目标平台（Windows / Linux）生成 Pak/IoStore 派生产物。</li>
+  <li><strong>预览：</strong>生成缩略图、转台预览视频，以及供 Web 预览的轻量 glTF。</li>
+  <li><strong>报告与发布：</strong>写入 <code>reports/validation.json</code> 并登记派生产物哈希，状态更新为 <code>READY</code> 或 <code>FAILED</code>（附原因）。只有 <code>READY</code> 的版本可以被项目引用。</li>
+</ol>
+<p>Manifest 建议补充的字段：</p>
+<pre>{
+  "engine": { "name": "Unreal Engine", "version": "5.8.x", "plugins": [] },
+  "coordinateSystem": "UE_Z_UP_LEFT_HANDED",   // 或 GLTF_Y_UP_RIGHT_HANDED，导入器负责转换
+  "units": "centimeters",
+  "source":  { "format": "gltf | usd | fbx | ue-content-plugin", "files": [] },
+  "derived": [ { "platform": "Linux", "kind": "iostore", "sha256": "…", "builtBy": "pipeline@版本" } ],
+  "capabilities": { "weather": ["CLEAR", "RAIN", "FOG"], "seasons": [], "eras": [] }
+}</pre>
+<p>asset_versions 表需要增加 <code>processing_status</code>、<code>processing_report</code> 字段，并新增 asset_derived_artifacts 表，记录每个平台的 Cook 产物和预览文件。</p>
+
+<h2 id="cloud">8. 云端会话与渲染</h2>
+<h3>8.1 渲染节点（P0）</h3>
+<table>
+<tr><th>组件</th><th>技术</th><th>说明</th></tr>
+<tr><td>运行环境</td><td>带 NVIDIA GPU 的 Linux 或 Windows 节点，Docker + NVIDIA Container Toolkit</td><td>Linux 渲染节点需要先验证 Lumen、路径追踪和所选渲染特性的效果；不满足时改用 Windows 节点</td></tr>
+<tr><td>引擎</td><td>UE 5.8 Editor 构建（平台内部使用，不对外提供）</td><td>镜像只放在私有镜像仓库，不公开发布</td></tr>
+<tr><td>执行</td><td><code>UnrealEditor-Cmd &lt;Project&gt;.uproject &lt;Map&gt; -game -LevelSequence=… -MoviePipelineConfig=… -RenderOffscreen</code></td><td>Worker 从镜头文档生成 Level Sequence 和 MRQ / MRG 配置后调用</td></tr>
+<tr><td>输出</td><td>PNG / EXR 序列，然后 FFmpeg 转码（H.264 / H.265 MP4）</td><td>FFmpeg 作为独立容器或进程调用，不链接进平台代码</td></tr>
+<tr><td>调度</td><td>任务队列 + 节点心跳；任务状态沿用 PRD 11.3</td><td>增加超时、最大重试次数、取消信号；节点崩溃时任务回到队列</td></tr>
+</table>
+
+<h3>8.2 云端摄影棚（P1）</h3>
+<table>
+<tr><th>组件</th><th>技术</th><th>说明</th></tr>
+<tr><td>运行时程序</td><td>打包的 UE 5.8 应用 + 平台插件 + 自研运行时编辑工具</td><td>负责角色摆放、摄影机控制、关键帧记录和环境切换，结果保存为镜头文档</td></tr>
+<tr><td>推流</td><td>Pixel Streaming 2 插件 + 对应版本分支的 PixelStreamingInfrastructure（信令服务器、前端库）</td><td>前端库可以嵌入 Next.js 页面；业务指令走 Data Channel</td></tr>
+<tr><td>网络</td><td>STUN / TURN（coturn）</td><td>穿透 NAT 和企业防火墙所必需</td></tr>
+<tr><td>实例调度</td><td>V1.0 使用自研会话分配服务管理固定 GPU 节点池；规模扩大后迁移到 Kubernetes + GPU Operator</td><td>每个用户一个实例，会话超时自动回收（满足 EH-084）</td></tr>
+<tr><td>鉴权</td><td>API 签发一次性会话令牌，信令服务器校验后才建立连接</td><td>满足 EH-083</td></tr>
+</table>
+
+<h2 id="ops">9. 工程、测试与运维</h2>
+<table>
+<tr><th>类别</th><th>技术</th><th>说明</th></tr>
+<tr><td>本地环境</td><td>Docker Compose</td><td>PostgreSQL、Redis / Valkey、SeaweedFS、API、Web、Worker；UE 节点不放进 Compose</td></tr>
+<tr><td>CI</td><td>GitHub Actions（或 GitLab CI）</td><td>Web / API 的 lint、类型检查、测试、构建；UE 插件编译使用自托管 Runner</td></tr>
+<tr><td>单元 / 集成测试</td><td>Vitest 或 Jest + Supertest + Testcontainers</td><td>集成测试使用真实 PostgreSQL 和 Redis 容器</td></tr>
+<tr><td>端到端测试</td><td>Playwright</td><td>覆盖 PRD 第 21 章演示流程中的 Web 部分</td></tr>
+<tr><td>UE 测试</td><td>UE Automation Test Framework（Automation Spec）+ Gauntlet</td><td>摄影机跟随、镜头文档导入导出、Manifest 解析</td></tr>
+<tr><td>UE 工程版本管理</td><td>Git LFS（开启文件锁）或 Perforce</td><td>只存放平台自有资源和测试资源；社区资产存放在对象存储</td></tr>
+<tr><td>监控</td><td>Prometheus + Grafana；日志用 Loki；追踪用 OpenTelemetry</td><td>GPU 指标通过 NVIDIA DCGM Exporter 采集（满足 EH-085）</td></tr>
+<tr><td>安全</td><td>依赖扫描（Dependabot / Renovate）、密钥扫描（gitleaks）、上传文件病毒扫描（ClamAV）</td><td>对应 PRD 16.2</td></tr>
+<tr><td>许可证合规</td><td>SPDX 标识 + 依赖许可证扫描（如 license-checker、ORT）</td><td>对应 PRD 9.1 中平台代码、资产和第三方依赖三类许可证分开管理的要求</td></tr>
+</table>
+
+<h2 id="versions">10. 版本锁定建议</h2>
+<p>阶段 1 完成后，把实际安装的版本写入 <code>docs/ARCHITECTURE.md</code> 和各个 lockfile，之后升级必须经过评审。</p>
+<table>
+<tr><th>组件</th><th>建议基线</th><th>锁定方式</th></tr>
+<tr><td>Unreal Engine</td><td>5.8.x 最新 Hotfix</td><td><code>.uproject</code> 的 EngineAssociation、构建镜像标签、Manifest 中的 engine.version</td></tr>
+<tr><td>Pixel Streaming 基础设施</td><td>与 UE 5.8 对应的 PixelStreamingInfrastructure 分支</td><td>Git 子模块或固定 tag</td></tr>
+<tr><td>Node.js</td><td>24 LTS</td><td><code>.nvmrc</code>、<code>engines</code> 字段、Docker 镜像标签</td></tr>
+<tr><td>pnpm</td><td>10.x</td><td><code>packageManager</code> 字段（Corepack）</td></tr>
+<tr><td>Next.js / React</td><td>16.x / 19.x</td><td><code>pnpm-lock.yaml</code></td></tr>
+<tr><td>NestJS</td><td>11.x</td><td><code>pnpm-lock.yaml</code></td></tr>
+<tr><td>PostgreSQL</td><td>17 或 18</td><td>Docker 镜像固定小版本</td></tr>
+<tr><td>Redis / Valkey</td><td>Redis 8 或 Valkey 8</td><td>Docker 镜像固定小版本</td></tr>
+<tr><td>对象存储（开发）</td><td>SeaweedFS</td><td>Docker 镜像固定版本</td></tr>
+<tr><td>FFmpeg</td><td>7.x</td><td>独立容器镜像标签</td></tr>
+</table>
+
+<h2 id="risks">11. 待验证事项与风险</h2>
+<table>
+<tr><th>事项</th><th>风险</th><th>验证方式</th><th>建议时间</th></tr>
+<tr><td>Editor 云端推流和平台商业模式的授权</td><td><span class="tag high">高</span></td><td>向 Epic 提交定制授权咨询，取得书面答复</td><td>立项前</td></tr>
+<tr><td>用户内容的 Cook 与运行时挂载</td><td><span class="tag high">高</span></td><td>技术验证：上传一个 glTF 角色，自动 Cook 后在打包程序中挂载并放入场景</td><td>阶段 3 结束前</td></tr>
+<tr><td>镜头文档与 Level Sequence 的双向转换</td><td><span class="tag high">高</span></td><td>技术验证：在 Editor 中编辑两机位镜头，导出、清空后重新导入，结果一致</td><td>阶段 8 开始前</td></tr>
+<tr><td>跟随摄影机的预览与渲染一致性</td><td><span class="tag mid">中</span></td><td>对比实时预览和 MRQ 输出中每一帧的摄影机变换</td><td>阶段 8</td></tr>
+<tr><td>Linux GPU 渲染节点的画质和稳定性</td><td><span class="tag mid">中</span></td><td>在同一镜头上对比 Windows 和 Linux 的输出结果和耗时</td><td>阶段 9</td></tr>
+<tr><td>云端会话的成本和延迟</td><td><span class="tag mid">中</span></td><td>测量单会话的 GPU 小时成本、启动时间和往返延迟</td><td>阶段 10</td></tr>
+<tr><td>真实场景素材授权</td><td><span class="tag mid">中</span></td><td>为首批场景建立来源与授权台账</td><td>首批场景上线前</td></tr>
+<tr><td>迁移到 UE6</td><td><span class="tag mid">中</span></td><td>源包以 glTF / USD 为主，保留可重新导入的能力</td><td>长期跟踪</td></tr>
+</table>
+
+<h2 id="sources">12. 参考来源</h2>
+<ul>
+  <li><a href="https://www.unrealengine.com/news/unreal-engine-5-8-is-now-available">Unreal Engine 5.8 is now available</a></li>
+  <li><a href="https://forums.unrealengine.com/t/5-8-4-hotfix-released/2842775">UE 5.8.4 Hotfix released</a></li>
+  <li><a href="https://www.unrealengine.com/eula">Unreal Engine EULA</a> / <a href="https://www.unrealengine.com/faq?active=source">Unreal Engine FAQ</a> / <a href="https://www.unrealengine.com/custom-license">Custom License</a></li>
+  <li><a href="https://unrealcontainers.com/docs/concepts/image-types">Unreal Containers：Development images vs. runtime images</a></li>
+  <li><a href="https://dev.epicgames.com/documentation/unreal-engine/pixel-streaming-2-overview-in-unreal-engine">Pixel Streaming 2 Overview</a></li>
+  <li><a href="https://github.com/EpicGamesExt/PixelStreamingInfrastructure/blob/master/Docs/pixel-streaming-2-migration-guide.md">Pixel Streaming 2 Migration Guide</a></li>
+  <li><a href="https://forums.unrealengine.com/t/using-pixel-streaming-2-for-web-service-client-isolation-and-performance-questions/2496269">Pixel Streaming 2 for Web Service：Client Isolation</a></li>
+  <li><a href="https://dev.epicgames.com/documentation/unreal-engine/movie-render-pipeline-in-unreal-engine?lang=en-US">Movie Render Pipeline in Unreal Engine</a></li>
+  <li><a href="https://forums.unrealengine.com/t/tutorial-how-to-use-ffmpeg-with-the-command-line-encoder-in-movie-render-queue/558653">How to use FFmpeg with the Command Line Encoder in MRQ</a></li>
+  <li><a href="https://dev.epicgames.com/documentation/fab/licenses-and-pricing-in-fab">Licenses and Pricing in Fab</a> / <a href="https://www.fab.com/cla">Fab EULA</a></li>
+  <li><a href="https://itsfoss.com/news/minio-moves-away-from-open-source/">MinIO Is Done With Open Source</a> / <a href="https://glukhov.org/data-infrastructure/object-storage/minio-dead/">MinIO CE in 2026</a></li>
+  <li><a href="https://nextjs.org/blog/next-16-3">Next.js 16.3</a> / <a href="https://docs.nestjs.com/migration-guide">NestJS Migration Guide</a></li>
+  <li><a href="https://forums.unrealengine.com/t/doubts-about-pixel-streaming/763005">Pixel Streaming 成本讨论（Epic 论坛）</a></li>
+</ul>
+
+<footer>本文档基于 PRD V1.0 和截至 2026-11-18 的公开资料整理。涉及 EULA 和资产许可的内容是技术评审意见，不构成法律意见，最终以 Epic 的书面答复和法律顾问意见为准。</footer>
+</main>
+</body>
+</html>

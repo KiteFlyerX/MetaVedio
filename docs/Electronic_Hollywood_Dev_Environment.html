@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Electronic Hollywood V1.0 开发环境要求</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0;
+    --head: #f6f8fa; --accent: #0969da; --red: #cf222e; --amber: #9a6700; --green: #1a7f37;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d;
+      --head: #151b23; --accent: #4493f8; --red: #f85149; --amber: #d29922; --green: #3fb950; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+    font: 15px/1.7 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+  main { max-width: 1080px; margin: 0 auto; padding: 32px 24px 64px; }
+  h1 { font-size: 28px; margin: 0 0 4px; }
+  h2 { font-size: 21px; margin: 40px 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  h3 { font-size: 17px; margin: 24px 0 8px; }
+  p.meta { color: var(--muted); margin: 0 0 24px; }
+  nav { background: var(--head); border: 1px solid var(--line); border-radius: 8px; padding: 12px 20px; }
+  nav ol { margin: 0; padding-left: 20px; columns: 2; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0 16px; font-size: 14px; }
+  th, td { border: 1px solid var(--line); padding: 7px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--head); white-space: nowrap; }
+  code { font-family: Consolas, "SFMono-Regular", monospace; font-size: 13px;
+    background: var(--head); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+  pre { background: var(--head); border: 1px solid var(--line); border-radius: 6px;
+    padding: 12px 16px; overflow-x: auto; font-size: 13px; line-height: 1.5; }
+  pre code { border: 0; padding: 0; background: none; }
+  .tag { display: inline-block; font-size: 12px; font-weight: 600; padding: 0 8px;
+    border-radius: 10px; border: 1px solid currentColor; white-space: nowrap; }
+  .must { color: var(--red); } .should { color: var(--amber); } .may { color: var(--green); }
+  .note { border: 1px solid var(--line); border-left: 4px solid var(--amber);
+    border-radius: 6px; padding: 10px 16px; margin: 12px 0; }
+  .summary { background: var(--head); border: 1px solid var(--line); border-radius: 8px; padding: 12px 20px; }
+  footer { margin-top: 48px; color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+<h1>Electronic Hollywood V1.0 开发环境要求</h1>
+<p class="meta">依据：PRD V1.0、《技术栈与技术路线评审》（docs/Electronic_Hollywood_Tech_Stack.html）　｜　整理日期：2026-11-18　｜　状态：阶段 1（EH-001～EH-010）的环境基线，版本在技术验证后锁定</p>
+
+<nav>
+<ol>
+  <li><a href="#summary">要点</a></li>
+  <li><a href="#roles">环境分类与适用人员</a></li>
+  <li><a href="#hardware">硬件要求</a></li>
+  <li><a href="#common">所有成员通用软件</a></li>
+  <li><a href="#web">Web / API / Worker 开发环境</a></li>
+  <li><a href="#compose">本地基础服务（Docker Compose）</a></li>
+  <li><a href="#env">环境变量与密钥</a></li>
+  <li><a href="#ue-win">UE5 开发环境（Windows）</a></li>
+  <li><a href="#ue-linux">UE5 构建与渲染环境（Linux）</a></li>
+  <li><a href="#nodes">渲染节点与云端推流节点</a></li>
+  <li><a href="#git">仓库与大文件规范</a></li>
+  <li><a href="#ci">CI 环境</a></li>
+  <li><a href="#check">环境自检清单</a></li>
+  <li><a href="#upgrade">版本锁定与升级流程</a></li>
+  <li><a href="#open">待确认事项</a></li>
+  <li><a href="#sources">参考来源</a></li>
+</ol>
+</nav>
+
+<p><span class="tag must">必须</span> 不满足则无法完成对应工作。<span class="tag should">建议</span> 团队统一的推荐配置。<span class="tag may">可选</span> 按个人或岗位需要安装。</p>
+
+<h2 id="summary">1. 要点</h2>
+<div class="summary">
+<ul>
+  <li>Web、API、Worker 开发只需要 Node.js 24 LTS、pnpm 10 和 Docker，普通笔记本即可。</li>
+  <li>UE5 开发统一使用 <strong>Unreal Engine 5.8.x</strong>，Windows 上默认使用 <strong>Visual Studio 2022（MSVC 14.44）</strong>。UE 5.8 已支持 VS 2026（MSVC 14.50），但社区报告过编译问题，作为可选项。</li>
+  <li>UE 开发机建议 16 核 CPU、64 GB 内存、16 GB 以上显存的 NVIDIA 显卡、2 TB NVMe。Epic 的官方基线是 32 GB 内存、8 GB 显存，只适合轻量工作。</li>
+  <li>云端推流节点必须选择带 NVENC 硬件编码器的数据中心 GPU（如 L4、L40S、A10G）。A100、H100 没有 NVENC，不能用于 Pixel Streaming。GeForce RTX 的驱动许可禁止数据中心部署，只能用于办公室里的开发机和本地渲染机。</li>
+  <li>对象存储的本地开发环境使用 SeaweedFS，不使用已停止维护的 MinIO 社区版。</li>
+  <li>当前这台开发机是 Windows 10 Pro 19045。Windows 10 已在 2025 年 10 月结束常规支持，可以继续用于 Web 开发，团队 UE 开发机基线定为 Windows 11。</li>
+</ul>
+</div>
+
+<h2 id="roles">2. 环境分类与适用人员</h2>
+<table>
+<tr><th>环境</th><th>适用人员</th><th>操作系统</th><th>用途</th></tr>
+<tr><td>A. Web 平台开发机</td><td>前端、后端、Worker、测试</td><td>Windows 10/11（WSL2）、macOS、Linux</td><td>apps/web、apps/api、apps/worker、packages/*，运行本地基础服务</td></tr>
+<tr><td>B. UE5 开发机</td><td>UE C++ / Blueprint 开发、技术美术</td><td>Windows 11（推荐）</td><td>unreal/ElectronicHollywood 工程、平台插件、摄影机与镜头系统</td></tr>
+<tr><td>C. 资产与 Cook 构建节点</td><td>CI 与平台运维</td><td>Linux 或 Windows</td><td>资产入库流水线：校验、导入、Cook、缩略图</td></tr>
+<tr><td>D. 渲染节点</td><td>平台运维</td><td>Windows 或 Linux（需技术验证）</td><td>MRQ 渲染 PNG/EXR 序列，FFmpeg 转码</td></tr>
+<tr><td>E. 云端推流节点（P1）</td><td>平台运维</td><td>Linux 或 Windows</td><td>打包的摄影棚程序 + Pixel Streaming 2</td></tr>
+<tr><td>F. CI Runner</td><td>平台运维</td><td>GitHub 托管 Runner + 自托管 UE Runner</td><td>lint、测试、构建、UE 插件编译</td></tr>
+</table>
+<p>同一个人可以同时使用 A 和 B。B 可以兼做 A，反过来不行。</p>
+
+<h2 id="hardware">3. 硬件要求</h2>
+<table>
+<tr><th>环境</th><th>CPU</th><th>内存</th><th>GPU</th><th>存储</th></tr>
+<tr><td>A. Web 平台开发机</td><td>4 核以上（建议 8 核）</td><td>16 GB 必须，32 GB 建议</td><td>无要求</td><td>SSD，可用空间 50 GB 以上</td></tr>
+<tr><td>B. UE5 开发机（最低）</td><td>8 核</td><td>32 GB</td><td>支持 DirectX 12 SM6，显存 8 GB（如 RTX 2080 SUPER、RX 6800 XT）</td><td>NVMe SSD，可用空间 500 GB 以上</td></tr>
+<tr><td>B. UE5 开发机（团队推荐）</td><td>12～16 核（编译时间与核数基本成正比）</td><td>64 GB</td><td>NVIDIA RTX 4070 Ti SUPER / 4080 / 5070 Ti 及以上，显存 16 GB 以上</td><td>2 TB NVMe（引擎源码、DDC、工程分开放）</td></tr>
+<tr><td>B. UE5 开发机（大场景、真实重建场景）</td><td>16～24 核</td><td>128 GB</td><td>RTX 4090 / 5090 或 RTX 6000 Ada 级，显存 24 GB 以上</td><td>4 TB NVMe</td></tr>
+<tr><td>C. 资产与 Cook 构建节点</td><td>16 核以上</td><td>64 GB 以上</td><td>生成缩略图和预览视频时需要 GPU；只做 Cook 时可以不需要</td><td>2 TB NVMe + 共享 DDC</td></tr>
+<tr><td>D. 渲染节点（本地，办公室内）</td><td>16 核以上</td><td>64 GB 以上</td><td>NVIDIA 显存 24 GB 以上（如 RTX 4090、RTX 5090、RTX 6000 Ada）</td><td>2 TB NVMe（图像序列的临时目录）</td></tr>
+<tr><td>D. 渲染节点（云端或机房）</td><td>16 核以上</td><td>64 GB 以上</td><td>数据中心 GPU，显存 24 GB 以上（如 L40S）；<strong>不能使用 GeForce RTX</strong></td><td>2 TB NVMe</td></tr>
+<tr><td>E. 云端推流节点</td><td>8 核以上 / 每个会话</td><td>32 GB / 每个会话</td><td>必须带 NVENC 的数据中心 GPU：L4、L40S、A10G、T4。<strong>A100、H100 没有 NVENC，不可用；GeForce RTX 不能用于数据中心</strong></td><td>500 GB NVMe</td></tr>
+</table>
+<div class="note">
+<p><strong>GPU 驱动许可：</strong>NVIDIA GeForce 驱动的许可条款写明“不得用于数据中心部署”（区块链处理除外）。所以 GeForce RTX 显卡只能用于办公室里的开发机和本地渲染机，云端和机房里的节点要用数据中心 GPU。RTX 6000 Ada 等专业卡使用另一套驱动，用于机房前要核对对应的驱动许可。</p>
+</div>
+<div class="note">
+<p><strong>说明：</strong>Epic 官方的推荐配置（32 GB 内存、8 GB 显存）是一般项目的基线。本项目以 Nanite、Lumen 和摄影测量场景为主，显存低于 12 GB 时容易出现卡顿和导入失败，所以团队推荐配置更高。具体数值在阶段 6 用首个验证场景实测后调整。</p>
+<p><strong>DDC（Derived Data Cache）：</strong>每台 UE 机器的本地 DDC 会增长到 100 GB 以上，建议放在单独的 NVMe 分区。团队规模超过 5 人后，部署共享 DDC 或 Unreal Zen Server，可以缩短首次打开工程的时间。</p>
+</div>
+
+<h2 id="common">4. 所有成员通用软件</h2>
+<table>
+<tr><th>软件</th><th>版本</th><th>要求</th><th>说明</th></tr>
+<tr><td>Git</td><td>2.45 以上</td><td><span class="tag must">必须</span></td><td>Windows 上设置 <code>core.autocrlf=false</code>，换行由 <code>.gitattributes</code> 统一控制；开启 <code>core.longpaths=true</code></td></tr>
+<tr><td>Git LFS</td><td>3.5 以上</td><td><span class="tag must">必须</span></td><td>UE 工程中的 <code>.uasset</code>、<code>.umap</code> 等二进制文件使用 LFS 并开启文件锁</td></tr>
+<tr><td>编辑器</td><td>VS Code 或 JetBrains WebStorm / Rider</td><td><span class="tag should">建议</span></td><td>安装 ESLint、Prettier、EditorConfig 插件；仓库提供 <code>.editorconfig</code> 和 <code>.vscode/extensions.json</code></td></tr>
+<tr><td>Docker</td><td>Docker Desktop 4.x 或 Docker Engine 27 以上 + Compose v2</td><td><span class="tag must">必须</span>（A、C、D、E）</td><td>Windows 使用 WSL2 后端。Docker Desktop 对 250 人以上或年收入 1000 万美元以上的公司收费，可以改用 Rancher Desktop 或在 WSL2 中直接安装 Docker Engine</td></tr>
+<tr><td>Windows Terminal + WSL2（Ubuntu 24.04）</td><td>—</td><td><span class="tag should">建议</span>（Windows）</td><td>Web 仓库放在 WSL2 文件系统中，文件监听和安装依赖都比放在 NTFS 上快</td></tr>
+<tr><td>GitHub CLI（gh）</td><td>2.x</td><td><span class="tag may">可选</span></td><td>PR、Issue 操作</td></tr>
+<tr><td>Blender</td><td>4.x LTS</td><td><span class="tag may">可选</span></td><td>技术美术和测试资产制作；导出 glTF 用于测试资产流水线</td></tr>
+</table>
+
+<h2 id="web">5. Web / API / Worker 开发环境</h2>
+<table>
+<tr><th>工具</th><th>版本</th><th>要求</th><th>锁定方式</th></tr>
+<tr><td>Node.js</td><td>24 LTS</td><td><span class="tag must">必须</span></td><td>仓库根目录 <code>.nvmrc</code>（或 <code>.node-version</code>）+ <code>package.json</code> 的 <code>engines.node</code></td></tr>
+<tr><td>Node 版本管理</td><td>fnm、nvm 或 Volta</td><td><span class="tag should">建议</span></td><td>进入仓库时自动切换到锁定版本</td></tr>
+<tr><td>pnpm</td><td>10.x</td><td><span class="tag must">必须</span></td><td>通过 Corepack 启用：<code>corepack enable</code>；版本写在 <code>packageManager</code> 字段</td></tr>
+<tr><td>Turborepo</td><td>2.x</td><td><span class="tag must">必须</span></td><td>作为仓库 devDependency 安装，不全局安装</td></tr>
+<tr><td>TypeScript</td><td>5.x</td><td><span class="tag must">必须</span></td><td>根目录 <code>tsconfig.base.json</code>，所有包开启 <code>strict</code></td></tr>
+<tr><td>数据库客户端</td><td>psql、DBeaver 或 TablePlus</td><td><span class="tag may">可选</span></td><td>查看本地数据库</td></tr>
+<tr><td>S3 客户端</td><td>AWS CLI v2 或 rclone</td><td><span class="tag may">可选</span></td><td>调试对象存储；指向本地 SeaweedFS 的 S3 端点</td></tr>
+<tr><td>浏览器</td><td>最新版 Chrome 或 Edge</td><td><span class="tag must">必须</span></td><td>Pixel Streaming 和 WebGPU 调试以 Chromium 内核为准；Playwright 自带测试浏览器</td></tr>
+</table>
+
+<h3>5.1 首次启动步骤</h3>
+<pre><code># 1. 克隆仓库（Windows 建议在 WSL2 的 ~/code 目录下）
+git clone &lt;repo-url&gt; electronic-hollywood &amp;&amp; cd electronic-hollywood
+git lfs install
+
+# 2. 切换 Node 版本并启用 pnpm
+fnm use            # 或 nvm use，读取 .nvmrc
+corepack enable
+
+# 3. 安装依赖
+pnpm install --frozen-lockfile
+
+# 4. 准备环境变量
+cp .env.example .env
+
+# 5. 启动本地基础服务（PostgreSQL、Redis、SeaweedFS、Mailpit）
+docker compose -f infrastructure/docker/compose.dev.yml up -d
+
+# 6. 执行数据库迁移和种子数据
+pnpm db:migrate
+pnpm db:seed
+
+# 7. 启动 web、api、worker
+pnpm dev
+
+# 8. 运行测试和构建
+pnpm test
+pnpm build</code></pre>
+<p>以上 <code>pnpm</code> 脚本名是约定，在阶段 1（EH-001～EH-010）初始化仓库时实现。</p>
+
+<h3>5.2 本地端口约定</h3>
+<table>
+<tr><th>服务</th><th>端口</th><th>地址</th></tr>
+<tr><td>Web（Next.js）</td><td>3000</td><td>http://localhost:3000</td></tr>
+<tr><td>API（NestJS）</td><td>4000</td><td>http://localhost:4000，Swagger：/api/docs，健康检查：/health</td></tr>
+<tr><td>PostgreSQL</td><td>5432</td><td>—</td></tr>
+<tr><td>Redis / Valkey</td><td>6379</td><td>—</td></tr>
+<tr><td>SeaweedFS S3 端点</td><td>8333</td><td>http://localhost:8333</td></tr>
+<tr><td>Mailpit（开发邮件）</td><td>1025 / 8025</td><td>SMTP 1025，Web 界面 http://localhost:8025</td></tr>
+<tr><td>Pixel Streaming 信令服务器（P1）</td><td>80 / 8888</td><td>播放器 80，UE 程序连接 8888</td></tr>
+</table>
+
+<h2 id="compose">6. 本地基础服务（Docker Compose）</h2>
+<p>建议文件位置：<code>infrastructure/docker/compose.dev.yml</code>。镜像标签必须固定到小版本，不使用 <code>latest</code>。下面的版本号是示例，以阶段 1 实测通过的版本为准。</p>
+<pre><code>services:
+  postgres:
+    image: postgres:17.6            # 固定小版本
+    environment:
+      POSTGRES_USER: eh
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: electronic_hollywood
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U eh"]
+      interval: 5s
+
+  redis:
+    image: valkey/valkey:8.1        # 或 redis:8.x，按许可证决策选择
+    ports: ["6379:6379"]
+
+  seaweedfs:
+    image: chrislusf/seaweedfs:3.97
+    command: server -s3 -s3.config=/etc/seaweedfs/s3.json -dir=/data
+    ports: ["8333:8333"]
+    volumes:
+      - s3data:/data
+      - ./seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
+
+  mailpit:
+    image: axllent/mailpit:v1.27
+    ports: ["1025:1025", "8025:8025"]
+
+volumes:
+  pgdata:
+  s3data:</code></pre>
+<p>Compose 只运行无状态的基础服务。UE 编辑器、渲染节点和推流节点需要 GPU，不放入开发用 Compose。</p>
+
+<h2 id="env">7. 环境变量与密钥</h2>
+<table>
+<tr><th>变量</th><th>示例值（仅限本地）</th><th>说明</th></tr>
+<tr><td><code>DATABASE_URL</code></td><td><code>postgresql://eh:***@localhost:5432/electronic_hollywood</code></td><td>API 和 Worker</td></tr>
+<tr><td><code>REDIS_URL</code></td><td><code>redis://localhost:6379</code></td><td>缓存、会话、BullMQ</td></tr>
+<tr><td><code>S3_ENDPOINT</code></td><td><code>http://localhost:8333</code></td><td>生产环境换成云厂商端点</td></tr>
+<tr><td><code>S3_REGION</code> / <code>S3_BUCKET_ASSETS</code> / <code>S3_BUCKET_RENDERS</code></td><td><code>us-east-1</code> / <code>eh-assets</code> / <code>eh-renders</code></td><td>源包和派生产物、渲染输出分桶存放</td></tr>
+<tr><td><code>S3_ACCESS_KEY_ID</code> / <code>S3_SECRET_ACCESS_KEY</code></td><td>本地随机值</td><td>只写在 <code>.env</code>，不提交</td></tr>
+<tr><td><code>JWT_ACCESS_SECRET</code> / <code>JWT_REFRESH_SECRET</code></td><td>用 <code>openssl rand -base64 48</code> 生成</td><td>每个环境独立生成</td></tr>
+<tr><td><code>WEB_ORIGIN</code> / <code>API_BASE_URL</code></td><td><code>http://localhost:3000</code> / <code>http://localhost:4000</code></td><td>CORS 和前端请求地址</td></tr>
+<tr><td><code>SMTP_HOST</code> / <code>SMTP_PORT</code></td><td><code>localhost</code> / <code>1025</code></td><td>本地使用 Mailpit</td></tr>
+<tr><td><code>UE_ENGINE_VERSION</code></td><td><code>5.8.4</code></td><td>API 校验上传资产的引擎版本</td></tr>
+</table>
+<ul>
+  <li><code>.env.example</code> 只写变量名和本地安全的默认值，满足 EH-007。<code>.env</code>、<code>.env.local</code> 写入 <code>.gitignore</code>。</li>
+  <li>API 启动时用 Schema 校验环境变量，缺失或格式错误时直接退出并提示变量名。</li>
+  <li>共享环境（测试、预发、生产）的密钥放在密钥管理服务中（如云厂商 Secrets Manager、Vault、Doppler），不通过聊天工具传递。</li>
+  <li>提交前用 gitleaks 扫描密钥，可以配置为 pre-commit 钩子。</li>
+</ul>
+
+<h2 id="ue-win">8. UE5 开发环境（Windows）</h2>
+<table>
+<tr><th>组件</th><th>版本或配置</th><th>要求</th><th>说明</th></tr>
+<tr><td>操作系统</td><td>Windows 11 64 位（23H2 或更高）</td><td><span class="tag should">建议</span></td><td>Windows 10 已在 2025-10-14 结束常规支持，已有的 Windows 10 机器可以过渡使用，新机器统一安装 Windows 11</td></tr>
+<tr><td>Unreal Engine</td><td>5.8.x（团队锁定的同一个 Hotfix，当前为 5.8.4）</td><td><span class="tag must">必须</span></td><td>默认用 Epic Games Launcher 安装二进制版本。需要修改引擎源码时，从 GitHub 获取源码版（需要把 GitHub 账号关联 Epic 账号）</td></tr>
+<tr><td>Visual Studio</td><td><strong>Visual Studio 2022（17.14）+ MSVC 14.44 工具集</strong></td><td><span class="tag must">必须</span></td><td>团队默认选项。UE 5.8 也支持 VS 2026 + MSVC 14.50，但社区报告过 5.8.1 编译失败等问题，在验证通过前作为可选项</td></tr>
+<tr><td>VS 工作负载</td><td>“使用 C++ 的桌面开发”和“使用 C++ 的游戏开发”</td><td><span class="tag must">必须</span></td><td>组件中勾选：MSVC v143 x64/x86 生成工具（14.44）、Windows 11 SDK（10.0.22621 或 10.0.26100）、Unreal Engine 安装程序、Unreal Engine 的 IDE 支持、Unreal Engine 测试适配器</td></tr>
+<tr><td>.NET</td><td>引擎自带</td><td>—</td><td>UnrealBuildTool 使用引擎目录中自带的 .NET 运行时，不需要单独安装。使用 Rider 时需要安装 .NET SDK</td></tr>
+<tr><td>IDE（可选）</td><td>JetBrains Rider（Unreal 支持已内置）</td><td><span class="tag may">可选</span></td><td>仍需安装上面的 MSVC 工具集和 Windows SDK，可以只装 VS Build Tools</td></tr>
+<tr><td>显卡驱动</td><td>NVIDIA Studio 驱动或较新的 Game Ready 驱动</td><td><span class="tag must">必须</span></td><td>团队在验证后锁定一个驱动大版本；遇到渲染异常时先核对驱动版本</td></tr>
+<tr><td>Python</td><td>引擎自带（3.11）</td><td>—</td><td>编辑器脚本使用引擎自带的 Python，不依赖系统 Python</td></tr>
+<tr><td>FFmpeg</td><td>7.x</td><td><span class="tag should">建议</span></td><td>本地验证 PNG 序列转 MP4 的流程</td></tr>
+</table>
+
+<h3>8.1 工程需要启用的插件</h3>
+<table>
+<tr><th>插件</th><th>用途</th></tr>
+<tr><td>Movie Render Queue（含 Movie Render Graph）</td><td>镜头渲染</td></tr>
+<tr><td>Sequencer Scripting、Editor Scripting Utilities、Python Editor Script Plugin</td><td>镜头文档与 Level Sequence 的转换、资产自动化</td></tr>
+<tr><td>Interchange、glTF Importer、USD Importer</td><td>导入 glTF / USD 源包</td></tr>
+<tr><td>Game Features、Modular Gameplay</td><td>资产插件和年代变体的挂载</td></tr>
+<tr><td>Pixel Streaming 2（P1）</td><td>云端摄影棚推流</td></tr>
+<tr><td>平台自研插件 ElectronicHollywood（PlatformBridge、AssetRuntime、CameraSystem、ShotSystem 等）</td><td>放在 <code>unreal/ElectronicHollywood/Plugins/</code></td></tr>
+</table>
+<p>Fab 商城插件（如第三方天空、天气插件）不得加入开源工程，原因见技术栈文档第 2 章。</p>
+
+<h3>8.2 本机配置</h3>
+<ul>
+  <li><strong>DDC 位置：</strong>设置用户环境变量 <code>UE-LocalDataCachePath</code> 指向单独的 NVMe 目录（如 <code>D:\UE-DDC</code>）；团队有共享 DDC 后再设置 <code>UE-SharedDataCachePath</code>。</li>
+  <li><strong>路径长度：</strong>工程放在短路径下（如 <code>D:\eh\</code>），避免超过 Windows 260 字符路径限制导致 Cook 失败；同时在系统中开启长路径支持。</li>
+  <li><strong>杀毒软件：</strong>把引擎目录、工程目录和 DDC 目录加入 Windows Defender 排除列表，编译和打开工程会明显变快。</li>
+  <li><strong>虚拟内存：</strong>32 GB 内存的机器把页面文件设为 32 GB 以上，减少着色器编译时的内存不足崩溃。</li>
+  <li><strong>首次打开：</strong>第一次打开工程会编译大量着色器，可能需要 30 分钟到数小时，属于正常现象。</li>
+</ul>
+
+<h2 id="ue-linux">9. UE5 构建与渲染环境（Linux）</h2>
+<table>
+<tr><th>组件</th><th>版本或配置</th><th>说明</th></tr>
+<tr><td>操作系统</td><td>Ubuntu 22.04 / 24.04 LTS，或 Rocky Linux 8 / 9</td><td>节点镜像统一一个发行版，建议 Ubuntu 24.04</td></tr>
+<tr><td>工具链</td><td>Epic 提供的 Linux 工具链（UE 5.8 对应 clang 18.1）</td><td>Linux 原生编译和 Windows 交叉编译都使用这个工具链；具体包版本以官方 Linux Development Requirements 页面为准</td></tr>
+<tr><td>引擎</td><td>UE 5.8.x 源码编译，或 Epic 发布的 Linux 二进制版本</td><td>与 Windows 开发机使用同一个 Hotfix 版本</td></tr>
+<tr><td>图形</td><td>NVIDIA 专有驱动 + Vulkan（SM6）</td><td>Linux 下 UE 使用 Vulkan 渲染；驱动版本在节点镜像中锁定</td></tr>
+<tr><td>容器</td><td>Docker Engine + NVIDIA Container Toolkit</td><td>可以参考 Epic 官方容器镜像。包含 Editor 的开发镜像只能放在私有镜像仓库，不能公开发布</td></tr>
+<tr><td>Windows 交叉编译</td><td>在 Windows 上安装同一套 Linux 交叉编译工具链，并设置 <code>LINUX_MULTIARCH_ROOT</code></td><td>UE 开发人员可以在 Windows 上直接打包 Linux 版本的摄影棚程序</td></tr>
+</table>
+<div class="note">
+<p>Linux 渲染节点能否达到与 Windows 一致的画质（Lumen、路径追踪、所选的渲染特性），需要在阶段 9 用同一个镜头对比验证。验证不通过时，渲染节点改用 Windows。</p>
+</div>
+
+<h2 id="nodes">10. 渲染节点与云端推流节点</h2>
+<table>
+<tr><th>项目</th><th>渲染节点（P0）</th><th>云端推流节点（P1）</th></tr>
+<tr><td>运行内容</td><td>UE 5.8 Editor 命令行（<code>UnrealEditor-Cmd</code>）+ MRQ；FFmpeg 容器</td><td>打包的摄影棚程序 + Pixel Streaming 2 信令服务器 + coturn</td></tr>
+<tr><td>GPU</td><td>显存 24 GB 以上的 NVIDIA GPU；本地可用 GeForce RTX，云端和机房必须用数据中心 GPU</td><td>必须带 NVENC 硬件编码器的数据中心 GPU，不能用 GeForce RTX</td></tr>
+<tr><td>云实例参考</td><td>AWS g6e（L40S）、g5（A10G）；国内云对应的 L40S / A10 实例</td><td>AWS g6（L4）、g5（A10G）、g4dn（T4）</td></tr>
+<tr><td>网络</td><td>内网访问对象存储；不需要公网入口</td><td>需要公网 IP 或 TURN 中继；开放 UDP 端口段用于 WebRTC</td></tr>
+<tr><td>隔离</td><td>每个渲染任务使用独立工作目录，任务结束后清理</td><td>每个用户会话一个程序实例，会话结束后回收</td></tr>
+<tr><td>监控</td><td colspan="2">NVIDIA DCGM Exporter 采集 GPU 利用率、显存、温度；节点向调度服务定时发送心跳</td></tr>
+</table>
+<p>按本地离线版实施方案，V1.0 先用一台 UE5 开发机兼做渲染节点（由 UE 节点代理调用命令行渲染），本地验收通过后再迁移到云端节点。云端推流节点在上云阶段的云端摄影棚（C2）才需要。</p>
+
+<h2 id="git">11. 仓库与大文件规范</h2>
+<ul>
+  <li><strong>Web 代码</strong>（apps、packages、infrastructure、docs）使用普通 Git。</li>
+  <li><strong>UE 工程</strong>（<code>unreal/</code>）中的二进制资源通过 <code>.gitattributes</code> 交给 Git LFS 管理，并对 <code>.uasset</code>、<code>.umap</code> 开启文件锁（<code>lockable</code>），避免二进制文件冲突。</li>
+  <li>UE 工程只提交平台自有资源和小型测试资源。社区资产和真实场景存放在对象存储，不进入 Git。</li>
+  <li>以下目录必须忽略：<code>Binaries/</code>、<code>Intermediate/</code>、<code>Saved/</code>、<code>DerivedDataCache/</code>、<code>.vs/</code>、<code>node_modules/</code>、<code>.next/</code>、<code>dist/</code>、<code>.env</code>。</li>
+  <li>团队规模扩大、二进制资源量变大时，可以评估迁移 UE 工程到 Perforce Helix Core（5 个用户以内免费）。</li>
+</ul>
+<p><code>.gitattributes</code> 示例：</p>
+<pre><code>* text=auto eol=lf
+*.bat  text eol=crlf
+*.ps1  text eol=crlf
+
+unreal/**/*.uasset filter=lfs diff=lfs merge=lfs -text lockable
+unreal/**/*.umap   filter=lfs diff=lfs merge=lfs -text lockable
+unreal/**/*.png    filter=lfs diff=lfs merge=lfs -text
+unreal/**/*.fbx    filter=lfs diff=lfs merge=lfs -text
+unreal/**/*.glb    filter=lfs diff=lfs merge=lfs -text
+unreal/**/*.wav    filter=lfs diff=lfs merge=lfs -text</code></pre>
+
+<h2 id="ci">12. CI 环境</h2>
+<table>
+<tr><th>流水线</th><th>Runner</th><th>步骤</th></tr>
+<tr><td>Web / API / Worker</td><td>GitHub 托管 Runner（ubuntu-latest）</td><td><code>pnpm install --frozen-lockfile</code> → lint → 类型检查 → 单元测试 → 集成测试（Testcontainers 启动 PostgreSQL、Redis）→ 构建</td></tr>
+<tr><td>端到端测试</td><td>GitHub 托管 Runner</td><td>Docker Compose 启动全部服务 → Playwright</td></tr>
+<tr><td>UE 插件编译与自动化测试</td><td>自托管 Windows Runner（UE 开发机配置）</td><td>RunUAT BuildPlugin → UE Automation Tests（<code>-ExecCmds="Automation RunTests EH."</code>）</td></tr>
+<tr><td>资产流水线集成测试</td><td>自托管 Linux 或 Windows Runner</td><td>上传测试 glTF → 校验 → Cook → 检查派生产物和报告</td></tr>
+<tr><td>安全检查</td><td>GitHub 托管 Runner</td><td>gitleaks 密钥扫描、依赖漏洞扫描、依赖许可证检查</td></tr>
+</table>
+<p>自托管 UE Runner 不运行来自外部 Fork 的 PR，防止不受信任的代码在带有引擎和密钥的机器上执行。</p>
+
+<h2 id="check">13. 环境自检清单</h2>
+<table>
+<tr><th>检查项</th><th>命令或操作</th><th>期望结果</th></tr>
+<tr><td>Node.js</td><td><code>node -v</code></td><td><code>v24.x</code>，与 <code>.nvmrc</code> 一致</td></tr>
+<tr><td>pnpm</td><td><code>pnpm -v</code></td><td><code>10.x</code>，与 <code>packageManager</code> 一致</td></tr>
+<tr><td>Docker</td><td><code>docker compose version</code></td><td>Compose v2</td></tr>
+<tr><td>基础服务</td><td><code>docker compose -f infrastructure/docker/compose.dev.yml ps</code></td><td>所有服务为 healthy 或 running</td></tr>
+<tr><td>API 健康检查</td><td>访问 http://localhost:4000/health</td><td>数据库、Redis、对象存储均为 ok</td></tr>
+<tr><td>Swagger</td><td>访问 http://localhost:4000/api/docs</td><td>页面可以打开</td></tr>
+<tr><td>Git LFS</td><td><code>git lfs env</code></td><td>已安装，钩子已启用</td></tr>
+<tr><td>Visual Studio 工具集</td><td>在 VS Installer 中查看已安装组件</td><td>MSVC 14.44 和 Windows 11 SDK 已安装</td></tr>
+<tr><td>UE 版本</td><td>编辑器“帮助 → 关于 Unreal Editor”</td><td>与团队锁定的 5.8.x Hotfix 一致</td></tr>
+<tr><td>UE 工程编译</td><td>右键 <code>.uproject</code> 生成工程文件，然后编译 Development Editor</td><td>编译成功，编辑器可以打开工程</td></tr>
+<tr><td>MRQ 命令行</td><td>用测试 Level Sequence 运行一次命令行渲染</td><td>输出 PNG 序列，FFmpeg 可以转成 MP4</td></tr>
+<tr><td>NVENC（推流节点）</td><td><code>nvidia-smi</code>，以及用 FFmpeg 的 <code>h264_nvenc</code> 编码测试</td><td>GPU 可见，硬件编码成功</td></tr>
+</table>
+<p>建议在阶段 1 提供 <code>scripts/doctor</code> 脚本，自动执行上表中的命令行检查项。</p>
+
+<h2 id="upgrade">14. 版本锁定与升级流程</h2>
+<table>
+<tr><th>对象</th><th>锁定位置</th></tr>
+<tr><td>Node.js</td><td><code>.nvmrc</code>、<code>engines.node</code>、Dockerfile 基础镜像标签</td></tr>
+<tr><td>pnpm 和 npm 依赖</td><td><code>packageManager</code> 字段、<code>pnpm-lock.yaml</code></td></tr>
+<tr><td>基础服务镜像</td><td><code>compose.dev.yml</code> 和部署配置中的镜像标签（固定小版本）</td></tr>
+<tr><td>Unreal Engine</td><td><code>.uproject</code> 的 <code>EngineAssociation</code>、节点镜像标签、API 的 <code>UE_ENGINE_VERSION</code>、资产 Manifest 的 <code>engine.version</code></td></tr>
+<tr><td>Visual Studio 工具集</td><td>仓库中的 <code>.vsconfig</code> 文件（VS Installer 可以直接导入），以及本文档第 8 章</td></tr>
+<tr><td>GPU 驱动</td><td>节点镜像和本文档</td></tr>
+</table>
+<p><strong>升级流程：</strong></p>
+<ol>
+  <li>提出升级 Issue，写明原因、影响范围和回退方式。</li>
+  <li>在单独分支和单独的节点上验证：Web 端跑完整测试；UE 升级要跑插件编译、自动化测试、资产流水线和一次完整渲染。</li>
+  <li><strong>UE 小版本升级</strong>会影响所有已发布资产。已经 Cook 的派生产物需要重新构建，源包需要确认能被新版本打开。升级前必须评估存量资产数量和重建时间。</li>
+  <li>合并后同步更新本文档、<code>.vsconfig</code> 和所有锁定位置，并通知全体成员。</li>
+</ol>
+
+<h2 id="open">15. 待确认事项</h2>
+<table>
+<tr><th>事项</th><th>默认值</th><th>何时确认</th></tr>
+<tr><td>Windows 默认 IDE 是否切换到 VS 2026</td><td>VS 2022 + MSVC 14.44</td><td>在一台机器上用 VS 2026 编译工程和插件，无问题后再切换</td></tr>
+<tr><td>Redis 还是 Valkey</td><td>Valkey（BSD 许可）</td><td>阶段 1 与开源许可证一起确认</td></tr>
+<tr><td>Docker Desktop 授权</td><td>按公司规模判断是否需要购买，或使用 Rancher Desktop</td><td>团队搭建环境前</td></tr>
+<tr><td>渲染节点的操作系统</td><td>先用 Windows，Linux 待验证</td><td>阶段 9</td></tr>
+<tr><td>是否使用 UE 源码版</td><td>Launcher 二进制版</td><td>需要修改引擎或构建专用服务器时</td></tr>
+<tr><td>UE 工程版本管理</td><td>Git LFS + 文件锁</td><td>团队超过 5 人或 LFS 存储费用过高时评估 Perforce</td></tr>
+<tr><td>GPU 驱动版本</td><td>团队统一一个大版本</td><td>阶段 6 第一个可运行工程完成时</td></tr>
+</table>
+
+<h2 id="sources">16. 参考来源</h2>
+<ul>
+  <li><a href="https://dev.epicgames.com/documentation/en-us/unreal-engine/hardware-and-software-specifications-for-unreal-engine">Hardware and Software Specifications for Unreal Engine</a></li>
+  <li><a href="https://dev.epicgames.com/documentation/en-us/unreal-engine/linux-development-quickstart-for-unreal-engine">Linux Development Quickstart for Unreal Engine</a></li>
+  <li><a href="https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-5-8-release-notes">Unreal Engine 5.8 Release Notes</a></li>
+  <li><a href="https://forums.unrealengine.com/t/5-8-4-hotfix-released/2842775">UE 5.8.4 Hotfix released</a></li>
+  <li><a href="https://store.algosyntax.com/tutorials/unreal-engine/visual-studio-2026-setup-ue5-7-ue5-8/">Visual Studio 2026 Setup for UE 5.7 and 5.8</a></li>
+  <li><a href="https://forums.unrealengine.com/t/5-8-1-project-fails-to-build-with-visual-studio-2026/2743331">5.8.1 Project fails to build with Visual Studio 2026</a></li>
+  <li><a href="https://forums.unrealengine.com/t/ue-5-8-fails-to-compile-with-visual-studio-2026-hash-map-missing-source-fix/2732357">UE 5.8 fails to compile with Visual Studio 2026 (hash_map missing)</a></li>
+  <li><a href="https://support.jetbrains.com/hc/en-us/articles/40143102840978-What-external-tools-need-to-be-installed-to-work-with-Unreal-Engine-projects-in-Rider">Rider：Unreal Engine 项目需要的外部工具</a></li>
+  <li><a href="https://unrealcontainers.com/docs/concepts/image-types">Unreal Containers：Development images vs. runtime images</a></li>
+  <li><a href="https://www.pugetsystems.com/solutions/real-time-engine-workstations/unreal-engine/hardware-recommendations/">Puget Systems：Unreal Engine 硬件推荐</a></li>
+  <li><a href="https://medium.com/@mumbamweni3/best-vram-for-unreal-engine-5-in-2026-stop-freezing-during-real-time-rendering-f4d2539299e2">Best VRAM for Unreal Engine 5 in 2026</a></li>
+  <li><a href="https://dev.epicgames.com/documentation/unreal-engine/pixel-streaming-2-overview-in-unreal-engine">Pixel Streaming 2 Overview</a></li>
+</ul>
+
+<footer>本文档是阶段 1 的环境基线。版本号以阶段 1 初始化和技术验证的实测结果为准，确认后同步更新本文档和仓库中的锁定文件。</footer>
+</main>
+</body>
+</html>

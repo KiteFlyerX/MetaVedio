@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>人物试镜 · 电子好莱坞</title>
+<style>
+:root{color-scheme:dark;--paper:#f4f1e9;--muted:#a9b3b3;--mint:#a3e2c9;--line:#364042;--ground:#111617}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--ground);color:var(--paper);font:15px/1.65 "Microsoft YaHei UI","PingFang SC",sans-serif}
+main{width:min(93%,1190px);margin:auto;padding:30px 0 48px}
+h1,h2,h3,p,figure{margin:0}
+h1{font-size:clamp(23px,3vw,32px);font-weight:600;letter-spacing:.045em;line-height:1.35}
+h2{font-size:clamp(18px,2.3vw,23px);font-weight:600}
+h3{font-size:16px;font-weight:500}
+p,small,footer{font-size:14px;color:var(--muted)}
+small{font:13px/1.6 "Cascadia Mono",Consolas,"Microsoft YaHei UI",monospace;font-variant-numeric:tabular-nums}
+a{color:var(--mint);text-underline-offset:4px}
+button,a{touch-action:manipulation}
+button:focus-visible,a:focus-visible{outline:3px solid #f8bc74;outline-offset:3px}
+.line,.group,.label,header,figcaption,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.line,header,figcaption,footer{justify-content:space-between}
+header{padding-bottom:24px}
+.label{flex-wrap:nowrap}
+.label svg{color:var(--mint);width:38px;height:38px}
+.label small{letter-spacing:.13em}
+header a{font-size:14px;color:var(--muted);text-decoration:none}
+header a:hover{color:var(--mint)}
+nav{background:var(--ground);padding:15px 0;border-block:1px solid var(--line);position:sticky;top:0;z-index:2}
+button{font:inherit;color:var(--muted);border:1px solid transparent;border-radius:5px;background:none;padding:6px 14px;cursor:pointer}
+button:hover{color:var(--paper);background:#273031}
+button[aria-pressed=true]{background:var(--mint);color:#0c2c24;font-weight:600}
+#roles,#angles{gap:3px;flex-wrap:nowrap}
+#roles button{padding-inline:23px}
+#angles button{border-radius:0;padding-inline:10px}
+#angles [aria-pressed=true]{background:transparent;color:var(--mint);box-shadow:inset 0 -2px var(--mint)}
+#crop,#lightCrop{border-color:#485455;font-size:14px;color:var(--paper)}
+#lightCrop[aria-pressed=true]{color:#0c2c24}
+section{padding:26px 0 32px;scroll-margin-top:78px}
+section+section,footer{border-top:1px solid var(--line)}
+.cap{margin:0 0 15px}
+.grid{display:grid;gap:clamp(10px,1.5vw,20px)}
+#sheet,#hairline,#lighting,#partners{grid-template-columns:repeat(3,minmax(0,1fr))}
+#model{grid-template-columns:repeat(4,minmax(0,1fr))}
+#model figure:nth-child(3) h3,#performance figure:last-child h3{color:var(--mint)}
+.pair{grid-template-columns:repeat(2,minmax(0,1fr))}
+#expressions{grid-template-columns:repeat(5,minmax(0,1fr))}
+#acting,#blink,#performance,#lighting{margin-top:18px}
+#acting .frame,#blink .frame,#performance .frame{aspect-ratio:16/9}
+#gaze{grid-template-columns:repeat(4,minmax(0,1fr));margin-top:18px}
+#gaze .frame{aspect-ratio:2}
+#gaze img{position:absolute;width:230%;height:auto;top:50%;left:50%;transform:translate(-50%,-36%)}
+.transport{margin-top:18px;display:flex;align-items:center;gap:12px;background:#1c2425;padding:8px 12px;border-radius:5px}
+.transport button,#motionSwitch{padding:4px 10px;border-color:#485455;font-size:14px}
+.transport button:not([aria-pressed=true]){color:var(--paper)}
+.transport button:disabled{cursor:default;opacity:.45}
+.transport input{min-width:45px;flex:1;accent-color:var(--mint);cursor:pointer}
+.transport input:focus-visible{outline:2px solid var(--mint)}
+#motionFrame{width:5em;text-align:center;color:var(--mint)}
+#model,#hairline{margin-top:18px}
+#lighting{grid-auto-flow:column;grid-template-rows:auto auto}
+#lighting figure:nth-child(even) h3,#hairline figure:last-child h3,#model figure:last-child h3{color:var(--mint)}
+#lighting+.hint{margin-top:12px}
+#hairline .frame,#lighting.close .frame{aspect-ratio:2}
+#hairline img,#lighting.close img{position:absolute;left:50%;top:50%;width:auto;height:var(--h);transform:translate(-50%,var(--y))}
+figure{min-width:0}
+figcaption{padding:0 0 9px;gap:4px}
+figcaption small{font-size:12px}
+#sheet figure:last-child h3{color:var(--mint)}
+#sheet figure:last-child h3:before{content:"";display:inline-block;width:7px;height:7px;margin:0 8px 3px 0;background:var(--mint);border-radius:50%}
+.frame{display:block;position:relative;overflow:hidden;background:#21292a;border-radius:5px;aspect-ratio:1}
+.frame img{display:block;width:100%;height:100%;object-fit:contain}
+.frame:after{content:"↗";position:absolute;right:9px;bottom:9px;width:26px;border-radius:50%;background:#0c1315b5;color:#fff;text-align:center;line-height:26px;opacity:0}
+.frame:hover:after,.frame:focus-visible:after{opacity:1}
+#sheet .frame{aspect-ratio:6/7}
+#sheet .frame img{position:absolute;left:var(--x,50%);top:var(--y,-2%);height:var(--h,104%);transform:translateX(-50%);width:auto}
+#sheet.full .frame{aspect-ratio:1}
+#sheet.full .frame img{height:100%;width:100%;left:0;top:0;transform:none}
+#match .grid{max-width:920px;margin:20px auto 0}
+#still .frame{aspect-ratio:16/9}
+#still,#expressions{margin-top:20px}
+#detail{margin-top:13px}
+#missing{color:#f8bc74;margin-top:12px}
+footer{padding-top:18px;gap:5px}
+@media(max-width:860px){
+ main{width:94%;padding-top:18px}
+ .group{gap:6px}
+ #roles button{padding-inline:16px}
+ #angles button{font-size:14px;padding-inline:6px}
+ #expressions,#gaze,#model{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #model figure:first-child{order:1}
+ #model figure:last-child{order:2}
+ .cap{align-items:baseline}
+}
+@media(max-width:680px){
+ header{padding-bottom:14px}
+ header a{font-size:13px}
+ .label svg{width:30px;height:30px}
+ nav{padding:9px 0;position:static}
+ #angles{order:3;width:100%;justify-content:space-between}
+ #angles button{flex:1;white-space:nowrap}
+ section{padding:20px 0;scroll-margin-top:0}
+ #sheet{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #sheet figure:nth-child(2){order:3;grid-column:span 2}
+ #sheet figure:nth-child(2) .frame{aspect-ratio:16/9}
+ #sheet figure:nth-child(2) .frame img{height:100%;width:100%;left:0;top:0;transform:none}
+ #still,#acting,#blink,#performance{grid-template-columns:1fr}
+ .transport{gap:6px;padding-inline:6px}
+ #motion .cap{display:flex;align-items:center}
+ #motionBar{flex-wrap:wrap}
+ #motionPosition{flex-basis:100%;order:1}
+ #lighting{grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-flow:row}
+ #hairline,#partners{grid-template-columns:1fr}
+ #model{gap:6px}
+ #model h3{font-size:13px}
+ figcaption{align-items:flex-start;flex-direction:column;gap:0}
+ #sheet figcaption{min-height:55px}
+ #sheet figure:nth-child(2) figcaption{min-height:auto;flex-direction:row;align-items:baseline}
+ .cap{display:block;margin-bottom:12px}
+ p,h3{font-size:14px}
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div class="label">
+    <svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+      <path d="M2 13V3h10m16 0h10v10m0 14v10H28m-16 0H2V27"/>
+      <circle cx="20" cy="16" r="6"/><path d="M9 31q11-14 22 0"/>
+    </svg>
+    <div><small>电子好莱坞　/　人物试镜</small><h1>定妆与成片对照</h1></div>
+  </div>
+  <div class="group"><a href="#comparison">同帧对照</a><a id="matchLink" href="#match">参考机位</a><a href="#surface">面部曲面</a><a href="#lights">光照与发际线</a><a href="#eyes">视线与眨眼</a><a href="#mouth">口腔结构</a><a href="#motion">动态对照</a><a href="#emotion">表情试镜</a><a href="#scene">咖啡馆</a></div>
+</header>
+<nav class="line" aria-label="试镜选择">
+  <div id="roles" class="group" role="group" aria-label="演员">
+    <button aria-pressed="true">林夏</button><button aria-pressed="false">林舟</button>
+  </div>
+  <div id="angles" class="group" role="group" aria-label="成片机位">
+    <button aria-pressed="true">正面 0°</button><button aria-pressed="false">斜侧面 45°</button><button aria-pressed="false">正侧面 90°</button>
+  </div>
+  <button id="crop" aria-controls="sheet">查看完整画幅</button>
+</nav>
+<p id="missing" role="alert" hidden>部分图片未能载入。请保持图片与 Lin-Xia.html 在同一目录，再打开页面。</p>
+<section id="comparison" aria-label="同帧对照">
+  <div class="line cap" aria-live="polite"><h2 id="shotTitle">林夏 · 正面</h2><small id="time"></small></div>
+  <div id="sheet" class="grid">
+    <figure><figcaption><h3 id="refTitle">定妆原图</h3><small id="refNote">正面</small></figcaption>
+      <a class="frame"><img id="ref" alt="定妆参考照"></a></figure>
+    <figure><figcaption><h3 id="baseTitle">上版成片</h3><small>视频抽帧</small></figcaption>
+      <a class="frame"><img id="base" alt="上版视频画面"></a></figure>
+    <figure><figcaption><h3>本版成片</h3><small>视频抽帧</small></figcaption>
+      <a class="frame"><img id="film" alt="本版视频画面"></a></figure>
+  </div>
+  <p id="detail"></p>
+  <p>两版画面取自各自试镜视频的同一帧。点击任意图片，在新窗口查看原图。</p>
+</section>
+<section id="match">
+  <div class="line cap"><h2>林夏 · 斜侧面参考机位</h2><small>独立渲染静帧</small></div>
+  <p>这张斜侧面定妆照的角度估计约为 32°。右图按这个角度单独试拍，便于观察远侧眼睛、鼻尖和脸颊的相对位置。上方视频仍使用原定的 45° 斜侧机位。</p>
+  <div class="grid pair">
+    <figure><figcaption><h3>斜侧面定妆照</h3></figcaption><a class="frame"><img id="matchRef" alt="林夏的斜侧面定妆照"></a></figure>
+    <figure><figcaption><h3>参考角度试拍</h3></figcaption><a class="frame"><img id="matchShot" alt="林夏在参考角度的三维试镜"></a></figure>
+  </div>
+</section>
+<section id="surface">
+  <div class="line cap"><h2 id="surfaceTitle">林夏 · 面部曲面</h2><small>固定正面机位　/　独立渲染静帧</small></div>
+  <p>并排看两版灰模的眼睑厚度、眼球弧度和颧骨起伏，再对照定妆照与本版上色结果。在多角度校准窗口按 D 切换灰模，用左右方向键转动模型。</p>
+  <div class="grid" id="model">
+    <figure><figcaption><h3>定妆原图</h3></figcaption><a class="frame"><img id="modelRef" alt="正面定妆照"></a></figure>
+    <figure><figcaption><h3>上版灰模</h3></figcaption><a class="frame"><img id="oldClay" alt="上版正面灰模"></a></figure>
+    <figure><figcaption><h3>本版灰模</h3></figcaption><a class="frame"><img id="clay" alt="本版正面灰模"></a></figure>
+    <figure><figcaption><h3>本版上色</h3></figcaption><a class="frame"><img id="modelShot" alt="本版正面上色试镜"></a></figure>
+  </div>
+</section>
+<section id="lights">
+  <div class="line cap">
+    <h2 id="lightsTitle">林夏 · 光照与发际线</h2>
+    <button id="lightCrop" aria-controls="lighting" aria-pressed="false">放大发际线</button>
+  </div>
+  <p>固定正面机位，旋转光源。按相同角度对比两版的发根、眼窝和鼻翼阴影。点击「放大发际线」可同步查看六张静帧的局部。</p>
+  <div class="grid" id="lighting">
+    <figure><figcaption><h3>上版 · 0°</h3><small>初始光线</small></figcaption><a class="frame"><img id="oldLight0" alt="上版初始光线"></a></figure>
+    <figure><figcaption><h3>本版 · 0°</h3><small>初始光线</small></figcaption><a class="frame"><img id="light0" alt="本版初始光线"></a></figure>
+    <figure><figcaption><h3>上版 · 90°</h3><small>光源旋转</small></figcaption><a class="frame"><img id="oldLight90" alt="上版光源旋转 90°"></a></figure>
+    <figure><figcaption><h3>本版 · 90°</h3><small>光源旋转</small></figcaption><a class="frame"><img id="light90" alt="本版光源旋转 90°"></a></figure>
+    <figure><figcaption><h3>上版 · 180°</h3><small>光源旋转</small></figcaption><a class="frame"><img id="oldLight180" alt="上版光源旋转 180°"></a></figure>
+    <figure><figcaption><h3>本版 · 180°</h3><small>光源旋转</small></figcaption><a class="frame"><img id="light180" alt="本版光源旋转 180°"></a></figure>
+  </div>
+  <p class="hint">上方使用 640 × 640 的独立试镜静帧。下方放大正面定妆照和两版视频的第 0 帧，可对比分缝、额前碎发和两侧鬓角。点击图片查看完整原图。</p>
+  <div class="grid" id="hairline">
+    <figure><figcaption><h3>定妆发际线</h3><small>1254 × 1254</small></figcaption><a class="frame"><img id="hairRef" alt="定妆照发际线"></a></figure>
+    <figure><figcaption><h3>上版成片</h3><small>1280 × 720</small></figcaption><a class="frame"><img id="oldHair" alt="上版成片发际线"></a></figure>
+    <figure><figcaption><h3>本版成片</h3><small>1280 × 720</small></figcaption><a class="frame"><img id="newHair" alt="本版成片发际线"></a></figure>
+  </div>
+</section>
+<section id="eyes">
+  <div class="line cap"><h2 id="eyesTitle">林夏 · 视线与眨眼</h2><small>固定正面机位　/　眼部特写</small></div>
+  <p>这四张试拍只改变眼睛的动作。点击特写查看整张脸，留意虹膜在眼皮下的遮挡，以及眼角、眉毛和鼻梁的位置。</p>
+  <div class="grid" id="gaze">
+    <figure><figcaption><h3>看向画面左侧</h3></figcaption><a class="frame"><img id="left" alt="向左看"></a></figure>
+    <figure><figcaption><h3>看向画面右侧</h3></figcaption><a class="frame"><img id="right" alt="向右看"></a></figure>
+    <figure><figcaption><h3>半闭眼</h3></figcaption><a class="frame"><img id="half" alt="半闭眼"></a></figure>
+    <figure><figcaption><h3>闭眼</h3></figcaption><a class="frame"><img id="closed" alt="闭眼"></a></figure>
+  </div>
+  <div id="scrub" class="transport">
+    <button id="back" aria-controls="blink">上一帧</button>
+    <input id="position" type="range" min="-4" max="4" step="1" value="0" aria-label="同步查看两版眨眼过程" aria-controls="blink">
+    <button id="next" aria-controls="blink">下一帧</button>
+  </div>
+  <div class="grid pair" id="blink">
+    <figure><figcaption><h3>上版成片</h3><small id="oldBlinkFrame"></small></figcaption><a class="frame"><img id="oldBlink" alt="上版眨眼画面"></a></figure>
+    <figure><figcaption><h3>本版成片</h3><small id="blinkFrame"></small></figcaption><a class="frame"><img id="newBlink" alt="本版眨眼画面"></a></figure>
+  </div>
+  <p>拖动滑块，或选中后按左右方向键，逐帧对比同一次眨眼的 9 帧画面。</p>
+  <p>在多角度校准窗口的三维试镜上拖动鼠标可以控制视线。松开恢复，按 B 睁闭眼，按 L 切换光线。试镜设置只影响预览。</p>
+  <h3 style="margin-top:28px">听见画外的搭档</h3>
+  <p>前两张相隔约 0.46 秒，先看瞳孔，再看鼻尖和领口。第三张把搭档移到另一侧，取相同的第 15 帧。三张都由场上角色的位置驱动。</p>
+  <div class="grid" id="partners" style="margin-top:18px">
+    <figure><figcaption><h3>视线先转</h3><small>帧 04</small></figcaption><a class="frame"><img id="shift" alt="眼睛先看向搭档"></a></figure>
+    <figure><figcaption><h3>头部跟上</h3><small>帧 15</small></figcaption><a class="frame"><img id="follow" alt="头部跟随视线"></a></figure>
+    <figure><figcaption><h3>搭档换边</h3><small>帧 15</small></figcaption><a class="frame"><img id="reverse" alt="看向另一侧的搭档"></a></figure>
+  </div>
+</section>
+<section id="mouth">
+  <div class="line cap"><h2 id="mouthTitle">林夏 · 口腔结构</h2><small>帧 152　/　固定机位</small></div>
+  <p>取台词中下颌张开幅度最大的一帧。先对照两版唇形和牙冠，再看本版灰模与转灯后的舌面、唇缘和牙缝。点击图片可放大检查。</p>
+  <div class="grid pair" style="margin-top:18px">
+    <figure><figcaption><h3>上版近景</h3></figcaption><a class="frame"><img id="oralOld" alt="原有口型"></a></figure>
+    <figure><figcaption><h3>本版近景</h3></figcaption><a class="frame"><img id="oralColor" alt="口腔上色"></a></figure>
+    <figure><figcaption><h3>本版灰模</h3></figcaption><a class="frame"><img id="oralClay" alt="口腔灰模"></a></figure>
+    <figure><figcaption><h3>灯位旋转 110°</h3></figcaption><a class="frame"><img id="oralLight" alt="换灯后的口腔"></a></figure>
+  </div>
+</section>
+<section id="motion">
+  <div class="line cap">
+    <h2 id="motionTitle">林夏 · 动态对照</h2>
+    <div class="group"><small id="motionFilm"></small><button id="motionSwitch">切换到林舟</button></div>
+  </div>
+  <div class="group"><button id="smileClip" aria-pressed="true">微笑 · 12–24 帧</button><button id="speechClip" aria-pressed="false">张口 · 146–158 帧</button></div>
+  <p>两版视频同步循环。拖动滑块暂停，按左右方向键逐帧看眼神、嘴形和发束的变化。</p>
+  <div class="transport" id="motionBar">
+    <button id="motionPlay" aria-controls="performance">播放</button>
+    <input id="motionPosition" type="range" min="12" max="24" step="1" value="12" aria-label="同步查看两版演剧画面" aria-controls="performance">
+    <small id="motionFrame"></small>
+    <button id="motionSlow" aria-controls="performance" aria-pressed="false">慢放 ¼×</button>
+  </div>
+  <div class="grid pair" id="performance">
+    <figure><figcaption><h3>上版演剧</h3></figcaption><a class="frame"><img id="oldMotion" alt="上版演剧画面"></a></figure>
+    <figure><figcaption><h3>本版演剧</h3></figcaption><a class="frame"><img id="newMotion" alt="本版演剧画面"></a></figure>
+  </div>
+</section>
+<section id="emotion">
+  <div class="line cap"><h2 id="emotionTitle">林夏 · 表情试镜</h2><small>独立渲染静帧</small></div>
+  <p>先看同一机位闭嘴时的眉眼和嘴角，再看下方说话时的成片。切换上方演员可查看另一组试镜。</p>
+  <div class="grid" id="expressions">
+    <figure><figcaption><h3>喜悦</h3></figcaption><a class="frame"><img id="joy" alt="喜悦"></a></figure>
+    <figure><figcaption><h3>疑惑</h3></figcaption><a class="frame"><img id="doubt" alt="疑惑"></a></figure>
+    <figure><figcaption><h3>惊讶</h3></figcaption><a class="frame"><img id="surprise" alt="惊讶"></a></figure>
+    <figure><figcaption><h3>难过</h3></figcaption><a class="frame"><img id="sad" alt="难过"></a></figure>
+    <figure><figcaption><h3>释然</h3></figcaption><a class="frame"><img id="relief" alt="释然"></a></figure>
+  </div>
+  <div id="acting" class="grid pair">
+    <figure><figcaption><h3>疑惑</h3><small>视频第 62 帧</small></figcaption><a class="frame"><img id="question" alt="疑惑时说话"></a></figure>
+    <figure><figcaption><h3>难过</h3><small>视频第 166 帧</small></figcaption><a class="frame"><img id="answer" alt="难过时说话"></a></figure>
+  </div>
+  <p id="actingHint"></p>
+</section>
+<section id="scene">
+  <div class="line cap"><h2>林夏 · 咖啡馆片段</h2><small>Casting.avi　/　视频抽帧</small></div>
+  <p>同一位演员进入咖啡馆场景。对照她倾听和起身说话时的眼神、嘴形和脸部轮廓。</p>
+  <div id="still" class="grid pair">
+    <figure><figcaption><h3>倾听</h3><small>第 110 帧</small></figcaption><a class="frame"><img id="listen" alt="林夏在咖啡馆听对方说话"></a></figure>
+    <figure><figcaption><h3>起身回答</h3><small>第 156 帧</small></figcaption><a class="frame"><img id="speak" alt="林夏起身回答"></a></figure>
+  </div>
+</section>
+<footer><span>在编辑器中打开 Turntable.ehp、Zhou.ehp 或 Casting.ehp，按空格回放。</span><a href="#comparison">返回同帧对照 ↑</a></footer>
+<noscript>本页需要启用 JavaScript 来切换本地图片。</noscript>
+</main>
+<script>
+const el = id => document.getElementById(id)
+const prefix = location.pathname.endsWith('/docs/identity.html') ? '../out/' : ''
+const cast = [
+  {name:'林夏', key:'Lin', video:'Turntable.avi', photos:['Casting.png','Lin-45.png','Lin-90.png']},
+  {name:'林舟', key:'Zhou', video:'Zhou.avi', photos:['Zhou.png',null,'Zhou-90.png']}
+]
+const shots = ['正面','斜侧面','正侧面']
+const expressions = {joy:'喜悦', doubt:'疑惑', surprise:'惊讶', sad:'难过', relief:'释然'}
+const missing = new Set()
+let role = 0, angle = 0
+function picture(id, file, alt, height=100, top=0, center=50) {
+  const image = el(id)
+  const link = image.parentElement
+  link.href = prefix + file
+  link.target = '_blank'
+  link.rel = 'noopener'
+  if (alt) image.alt = alt
+  image.style.cssText = '--h:'+height+'%;--y:'+top+'%;--x:'+center+'%'
+  image.onerror = () => {
+    missing.add(id)
+    el('missing').hidden = false
+    if (id === 'oldMotion' || id === 'newMotion') playMotion(false)
+  }
+  image.onload = () => {missing.delete(id); el('missing').hidden = !missing.size}
+  image.src = prefix + file
+}
+function showBlink(offset) {
+  const actor = cast[role]
+  const step = Math.max(-4,Math.min(4,offset))
+  el('position').value = step
+  el('back').disabled = step === -4
+  el('next').disabled = step === 4
+  const frame = (role ? 57 : 29) + step
+  const file = actor.key+'-'+frame+'.jpg'
+  el('oldBlinkFrame').textContent = el('blinkFrame').textContent = actor.video+'　/　第 '+frame+' 帧'
+  picture('oldBlink','Old-'+file,actor.name+'上版眨眼第 '+frame+' 帧')
+  picture('newBlink',file,actor.name+'本版眨眼第 '+frame+' 帧')
+}
+el('position').oninput = () => showBlink(Number(el('position').value))
+el('back').onclick = () => showBlink(Number(el('position').value)-1)
+el('next').onclick = () => showBlink(Number(el('position').value)+1)
+// Both versions share one frame counter. Never advance past a JPEG that
+// is still loading, or carry a second timer across actor and speed changes.
+let start = 12, motionFrame = 12, motionTimer = null, slow = false
+function chooseClip(first) {
+  start = first
+  el('motionPosition').min = start
+  el('motionPosition').max = start+12
+  el('smileClip').setAttribute('aria-pressed',String(start === 12))
+  el('speechClip').setAttribute('aria-pressed',String(start === 146))
+  showMotion(start+6)
+}
+el('smileClip').onclick = () => chooseClip(12)
+el('speechClip').onclick = () => chooseClip(146)
+function showMotion(frame) {
+  const actor = cast[role]
+  const film = actor.key+'-acting'
+  motionFrame = Math.max(start,Math.min(start+12,frame))
+  const file = film+'-'+motionFrame+'.jpg'
+  const label = '第 '+motionFrame+' 帧'
+  el('motionPosition').value = motionFrame
+  el('motionFrame').textContent = label
+  picture('oldMotion','Old-'+file,actor.name+'上版 '+film+'.avi '+label)
+  picture('newMotion',file,actor.name+'本版 '+film+'.avi '+label)
+}
+function playMotion(play) {
+  if (motionTimer !== null) clearInterval(motionTimer)
+  motionTimer = null
+  el('motionPlay').textContent = play ? '暂停' : '播放'
+  if (play) {
+    motionTimer = setInterval(() => {
+      if (document.hidden || el('oldMotion').complete === false || el('newMotion').complete === false) return
+      showMotion(motionFrame === start+12 ? start : motionFrame+1)
+    },1000/(slow ? 6 : 24))
+  }
+}
+el('motionPlay').onclick = () => playMotion(motionTimer === null)
+el('motionPosition').oninput = () => {
+  playMotion(false)
+  showMotion(Number(el('motionPosition').value))
+}
+el('motionSlow').onclick = () => {
+  slow = !slow
+  el('motionSlow').setAttribute('aria-pressed',String(slow))
+  if (motionTimer !== null) playMotion(true)
+}
+el('motionSwitch').onclick = () => {
+  role = 1-role
+  display()
+}
+function showSurface(actor) {
+  el('mouthTitle').textContent = actor.name+' · 口腔结构'
+  picture('oralClay',actor.key+'-lips-clay.png',actor.name+'张口灰模')
+  picture('oralColor',actor.key+'-lips.png',actor.name+'张口近景')
+  picture('oralOld','Old-'+actor.key+'-lips.png',actor.name+'上版张口近景')
+  picture('oralLight',actor.key+'-lips-light.png',actor.name+'转灯后的口腔')
+  for (const [id,title] of [['shift','转移视线'],['follow','跟随转头'],['reverse','搭档换边']]) {
+    picture(id,actor.key+'-'+id+'.png',actor.name+title)
+  }
+  const front = actor.key === 'Lin' ? 'Casting-front.png' : 'Zhou-front.png'
+  el('surfaceTitle').textContent = actor.name+' · 面部曲面'
+  picture('modelRef',actor.photos[0],actor.name+'正面定妆照')
+  picture('oldClay','Old-'+actor.key+'-clay.png',actor.name+'上版正面无贴图灰模')
+  picture('clay',actor.key+'-clay.png',actor.name+'本版正面无贴图灰模')
+  picture('modelShot',front,actor.name+'本版正面上色试镜')
+  el('lightsTitle').textContent = actor.name+' · 光照与发际线'
+  // Keep the crop centred on the forehead in each fixture, regardless
+  // of which turntable frame is selected in the comparison above.
+  const row = actor.key === 'Lin' ? -22 : -21
+  for (const degrees of [0,90,180]) {
+    const file = degrees === 0 ? front : actor.key+'-light'+degrees+'.png'
+    const suffix = '光源旋转 '+degrees+'°'
+    picture('oldLight'+degrees,'Old-'+file,actor.name+'上版'+suffix,460,row)
+    picture('light'+degrees,file,actor.name+'本版'+suffix,460,row)
+  }
+  picture('hairRef',actor.photos[0],actor.name+'定妆照发际线',actor.key === 'Lin' ? 450 : 410,row)
+  picture('oldHair','Old-'+actor.key+'-0.jpg',actor.name+'上版成片发际线',450,row)
+  picture('newHair',actor.key+'-0.jpg',actor.name+'本版成片发际线',450,row)
+}
+el('lightCrop').onclick = () => {
+  const close = el('lighting').classList.toggle('close')
+  el('lightCrop').setAttribute('aria-pressed',String(close))
+  el('lightCrop').textContent = close ? '查看完整试镜' : '放大发际线'
+}
+function display() {
+  const actor = cast[role]
+  const frame = [0,64,113][angle]
+  const photo = actor.photos[angle]
+  for (const [group,active] of [['roles',role],['angles',angle]]) {
+    Array.from(el(group).children).forEach((b,i) => b.setAttribute('aria-pressed',String(i===active)))
+  }
+  el('shotTitle').textContent = actor.name+' · '+shots[angle]
+  el('time').textContent = actor.video+'　/　第 '+frame+' 帧　/　'+(frame/24).toFixed(2)+' 秒'
+  el('refNote').textContent = !photo ? '借用正面' : angle===1 ? '约 32°' : shots[angle]
+  picture('ref',photo || actor.photos[0],actor.name+(photo ? shots[angle] : '正面')+'定妆照',
+          role ? 93 : 104,role ? 3 : -2,angle===2 ? 46 : 50)
+  const src = actor.key+'-'+frame+'.jpg'
+  picture('base','Old-'+src,actor.name+'上版第 '+frame+' 帧',104,-2)
+  picture('film',src,actor.name+'本版第 '+frame+' 帧',104,-2)
+  el('detail').textContent = [
+    '正面可对照眼距、眉形、唇线和下颌。留意两版中这些特征与定妆照的差别。',
+    role ? '林舟只用了正面和侧面两张定妆照。这里保留正面照作参考，两版成片均为 45° 斜侧面。'
+         : '定妆照比 45° 的视频机位更正一些。下方另有贴近照片拍摄角度的试镜静帧。',
+    role ? '对照鼻梁到下巴的连续轮廓，也可观察耳廓、鬓角和后脑的发束走向。'
+         : '林夏的正面和侧面定妆照中，耳边的头发位置不同。请对照两版转到侧面时，发束如何遮挡耳廓与下颌。'
+  ][angle]
+  el('match').hidden = el('matchLink').hidden = role !== 0
+  showSurface(actor)
+  el('eyesTitle').textContent = actor.name+' · 视线与眨眼'
+  for (const id of ['left','right','half','closed']) {
+    picture(id,actor.key+'-'+id+'.png')
+  }
+  showBlink(Number(el('position').value) || 0)
+  el('emotionTitle').textContent = actor.name+' · 表情试镜'
+  const title = actor.key+'-acting'
+  el('motionTitle').textContent = actor.name+' · 动态对照'
+  el('motionFilm').textContent = title+'.avi　/　24 帧每秒'
+  el('motionSwitch').textContent = '切换到'+cast[1-role].name
+  showMotion(motionFrame)
+  picture('question',title+'-62.jpg',actor.name+'疑惑时说话')
+  picture('answer',title+'-166.jpg',actor.name+'难过时说话')
+  el('actingHint').textContent = '两张画面取自 '+title+'.avi。用编辑器打开 '+title+'.ehp，按空格查看连续 10 秒的无声表演。'
+  for (const key of Object.keys(expressions)) {
+    picture(key,actor.key+'-'+key+'.png',actor.name+'的'+expressions[key]+'表情试镜')
+  }
+}
+for (const group of ['roles','angles']) {
+  Array.from(el(group).children).forEach((button,index) => button.onclick = () => {
+    if (group === 'roles') role = index
+    else angle = index
+    display()
+  })
+}
+el('crop').onclick = () => {
+  const full = el('sheet').classList.toggle('full')
+  el('crop').textContent = full ? '查看面部特写' : '查看完整画幅'
+}
+picture('matchRef','Lin-45.png')
+picture('matchShot','Lin-match.png')
+picture('listen','Lin-cafe-110.jpg')
+picture('speak','Lin-cafe-156.jpg')
+display()
+</script>
+</body>
+</html>

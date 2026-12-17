@@ -1,0 +1,537 @@
+#include "mesh.h"
+
+// Materials are generated once. Noise wraps over each octave so the joins are seamless.
+static U8 tiles[EYE][512*512];
+static U8 cafeShade[256*256];
+static float square(float x){return x*x;}
+// One cached footprint per repeated group of fixed furniture. Sample in
+// street coordinates so the soft contact remains attached as the camera moves.
+static void initTerrace(void){
+    Vec chair=cafeChair(1);
+    for(int j=0;j<256;j++)for(int i=0;i<256;i++){
+        float x=-4.14f+(i+.5f)*2.08f/256;
+        float y=(j+.5f)*3.6f/256-1.8f;
+        float dx=x-chair.x,dy=(y<0?-y:y)-(chair.y-cafeY(0));
+        float base=square(x+2.68f)+y*y;
+        float shade=.32f*clamp((-3.39f-x)*1.5f,0,1);
+        shade+=.27f/(1+23*(base>.064f?base-.064f:0));
+        shade+=.25f/(1+14*(dx*dx+dy*dy));
+        float legs=square((dx<0?-dx:dx)-.172f)+square((dy<0?-dy:dy)-.165f);
+        shade+=.36f/(1+1150*legs);
+        cafeShade[j*256+i]=(U8)(255*clamp(1-shade,.24f,1));
+    }
+}
+static U32 hash2(int x,int y){
+    U32 h=(U32)x*0x68bc21ebu+(U32)y*0x02e5be93u;
+    h^=h>>15;h*=0x85ebca6bu;h^=h>>13;return h;
+}
+static float noise(float x,float y,int period){
+    x+=4096;y+=4096;
+    int i=(int)x,j=(int)y;
+    float u=x-i,v=y-j;
+    u*=u*(3-2*u);v*=v*(3-2*v);
+    int mask=period-1;
+    int a=(int)(hash2(i&mask,j&mask)&255),b=(int)(hash2((i+1)&mask,j&mask)&255);
+    int c=(int)(hash2(i&mask,(j+1)&mask)&255),d=(int)(hash2((i+1)&mask,(j+1)&mask)&255);
+    return ((a+(b-a)*u)*(1-v)+(c+(d-c)*u)*v)/255.f;
+}
+static U32 pack(float r,float g,float b){
+    return ((U32)clamp(r,0,255)<<16)|((U32)clamp(g,0,255)<<8)|(U32)clamp(b,0,255);
+}
+void initMaterials(void){
+    static BOOL ready;
+    if(ready)return;
+    ready=TRUE;
+    initTerrace();
+    for(int y=0;y<512;y++)for(int x=0;x<512;x++){
+        int i=y*512+x;
+        float n=(float)(hash2(x,y)&255)/255-.5f;
+        float grain=noise(x/8.f,y/8.f,64)-.5f,cloud=noise(x/64.f,y/64.f,8)-.5f;
+        int row=y/32;
+        int shift=(int)(hash2(row,7)%64);
+        int sx=(x+shift+(int)(3*grain+2*n))&511;
+        int tx=sx%64,ty=(y+(int)(2*grain+2*n))&31;
+        float stone=199+grain*22+cloud*21+n*22+(float)(hash2(sx/64,row)%32);
+        if(tx<2||ty<2)stone*=.62f;
+        else if(tx==2||ty==2)stone+=19;
+        else if(tx==63||ty==31)stone-=14;
+        float fissure=noise(x*.14f+cloud*4,y*.009f,128);
+        float strata=noise(x*.28f+3*fissure,y*.055f,128);
+        tiles[BARK][i]=(U8)clamp(112+91*fissure+54*strata+29*n+47*grain,42,255);
+        float pores=noise(x*.48f,y*.48f,256);
+        tiles[PAVER][i]=(U8)clamp(207+cloud*36+grain*24+n*25-(pores<.19f?37:0),90,255);
+        tiles[PLASTER][i]=(U8)(220+36*cloud+18*grain+13*n);
+        tiles[STONE][i]=(U8)clamp(stone,50,255);
+        tiles[TILE][i]=(U8)(193+26*cosine(x*PI/16)+n*22-(y%64<4?45:0));
+        tiles[FOLIAGE][i]=(U8)(175+70*grain+56*n+22*cloud);
+        tiles[WOOD][i]=(U8)(173+64*noise(x/3.f,y/75.f,128)+18*n);
+        tiles[GLASS][i]=(U8)(152+y/6+23*cloud+6*n);
+        tiles[LEATHER][i]=(U8)(214+42*cloud+20*n+14*grain);
+        tiles[CLOTH][i]=(U8)(222+18*grain+19*n+((x+y)%4<2?5:-5));
+        tiles[PORE][i]=(U8)clamp(251+grain*7+cloud*4+n*9-(pores<.15f?9:0),210,255);
+        tiles[HAIR_FIBER][i]=(U8)clamp(208+37*grain+17*n+63*(noise(x*.54f,y*.011f,256)-.5f),110,255);
+        tiles[RIB][i]=(U8)clamp(215+16*grain+23*n+14*cosine(2*PI*x/8),150,255);
+    }
+}
+U32 materialColor(int material,U32 c,int x,int y){
+    U32 k=tiles[material][y*512+x];
+    return (c&0xff000000)|((((c&0xff00ff)*k)>>8)&0xff00ff)|((((c&0xff00)*k)>>8)&0xff00);
+}
+
+// Orthographic depth in light space. The street and animated objects use separate
+// layers so moving an actor doesn't force a full shadow map rebuild.
+enum { MAP=2048 };
+static float *fixedDepth,*dynamicDepth;
+static Vec center;
+static Vec lightPoint(const Surface *s,Vec v){
+    Vec d=sub(v,center);
+    return vec(MAP*.5f+dot(d,s->sunRight),MAP*.5f+dot(d,s->sunUp),dot(d,s->light));
+}
+void shadowBegin(Surface *s,Vec origin,BOOL changed){
+    center=origin;
+    Vec side=unit(cross(s->light,vec(0,0,1)));
+    s->sunRight=mul(side,56);
+    s->sunUp=mul(cross(s->light,side),56);
+    if(!fixedDepth){
+        fixedDepth=allocate(MAP*MAP*sizeof(float));dynamicDepth=allocate(MAP*MAP*sizeof(float));
+        changed=TRUE;
+    }
+    if(changed)for(int i=0;i<MAP*MAP;i++)fixedDepth[i]=-10000;
+    for(int i=0;i<MAP*MAP;i++)dynamicDepth[i]=-10000;
+}
+void castShadow(Surface *s,const Mesh *mesh,int fixed){
+    float *depth=fixed?fixedDepth:dynamicDepth;
+    for(int j=0;j<mesh->count;j++){
+        const Facet *f=&mesh->faces[j];
+        if(f->color&UNLIT)continue;
+        Vec a=lightPoint(s,f->a.p),b=lightPoint(s,f->b.p),c=lightPoint(s,f->c.p);
+        int x0=maxI(0,minI((int)a.x,minI((int)b.x,(int)c.x)));
+        int x1=minI(MAP-1,maxI((int)a.x,maxI((int)b.x,(int)c.x)));
+        int y0=maxI(0,minI((int)a.y,minI((int)b.y,(int)c.y)));
+        int y1=minI(MAP-1,maxI((int)a.y,maxI((int)b.y,(int)c.y)));
+        if(x0>x1||y0>y1)continue;
+        Vec d=sub(b,a),e=sub(c,a);
+        float det=d.x*e.y-d.y*e.x;
+        if(det>-.001f&&det<.001f)continue;
+        float dx=e.y/det,dy=-e.x/det,ex=-d.y/det,ey=d.x/det;
+        float left=x0+.5f-a.x;
+        for(int y=y0;y<=y1;y++){
+            float row=y+.5f-a.y;
+            float u=left*dx+row*dy,v=left*ex+row*ey;
+            for(int x=x0;x<=x1;x++,u+=dx,v+=ex){
+                if(u<0||v<0||u+v>1)continue;
+                float z=a.z+d.z*u+e.z*v;
+                if(z>depth[y*MAP+x])depth[y*MAP+x]=z;
+            }
+        }
+    }
+}
+static float lit(Vec p,float bias){
+    int x=(int)(p.x-.5f),y=(int)(p.y-.5f);
+    if((U32)x>=MAP-1||(U32)y>=MAP-1)return 1;
+    float u=p.x-.5f-x,v=p.y-.5f-y,z=p.z+bias;
+    int i=x+y*MAP;
+    float a=(float)(fixedDepth[i]<z&&dynamicDepth[i]<z);
+    float b=(float)(fixedDepth[i+1]<z&&dynamicDepth[i+1]<z);
+    i+=MAP;
+    float c=(float)(fixedDepth[i]<z&&dynamicDepth[i]<z);
+    float d=(float)(fixedDepth[i+1]<z&&dynamicDepth[i+1]<z);
+    return (a+(b-a)*u)*(1-v)+(c+(d-c)*u)*v;
+}
+static float skinTap(int i,float z){
+    float stop=fixedDepth[i]>dynamicDepth[i]?fixedDepth[i]:dynamicDepth[i];
+    return clamp(.5f+(z-stop)*21.f,0,1);
+}
+static float softShadow(Vec p,float bias){
+    int x=(int)(p.x-.5f),y=(int)(p.y-.5f);
+    if((U32)x>=MAP-1||(U32)y>=MAP-1)return 1;
+    float u=p.x-.5f-x,v=p.y-.5f-y,z=p.z+bias;
+    int i=x+y*MAP;
+    float a=skinTap(i,z),b=skinTap(i+1,z),c=skinTap(i+MAP,z),d=skinTap(i+MAP+1,z);
+    return (a+(b-a)*u)*(1-v)+(c+(d-c)*u)*v;
+}
+static U32 skyColor(Surface *s,Vec ray){
+    Vec v=unit(ray);
+    float altitude=clamp(v.z,0,1);
+    float h=altitude/(altitude+.23f);
+    float angle=clamp(dot(v,s->light),0,1);
+    float bloom=1/(1+100*(1-angle));
+    U32 sky=mixColor(s->haze,s->night?0x070f27:0x286aa2,(int)(320*h));
+    if(v.z>0){
+        float u=7*v.x/(v.z+.1f),t=7*v.y/(v.z+.1f);
+        float clouds=.58f*noise(u,t,256)+.29f*noise(2*u,2*t,256)+.13f*noise(6*u,6*t,256);
+        sky=mixColor(sky,s->night?0x5e6780:0xfff5e1,(int)((clouds-.49f)*510));
+        sky=mixColor(sky,s->night?0xdbe3ff:0xffefbb,(int)(bloom*160));
+        if(angle>.99991f)return s->night?0xe3ebff:0xfffbdc;
+    }
+    if(s->street){
+        float broad=noise(v.x*4,v.y*4,64),peaks=noise(v.x*18,v.y*18,128);
+        float ridge=.036f+broad*.156f+peaks*.04f+noise(v.x*73,v.y*73,256)*.014f+
+            noise(v.x*221,v.y*221,256)*.005f;
+        float dist=ridge-v.z;
+        if(dist>0){
+            // Slanted ridges and valleys lose contrast towards the shoreline.
+            float strata=noise((v.x+v.z*.5f)*58,v.y*58+v.z*10,256)*.46f+
+                noise((v.x+v.z*.85f)*180,(v.y-v.z)*180,512)*.25f+
+                noise(v.x*365,(v.y+v.z)*277,512)*.29f;
+            int ridgeLight=(int)(strata*72+dist*355);
+            sky=mixColor(s->night?0x1a2844:0x718497,s->haze,ridgeLight);
+            float low=.008f+.071f*noise(v.x*9+17,v.y*9,256)+.008f*noise(v.x*189,v.y*189,256);
+            if(v.z<low){
+                float forest=noise(v.x*471,v.z*105,128);
+                sky=mixColor(s->night?0x111e35:0x355657,s->haze,(int)(15+strata*39+forest*22+(low-v.z)*670));
+            }
+        }
+    }
+    return sky;
+}
+void drawSky(Surface *s){
+    // Backdrop is evaluated after rasterization, only where depth is still empty.
+    s->skyline=sub(sub(mul(s->forward,s->focal),mul(s->right,.5f*(s->w-1))),mul(s->up,-.5f*(s->h-1)));
+}
+static float contact(const Surface *s,int i,float z){
+    int stride=s->w;
+    float d=s->depth[i];
+    int radius=limit((int)(s->focal*.045f*d),1,10);
+    int row=stride*radius;
+    int neighbors[4]={i-radius,i+radius,i-row,i+row};
+    float occlusion=0;
+    for(int k=0;k<4;k++){
+        float dz=(s->depth[neighbors[k]]-d)*z*z;
+        if(dz>.024f&&dz<.75f)occlusion+=.075f*(1-dz);
+    }
+    return 1-occlusion;
+}
+static Vec localPoint(Surface *s,Vec w){
+    Vec d=sub(w,s->quayOrigin);
+    return vec(dot(d,s->quayX)/s->quayScale.x,dot(d,s->quayY)/s->quayScale.y,d.z/s->quayScale.z);
+}
+static U32 waterColor(Surface *s,Vec pos,Vec ray,float z){
+    Vec p=localPoint(s,pos);
+    float swell=noise(p.x*.85f+s->time*.3f,p.y*3,512);
+    float ripple=noise(p.x*2+swell,p.y*12-s->time,256);
+    float small=noise(p.x*6-s->time*.74f,p.y*31+ripple,256);
+    float wave=.31f*swell+.45f*ripple+.24f*small;
+    float glint=clamp((wave-.71f)*6,0,1);
+    float facing=clamp(-unit(ray).z,0,1);
+    U32 deep=s->night?0x0f293a:0x195263;
+    U32 surface=mixColor(deep,s->night?0x537799:0xaac6c2,(int)(wave*205-140*facing));
+    Vec reflection=ray;
+    reflection.z=-ray.z+(wave-.5f)*s->focal*.4f;
+    surface=mixColor(surface,skyColor(s,reflection),(int)(125-115*facing+35*(wave-.5f)));
+    int glimmer=(int)(glint*glint*(s->night?89:207));
+    surface=mixColor(surface,0xfff0ca,glimmer);
+    return mixColor(surface,s->haze,(int)(z*150/(z+145)));
+}
+// Shade recessed shop geometry through a virtual pane at the shopfront.
+// Use the view ray for the reflected waterfront. Merchandise remains actual
+// depth-tested geometry and moves in parallax behind the window frames.
+static U32 displayGlass(Surface *s,U32 color,Vec pos,Vec ray,float z,float ao){
+    Vec p=localPoint(s,pos);
+    float y=p.y+11.3f;
+    y-=6.6f*(int)(y/6.6f+.5f);
+    y-=2.12f*(int)(y/2.12f+(y<0?-.5f:.5f));
+    float dx=(p.x+4.65f)*.61f,dy=(y<0?-y:y)-.404f,dz=p.z-1.61f;
+    float lamp=1/(1+17*(dx*dx+dy*dy+dz*dz));
+    float glow=clamp(.66f-dz*2,.1f,1);
+    float light=(s->night?.29f:.37f)+lamp*glow*1.72f;
+    U32 room=pack(((color>>16)&255)*light*ao+lamp*94,
+                  ((color>>8)&255)*light*ao*.85f+lamp*52,
+                  (color&255)*light*ao*.71f+lamp*21);
+    if(color&UNLIT)room=0xffe4a3;
+    Vec view=unit(ray);
+    float facing=-dot(view,s->quayX);
+    if(facing>.02f&&p.x<-4.035f){
+        float path=((-4.035f-p.x)*s->quayScale.x)/facing;
+        float pane=p.y-path*dot(view,s->quayY)/s->quayScale.y;
+        float h=p.z-path*view.z/s->quayScale.z;
+        float u=pane+6.8f*dot(view,s->quayY)/facing;
+        float v=h+6.8f*view.z/facing;
+        // A low-frequency quay, ridge line, and broken tree canopy.
+        float slope=noise(u*.46f,9,256);
+        U32 reflected=mixColor(0x54706c,0xacc5cc,(int)(clamp(v-1.5f-slope,0,1)*256));
+        if(v<.7f)reflected=mixColor(0xc4ae91,0x577879,(int)((v+.16f)*350));
+        float tree=u+2.26f;
+        tree-=8.05f*(int)(tree/8.05f+(tree<0?-.5f:.5f));
+        tree+=.041f*v;
+        if(tree*tree<.025f)reflected=0x273c39;
+        else if(v>1.9f&&tree*tree<4.8f){
+            float cover=noise(u*6,v*6,256)*.52f+noise(u*21,v*24,256)*.48f;
+            reflected=mixColor(reflected,0x33473d,(int)((cover-.33f)*782));
+        }
+        float grazing=1-facing;
+        int amount=(int)((s->night?18:59)+grazing*grazing*112);
+        room=mixColor(room,reflected,amount);
+    }
+    return mixColor(room,s->haze,(int)(256*z/(z+(s->fog?24.f:86.f))));
+}
+// Integrate incident light, never neighbouring pigment or specular. The
+// diffuse buffer holds the signed cosine, so rectify before averaging.
+// The shadow map is coarser (18 mm per texel) than either scattering lobe.
+static float skinFlux(float n){
+    float t=clamp(n+.32f,0,1.32f);
+    return t<.54f?t*t*(.5f/.54f):t-.27f;
+}
+static float scatterRing(const Surface *s,int i,float z,int radius,float reach,float centre){
+    int w=s->w;
+    int step[4]={radius,-radius,w*radius,-w*radius};
+    float gain=0,weight=0;
+    float inv=s->depth[i],scale=z*z/reach;
+    for(int k=0;k<4;k++){
+        int j=i+step[k];
+        if(!s->depth[j]||s->ids[j]!=s->ids[i]||s->bounce[j]>PHOTO_SKIN||!(s->pixels[j]&SKIN))continue;
+        float dz=(s->depth[j]-inv)*scale;
+        float t=clamp(1-dz*dz,0,1);
+        weight+=t;
+        gain+=t*(skinFlux(s->diffuse[j])-centre);
+    }
+    return gain/(1+weight);
+}
+static U32 finishPixel(Surface *s,int i,Vec ray,int interior){
+    float iz=s->depth[i];
+    if(!iz)return skyColor(s,ray);
+    U32 color=s->pixels[i];
+    float z=1/iz;
+    float diffuse=s->diffuse[i];
+    Vec worldPos=add(s->eye,mul(ray,z/s->focal));
+    if(color&WATER)return waterColor(s,worldPos,ray,z);
+    float ao=interior?contact(s,i,z):1;
+    if(color&INTERIOR)return displayGlass(s,color,worldPos,ray,z,ao);
+    if(color&TERRACE){
+        Vec p=localPoint(s,worldPos);
+        float repeat=(p.y-cafeY(0))/3.6f+.5f;
+        if(repeat>=0&&repeat<CAFE_TABLES){
+            int x=limit((int)((p.x+4.14f)*(256/2.08f)),0,255);
+            int y=(int)(repeat*256)&255;
+            ao*=cafeShade[y*256+x]*(1.f/255.f);
+        }
+    }
+    float nl=clamp(diffuse,0,1);
+    BOOL flesh=(color&PERSON)&&s->bounce[i]<=PHOTO_SKIN;
+    Vec sunPos=lightPoint(s,worldPos);
+    float bias=.023f+.064f*(1-nl);
+    float visibility=flesh?softShadow(sunPos,bias):lit(sunPos,bias);
+    if(s->clay&&(color&PERSON)){
+        float value=(112+78*diffuse+38*nl*visibility)*(.75f+.25f*ao);
+        return pack(value*1.025f,value,value*.962f);
+    }
+    float sun=nl*visibility;
+    float glancing=clamp(.5f+diffuse*.45f,0,1);
+    float base=.46f+.22f*glancing;
+    if(color&LEAF)base+=.115f;
+    BOOL hair=(color&PERSON)&&hairSample(s->bounce[i]);
+    BOOL oral=(color&PERSON)&&oralSample(s->bounce[i]);
+    BOOL photo=flesh||hair;
+    float redScatter=0,blueScatter=0;
+    if(color&PERSON){
+        if(photo){
+            // Calibrated skin retains the soft fill recorded in the proof.
+            // Only apply directional contrast, environment shadows and fog.
+            ao=.80f+.20f*ao;
+            base=.89f+.048f*glancing;
+            sun=.17f*nl*visibility;
+            if(flesh&&(color&SKIN)){
+                float flux=skinFlux(diffuse),nearby=0,wide=0;
+                float density=s->focal*iz*.001f; // pixels per millimetre
+                if(interior&&density>.32f){
+                    float fade=clamp((density-.32f)*2,0,1);
+                    nearby=fade*scatterRing(s,i,z,limit((int)(density+.5f),1,5),.0035f,flux);
+                    wide=fade*scatterRing(s,i,z,limit((int)(density*2.9f+.5f),2,10),.007f,flux);
+                }
+                // A short epidermal lobe carries all channels. The wider
+                // dermal lobe carries more red through shadow boundaries.
+                float key=.268f*(.32f+.68f*visibility);
+                base=.828f+.054f*glancing;
+                sun=key*(flux+.47f*nearby+.09f*wide);
+                redScatter=key*(.28f*wide-.08f*nearby);
+                blueScatter=-key*(.07f*wide+.14f*nearby);
+            }else if(flesh){
+                base=.83f+.05f*glancing;
+                sun=.245f*skinFlux(diffuse)*(.32f+.68f*visibility);
+            }
+        }else if(oral){
+            base=s->bounce[i]-ORAL_FILL;
+            ao=.71f+.29f*ao;
+        }else base+=s->bounce[i]+.07f;
+        if((color&SKIN)&&!photo){
+            base+=.079f;
+            // Soften contact and shadow transitions across small facial features.
+            ao=.65f+.35f*ao;
+            sun=.35f*nl*(.38f+.62f*visibility);
+        }
+    }
+    float r=(float)((color>>16)&255),g=(float)((color>>8)&255),b=(float)(color&255);
+    float warm=0;
+    if(s->night&&s->street){
+        Vec q=localPoint(s,worldPos);
+        float dx=q.x-2.98f;
+        float dy=q.y-2.6f;
+        dy-=8*(float)(int)(dy/8+(dy>=0?.5f:-.5f));
+        float dz=q.z-2.65f;
+        float shop=q.x+4.1f;
+        warm=4.1f/(1.6f+dx*dx+dy*dy+dz*dz)+1.6f/(1.8f+shop*shop+dz*dz);
+        if(color&PERSON)warm*=clamp(base,.18f,1.15f);
+    }
+    if(color&UNLIT)return color&0xffffff;
+    {
+        if(s->night){
+            r=r*(.21f*base+.17f*(sun+redScatter)+warm)*ao+4;
+            g=g*(.32f*base+.23f*sun+.59f*warm)*ao+9;
+            b=b*(.55f*base+.41f*(sun+blueScatter)+.24f*warm)*ao+16;
+        }else if(oral){
+            float indirect=clamp(.64f-base,0,1);
+            r=r*(base+.19f*indirect+.84f*sun)*ao+5;
+            g=g*(base-.055f*indirect+.79f*sun)*ao+2;
+            b=b*(.97f*base+.72f*sun)*ao+4;
+        }else if(photo){
+            r=r*(base+(sun+redScatter)*1.045f)*ao;
+            g=g*(base+sun)*ao;
+            b=b*(base+(sun+blueScatter)*.945f)*ao;
+            if(flesh&&(color&SKIN)){
+                float warmEdge=clamp(1-diffuse*diffuse*2,0,1)*(.37f+.63f*visibility);
+                float highlight=(PHOTO_SKIN-s->bounce[i])*visibility*26.f;
+                r+=4.8f*warmEdge+highlight;g+=1.42f*warmEdge+highlight*.99f;b+=highlight*.96f;
+            }
+        }else{
+            r=r*(base*.86f+.95f*sun)*ao+6;
+            g=g*(base*.98f+.81f*sun)*ao+10;
+            b=b*(base*1.14f+.57f*sun)*ao+15;
+        }
+        if(hair){
+            // Neutral glints from the cuticle and warmer transmitted light
+            // on fibres seen against the key. Preserve the portrait's dye.
+            float rim=clamp(.38f-.8f*diffuse,0,1);
+            float highlight=(s->bounce[i]-PHOTO_FILL)*(.32f+.68f*visibility)*ao;
+            float sheen=highlight*(s->night?20.f:48.f);
+            r+=sheen*(s->night?.66f:1.f+.19f*rim);
+            g+=sheen*.94f;
+            b+=sheen*(s->night?1.18f:.91f-.22f*rim);
+        }
+        if(color&METAL){
+            float shine=nl*nl;shine=shine*shine;shine*=shine;
+            float amount=shine*visibility*75;
+            r+=amount;g+=amount;b+=amount;
+        }
+        if((color&SKIN)&&!photo){r*=s->night?.98f:1.101f;g*=.992f;b*=.837f;}
+        color=pack(r,g,b);
+    }
+    int depth=(int)(256*z/(z+(s->fog?24.f:86.f)));
+    return mixColor(color,s->haze,depth);
+}
+static void lampBloom(Surface *s,U32 *pixels){
+    for(int j=0;j<8;j++){
+        Vec origin=add(s->quayOrigin,mul(s->quayX,2.98f*s->quayScale.x));
+        origin=add(origin,mul(s->quayY,(-5.4f+j*8)*s->quayScale.y));
+        origin.z+=2.65f*s->quayScale.z;
+        Vec offset=sub(origin,s->eye);
+        float depth=dot(offset,s->forward);
+        if(depth<.32f)continue;
+        float k=s->focal/depth;
+        int x0=(int)(s->w*.5f+dot(offset,s->right)*k);
+        int y0=(int)(s->h*.5f-dot(offset,s->up)*k);
+        int radius=limit((int)(k*1.4f),6,s->h);
+        float scale=1.f/(radius*radius);
+        for(int y=maxI(0,y0-radius);y<minI(s->h,y0+radius);y++){
+            for(int x=maxI(0,x0-radius);x<minI(s->w,x0+radius);x++){
+                int index=y*s->w+x;
+                if(s->depth[index]*(depth-.36f)>1)continue;
+                float d=scale*((x-x0)*(x-x0)+(y-y0)*(y-y0));
+                if(d>1)continue;
+                float amount=110*(1-d)/(1+21*d);
+                U32 c=pixels[index];
+                pixels[index]=pack((float)(c>>16)+amount,(float)((c>>8)&255)+amount*.61f,(float)(c&255)+amount*.25f);
+            }
+        }
+    }
+}
+static int contrast(U32 a,U32 b){
+    int v=(int)((a>>8)&255)-(int)((b>>8)&255);
+    return v<0?-v:v;
+}
+// Workers only read neighboring pixels from the preceding, completed pass.
+typedef struct {
+    Surface *surface;
+    U32 *resolved;
+    volatile LONG nextRow;
+    BOOL filter;
+} RowJob;
+static void renderRows(RowJob *job,int from,int to){
+    Surface *s=job->surface;
+    U32 *resolved=job->resolved;
+    int w=s->w,h=s->h;
+    if(!job->filter){
+        for(int y=from;y<to;y++){
+            Vec base=sub(s->skyline,mul(s->up,(float)y));
+            for(int x=0;x<w;x++){
+                int i=y*w+x;
+                resolved[i]=finishPixel(s,i,add(base,mul(s->right,(float)x)),x>=10&&x<w-10&&y>=10&&y<h-10);
+            }
+        }
+        return;
+    }
+    // Directional edge filter on high-contrast silhouettes.
+    for(int y=from;y<to;y++)for(int x=0;x<w;x++){
+        int i=y*w+x;
+        U32 c=resolved[i];
+        if(x&&y&&x<w-1&&y<h-1){
+            int dx=contrast(resolved[i-1],resolved[i+1]),dy=contrast(resolved[i-w],resolved[i+w]);
+            if(dx+dy>64){
+                int k=dx>dy?w:1;
+                c=mixColor(c,mixColor(resolved[i-k],resolved[i+k],128),108);
+            }
+            // Thin fibres can cover less than a pixel. Blend their
+            // silhouettes with a small tent filter, including isolated
+            // samples missed by a central difference. Leave skin pores alone.
+            if(s->depth[i]&&oralSample(s->bounce[i])){
+                // Integrate the very narrow gaps between teeth and the
+                // lip margin, without softening the surrounding skin.
+                U32 lr=mixColor(resolved[i-1],resolved[i+1],128);
+                U32 ud=mixColor(resolved[i-w],resolved[i+w],128);
+                c=mixColor(c,mixColor(lr,ud,128),144);
+            }else if((s->depth[i]&&hairSample(s->bounce[i]))||
+               (dx+dy>72&&((s->depth[i-1]&&hairSample(s->bounce[i-1]))||
+                (s->depth[i+1]&&hairSample(s->bounce[i+1]))||
+                (s->depth[i-w]&&hairSample(s->bounce[i-w]))||
+                (s->depth[i+w]&&hairSample(s->bounce[i+w]))))){
+                U32 lr=mixColor(resolved[i-1],resolved[i+1],128);
+                U32 ud=mixColor(resolved[i-w],resolved[i+w],128);
+                U32 around=mixColor(lr,ud,128);
+                int diff=contrast(resolved[i],around);
+                if(diff>10)c=mixColor(c,around,minI(168,48+diff));
+            }
+        }
+        s->pixels[i]=c;
+    }
+}
+static void CALLBACK drawRows(PTP_CALLBACK_INSTANCE instance,PVOID context,PTP_WORK work){
+    (void)instance;(void)work;
+    RowJob *job=context;
+    int h=job->surface->h;
+    for(;;){
+        int y=InterlockedExchangeAdd(&job->nextRow,8);
+        if(y>=h)break;
+        renderRows(job,y,minI(y+8,h));
+    }
+}
+void develop(Surface *s){
+    static U32 *resolved;
+    static int workers;
+    if(!resolved){
+        SYSTEM_INFO info;
+        GetSystemInfo(&info);
+        workers=limit((int)info.dwNumberOfProcessors,1,4);
+        resolved=allocate(MAX_W*MAX_H*4);
+    }
+    RowJob job={s,resolved,0,FALSE};
+    PTP_WORK work=NULL;
+    if(workers>1&&s->w>=480)work=CreateThreadpoolWork(drawRows,&job,NULL);
+    for(int pass=0;pass<2;pass++){
+        job.filter=pass;
+        job.nextRow=0;
+        if(work)for(int i=1;i<workers;i++)SubmitThreadpoolWork(work);
+        drawRows(NULL,&job,NULL);
+        if(work)WaitForThreadpoolWorkCallbacks(work,FALSE);
+        if(!pass&&s->night&&s->street)lampBloom(s,resolved);
+    }
+    if(work)CloseThreadpoolWork(work);
+}

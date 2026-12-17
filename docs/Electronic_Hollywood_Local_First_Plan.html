@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Electronic Hollywood V1.0 本地离线版实施方案</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0;
+    --head: #f6f8fa; --accent: #0969da; --red: #cf222e; --amber: #9a6700; --green: #1a7f37;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d;
+      --head: #151b23; --accent: #4493f8; --red: #f85149; --amber: #d29922; --green: #3fb950; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+    font: 15px/1.7 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+  main { max-width: 1080px; margin: 0 auto; padding: 32px 24px 64px; }
+  h1 { font-size: 28px; margin: 0 0 4px; }
+  h2 { font-size: 21px; margin: 40px 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  h3 { font-size: 17px; margin: 24px 0 8px; }
+  p.meta { color: var(--muted); margin: 0 0 24px; }
+  nav { background: var(--head); border: 1px solid var(--line); border-radius: 8px; padding: 12px 20px; }
+  nav ol { margin: 0; padding-left: 20px; columns: 2; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0 16px; font-size: 14px; }
+  th, td { border: 1px solid var(--line); padding: 7px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--head); white-space: nowrap; }
+  code { font-family: Consolas, "SFMono-Regular", monospace; font-size: 13px;
+    background: var(--head); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+  pre { background: var(--head); border: 1px solid var(--line); border-radius: 6px;
+    padding: 12px 16px; overflow-x: auto; font-size: 13px; line-height: 1.5; }
+  pre code { border: 0; padding: 0; background: none; }
+  .warn { border: 1px solid var(--line); border-left: 4px solid var(--red);
+    border-radius: 6px; padding: 10px 16px; margin: 12px 0; }
+  .note { border: 1px solid var(--line); border-left: 4px solid var(--amber);
+    border-radius: 6px; padding: 10px 16px; margin: 12px 0; }
+  .ok { border: 1px solid var(--line); border-left: 4px solid var(--green);
+    border-radius: 6px; padding: 10px 16px; margin: 12px 0; }
+  .summary { background: var(--head); border: 1px solid var(--line); border-radius: 8px; padding: 12px 20px; }
+  ul.checklist { list-style: none; padding-left: 0; }
+  ul.checklist li::before { content: "☐ "; color: var(--muted); }
+  footer { margin-top: 48px; color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+<h1>Electronic Hollywood V1.0 本地离线版实施方案</h1>
+<p class="meta">依据：PRD V1.0、技术栈文档、开发环境要求　｜　决定日期：2026-11-18　｜　状态：已确定开发顺序，供阶段 1 使用</p>
+
+<nav>
+<ol>
+  <li><a href="#decision">决定与要点</a></li>
+  <li><a href="#scope">本地离线版的范围</a></li>
+  <li><a href="#arch">本地架构</a></li>
+  <li><a href="#components">组件与运行位置</a></li>
+  <li><a href="#rules">为上云预留的设计约束</a></li>
+  <li><a href="#offline">离线运行要处理的依赖</a></li>
+  <li><a href="#phases">调整后的开发阶段</a></li>
+  <li><a href="#acceptance">本地验收标准</a></li>
+  <li><a href="#gate">上云前置条件</a></li>
+  <li><a href="#cloud">上云阶段</a></li>
+  <li><a href="#risks">风险</a></li>
+  <li><a href="#prd">对 PRD 的修改建议</a></li>
+</ol>
+</nav>
+
+<h2 id="decision">1. 决定与要点</h2>
+<div class="summary">
+<p><strong>开发顺序：</strong>先完成本地离线版，通过本地验收后再上云。</p>
+<ul>
+  <li>本地离线版在一台 Windows 工作站（或一个局域网）上跑通 PRD 第 21 章的端到端演示，运行时不依赖互联网。</li>
+  <li>Pixel Streaming、云端会话、GPU 资源池（PRD 阶段 10、验收 17.3）全部移到上云阶段。</li>
+  <li>本地版不是“简化原型”。数据模型、API、存储访问方式、渲染任务协议都按上云后的形态设计，上云时只换部署和配置，不改业务代码。</li>
+  <li>这个顺序也让两个高风险的授权问题（Editor 云端推流、UE 运行时分成）推迟到上云前再解决，本地阶段用户直接在本机 UE Editor 里工作，没有向第三方提供 Editor 的问题。</li>
+</ul>
+</div>
+
+<h2 id="scope">2. 本地离线版的范围</h2>
+<p>“离线”指运行时离线：安装和首次拉取依赖需要联网，之后断网也能完成全部流程。</p>
+<table>
+<tr><th>包含</th><th>不包含（上云阶段再做）</th></tr>
+<tr><td>Web 门户、资产中心、项目管理（浏览器访问 localhost 或局域网地址）</td><td>Pixel Streaming 浏览器内操作 UE</td></tr>
+<tr><td>多账户、权限、私有资产隔离（局域网内多人可用）</td><td>云端会话分配与回收、GPU 资源监控</td></tr>
+<tr><td>资产上传、版本、Manifest 校验、Fork、许可证展示</td><td>公网部署、HTTPS 证书、CDN</td></tr>
+<tr><td>资产入库流水线：校验、导入、Cook、缩略图（在本机 UE 上执行）</td><td>多渲染节点调度、按量计费</td></tr>
+<tr><td>本机 UE5 Editor + 平台插件：加载场景和角色、摆位、摄影机、环境、镜头</td><td>Linux 渲染节点（上云前做一致性验证）</td></tr>
+<tr><td>本机 GPU 渲染：MRQ 输出 PNG/EXR 序列，FFmpeg 转 MP4</td><td>第三方登录（OIDC）、邮件实际发送</td></tr>
+<tr><td>备份与恢复、断网测试</td><td>运营监控大盘（Prometheus/Grafana 可在本地试装，不作验收项）</td></tr>
+</table>
+
+<div class="note">
+<p><strong>假设：</strong>本地离线版首先是团队内部的开发和验收环境，同时按“社区用户可以自托管”的标准交付（有安装文档、可备份恢复）。如果只打算内部使用，第 11 章的安装文档和离线安装包可以简化。</p>
+</div>
+
+<h2 id="arch">3. 本地架构</h2>
+<pre><code>Windows 工作站（推荐 64 GB 内存、16 GB 以上显存的 RTX 显卡）
+│
+├── 浏览器 ── http://localhost:3000 ── Web（Next.js）
+│
+├── Docker（WSL2 后端）
+│    ├── web      Next.js            :3000
+│    ├── api      NestJS             :4000   REST + Swagger + /health
+│    ├── worker   BullMQ 消费者       —      Manifest 校验、哈希、预览图处理、FFmpeg 转码
+│    ├── postgres PostgreSQL         :5432
+│    ├── valkey   队列与缓存           :6379
+│    ├── seaweedfs S3 兼容对象存储      :8333
+│    └── mailpit  开发邮件             :1025 / :8025
+│
+└── 宿主机原生进程（需要 GPU 和 UE，不放进 Docker）
+     ├── UE5 Editor + 平台插件（PlatformBridge 等）── HTTP ──► api :4000
+     │      下载资产包到本地缓存，读写项目、实例、摄影机、镜头文档
+     └── UE 节点代理（eh-node-agent）
+            从 valkey 领取 UE 类任务（入库检查、渲染）
+            调用 UnrealEditor-Cmd ──► PNG/EXR 序列 ──► FFmpeg ──► MP4
+            结果通过 S3 API 上传到 seaweedfs，状态回报 api</code></pre>
+
+<p><strong>关键点：UE 节点代理就是以后的云端渲染节点。</strong>它通过队列领取任务、通过 S3 API 读写文件、通过 API 回报状态，不直接访问数据库，也不假设和 API 在同一台机器上。上云时把它部署到 GPU 服务器上，改几个环境变量即可。</p>
+
+<h2 id="components">4. 组件与运行位置</h2>
+<table>
+<tr><th>组件</th><th>本地运行方式</th><th>上云后</th><th>说明</th></tr>
+<tr><td>Web / API / Worker</td><td>Docker Compose</td><td>容器平台（K8s 或云主机 + Compose）</td><td>同一份镜像</td></tr>
+<tr><td>PostgreSQL</td><td>Docker 容器，数据卷落在本地磁盘</td><td>托管数据库</td><td>迁移脚本相同</td></tr>
+<tr><td>Valkey</td><td>Docker 容器</td><td>托管 Redis 兼容服务</td><td>开启持久化（AOF），队列任务不能因重启丢失</td></tr>
+<tr><td>对象存储</td><td>SeaweedFS 容器</td><td>云厂商对象存储</td><td>代码只用 S3 API 和预签名 URL</td></tr>
+<tr><td>UE5 Editor + 平台插件</td><td>宿主机，用户直接操作</td><td>仍是本地创作方式；云端另做打包的摄影棚程序</td><td>本地版不需要 Cook，Editor 直接加载未 Cook 的资产包</td></tr>
+<tr><td>UE 节点代理</td><td>宿主机 Node.js 进程</td><td>GPU 服务器上的同一个程序</td><td>入库检查、渲染；上云后再加 Cook</td></tr>
+<tr><td>FFmpeg</td><td>与节点代理同机安装</td><td>同左</td><td>在渲染机上转码，只上传 MP4（序列按需上传），避免大量帧文件过网络</td></tr>
+<tr><td>邮件</td><td>Mailpit 截获</td><td>真实 SMTP 服务</td><td>注册验证、找回密码在本地也能完整测试</td></tr>
+</table>
+
+<div class="note">
+<p><strong>本地版不做 Cook 的原因：</strong>Cook 只是给打包后的运行时程序用的。本地版里，场景编辑和 MRQ 渲染都在 Editor 里进行，Editor 可以直接加载同引擎版本的 <code>.uasset</code>。这样资产入库流水线在本地只需要做校验、可选的 FBX/glTF 导入、加载检查和预览图，Cook 到上云阶段做云端摄影棚时再加。</p>
+</div>
+
+<div class="warn">
+<p><strong>需要尽早做技术验证：</strong>下载的资产包如何挂载进 Editor。建议每个资产版本作为一个内容插件，挂载到固定的路径（如 <code>/EH_&lt;assetId&gt;/</code>），资产之间的引用使用这个路径。要验证的点：运行中挂载和卸载、同一资产换版本后引用是否保持、两个项目引用同一资产的不同版本时如何切换。这一项放在阶段 L6 的第一周。</p>
+</div>
+
+<h2 id="rules">5. 为上云预留的设计约束</h2>
+<p>本地版最大的风险是写出只能在本机跑的代码，上云时要重写。下面这些约束从阶段 1 开始执行，代码评审时逐条检查。</p>
+<table>
+<tr><th>约束</th><th>本地做法</th><th>违反时上云会怎样</th></tr>
+<tr><td>文件只通过 S3 API 访问</td><td>API、Worker、节点代理都用 S3 客户端读写 SeaweedFS；上传下载用预签名 URL</td><td>代码里写死了 <code>D:\assets\...</code> 这类本地路径，要全部重写</td></tr>
+<tr><td>UE 不直接连数据库</td><td>UE 插件和节点代理只调用 API</td><td>云端节点无法安全访问数据库</td></tr>
+<tr><td>长任务走队列</td><td>入库检查、渲染、转码都进 BullMQ，带心跳、超时、重试，处理逻辑幂等</td><td>同步调用在多节点下无法调度，节点崩溃后任务丢失</td></tr>
+<tr><td>所有地址来自配置</td><td><code>API_BASE_URL</code>、<code>S3_ENDPOINT</code> 等全部用环境变量，见开发环境文档第 7 章</td><td>到处写死 localhost</td></tr>
+<tr><td>无状态服务</td><td>API 不在内存或本地磁盘保存会话和上传分片</td><td>多实例部署时请求落到不同实例就失效</td></tr>
+<tr><td>鉴权本地也开启</td><td>单机也要登录；UE 插件用设备授权或个人访问令牌登录，不内置管理员账号</td><td>私有资产隔离（EH-015）从未真正测过</td></tr>
+<tr><td>节点按“远程机器”对待</td><td>节点代理注册自身信息（GPU、UE 版本、磁盘），领取任务前检查条件</td><td>无法扩展到多台渲染机</td></tr>
+<tr><td>任务和资产版本绑定</td><td>渲染任务记录项目快照版本和每个资产的精确版本</td><td>云端节点渲染出和本地不同的结果，且无法追查</td></tr>
+<tr><td>时间统一 UTC</td><td>数据库和日志存 UTC，界面转换时区</td><td>多地区部署时时间错乱</td></tr>
+</table>
+
+<h2 id="offline">6. 离线运行要处理的依赖</h2>
+<p>Web 项目很容易在不知不觉中依赖外网。下面每一项都要在断网测试（第 8 章）中验证。</p>
+<table>
+<tr><th>依赖</th><th>常见问题</th><th>处理方式</th></tr>
+<tr><td>字体</td><td>Next.js 的 <code>next/font/google</code> 在构建时下载 Google Fonts</td><td>改用 <code>next/font/local</code>，字体文件放进仓库（选择允许再分发的字体，如思源黑体，SIL OFL 许可）</td></tr>
+<tr><td>前端资源</td><td>CDN 引入的脚本、图标、3D 预览库</td><td>全部通过 npm 安装并打包，不引用任何外部 URL</td></tr>
+<tr><td>Docker 镜像</td><td>启动时拉取镜像</td><td>首次联网拉取；离线交付时用 <code>docker save</code> 导出镜像包</td></tr>
+<tr><td>npm 依赖</td><td>每次安装都要联网</td><td>提交 <code>pnpm-lock.yaml</code>；离线机器用 pnpm store 预先缓存</td></tr>
+<tr><td>Epic 账户</td><td>Launcher 版 UE 偶尔需要联网验证登录</td><td>UE 节点代理调用 <code>UnrealEditor-Cmd</code> 不需要 Launcher；实测断网后 Editor 能否启动，如果不能，改用源码编译版引擎</td></tr>
+<tr><td>UE 插件和 Fab 内容</td><td>从 Fab 在线下载</td><td>本地版不依赖 Fab 内容（见合规指南第 4.5 节）</td></tr>
+<tr><td>邮件</td><td>注册验证依赖外部邮箱</td><td>Mailpit；管理员也可以在后台直接激活账户</td></tr>
+<tr><td>遥测和崩溃上报</td><td>Next.js 遥测、UE 崩溃报告尝试联网</td><td>关闭 Next.js 遥测（<code>NEXT_TELEMETRY_DISABLED=1</code>）；断网时这类请求失败不能影响功能</td></tr>
+<tr><td>许可证文本</td><td>资产详情页链接到 creativecommons.org</td><td>常用许可证全文随产品打包，外部链接作为补充</td></tr>
+</table>
+
+<h2 id="phases">7. 调整后的开发阶段</h2>
+<p>PRD 第 18.3 节的阶段 1～9 和 11 保留在本地版里，阶段 10（云端工作台）整体后移。另外按技术栈文档的建议，新增资产入库阶段，并把 UE 相关的技术验证提前。任务编号沿用 PRD，新增任务用 <code>EH-L</code> 前缀。</p>
+<table>
+<tr><th>阶段</th><th>内容</th><th>对应 PRD 任务</th><th>本地版的调整</th></tr>
+<tr><td>L1 工程基础</td><td>Monorepo、Web、API、PostgreSQL、Valkey、SeaweedFS、Compose、健康检查、Swagger、测试框架</td><td>EH-001～010</td><td>新增 EH-L01：断网启动检查脚本，从第一天起就保证离线可用</td></tr>
+<tr><td>L1′ UE 技术验证（与 L1 并行）</td><td>锁定 UE 5.8.x，建空工程和平台插件骨架，验证资产包挂载、MRQ 命令行渲染、断网启动 Editor</td><td>EH-044 提前</td><td>新增 EH-L02～L04；这三项不通过，后面阶段的方案要调整</td></tr>
+<tr><td>L2 用户和权限</td><td>注册登录、会话、角色权限、私有资源、审计</td><td>EH-011～016</td><td>新增 EH-L05：UE 插件登录（设备授权或个人访问令牌）</td></tr>
+<tr><td>L3 资产中心</td><td>资产模型、Manifest Schema、对象存储、分片上传、哈希、版本、依赖、搜索、许可证</td><td>EH-017～029</td><td>无</td></tr>
+<tr><td>L3′ 资产入库流水线（新增）</td><td>上传后由节点代理执行：Manifest 和文件检查、可选的 FBX/glTF 导入、Editor 加载检查、预览图生成、拒绝 C++ 模块</td><td>新增</td><td>新增 EH-L06～L09；Cook 不在本地版范围</td></tr>
+<tr><td>L4 Fork 和社区基础</td><td>Fork、来源继承、修订记录、贡献者</td><td>EH-030～035</td><td>无</td></tr>
+<tr><td>L5 项目和资产组合</td><td>项目、分集、资产版本引用、实例和变换</td><td>EH-036～043</td><td>无</td></tr>
+<tr><td>L6 UE5 运行基础</td><td>PlatformBridge、Manifest 读取、场景和角色加载、实例管理、依赖检查</td><td>EH-045～051</td><td>新增 EH-L10：资产本地缓存（按哈希校验，已下载的版本不重复下载）</td></tr>
+<tr><td>L7 时间和环境</td><td>昼夜、天气、季节、状态恢复、年代变体</td><td>EH-052～058</td><td>无</td></tr>
+<tr><td>L8 摄影机</td><td>多摄影机、参数、预设、Look At、绑定、各类跟随、轨道、关键帧、切换</td><td>EH-059～073</td><td>新增 EH-L11：镜头文档与 Level Sequence 双向转换（技术栈文档的“单一事实来源”建议）</td></tr>
+<tr><td>L9 镜头和渲染</td><td>Shot 模型、序列化、MRQ、渲染队列、进度和错误、输出存储</td><td>EH-074～079</td><td>渲染由本机节点代理执行；新增 EH-L12：FFmpeg 转码；EH-L13：同一镜头重复渲染结果一致</td></tr>
+<tr><td>L10 质量与本地发布</td><td>集成测试、越权测试、异常包测试、性能基准、文档、验收报告</td><td>EH-086～092</td><td>新增 EH-L14：断网全流程测试；EH-L15：备份与恢复；EH-L16：本地安装文档</td></tr>
+</table>
+
+<h3>7.1 新增任务明细</h3>
+<table>
+<tr><th>编号</th><th>任务</th><th>验收</th></tr>
+<tr><td>EH-L01</td><td>断网启动检查</td><td>断开网络后执行 <code>docker compose up</code>，全部服务健康检查为 ok</td></tr>
+<tr><td>EH-L02</td><td>资产包挂载验证</td><td>Editor 运行中挂载、卸载内容插件；同一资产两个版本可切换，引用不丢失</td></tr>
+<tr><td>EH-L03</td><td>MRQ 命令行渲染验证</td><td>节点代理调用 <code>UnrealEditor-Cmd</code> 渲染 5 秒测试镜头，得到 PNG 序列</td></tr>
+<tr><td>EH-L04</td><td>Editor 断网启动验证</td><td>断网状态下 Editor 和 <code>UnrealEditor-Cmd</code> 都能启动；结论写入开发环境文档</td></tr>
+<tr><td>EH-L05</td><td>UE 插件登录</td><td>插件内登录后可读取私有资产；令牌过期后提示重新登录；无令牌时无法访问私有资产</td></tr>
+<tr><td>EH-L06</td><td>节点代理与任务协议</td><td>节点注册、心跳、领取任务、超时回收；杀掉节点进程后任务回到队列</td></tr>
+<tr><td>EH-L07</td><td>入库检查任务</td><td>合法资产包通过；缺失依赖、引擎版本不符、包含 C++ 模块的包被拒绝并给出原因</td></tr>
+<tr><td>EH-L08</td><td>FBX / glTF 导入（可选，P1）</td><td>上传 glTF 后自动生成可加载的资产版本</td></tr>
+<tr><td>EH-L09</td><td>预览图生成</td><td>每个通过检查的资产版本有缩略图</td></tr>
+<tr><td>EH-L10</td><td>资产本地缓存</td><td>已缓存版本不重复下载；缓存文件哈希不符时重新下载</td></tr>
+<tr><td>EH-L11</td><td>镜头文档双向转换</td><td>镜头文档 → Level Sequence → 镜头文档，往返后数据一致</td></tr>
+<tr><td>EH-L12</td><td>FFmpeg 转码</td><td>PNG 序列转为 MP4，帧数和帧率与镜头设置一致</td></tr>
+<tr><td>EH-L13</td><td>渲染一致性</td><td>同一镜头、同一资产版本渲染两次，逐帧对比差异低于设定阈值</td></tr>
+<tr><td>EH-L14</td><td>断网全流程测试</td><td>断网后完成第 8 章演示的全部步骤</td></tr>
+<tr><td>EH-L15</td><td>备份与恢复</td><td>备份数据库和对象存储，在另一台机器上恢复后项目可打开、可渲染</td></tr>
+<tr><td>EH-L16</td><td>本地安装文档</td><td>新成员按文档在空白 Windows 11 机器上完成安装</td></tr>
+</table>
+
+<h2 id="acceptance">8. 本地验收标准</h2>
+<p>沿用 PRD 第 17.1、17.2、17.4 节和第 21 章演示。17.3 云端闭环不在本地验收范围。演示在<strong>断开网络</strong>的状态下进行：</p>
+<ol>
+  <li>用户在浏览器登录 <code>http://localhost:3000</code>。</li>
+  <li>上传并发布一个独立的场景资产，入库检查通过，生成预览图。</li>
+  <li>上传并发布一个独立的角色资产。</li>
+  <li>新建漫剧项目，分别引用这两个资产的指定版本。</li>
+  <li>在本机 UE Editor 中通过平台插件登录，打开项目，自动下载并加载场景，放入角色。</li>
+  <li>创建两个摄影机，设置不同位置和镜头参数。</li>
+  <li>一个摄影机绑定角色实例并启用第三人称跟随，移动角色，摄影机持续跟随。</li>
+  <li>切换昼夜或天气状态。</li>
+  <li>保存镜头，在 Sequencer 中播放。</li>
+  <li>在 Web 端提交渲染任务，节点代理执行 MRQ 渲染并转码，Web 端显示进度，完成后可预览和下载 MP4。</li>
+  <li>关闭 Editor 和所有服务，重启电脑后重新打开项目，资产引用、角色位置、摄影机、环境状态全部恢复。</li>
+  <li>用第二个账户 Fork 一个公开资产，发布新版本，来源和许可证保留；第二个账户访问第一个账户的私有资产被拒绝。</li>
+</ol>
+<p>另外要满足：</p>
+<ul class="checklist">
+  <li>演示过程中抓包或查看防火墙日志，没有任何外网请求导致功能失败。</li>
+  <li>节点代理渲染中途被强制结束，任务标记为失败或重新排队，不会永远卡在 RUNNING。</li>
+  <li>备份恢复测试通过（EH-L15）。</li>
+  <li>核心 API 和 UE 自动化测试在 CI 中通过（UE 测试在自托管 Windows 机器上运行）。</li>
+  <li>性能基准记录在案：场景加载时间、API P95、1080p 和 4K 每帧渲染时间、本机显存占用峰值。</li>
+</ul>
+
+<h2 id="gate">9. 上云前置条件</h2>
+<p>以下条件全部满足，才开始上云阶段：</p>
+<table>
+<tr><th>类别</th><th>条件</th></tr>
+<tr><td>功能</td><td>第 8 章本地验收全部通过，并有录屏</td></tr>
+<tr><td>架构</td><td>第 5 章约束逐条检查通过：代码中搜索不到写死的本地路径和 localhost；节点代理已在另一台局域网机器上跑通渲染（验证“远程节点”假设）</td></tr>
+<tr><td>渲染</td><td>Linux 节点渲染同一镜头，与 Windows 结果对比通过；如果不通过，云端渲染节点使用 Windows</td></tr>
+<tr><td>授权</td><td>已取得 Epic 对以下问题的书面答复：云端摄影棚的分成方式；平台内部渲染节点使用 Editor 的方式；是否允许任何形式的 Editor 远程访问</td></tr>
+<tr><td>GPU 选型</td><td>云端推流和渲染节点使用数据中心 GPU（L4、L40S、A10G 等），不使用 GeForce RTX；推流节点确认带 NVENC</td></tr>
+<tr><td>成本</td><td>按本地基准测试的每帧渲染时间，估算每分钟成片的云端 GPU 成本和每用户每小时的推流成本</td></tr>
+<tr><td>合规</td><td>开源合规指南第 11 章的高风险项已有律师意见，尤其是用户上传真实场景的测绘合规；面向中国公网用户时完成 ICP 备案</td></tr>
+<tr><td>安全</td><td>越权测试、异常资产包测试通过；密钥全部来自环境变量或密钥管理服务</td></tr>
+</table>
+
+<h2 id="cloud">10. 上云阶段</h2>
+<p>上云分两步，每步单独验收：</p>
+<table>
+<tr><th>阶段</th><th>内容</th><th>验收</th></tr>
+<tr><td>C1 平台上云</td><td>Web、API、Worker、数据库、对象存储部署到云上；本地 UE Editor 和本地节点代理连接云端 API；增加云端 GPU 渲染节点（运行同一个节点代理）</td><td>本地验收的第 1～12 步改为连接云端 API 后全部通过；云端节点完成渲染</td></tr>
+<tr><td>C2 云端摄影棚</td><td>打包的 UE 运行时程序（自研运行时编辑工具）、资产 Cook 流水线（Pak/IoStore）、Pixel Streaming 2、会话分配与回收、GPU 监控（PRD 阶段 10 的 EH-080～085）</td><td>PRD 第 17.3 节云端闭环</td></tr>
+</table>
+<p>C1 和 C2 分开的好处是：C1 只改部署，不改功能，很快就能让团队成员在不同地点共用一个平台；C2 涉及新的 UE 程序、Cook 和授权问题，风险集中在这一步，失败也不影响 C1。</p>
+
+<h2 id="risks">11. 风险</h2>
+<table>
+<tr><th>风险</th><th>表现</th><th>应对</th></tr>
+<tr><td>本地专用代码</td><td>为了快，直接读写本地文件、同步调用 UE</td><td>第 5 章约束写进代码评审清单；L10 前用局域网第二台机器跑节点代理</td></tr>
+<tr><td>资产挂载方案不可行</td><td>Editor 运行中挂载内容插件不稳定，或版本切换后引用断开</td><td>EH-L02 最先做；备选方案是按项目生成独立的 UE 工程目录，把资产复制进去后再打开</td></tr>
+<tr><td>单机资源不够</td><td>Editor、渲染和 Docker 同时运行时，内存和显存不足</td><td>渲染任务在 Editor 关闭时执行，或节点代理检测到 Editor 运行时排队等待；推荐配置 64 GB 内存</td></tr>
+<tr><td>Windows 与 Linux 渲染不一致</td><td>上云时发现 Linux 节点画面不同</td><td>上云前置条件中验证；保留 Windows 渲染节点作为备选</td></tr>
+<tr><td>本地看不到的性能问题</td><td>局域网上传大文件很快，公网上分片和断点续传问题暴露</td><td>本地测试时用工具限速（例如在 SeaweedFS 前加限速代理），验证 EH-023 的断点续传</td></tr>
+<tr><td>授权问题推迟后变成阻塞</td><td>本地版完成后，Epic 的答复不允许原定的云端方案</td><td>立项时就发出咨询，不要等到上云前；C1 不受这个问题影响</td></tr>
+<tr><td>Docker Desktop 授权</td><td>员工超过 250 人或年收入超过 1000 万美元的公司，商业使用 Docker Desktop 需要付费订阅</td><td>符合条件时购买订阅，或在 WSL2 里直接安装 Docker Engine</td></tr>
+</table>
+
+<h2 id="prd">12. PRD 修改记录（已应用）</h2>
+<p>以下修改已于 2026-11-18 应用到 <code>Electronic_Hollywood_V1.0_PRD.md</code>：</p>
+<table>
+<tr><th>PRD 位置</th><th>修改内容</th></tr>
+<tr><td>文档头</td><td>增加修订说明，指向本文档</td></tr>
+<tr><td>0.1 已确认的产品决策</td><td>“使用方式”注明长期以云端为主；新增“开发顺序”一行：V1.0 先交付本地离线版，本地验收通过后再上云</td></tr>
+<tr><td>3.3 节 P1</td><td>原第 7 项 Pixel Streaming 移出，后续项重新编号</td></tr>
+<tr><td>3.4 暂不包含</td><td>新增：Pixel Streaming 云端交互、云端会话和 GPU 资源池，在本地验收通过后的上云阶段进行</td></tr>
+<tr><td>10.1 云端模式</td><td>增加交付顺序说明：本地版先行，上云分 C1 平台上云、C2 云端摄影棚两步；云端节点用数据中心 GPU；上云前须取得 Epic 书面答复</td></tr>
+<tr><td>10.2 本地模式</td><td>新增“V1.0 本地离线版”小节：部署形态、断网要求、渲染方式、不做 Cook，以及 6 条为上云预留的设计约束</td></tr>
+<tr><td>17.3</td><td>改为“上云阶段验收（不计入 V1.0 本地验收）”，并写明 C1、C2 各自的验收口径</td></tr>
+<tr><td>18.3 开发阶段</td><td>阶段 10 后移到上云阶段 C2；新增阶段 1′（UE 技术验证，EH-044 提前 + EH-L02～L04）和阶段 3′（资产入库，EH-L06～L09）；阶段 1、2、6、8、9、11 分别加入 EH-L01、L05、L10、L11、L12～L13、L14～L16</td></tr>
+<tr><td>19 Codex 执行指令</td><td>原则新增第 11、12 条（本地离线版约束、禁止运行时外网依赖）；第一步任务加入 EH-L01</td></tr>
+<tr><td>20 里程碑</td><td>M8 改为“本地发布”；新增 M9 平台上云、M10 云端摄影棚；注明 M1～M8 构成 V1.0 本地离线版</td></tr>
+<tr><td>21 最终验收演示</td><td>改为断网执行；第 11 步改写为 Web 端提交、节点代理渲染转码；新增第 14 步（第二账户越权被拒绝）和第 15 步（节点代理被强杀后任务不卡死）</td></tr>
+</table>
+
+<footer>本文档记录开发顺序的决定和本地离线版的实施方案。阶段任务编号沿用 PRD 第 18.3 节，新增任务使用 EH-L 前缀。授权和合规相关结论为技术判断，不是法律意见。</footer>
+</main>
+</body>
+</html>

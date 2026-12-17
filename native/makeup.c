@@ -1,0 +1,552 @@
+#include "mesh.h"
+#include "fit.h"
+
+// The archive owns the PNGs. Keep a bounded working set of decoded close-up
+// textures. They are never embedded in a Project, undo record or saved file.
+// The actor draw is synchronous: a binding lives through submit() only.
+enum { TEXTURES=9, MAX_TEXELS=1280 };
+typedef struct { U64 id,last; U32 *pixels; int side; U32 *grain; } Cached;
+static Cached recent[TEXTURES];
+// Low frequency gains in guide coordinates, shared across both texture
+// resolutions. The source PNG, analysis pixels and hair remain untouched.
+enum { GRID=33 };
+typedef struct {
+    U64 front,last;
+    FaceSet set;
+    float gain[VIEW_TOTAL][GRID*GRID];
+    BOOL valid[VIEW_TOTAL];
+} Exposure;
+static Exposure fields[16];
+static U64 serial;
+void clearTextureCache(void){
+    clearFaceCache();
+    for(int i=0;i<TEXTURES;i++){
+        release(recent[i].pixels);release(recent[i].grain);
+    }
+    memset(recent,0,sizeof recent);
+    memset(fields,0,sizeof fields);
+    serial=0;
+}
+// Only the close-up front portrait gets this half-resolution map. The
+// two slopes and roughness occupy one packed texel, sampled just like RGB.
+static U32 *buildGrain(const U32 *src,int side){
+    int n=side/2;
+    U32 *result=allocate(n*n*sizeof(U32));
+    U8 *grey=allocate(n*n);
+    for(int y=0;y<n;y++)for(int x=0;x<n;x++){
+        const U32 *p=src+2*(y*side+x);
+        int sum=0;
+        for(int i=0;i<4;i++){
+            U32 c=p[(i/2)*side+(i&1)];
+            sum+=((c>>16)&255)+2*((c>>8)&255)+(c&255);
+        }
+        grey[y*n+x]=(U8)((sum+8)>>4);
+        result[y*n+x]=0x808080;
+    }
+    for(int y=3;y<n-3;y++)for(int x=3;x<n-3;x++){
+        const U8 *p=grey+y*n+x;
+        // A linear illumination ramp has identical slopes at both
+        // scales. Suppress strong edges instead of embossing them.
+        int a=p[1]-p[-1],b=p[n]-p[-n];
+        int u=p[3]-p[-3],v=p[3*n]-p[-3*n];
+        float strength=clamp(1-(a*a+b*b)*.0015f,0,1)*clamp(1-(u*u+v*v)*.0006f,0,1);
+        int dx=(int)(strength*(3*a-u)*1.95f);
+        int dz=(int)(strength*(3*b-v)*1.95f);
+        int pore=4*p[0]-p[1]-p[-1]-p[n]-p[-n];
+        int rough=(int)(strength*clamp(pore*2.1f,-96,96));
+        result[y*n+x]=0x808080+dx*65536+dz*256+rough;
+    }
+    release(grey);
+    return result;
+}
+static void resolve(Projection *image,U64 id,int mirror,BOOL close,Projection *grain){
+    image->pixels=getPhoto(id);
+    image->mirror=mirror;
+    image->side=PHOTO_SIDE;
+    if(!close||!image->pixels)return;
+    Cached *slot=recent;
+    for(int i=0;i<TEXTURES;i++){
+        if(recent[i].id==id){slot=recent+i;break;}
+        if(recent[i].last<slot->last)slot=recent+i;
+    }
+    if(slot->id!=id){
+        int bytes;
+        const U8 *data=getOriginal(id,&bytes);
+        if(!data||bytes<57)return;
+        int n=minI(MAX_TEXELS,minI(data[18]*256+data[19],data[22]*256+data[23]));
+        if(n<=PHOTO_SIDE)return;
+        release(slot->pixels);release(slot->grain);
+        *slot=(Cached){0};
+        U32 *map=allocate(n*n*sizeof(U32));
+        if(!decodeTexture(data,bytes,map,n)){release(map);return;}
+        slot->pixels=map;
+        slot->side=n;
+        slot->id=id;
+    }
+    slot->last=++serial;
+    image->pixels=slot->pixels;
+    image->side=slot->side;
+    if(grain&&slot->side>=640){
+        if(!slot->grain)slot->grain=buildGrain(slot->pixels,slot->side);
+        grain->pixels=slot->grain;grain->side=slot->side/2;grain->mirror=mirror;
+    }
+}
+// Guide i addresses the centre of the i-th analysis texel. Clamp to the
+// crop, even at a grazing angle or when marks are placed on its boundary.
+static U32 raw(const Projection *p,float u,float v){
+    int n=p->side;
+    float scale=n*(1.f/PHOTO_SIDE);
+    float x=clamp((p->mirror?256.f-u:u)*scale-.5f,0,n-1.001f);
+    float y=clamp(v*scale-.5f,0,n-1.001f);
+    int i=(int)x,j=(int)y,fx=(int)((x-i)*256),fy=(int)((y-j)*256);
+    const U32 *src=p->pixels+j*n+i;
+    return mixColor(mixColor(src[0],src[1],fx),mixColor(src[n],src[n+1],fx),fy);
+}
+static float smooth(float x){
+    float t=clamp(x,0,1);return t*t*(3-2*t);
+}
+static int channel(U32 color,int i){return (color>>(16-8*i))&255;}
+U32 readPortrait(const Projection *p,float u,float v){
+    U32 c=raw(p,u,v);
+    if(!p->gain)return c;
+    float x=clamp(u*.125f,0,GRID-1.001f),y=clamp(v*.125f,0,GRID-1.001f);
+    const float *a=p->gain+(int)y*GRID+(int)x;
+    x-=(int)x;y-=(int)y;
+    float k=(a[0]+x*(a[1]-a[0]))*(1-y)+(a[GRID]+x*(a[GRID+1]-a[GRID]))*y;
+    // Preserve channel ratios, rolling off the gain before white clips.
+    int r=channel(c,0),g=channel(c,1),b=channel(c,2);
+    if(k>0)k*=smooth((255-maxI(r,maxI(g,b)))*.015f);
+    k+=1;
+    return (U32)(r*k+.5f)<<16|(U32)(g*k+.5f)<<8|(U32)(b*k+.5f);
+}
+static U32 bilinear(const Projection *p,float u,float v){return readPortrait(p,u,v);}
+typedef struct {float u,v,light,trust;} Probe;
+// Reject clipped highlights, non-skin colours and high contrast edges.
+// Sample on the immutable preview so a cut to a close-up cannot rebalance
+// the shot. Positions below are in mm from the eye line of each image.
+static Probe measure(const Projection *p,float u,float v){
+    float sum=0,squares=0,n=0;
+    for(int j=-2;j<=2;j++)for(int i=-2;i<=2;i++){
+        float x=u+i*2.6f*p->scale,y=v+j*2.6f*p->scale;
+        if(x<1||y<1||x>255||y>255)continue;
+        U32 c=raw(p,x,y);
+        int r=channel(c,0),g=channel(c,1),b=channel(c,2);
+        float l=(r+2*g+b)*.25f;
+        if(l<24||l>236||r>251||r<b+5||2*r>5*g||r+5<g||b>g+10)continue;
+        sum+=l;squares+=l*l;n++;
+    }
+    if(n<13)return (Probe){u,v,0,0};
+    float mean=sum/n;
+    float trust=smooth((n-12)/10)*smooth(1.23f-(squares/n-mean*mean)/(65+.012f*mean*mean));
+    return (Probe){u,v,mean,trust};
+}
+static BOOL estimate(float *field,Projection p,int view,float tilt,float *reference){
+    // The oblique and profile images face right after mirroring. Their
+    // unobstructed cheek lies to the left of the nose, not centred on it.
+    float center=p.u+(view==FRONT_REF?0:view==SIDE_REF?48:25)*p.scale;
+    float step=view==FRONT_REF?16.f:12.f;
+    static const int rows[]={-51,-35,21,36,51,73,94};
+    Probe probe[COUNT(rows)*6];
+    int count=0;
+    float weight=0,light=0,left=0,right=0;
+    for(int j=0;j<COUNT(rows);j++)for(int i=-5;i<=5;i+=2){
+        int y=rows[j];
+        if(view==FRONT_REF){
+            if(y>=21&&y<=73&&i>=-1&&i<=1)continue; // nose, lips
+            if(y>=94&&(i<-3||i>3))continue;
+        }else if(i>=3&&y>30&&y<90)continue;
+        float u=center+i*.5f*step*p.scale;
+        Probe b=measure(&p,u,p.v+y*p.scale+(u-center)*tilt);
+        if(!b.trust)continue;
+        if(y==21||y==36){
+            weight+=b.trust;light+=b.light*b.trust;
+            if(i<0)left+=b.trust;else right+=b.trust;
+        }
+        probe[count++]=b;
+    }
+    if(weight<3||count<9||(view==FRONT_REF&&(left<1||right<1)))return FALSE;
+    float mean=light/weight;
+    // Include the forehead and jaw in the neutral tone so the brightest
+    // cheek cannot bleach the face. Downweight hair or beard shadows.
+    for(int i=0;i<count;i++){
+        Probe b=probe[i];
+        if(b.light<.68f*mean||b.light>1.4f*mean)continue;
+        float q=.32f*b.trust;
+        weight+=q;light+=q*b.light;
+    }
+    mean=light/weight;
+    if(view==FRONT_REF)*reference=mean;
+    if(mean<.58f*(*reference)||mean>1.64f*(*reference))return FALSE;
+    // Smooth only the estimated illumination. The original skin texture,
+    // eyebrow, lip and iris detail is never blurred. Weak support fades
+    // to an identity transform rather than extrapolating onto the scalp.
+    float radius=54*p.scale;
+    for(int y=0;y<GRID;y++)for(int x=0;x<GRID;x++){
+        float sum=0,w=0;
+        for(int j=0;j<count;j++){
+            Probe b=probe[j];
+            float a=(x*8-b.u)/radius,d=(y*8-b.v)/radius;
+            float fall=1-a*a-d*d;
+            if(fall<=0||b.light<mean*.58f||b.light>mean*1.52f)continue;
+            float q=fall*fall*fall*b.trust;
+            w+=q;sum+=q*b.light;
+        }
+        float local=(sum+.32f*mean)/(w+.32f);
+        float k=.75f*(mean-local)+.72f*(*reference-mean);
+        field[y*GRID+x]=smooth(w*.82f)*clamp(k/(local+8),-.15f,.16f);
+    }
+    return TRUE;
+}
+// Known illumination gradient on a constant skin colour. An uninformative
+// neutral image must not acquire a correction in the fallback path.
+BOOL exposureTest(void){
+    U32 *pixels=allocate(PHOTO_PIXELS*sizeof(U32));
+    float *gain=allocate(GRID*GRID*sizeof(float));
+    Projection p={pixels,NULL,PHOTO_SIDE,0,128,100,1};
+    for(int y=0;y<PHOTO_SIDE;y++)for(int x=0;x<PHOTO_SIDE;x++){
+        U32 k=limit(126+(x-128)/2,50,190);
+        pixels[y*PHOTO_SIDE+x]=((k+30)<<16)|(k<<8)|(k-14);
+    }
+    float reference=0;
+    BOOL ok=estimate(gain,p,FRONT_REF,0,&reference);
+    p.gain=gain;
+    int left=channel(readPortrait(&p,96,128),1),right=channel(readPortrait(&p,160,128),1);
+    ok=ok&&left>110&&right<142&&right-left<23&&left<right;
+    // A linear ramp has zero residual. A small recess must instead
+    // produce opposite slopes along both of its axes.
+    for(int y=128;y<130;y++)for(int x=128;x<130;x++)pixels[y*PHOTO_SIDE+x]-=0x0a0a0a;
+    U32 *test=buildGrain(pixels,PHOTO_SIDE);
+    int stride=PHOTO_SIDE/2,c=(stride+1)*64;
+    ok=ok&&test[c-16]==0x808080&&test[c+16]==0x808080&&channel(test[c],2)<128&&
+        channel(test[c-1],0)<128&&channel(test[c+1],0)>128&&
+        channel(test[c-stride],1)<128&&channel(test[c+stride],1)>128;
+    release(test);
+    memset(pixels,0,PHOTO_PIXELS*sizeof(U32));
+    ok=ok&&!estimate(gain,p,FRONT_REF,0,&reference);
+    release(pixels);release(gain);return ok;
+}
+static void separate(Makeup *m){
+    Exposure *slot=fields;
+    BOOL found=FALSE;
+    for(int i=0;i<COUNT(fields);i++){
+        Exposure *e=fields+i;
+        if(e->front==m->frontId){
+            U32 k=0;
+            const U8 *a=(const U8 *)&e->set,*b=(const U8 *)m->source;
+            while(k<sizeof e->set&&a[k]==b[k])k++;
+            if(k==sizeof e->set){slot=e;found=TRUE;break;}
+        }
+        if(e->last<slot->last)slot=e;
+    }
+    if(!found){
+        slot->front=m->frontId;
+        slot->set=*m->source;
+        float reference=0;
+        for(int v=0;v<VIEW_TOTAL;v++){
+            Projection p=m->map[v];
+            p.pixels=getPhoto(v==FRONT_REF?m->frontId:v==OBLIQUE_REF?slot->set.oblique:slot->set.side);
+            p.side=PHOTO_SIDE;
+            slot->valid[v]=m->map[v].pixels&&p.pixels&&(v==FRONT_REF||slot->valid[0])&&
+                estimate(slot->gain[v],p,v,v==FRONT_REF?m->tilt:0,&reference);
+        }
+    }
+    slot->last=++serial;
+    for(int v=0;v<VIEW_TOTAL;v++)if(slot->valid[v])m->map[v].gain=slot->gain[v];
+}
+static U32 tint(const Makeup *m,U32 c){
+    U32 result=0;
+    for(int i=0;i<3;i++)result=result*256+minI(255,(int)(channel(c,i)*m->skinGain[i]+.5f));
+    return result;
+}
+BOOL bindMakeup(Makeup *out,const Project *p,int i,float pixels){
+    const FaceSet *set=&p->faces[i];
+    const Profile *actor=p->profiles+i;
+    const Guides *g=set->guides;
+    if(!actor->photo||!g->enabled||!guidesPlausible(g,FRONT_REF))return FALSE;
+    memset(out,0,sizeof *out);
+    out->hairGuide=getPhoto(actor->photo);
+    out->source=set;
+    out->frontId=actor->photo;
+    for(int v=0;v<VIEW_TOTAL;v++){
+        if(g[v].enabled&&guidesPlausible(g+v,v))
+            resolve(&out->map[v],referenceId(p,i,v),g[v].mirror,pixels>=110,
+                v==FRONT_REF&&pixels>156?&out->grain:NULL);
+    }
+    Projection *a=out->map;
+    out->grainWeight=smooth((pixels-156)/198);
+    if(!a->pixels)return FALSE;
+    const Features *f=&set->features;
+    out->eye=f->eyeZ?(float)f->eyeZ:111;
+    out->nose=f->noseZ?(float)f->noseZ:76;
+    out->mouth=f->lipZ?(float)f->lipZ:43;
+    const Mark *m=g[0].point;
+    a->u=(m[0].x+m[1].x+1)*.5f;
+    a->v=(m[0].y+m[1].y+1)*.5f;
+    a->scale=(m[11].y+.5f-a->v)/(out->eye+3);
+    out->span=(m[3].x-m[2].x)/136.f;
+    float stature=actor->shape.height?actor->shape.height/180.f:(p->obj[i].appearance?.949f:1);
+    float width=actor->shape.face?actor->shape.face*.01f:1;
+    out->length=stature*(out->eye+3);
+    // Undo the actor's non-uniform head scale at the pupils. Ease back
+    // towards the measured cheek width before reaching the temples.
+    int pupilDistance=m[1].x-m[0].x,cheek=m[3].x-m[2].x;
+    int autoEyes=limit((pupilDistance*218+cheek/2)/cheek,90,110);
+    float eyeEdit=actor->shape.eyes?(float)autoEyes/actor->shape.eyes:1;
+    out->eyeSpan=clamp(a->scale*width/stature*1.036f,out->span*.86f,out->span*1.16f)*eyeEdit;
+    out->eyeCenter=clamp(.5f*pupilDistance/out->eyeSpan,22,39);
+    out->tilt=(float)(m[1].y-m[0].y)/(m[1].x-m[0].x);
+    out->sweep=a->u-m[2].x<m[3].x-a->u?1.f:-1.f;
+    out->cropped=!p->obj[i].appearance;
+    if(out->cropped)out->span=clamp(out->span,a->scale*.93f,a->scale*1.13f);
+    out->noseV=m[6].y+.5f;
+    out->lipV=(m[9].y+m[10].y+1)*.5f;
+    if(a[1].pixels){
+        const Mark *q=g[1].point;
+        a[1].v=(q[0].y+q[1].y+1)*.5f;
+        a[1].scale=clamp((q[1].x-q[0].x)/48.f,.8f*a->scale,1.2f*a->scale);
+        a[1].u=(q[0].x+q[1].x+1)*.5f-42*a[1].scale;
+    }
+    if(a[2].pixels){
+        const Mark *q=g[2].point;
+        a[2].v=q[0].y+.5f;
+        a[2].scale=(q[4].y-q[0].y)/(out->eye+3);
+        a[2].u=q[1].x+.5f-110*a[2].scale;
+        if(traceProfile(getPhoto(set->side),g+2,&out->trace)){
+            float distance=out->eye+3;
+            out->nose=clamp(out->eye-distance*out->trace.tip,60,88);
+            // Front chin detection follows the shadow transition slightly
+            // inside the contour. Allow one analysis texel of clearance.
+            // A deep lower-lip shadow in profile can conceal the actual
+            // seam. Bound the displacement it can introduce from below.
+            float front=(out->lipV-a->v)/(a->scale+1.f/distance);
+            float profile=distance*out->trace.seam;
+            float seam=front+clamp(.54f*(profile-front),-4.f,1.45f);
+            out->mouth=clamp(out->eye-seam,33,52);
+            int d=out->trace.rows;
+            int projection=((q[1].x-q[0].x)*110+d/2)/d;
+            int estimated=limit(100+3*(projection-18),80,120);
+            out->noseAdjust=((actor->shape.nose?actor->shape.nose:100)-estimated)*.17f;
+            out->chinAdjust=(float)(f->chinOffset-limit(6+(q[3].x-q[2].x)*108/d,-8,8));
+            // The darkest frontal row is below the tip (nostrils). Place
+            // the highlight above it while retaining manually set anchors.
+            out->noseV+=clamp(a->v+a->scale*(out->eye-out->nose)-out->noseV,-4,4);
+        }
+    }
+    // Preserve director-specified colours. Small deviations from the
+    // estimated cheek tone should retain the original colour response.
+    Projection preview=*a;
+    preview.pixels=out->hairGuide;preview.side=PHOTO_SIDE;
+    U32 reference=mixColor(raw(&preview,m[0].x+.5f,a->v+27*a->scale),
+        raw(&preview,m[1].x+.5f,a->v+27*a->scale),128);
+    out->skin=actor->shape.skin?actor->shape.skin:reference;
+    out->hair=actor->shape.hair?actor->shape.hair:0x362522;
+    separate(out);
+    for(int k=0;k<3;k++){
+        int delta=channel(out->skin,k)-channel(reference,k);
+        out->skinGain[k]=1+clamp((delta-clamp((float)delta,-14,14))/(channel(reference,k)+20.f),-.65f,1.35f);
+    }
+    return TRUE;
+}
+void frontUV(const Makeup *m,float x,float z,float *outU,float *outV){
+    const Projection *a=m->map;
+    float ax=x<0?-x:x;
+    float wEye=smooth((62-ax)*.05f)*smooth((61-((z>m->eye)?z-m->eye:m->eye-z))*.035f);
+    float u=a->u-x*(m->span+wEye*(m->eyeSpan-m->span));
+    float v=a->v+(m->eye-z)*a->scale;
+    float dv=m->noseV-a->v-(m->eye-m->nose)*a->scale;
+    float dl=m->lipV-a->v-(m->eye-m->mouth)*a->scale;
+    if(z>=m->nose)v+=dv*smooth((m->eye-z)/(m->eye-m->nose));
+    else v+=(dv+(dl-dv)*smooth((m->nose-z)/(m->nose-m->mouth)))*smooth((z+3)/(m->mouth+3));
+    v+=(u-a->u)*m->tilt;
+    // Gradual transition into the root band. Leave all measured facial
+    // anchors (including the eyebrows) in the original frontal projection.
+    v-=smooth((z-m->eye-30)*.035f)*(m->cropped?1.45f:2.25f);
+    *outU=u;*outV=v;
+}
+// The face, ear and scalp use the neutral local head frame (mm). The nape
+// and neck use coordinates along their own surfaces. The frontal portrait
+// anchors the features and facial marks throughout the shot.
+U32 sampleMakeup(const Makeup *m,int part,float x,float y,float z,float *diffuse,float *specular){
+    const Projection *a=m->map,*ob=a+1,*side=a+2;
+    float ax=x<0?-x:x;
+    if(part==NECK_MAP){
+        // A broad jaw shadow and paired sternocleidomastoid ridges.
+        // Only the sheltered front picks up colour below the chin.
+        // A side projection here would stamp a second jaw on the neck.
+        float h=clamp((z-1535)*.016f,0,1);
+        float muscle=ax-.47f-.46f*h;
+        float ridge=1/(1+47*muscle*muscle);
+        float jaw=smooth((z-1535+14*y)*.026f);
+        float nape=smooth((z-1544+17*y)*.039f)*smooth((.6f-y)*1.1f);
+        float fold=1/(1+85*(muscle+.22f)*(muscle+.22f));
+        float roll=smooth((1547-z-10*y)*.060f);
+        float occlusion=33+45*jaw+8*y+20*fold-24*ridge+21*nape+24*roll;
+        U32 shade=mixColor(m->skin,0x361d17,(int)occlusion);
+        if(y>.35f){
+            float row=17-.33f*(z-1538);
+            U32 c=tint(m,bilinear(a,a->u-34*x*m->span,a->v+(m->eye+row)*a->scale));
+            float clean=smooth((channel(c,1)-.43f*channel(m->skin,1))*.026f);
+            clean*=smooth((channel(c,0)-channel(c,2)-6)*.026f);
+            shade=mixColor(shade,c,(int)(77*clean*smooth((y-.35f)*1.75f)));
+        }
+        return materialColor(PORE,shade,(int)(x*136+y*63+z*.7f)&511,(int)(z*3+x*38)&511);
+    }
+    if(part==LOCK_MAP){
+        if(z<-.5f){
+            // Variation follows the individual fibre through a turn.
+            // Use the same diffuse response as the photographed base.
+            U32 dark=mixColor(m->hair,0x080506,66);
+            U32 sheen=mixColor(m->hair,0xb08f72,42);
+            return mixColor(dark,sheen,(int)(240*x*(.73f+.27f*smooth(y*3))));
+        }
+        U32 col;
+        if(side->pixels)col=raw(side,side->u-(104-x*51)*side->scale,
+            side->v+(-44+193*y)*side->scale);
+        else col=raw(a,a->u-m->sweep*(60+17*x)*a->scale,
+            a->v+(-17+101*y)*a->scale);
+        float w=smooth((channel(m->hair,1)+68-channel(col,1))*.025f);
+        U32 base=mixColor(m->hair,col,(int)(w*224));
+        float sheen=sine(97*x+.7f*sine(y*4))+sine(211*x+3*y);
+        return mixColor(base,0x9c7055,(int)(9+4*sheen));
+    }
+    if(part==EAR_MAP){
+        // Parametric coordinates across the pinna let the helix curl
+        // without stretching a single photographic column over the lobe.
+        float column=-23+15*y*(1+.12f*z)-5.8f*z;
+        float row=23.f-27.3f*z;
+        float tilt=smooth((m->profile-.4f)*1.8f);
+        column+=tilt*(10-.76f*x-7*y);
+        U32 source=bilinear(side,side->u+column*side->scale,side->v+row*side->scale);
+        float warmth=smooth((channel(source,0)-channel(source,2)+4)*.021f);
+        float edge=smooth((x+2)*.16f);
+        U32 flesh=mixColor(m->skin,0x763423,35);
+        return mixColor(flesh,tint(m,source),(int)(warmth*edge*235));
+    }
+    if(part==HAIR_MAP){
+        float reach=clamp(m->span*1.06f,.27f,1.25f);
+        float u=a->u-x*reach*.974f;
+        float v=a->v+(m->eye-z-4)*a->scale*.967f;
+        U32 c=raw(a,u,v);
+        int g=channel(m->hair,1);
+        float front=smooth((y+29)*.019f)*smooth((g+76-channel(c,1))*.026f);
+        U32 back=m->hair;
+        if(side->pixels){
+            float lateral=y+18*smooth((-y-40)*.016f);
+            U32 b=raw(side,side->u+lateral*side->scale*(m->cropped?.88f:.94f),
+                side->v+(m->eye-z)*side->scale*(m->cropped?.87f:.95f));
+            back=mixColor(m->hair,b,(int)(248*smooth((g+68-channel(b,1))*.027f)));
+            front*=.35f+.65f*smooth((m->profile-.08f)*1.75f);
+        }
+        return mixColor(back,c,(int)(front*248));
+    }
+    float u,v;frontUV(m,x,z,&u,&v);
+    U32 central=bilinear(a,u,v);
+    if(diffuse&&m->grain.pixels&&part==FACE_MAP&&y>38&&ax<56&&z>8&&z<m->eye+62){
+        float lid=z-m->eye,lip=z-m->mouth;
+        float guard=1-smooth((ax-3)*.22f)*smooth((55-ax)*.17f)*
+            smooth((lid+20)*.135f)*smooth((34-lid)*.145f);
+        guard*=1-smooth((34-ax)*.117f)*smooth((497-lip*lip)*.004f);
+        float skin=smooth((channel(central,0)-channel(central,2)-9)*.031f);
+        skin*=smooth((channel(central,1)-.32f*channel(m->skin,1))*.035f);
+        float w=m->grainWeight*guard*skin*smooth((56-ax)*.065f)*smooth((y-38)*.054f);
+        w*=smooth((z-8)*.08f)*smooth((m->eye+62-z)*.075f);
+        if(w>.001f){
+            U32 texel=raw(&m->grain,u,v);
+            float dx=(channel(texel,0)-128)*.0031f*w,dz=(channel(texel,1)-128)*.0031f*w;
+            float roughness=(channel(texel,2)-128)*.009f*w;
+            *diffuse+=dx*m->lightX+dz*m->lightZ;
+            *specular*=clamp(1+roughness+7*(dx*m->halfX+dz*m->halfZ),.38f,1.85f);
+        }
+    }
+    float outer=smooth((ax-45)*.060f)*smooth((61-y)*.063f);
+    float edge=smooth((39-y)*.047f);
+    if(ob->pixels&&m->surface&&m->surface->yaw){
+        // A projected jaw can sample beyond the front silhouette and
+        // land on the model's hair. Prefer the unobstructed cheek there.
+        float jaw=smooth((66-z)*.037f);
+        float cheek=smooth((ax-40+14*jaw)*.057f)*smooth((71-y)*.056f);
+        outer+=cheek*(1-outer);
+        if(z<74&&ax>28){
+            float shadow=smooth((.61f*channel(m->skin,1)-channel(central,1))*.04f);
+            outer+=shadow*(1-outer)*smooth((ax-28)*.11f);
+        }
+    }
+    if(!ob->pixels&&side->pixels){
+        float lower=smooth((77-z)*.024f);
+        outer=smooth((ax-37+8*lower)*.062f)*smooth((83-y)*.051f);
+    }
+    if(outer>0||edge>0){
+        U32 lateral=m->skin;
+        const FaceSurface *s=m->surface;
+        if(ob->pixels&&s&&s->yaw){
+            // Use the same observed camera and physical scale for geometry
+            // and texture. Keep the eye and moving lips anchored in front.
+            float su=s->u+((y-s->eyeDepth)*s->sn-ax*s->width*s->cs)*s->scale;
+            float sv=s->v+(m->eye-z)*s->scale*m->length/(m->eye+3);
+            lateral=bilinear(ob,su,sv);
+        }else if(ob->pixels)lateral=bilinear(ob,ob->u+(.62f*y-.785f*ax)*ob->scale,
+            ob->v+(m->eye-z)*ob->scale);
+        if(!ob->pixels&&side->pixels){
+            // Keep the outer canthus from being projected twice.
+            float guard=smooth((z-m->eye+24)*.075f)*smooth((m->eye+24-z)*.09f);
+            float temple=y+12-guard*clamp(.54f*(y-26),0,20);
+            float sv=side->v+(m->eye-z)*side->scale;
+            float su=side->u+temple*side->scale;
+            lateral=bilinear(side,su,sv);
+            // At a grazing angle the canthus guard squeezes several
+            // millimetres onto one column. Widen its horizontal footprint.
+            if(guard>0){
+                float reach=2.4f*guard*side->scale;
+                U32 pair=mixColor(bilinear(side,su-reach,sv),bilinear(side,su+reach,sv),128);
+                lateral=mixColor(lateral,pair,(int)(140*guard));
+            }
+        }
+        central=mixColor(central,lateral,(int)(outer*256));
+        U32 cheek=m->skin;
+        if(side->pixels){
+            // The ear is a separate surface. Do not project its helix or
+            // the photographed earlobe a second time onto the cheek.
+            float uSide=side->u+(y+14)*side->scale;
+            U32 temple=bilinear(side,uSide,side->v+(m->eye-z)*side->scale);
+            U32 under=mixColor(m->skin,0x311d14,66);
+            cheek=mixColor(under,temple,(int)(256*smooth((y+15)*.065f)));
+            float tuck=smooth((z-64)*.022f);
+            float nape=smooth((-y-23+18*tuck)*.044f)*smooth((z-35)*.022f);
+            if(nape>0){
+                U32 strand=raw(side,side->u+(y-13)*side->scale,side->v+(m->eye-z)*side->scale);
+                float dark=smooth((channel(m->hair,1)+72-channel(strand,1))*.022f);
+                U32 base=mixColor(under,mixColor(m->hair,strand,(int)(190*dark)),(int)(130+126*dark));
+                cheek=mixColor(cheek,base,(int)(256*nape));
+            }
+        }
+        central=mixColor(central,cheek,(int)(edge*256));
+    }
+    if(side->pixels&&m->profile<.58f&&ax>8&&z>m->eye-27&&z<m->eye+33){
+        // At a grazing angle use the foreshortened lash/iris recorded
+        // in profile. Fade locally, leaving the cheek and mouth stable.
+        float w=smooth((.58f-m->profile)*2.7f)*smooth((ax-8)*.10f)*smooth((y-32)*.053f);
+        w*=smooth((z-m->eye+27)*.079f)*smooth((m->eye+33-z)*.093f);
+        float su=side->u+(y+11)*side->scale;
+        U32 lash=bilinear(side,su,side->v+(m->eye-z-2)*side->scale);
+        central=mixColor(central,lash,(int)(w*256));
+    }
+    if(m->trace.rows&&m->profile<.64f&&z<m->eye&&z>0&&y>45){
+        // Depth-aligned projection for the nostril, lips and chin. Move
+        // the sample a texel inside the silhouette to exclude background.
+        float row=clamp((m->eye-z)*side->scale,0,m->trace.rows-.001f);
+        int j=(int)row;
+        const float *curve=m->trace.edge;
+        float rim=curve[j]+(curve[j+1]-curve[j])*(row-j);
+        float su=curve[0]+(y-80)*m->trace.rows/m->length;
+        U32 col=bilinear(side,clamp(su,0,rim-1.15f),side->v+row);
+        float w=smooth((.64f-m->profile)*1.9f)*smooth((y-45)*.048f);
+        w*=smooth((m->eye-z)*.052f)*smooth(z*.09f)*smooth((48-ax)*.062f);
+        central=mixColor(central,col,(int)(w*243));
+    }
+    if(y>29&&z>m->eye-13&&z<m->eye+13&&ax>5&&ax<59)
+        central=shadeEye(m,central,x,y,z,part);
+    central=tint(m,central);
+    // Under the jaw the front camera would project the neck/collar.
+    float under=smooth((33-y)*.031f)*smooth((52-z)*.047f);
+    return mixColor(central,mixColor(m->skin,0x361d17,55),(int)(215*under));
+}

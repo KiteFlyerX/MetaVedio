@@ -1,0 +1,46 @@
+#pragma once
+#include "core.h"
+enum {
+    NEW_PROJECT=1,SAMPLE,OPEN,SAVE,SAVE_AS,UNDO,REDO,GUIDE,EXPORT,
+    IMPORT,PUBLISH,FORK,DUPLICATE,REMOVE,SCROLL_UP,SCROLL_DOWN,
+    TAB_ITEM,TAB_CAMERA,TAB_SHOT,CAM_A,CAM_B,AUTO_CAM,QUALITY,
+    PLAY,PREV,NEXT,REWIND,END_FRAME,SEEK,
+    COLOR,WALK,KEY_ADD,KEY_DELETE,INTERPOLATION,MODE,BIND,CUT,NIGHT,FOG,SEASON,FPS,
+    STILL,VIDEO,SEQUENCE,STOP_JOB,VIEWPORT,PRESET_SAVE,PRESET_LOAD,SHOTS_MENU,SHOT_NEW,SHOT_COPY,EPISODE_NEW,SHOT_DELETE,SEGMENTS,SHARE,MOTION_SAVE,MOTION_LOAD,LIGHT_SAVE,LIGHT_LOAD,APPEARANCE,AI_CAST,SHOT_CONTINUE,SHOT_SELECT=70,
+    ADD=100,CHOOSE=200,LESS=300,MORE=400
+};
+enum { POS_X,POS_Y,POS_Z,ANGLE,JOINT,SCALE_X,SCALE_Y,SCALE_Z,
+    EYE_X,EYE_Y,EYE_Z,YAW,PITCH,FOV,OFF_X,OFF_Y,OFF_Z,SMOOTH,DURATION,LIGHT_YAW };
+typedef struct {RECT rect;int id;} Hit;
+typedef struct {
+    HWND window;
+    Book book;
+    Project project;
+    Surface viewport;
+    int w,h,frame,selected,first,tab,cam,quality,autoWidth;
+    int playing,dirty,renderNeeded,hold,hover,drag;
+    int mode,done,history,future;
+    U64 started,refineAt;
+    int startFrame;
+    WCHAR path[MAX_PATH],notice[320],output[MAX_PATH];
+    RECT area,track;
+    Hit hits[180];
+    int hitCount;
+    HDC dc;
+    HBITMAP canvas,previous;
+    U32 *image;
+    int canvasW,canvasH;
+    HFONT regular,bold,small,mono,title;
+} Editor;
+extern Editor app;
+static inline int activeCam(void){return app.cam<0?app.frame>=app.project.cut:app.cam;}
+static inline Object *selected(void){
+    return app.selected<0||app.selected>=app.project.count?NULL:&app.project.obj[app.selected];
+}
+BOOL catalogTest(void);
+BOOL catalog(HWND owner,WCHAR *path);
+BOOL assetDialog(HWND owner,const WCHAR *path,Asset *a,BOOL importing);
+void paint(void);
+void disposeUI(void);
+int hitAt(int x,int y);
+void dispatch(int id,int x,int y);

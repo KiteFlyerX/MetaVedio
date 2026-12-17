@@ -1,0 +1,283 @@
+#include "mesh.h"
+
+enum { BATCH=64 };
+static void reserveMesh(Mesh *mesh,int capacity){
+    if(mesh->capacity)return;
+    mesh->capacity=capacity;
+    mesh->faces=allocate(sizeof(Facet)*(SIZE_T)capacity);
+    mesh->bounds=allocate(sizeof(Bounds)*(SIZE_T)(capacity/BATCH));
+}
+static void extend(Bounds *b,Vec p){
+    if(p.x<b->lo.x)b->lo.x=p.x;
+    if(p.y<b->lo.y)b->lo.y=p.y;
+    if(p.z<b->lo.z)b->lo.z=p.z;
+    if(p.x>b->hi.x)b->hi.x=p.x;
+    if(p.y>b->hi.y)b->hi.y=p.y;
+    if(p.z>b->hi.z)b->hi.z=p.z;
+}
+void emit(Rig *r,Vertex a,Vertex b,Vertex c,U32 color,int mat){
+    Mesh *m=r->mesh;
+    if(m->count>=m->capacity)ExitProcess(ERROR_BUFFER_OVERFLOW);
+    Bounds *bounds=&m->bounds[m->count/BATCH];
+    if(m->count%BATCH==0)bounds->lo=bounds->hi=a.p;
+    else extend(bounds,a.p);
+    extend(bounds,b.p);extend(bounds,c.p);
+    m->faces[m->count++]=(Facet){a,b,c,color|(r->person?PERSON:0),mat};
+}
+void quad(Rig *r,Vec a,Vec b,Vec c,Vec d,U32 color,int mat,float u,float v){
+    a=world(r,a);b=world(r,b);c=world(r,c);d=world(r,d);
+    float k=sunTerm(r,unit(cross(sub(b,a),sub(d,a))));
+    Vertex p={a,0,0,k},q={b,u,0,k},m={c,u,v,k},n={d,0,v,k};
+    emit(r,p,q,m,color,mat);emit(r,p,m,n,color,mat);
+}
+void box(Rig *r,Vec center,Vec size,U32 color,int mat){
+    Vec v[8];
+    for(int i=0;i<8;i++)
+        v[i]=add(center,vec(i&1?size.x/2:-size.x/2,i&2?size.y/2:-size.y/2,i&4?size.z/2:-size.z/2));
+    static const int corners[6][4]={{0,1,5,4},{1,3,7,5},{3,2,6,7},{2,0,4,6},{4,5,7,6},{2,3,1,0}};
+    for(int i=0;i<6;i++){
+        const int *f=corners[i];
+        float u=i%2?size.y:size.x;
+        quad(r,v[f[0]],v[f[1]],v[f[2]],v[f[3]],color,mat,u*.35f,(i>=4?size.y:size.z)*.35f);
+    }
+}
+// Axially tapered tubes with separate cap normals, also used for thin curved details.
+void rod(Rig *r,Vec a,Vec b,float ra,float rb,U32 color,int mat,int sides){
+    Vec axis=sub(b,a),n=unit(axis);
+    Vec u=unit(cross(n,n.z>.95f||n.z<-.95f?vec(0,1,0):vec(0,0,1)));
+    Vec v=cross(n,u);
+    float length=root(dot(axis,axis));
+    if(length<.00001f)return;
+    Vertex bottom=sample(r,a,mul(n,-1),0,0),top=sample(r,b,n,0,0);
+    Vertex prevA={0},prevB={0};
+    for(int j=0;j<=sides;j++){
+        float t=(float)j/(float)sides;
+        Vec d=add(mul(u,cosine(2*PI*t)),mul(v,sine(2*PI*t)));
+        Vec norm=unit(add(d,mul(n,(ra-rb)/length)));
+        Vertex p=sample(r,add(a,mul(d,ra)),norm,t*ra*3,0);
+        Vertex q=sample(r,add(b,mul(d,rb)),norm,t*ra*3,length*.55f);
+        if(j){
+            emit(r,prevA,p,q,color,mat);emit(r,prevA,q,prevB,color,mat);
+            if(sides>=8){
+                Vertex x=p,y=q;
+                x.light=prevA.light=bottom.light;y.light=prevB.light=top.light;
+                emit(r,bottom,x,prevA,color,SOLID);emit(r,top,prevB,y,color,SOLID);
+            }
+        }
+        prevA=p;prevB=q;
+    }
+}
+void oval(Rig *r,Vec center,Vec radii,U32 color,int mat,int sides,int rows){
+    Vertex ring[33];
+    sides=limit(sides,4,32);
+    for(int i=0;i<=rows;i++){
+        float v=(float)i/(float)rows,lat=PI*(v-.5f);
+        float s=sine(lat),c=cosine(lat);
+        Vertex prev={0},last={0};
+        for(int j=0;j<=sides;j++){
+            float u=(float)j/(float)sides;
+            Vec d=vec(c*cosine(2*PI*u),c*sine(2*PI*u),s);
+            Vec offset=vec(d.x*radii.x,d.y*radii.y,d.z*radii.z);
+            Vec norm=vec(d.x/radii.x,d.y/radii.y,d.z/radii.z);
+            Vertex p=sample(r,add(center,offset),norm,u*radii.x*4,v*radii.z*2);
+            if(i&&j){
+                if(i>1)emit(r,last,ring[j],p,color,mat);
+                if(i<rows)emit(r,last,p,prev,color,mat);
+            }
+            if(i)last=ring[j];
+            ring[j]=p;prev=p;
+        }
+    }
+}
+static BOOL outside(Bounds b,Vec eye,Vec plane){
+    Vec v=vec(plane.x>0?b.hi.x:b.lo.x,plane.y>0?b.hi.y:b.lo.y,plane.z>0?b.hi.z:b.lo.z);
+    return dot(sub(v,eye),plane)<0;
+}
+static void submit(Surface *s,const Mesh *mesh){
+    Vec x=mul(s->forward,.5f*(float)s->w/s->focal),y=mul(s->forward,.5f*(float)s->h/s->focal);
+    for(int i=0;i<mesh->count;i+=BATCH){
+        Bounds b=mesh->bounds[i/BATCH];
+        int end=minI(i+BATCH,mesh->count);
+        if(outside(b,s->eye,add(x,s->right))||outside(b,s->eye,sub(x,s->right))||
+           outside(b,s->eye,add(y,s->up))||outside(b,s->eye,sub(y,s->up))){
+            s->triangles+=end-i;continue;
+        }
+        for(int j=i;j<end;j++){
+            const Facet *t=&mesh->faces[j];
+            triangle(s,t->a,t->b,t->c,t->color,t->material);
+        }
+    }
+}
+static Rig rigFor(Surface *s,Mesh *mesh,const Object *o,Pose a){
+    float radians=a.angle*DEG;
+    Rig r={mesh,a.position,o->size,s->light,cosine(radians),sine(radians),0,s->eye,o->type==ACTOR,s->night};
+    return r;
+}
+static BOOL same(Vec a,Vec b){return a.x==b.x&&a.y==b.y&&a.z==b.z;}
+// Replay a bounded interval in timeline order for every exposure. Positions
+// are in metres in the current actor frame. The angular coordinate is in
+// radians. Three pendulum modes model the nape, sweep and outer fringe.
+static void lockMotion(Rig *r,const Project *p,int i,Pose now,int frame){
+    const Object *o=p->obj+i;
+    int fps=maxI(1,p->fps),start=maxI(0,frame-2*fps);
+    int substeps=(120+fps-1)/fps;
+    float dt=1.f/(fps*substeps);
+    Vec velocity[3]={{0}},prior={0},last={0};
+    float spin[3]={0},priorSpin=0,lastYaw=0;
+    for(int f=start;f<=frame;f++){
+        Pose pose=f==frame?now:stagePose(p,o,f,NULL);
+        float seat=f==frame?r->seated:sittingAt(p,o->id,f,NULL);
+        float time=(float)f/fps;
+        Vec origin=turn(sub(pose.position,now.position),-now.angle);
+        origin.z-=seat*.49f;
+        origin.y+=seat*.039f;
+        float yaw=(pose.angle-now.angle)*DEG+.045f*sine(time*1.81f);
+        if(p->drama.count)yaw+=focusYaw(p,i,f,pose);
+        Vec speed=mul(sub(origin,last),(float)fps);
+        float angular=sine(yaw-lastYaw)*fps;
+        last=origin;lastYaw=yaw;
+        if(f==start)continue;
+        Vec force=mul(sub(prior,speed),(float)fps);
+        float torque=(priorSpin-angular)*fps;
+        prior=speed;priorSpin=angular;
+        if(f==start+1&&start>0)continue;
+        force=vec(clamp(force.x,-9,9),clamp(force.y,-9,9),clamp(force.z,-12,12));
+        for(int k=0;k<3;k++){
+            float length=.15f+.037f*k;
+            float stiffness=9.81f/length+82-29*k;
+            float damping=(1.12f-.12f*k)*root(stiffness);
+            for(int j=0;j<substeps;j++){
+                Vec q=r->lockOffset[k],v=velocity[k];
+                // Equilibrium already includes gravity. Vertical motion
+                // stretches the fibre much less than transverse bending.
+                Vec a=sub(mul(force,.24f),add(mul(q,stiffness),mul(v,damping)));
+                a.z-=q.z*250+v.z*12;
+                velocity[k]=add(v,mul(a,dt));
+                r->lockOffset[k]=add(q,mul(velocity[k],dt));
+                spin[k]+=dt*(.38f*clamp(torque,-30,30)-stiffness*r->lockTurn[k]-damping*spin[k]);
+                r->lockTurn[k]+=dt*spin[k];
+            }
+        }
+    }
+}
+BOOL lockResponseTest(const Project *p,int i){
+    // The audition turns in place until frame 12, then holds still.
+    // Three modes should respond differently and converge after release.
+    float peak[3]={0},end[3]={0};
+    for(int f=12;f<=60;f+=4){
+        Rig r={0};
+        lockMotion(&r,p,i,p->obj[i].base,f);
+        for(int j=0;j<3;j++){
+            float value=r.lockTurn[j]*r.lockTurn[j];
+            if(value>peak[j])peak[j]=value;
+            end[j]=value;
+        }
+    }
+    for(int j=0;j<3;j++)if(!(peak[j]>1e-6f&&end[j]<peak[j]*.05f))return FALSE;
+    return peak[0]!=peak[1]&&peak[1]!=peak[2];
+}
+static void drawScene(Surface *s,const Project *p,int frame,int which,int w,int h,const EyePreview *eyes){
+    static Mesh harbor,moving;
+    static Vec lastOrigin,lastScale,lastLight;
+    static float lastAngle;
+    static int lastSeason;
+    static U32 lastColor;
+    static BOOL hasHarbor;
+    startFrame(s,w,h,cameraAt(p,frame,which),frame>=p->night,frame>=p->fog);
+    s->light=turn(s->light,p->lightAngle);
+    reserveMesh(&moving,147456);
+    s->clay=eyes&&eyes->clay;
+    s->matched[0]=s->matched[1]=0;
+    memset(s->fitRows,0,sizeof s->fitRows);s->fitYaw=0;
+    const Object *street=NULL;
+    for(int i=0;i<p->count;i++)if(p->obj[i].type==STREET)street=&p->obj[i];
+    s->street=street!=NULL;
+    Vec center=vec(0,4,0);
+    BOOL changed=hasHarbor!=s->street||!same(lastLight,s->light);
+    if(street){
+        Pose a=atFrame(street,frame);
+        Rig r=rigFor(s,&harbor,street,a);
+        center=world(&r,vec(0,4,0));
+        s->quayOrigin=a.position;
+        s->quayX=vec(r.cs,r.sn,0);s->quayY=vec(-r.sn,r.cs,0);s->quayScale=r.scale;
+        s->time=(float)frame/p->fps;
+        changed=changed||!same(a.position,lastOrigin)||!same(street->size,lastScale)||
+            lastAngle!=a.angle||lastColor!=street->color||lastSeason!=p->season;
+        if(changed){
+            reserveMesh(&harbor,262144);
+            harbor.count=0;
+            buildHarbor(&r,street->color,p->season);
+            lastOrigin=a.position;lastAngle=a.angle;lastScale=street->size;
+            lastColor=street->color;lastSeason=p->season;
+        }
+    }
+    hasHarbor=s->street;lastLight=s->light;
+    shadowBegin(s,center,changed);
+    drawSky(s);
+    if(street){
+        if(changed)castShadow(s,&harbor,1);
+        s->current=street->id;submit(s,&harbor);
+    }
+    for(int i=0;i<p->count;i++){
+        const Object *o=&p->obj[i];
+        if(o->type==STREET)continue;
+        Object body;
+        Makeup makeup;
+        Pose a=stagePose(p,o,frame,&body);
+        if(o->type==ACTOR)o=&body;
+        Rig r=rigFor(s,&moving,o,a);
+        s->current=o->id;moving.count=0;
+        switch(o->type){
+            case ACTOR:{
+                Vec d=sub(s->eye,a.position);
+                float height=1.8f*o->size.z*s->focal/clamp(root(dot(d,d)),.1f,10000);
+                r.detail=height>240?2:height>64?1:0;
+                r.shape=&p->profiles[i].shape;
+                r.features=&p->faces[i].features;
+                r.seated=sittingAt(p,o->id,frame,&r.cushion);
+                // The head and the body need different subdivisions. A close
+                // camera may be much nearer the eyes than the actor's feet.
+                float stature=o->size.z*(r.shape->height?.01f*r.shape->height:(o->appearance?1.71f:1.8f));
+                d.z-=stature*.92f+r.seated*(r.cushion-.48f*stature);
+                float headPixels=stature*.138f*s->focal/clamp(root(dot(d,d)),.075f,10000);
+                r.headDetail=headPixels>=92?2:headPixels>=12?1:0;
+                r.projectedHead=headPixels;
+                if(bindMakeup(&makeup,p,i,headPixels))r.makeup=&makeup;
+                if(frame>0&&o->appearance&&r.makeup&&r.headDetail)
+                    lockMotion(&r,p,i,a,frame);
+                const Beat *beat=speakingAt(p,frame);
+                r.expression=expressionAt(p,i,frame,a,beat);
+                r.speech=r.expression.jaw;
+                if(beat&&beat->actor==o->id){
+                    float t=(float)(frame-beat->first)/(beat->last-beat->first);
+                    if(beat->action==GREET)r.greeting=sine(PI*t);
+                }
+                r.preview=eyes;
+                buildActor(&r,o,a,frame,p->fps);
+                if(p->count==1&&r.makeup){
+                    memcpy(s->fitRows,r.makeup->surface->rows,sizeof s->fitRows);
+                    s->fitYaw=r.makeup->surface->yaw;
+                    memcpy(s->matched,r.makeup->surface->matched,sizeof s->matched);
+                    s->profileRoot=world(&r,vec(0,.080f,r.makeup->eye*.001f));
+                    s->profileBase=world(&r,vec(0,.080f,-.003f));
+                }
+                break;
+            }
+            case CHAIR:buildChair(&r,o->color);break;
+            case BOX:box(&r,vec(0,0,.5f),vec(1,1,1),o->color,PLASTER);break;
+            case GROUND:box(&r,vec(0,0,-.025f),vec(1,1,.05f),o->color,STONE);break;
+            case COLUMN:rod(&r,vec(0,0,0),vec(0,0,1),.5f,.5f,o->color,PLASTER,32);break;
+        }
+        s->makeup=r.makeup;
+        castShadow(s,&moving,0);submit(s,&moving);
+        s->makeup=NULL;
+    }
+    develop(s);
+    drawDialogue(s,p,frame);
+}
+void render(Surface *s,const Project *p,int frame,int which,int w,int h){
+    drawScene(s,p,frame,which,w,h,NULL);
+}
+void renderPortrait(Surface *s,const Project *p,int frame,int side,const EyePreview *eyes){
+    drawScene(s,p,frame,0,side,side,eyes);
+}

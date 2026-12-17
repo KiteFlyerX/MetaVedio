@@ -3,21 +3,21 @@ name: ci
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 jobs:
-  check:
-    runs-on: ubuntu-latest
+  native:
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - name: Build offline, audit imports and run native tests
+        shell: cmd
+        run: build.cmd test
+      - uses: actions/upload-artifact@v4
         with:
-          version: 10.20.0
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: cp .env.example .env
-      - run: pnpm typecheck
-      - run: pnpm test
-      - run: pnpm build
+          name: ElectronicHollywood-win64
+          path: |
+            out/ElectronicHollywood.exe
+            out/imports.txt
+            out/studio.map
+            out/test-*/Studio.bmp

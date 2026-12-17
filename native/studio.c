@@ -1,0 +1,847 @@
+#include "ui.h"
+#include "drama.h"
+
+Editor app;
+enum { HISTORY=32 };
+static Project history[HISTORY],redo[HISTORY],before;
+static Movie video;
+static Surface output;
+static int modal;
+static WCHAR recovery[MAX_PATH];
+static BOOL pendingRecovery;
+static void tell(const WCHAR *s){lstrcpynW(app.notice,s,COUNT(app.notice));}
+static void invalidate(void){
+    app.renderNeeded=1;
+    if(app.window)InvalidateRect(app.window,NULL,FALSE);
+}
+static void selectRow(int index){
+    app.selected=index;
+    int rows=maxI(1,(app.h-145-104-193)/32);
+    if(app.first>index)app.first=maxI(0,index);
+    if(index>=app.first+rows)app.first=index-rows+1;
+}
+static void remember(Project *list,int *count,const Project *p){
+    if(*count==HISTORY){
+        for(int i=1;i<HISTORY;i++)list[i-1]=list[i];
+        --*count;
+    }
+    list[(*count)++]=*p;
+}
+static BOOL layoutChanged(const Object *a,const Object *b){
+    return a->type!=b->type||a->count!=b->count||a->walk!=b->walk||
+        digest(&a->base,sizeof a->base)!=digest(&b->base,sizeof b->base)||
+        digest(&a->size,sizeof a->size)!=digest(&b->size,sizeof b->size)||
+        digest(a->keys,sizeof a->keys)!=digest(b->keys,sizeof b->keys);
+}
+// A recorded take has fixed world-space paths. In a fresh continuation,
+// reposition the seated actor together with the chair until movement is keyed.
+static BOOL reconcileSeats(void){
+    Project *p=&app.project;
+    for(int i=0;i<p->count;i++){
+        Object *o=&p->obj[i];
+        int old=findObject(&before,o->id);
+        if(old<0||!layoutChanged(o,&before.obj[old]))continue;
+        if(i==app.selected&&o->type==ACTOR&&p->prior[i].seat){
+            if(p->drama.count)return FALSE;
+            p->prior[i].seat=0;p->prior[i].cushion=0;
+        }
+        if(!usedSeat(p,o))continue;
+        if(p->drama.count)return FALSE;
+        for(int k=0;k<p->count;k++){
+            Continuity *c=&p->prior[k];
+            if(!c->seat||(c->seat!=o->id&&!(o->type==STREET&&c->seat<0)))continue;
+            if(o->count){
+                c->seat=0;c->cushion=0;
+                continue;
+            }
+            Pose a=o->base;
+            if(o->type==STREET){
+                Vec x=cafeChair(SEAT_BASE-c->seat);
+                x=vec(x.x*o->size.x,x.y*o->size.y,x.z*o->size.z);
+                a.position=add(a.position,turn(x,a.angle));
+                a.angle+=chairYaw(SEAT_BASE-c->seat);
+                if(a.angle>3600)a.angle-=360;
+            }
+            c->cushion=.465f*o->size.z;
+            p->obj[k].base.position=a.position;
+            p->obj[k].base.angle=a.angle;
+        }
+    }
+    return TRUE;
+}
+static void changed(void){
+    if(digest(&app.project,sizeof app.project)==digest(&before,sizeof before))return;
+    if(!reconcileSeats()){
+        app.project=before;tell(L"已录制的座位与动作绑定。请先选中演员按 A 清空本镜头排演。");invalidate();return;
+    }
+    if(!validProject(&app.project)){
+        app.project=before;tell(L"已到参数范围或场景上限，原工程已保留。");return;
+    }
+    remember(history,&app.history,&before);app.future=0;app.dirty=1;pendingRecovery=TRUE;
+}
+static void seekTo(int frame){
+    app.frame=limit(frame,0,app.project.frames-1);
+    invalidate();
+}
+static void resetEditor(void){
+    app.history=app.future=app.frame=app.first=app.playing=app.dirty=app.tab=0;
+    app.cam=-1;app.autoWidth=640;
+    selectRow(app.project.count?minI(1,app.project.count-1):-1);
+    tell(L"点击画面选中对象，滚轮变焦。选择「按时间轴」播放完整镜头。");
+    invalidate();
+}
+static void initBook(void);
+// Only the built-in sample uses this convention. Never search the current
+// folder for an actor or change the cast of a director's own project.
+static void demoProject(Project *p){
+    setup(p,1);
+    WCHAR file[MAX_PATH];
+    DWORD n=GetModuleFileNameW(NULL,file,COUNT(file));
+    if(!n||n>=COUNT(file))return;
+    while(n&&file[n-1]!=L'\\')n--;
+    if(!n||n+COUNT(L"Harbor.ehp")>COUNT(file))return;
+    lstrcpyW(file+n,L"Harbor.ehp");
+    Project *sample=allocate(sizeof *sample);
+    if(loadProject(file,sample)&&sample->count==p->count){
+        for(int i=1;i<=2;i++)if(sample->obj[i].type==ACTOR&&
+            !lstrcmpW(p->drama.roles[i].name,sample->drama.roles[i].name)&&
+            sample->faces[i].guides[FRONT_REF].enabled)copyLook(p,i,sample,i);
+    }
+    release(sample);
+}
+static void initEditor(BOOL packaged){
+    initBook();initSurface(&app.viewport);
+    if(packaged)demoProject(&app.project);
+    else setup(&app.project,1);
+    resetEditor();
+    app.renderNeeded=2;
+}
+static void initBook(void){
+    memset(&app.book,0,sizeof app.book);
+    app.book.count=1;app.book.episode[0]=1;
+}
+static BOOL storeBook(const WCHAR *path){
+    app.book.shots[app.book.current]=app.project;
+    return saveBook(path,&app.book);
+}
+static BOOL restoreBook(const WCHAR *path){
+    if(!loadBook(path,&app.book))return FALSE;
+    app.project=app.book.shots[app.book.current];return TRUE;
+}
+static BOOL saveAs(BOOL ask){
+    WCHAR path[MAX_PATH];lstrcpyW(path,app.path);
+    if((ask||!path[0])&&!pick(app.window,path,PROJECT_FILE,TRUE))return FALSE;
+    if(!storeBook(path)){
+        MessageBoxW(app.window,L"无法保存。请检查文件权限、路径长度和磁盘空间。",L"工程",MB_ICONWARNING);return FALSE;
+    }
+    lstrcpyW(app.path,path);app.dirty=0;tell(L"工程已保存。");
+    return TRUE;
+}
+static BOOL canLeave(void){
+    if(!app.dirty)return TRUE;
+    int result=MessageBoxW(app.window,L"当前工程有未保存的更改，是否保存？",L"电子好莱坞",MB_YESNOCANCEL|MB_ICONQUESTION);
+    return result==IDNO||(result==IDYES&&saveAs(FALSE));
+}
+static void clearRecovery(void){
+    if(*recovery)DeleteFileW(recovery);
+    pendingRecovery=FALSE;
+}
+static void guide(void){
+    MessageBoxW(app.window,
+        L"1   先打开示例，按空格播放，拖动时间轴定位。\n\n"
+        L"2   点击人物或左侧对象，用右侧 + / − 修改参数。按住 Shift 可加大步长。先按 K 记录起点，再移动到另一帧修改位置，自动生成关键帧。\n\n"
+        L"3   选择机位 B，在摄影机面板绑定演员，切换跟随模式。点击「按时间轴」检查切镜。滚轮调整视场角。\n\n"
+        L"4   在镜头面板设置入夜和起雾帧。保存工程后可导出单帧、序列或 1080p 无声视频。停止后用原工程和原输出路径继续视频。\n\n"
+        L"5   选中演员按 A，编辑角色档案、载入定妆照或调整三维造型。每位演员可分别选择表演、设计和图像连接。开放排演后可离线回放。\n\n"
+        L"6   点击「+ 座椅」增加可交互的道具。镜头菜单中选「接续排演」，新镜头将继承站位、座位与每人的记忆。\n\n"
+        L"快捷键    左右键逐帧，Home 回到开头，Ctrl+Z 撤销，Ctrl+Y 重做，Ctrl+S 保存，Esc 停止导出。\n"
+        L"资产文件包含所选对象和动画。发布时会写入 Windows 用户名，请只分享你有权分发的内容。",
+        L"使用指南   /   电子好莱坞",MB_OK);
+}
+static BOOL openNextSegment(void){
+    const Project *p=&app.project;
+    while(app.done<p->frames){
+        int first=app.done,count=minI(120,p->frames-first);
+        WCHAR part[MAX_PATH];
+        wsprintfW(part,L"%s\\%04d-%04d.avi",app.output,first,first+count-1);
+        if(GetFileAttributesW(part)!=INVALID_FILE_ATTRIBUTES){
+            if(!checkMovie(part,1920,1080,p->fps,count))return FALSE;
+            app.done+=count;
+            continue;
+        }
+        if(!openSegment(&video,part,p,1920,1080,first,count))return FALSE;
+        app.done+=video.next;
+        if(video.next<count)return TRUE;
+        if(!finishMovie(&video))return FALSE;
+    }
+    return TRUE;
+}
+static BOOL segmentDirectory(void){
+    if(lstrlenW(app.output)>MAX_PATH-48)return FALSE;
+    WCHAR dir[MAX_PATH],snapshot[MAX_PATH];
+    wsprintfW(dir,L"%s.segments",app.output);
+    // An export directory may be shared. Do not put private scene data there.
+    wsprintfW(snapshot,L"%s\\frames.id",dir);
+    BOOL fresh=CreateDirectoryW(dir,NULL);
+    HANDLE id=CreateFileW(snapshot,fresh?GENERIC_WRITE:GENERIC_READ,0,NULL,
+        fresh?CREATE_NEW:OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
+    if(id==INVALID_HANDLE_VALUE)return FALSE;
+    U32 hash=digest(&app.project,sizeof app.project)^RENDER_VERSION,old;
+    BOOL ok=fresh?(writeAll(id,&hash,sizeof hash)&&FlushFileBuffers(id)):
+        (readAll(id,&old,sizeof old)&&old==hash);
+    CloseHandle(id);
+    if(!ok)return FALSE;
+    lstrcpyW(app.output,dir);
+    return openNextSegment();
+}
+static void endJob(const WCHAR *message){
+    if(app.mode==VIDEO||app.mode==SEGMENTS)pauseMovie(&video);
+    app.mode=0;
+    tell(message);invalidate();
+}
+static void exportStep(void){
+    Project *p=&app.project;
+    int f=app.done;
+    if(f<p->frames){
+        render(&output,p,f,f>=p->cut,1920,1080);
+        if(app.mode==VIDEO||app.mode==SEGMENTS){
+            if(!appendMovie(&video,output.pixels)){endJob(L"视频写入失败或超出容量，进度已保留。长镜头可选分段导出。");return;}
+        }else{
+            WCHAR file[MAX_PATH];
+            wsprintfW(file,L"%s\\%04d.bmp",app.output,f);
+            if(!bitmap(file,1920,1080,output.pixels)){endJob(L"序列写入失败。已完成的图片保留。");return;}
+        }
+        app.done++;
+        if(app.mode==SEGMENTS&&video.next==video.frames){
+            if(!finishMovie(&video)||!openNextSegment()){
+                endJob(L"分段失败。已有片段保留，请检查空间或选择新名称。");return;
+            }
+        }
+    }
+    if(app.done==p->frames){
+        if(app.mode==VIDEO&&!finishMovie(&video)){endJob(L"视频封装失败，请检查空间和权限后重试。");return;}
+        endJob(L"已完成导出。");
+        wsprintfW(app.notice,L"已完成导出   %s",app.output);
+    }
+    InvalidateRect(app.window,NULL,FALSE);
+}
+static void beginJob(int mode){
+    WCHAR path[MAX_PATH]=L"";
+    if(mode==SHARE){
+        app.book.shots[app.book.current]=app.project;
+        for(int i=0;i<app.book.count;i++){
+            const Project *p=&app.book.shots[i];
+            for(int j=0;j<p->count;j++)if(p->obj[j].privateOnly){
+                wsprintfW(app.notice,L"无法打包。镜头 %d 的实例 #%d 限个人使用。",i+1,p->obj[j].id);return;
+            }
+        }
+        if(MessageBoxW(app.window,L"打包会包含全部角色档案、私人属性、记忆、对白与定妆原图（含原图元数据）。模型连接和密钥不会写入。是否继续打包？",
+            L"检查分享内容",MB_YESNO|MB_DEFBUTTON2|MB_ICONINFORMATION)!=IDYES)return;
+        if(pick(app.window,path,PROJECT_FILE,TRUE)){
+            if(!lstrcmpiW(app.path,path)){tell(L"请另选文件名。");return;}
+            tell(shareBook(path,&app.book)?L"已导出包含全部集和镜头的独立工程。":L"打包失败。");
+        }
+        return;
+    }
+    if(!pick(app.window,path,(mode==VIDEO||mode==SEGMENTS)?VIDEO_FILE:STILL_FILE,TRUE))return;
+    if(!output.pixels)initSurface(&output);
+    lstrcpyW(app.output,path);
+    if(mode==STILL){
+        render(&output,&app.project,app.frame,activeCam(),1920,1080);
+        if(bitmap(path,1920,1080,output.pixels))wsprintfW(app.notice,L"已保存单帧   %s",path);
+        else tell(L"单帧写入失败。");
+        return;
+    }
+    WCHAR dir[MAX_PATH];lstrcpyW(dir,path);
+    int sep=lstrlenW(dir)-1;while(sep>0&&dir[sep]!=L'\\')sep--;
+    dir[sep+1]=0;
+    ULARGE_INTEGER space;
+    U64 raw=6220854ULL*(U32)app.project.frames;
+    if(GetDiskFreeSpaceExW(dir,&space,NULL,NULL)&&space.QuadPart<raw){
+        if(mode==SEQUENCE){tell(L"磁盘可用空间不足以保存完整序列。");return;}
+        if(MessageBoxW(app.window,L"剩余空间小于未压缩画面的估算值，视频可能无法完成。继续？",L"导出",MB_YESNO)!=IDYES)return;
+    }
+    app.done=0;
+    if(mode==SEGMENTS){
+        if(!segmentDirectory()){
+            pauseMovie(&video);tell(L"无法继续分段。请使用原镜头，或另选较短的新路径。");return;
+        }
+    }else if(mode==VIDEO){
+        if(!openMovie(&video,path,&app.project,1920,1080)){
+            tell(L"无法开始。请检查写权限或使用新文件名，旧进度只能由匹配的工程恢复。");return;
+        }
+        app.done=video.next;
+    }else{
+        lstrcatW(app.output,L".frames");
+        if(!CreateDirectoryW(app.output,NULL)){tell(L"无法新建序列目录，请选择新文件名。");return;}
+    }
+    if(pendingRecovery&&*recovery&&storeBook(recovery))pendingRecovery=FALSE;
+    app.mode=mode;
+}
+static int exportMenu(void){
+    HMENU menu=CreatePopupMenu();
+    AppendMenuW(menu,MF_STRING,STILL,L"保存当前机位单帧    BMP");
+    AppendMenuW(menu,MF_STRING,SEQUENCE,L"按时间轴导出序列    BMP");
+    AppendMenuW(menu,MF_STRING,VIDEO,L"导出或继续视频    AVI / MJPEG");
+    AppendMenuW(menu,MF_STRING,SEGMENTS,L"长镜头分段与续作    每 120 帧一段");
+    AppendMenuW(menu,MF_SEPARATOR,0,NULL);
+    AppendMenuW(menu,MF_STRING,SHARE,L"打包分享整个工程    EHP");
+    POINT pos;GetCursorPos(&pos);
+    int choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTALIGN,pos.x,pos.y,0,app.window,NULL);
+    DestroyMenu(menu);return choice;
+}
+static void autoKey(int id,float step){
+    Object *o=selected();
+    Camera *c=&app.project.cam[activeCam()];
+    if(!o&&app.tab!=1)return;
+    int *n=app.tab==1?&c->count:&o->count;
+    Key *keys=app.tab==1?c->keys:o->keys;
+    if(id==KEY_DELETE){
+        if(!delKey(keys,n,app.frame))tell(L"当前帧没有关键帧。");
+        return;
+    }
+    Pose base=app.tab==1?(Pose){c->eye,c->yaw,c->pitch}:o->base;
+    Pose a=evaluate(&base,keys,*n,app.frame);
+    switch(id){
+        case POS_X:case EYE_X:a.position.x+=step;break;
+        case POS_Y:case EYE_Y:a.position.y+=step;break;
+        case POS_Z:case EYE_Z:a.position.z+=step;break;
+        case ANGLE:case YAW:a.angle+=step*50;break;
+        case PITCH:case JOINT:a.pose=clamp(a.pose+step*50,-89,89);break;
+    }
+    if(*n||id==KEY_ADD){
+        if(setKey(keys,n,app.frame,a,app.hold)<0)tell(L"每条轨道最多 32 个关键帧。");
+    }else if(app.tab==1){c->eye=a.position;c->yaw=a.angle;c->pitch=a.pose;}
+    else o->base=a;
+}
+static void adjust(int field,float step){
+    Object *o=selected();Camera *c=&app.project.cam[activeCam()];
+    switch(field){
+        case LIGHT_YAW:app.project.lightAngle+=step*100;break;
+        case FOV:c->fov=clamp(c->fov+step*20,15,105);break;
+        case OFF_X:c->offset.x+=step;break;
+        case OFF_Y:c->offset.y+=step;break;
+        case OFF_Z:c->offset.z+=step;break;
+        case SMOOTH:c->smooth=clamp(c->smooth+step*.5f,0,5);break;
+        case SCALE_X:if(o)o->size.x+=step;break;
+        case SCALE_Y:if(o)o->size.y+=step;break;
+        case SCALE_Z:if(o)o->size.z+=step;break;
+        case DURATION:changeDuration(&app.project,app.project.frames+(step>0?1:-1)*app.project.fps);break;
+        default:autoKey(field,step);break;
+    }
+}
+static void assetAction(int id){
+    WCHAR path[MAX_PATH]=L"";
+    Asset a={0};
+    Object *o=selected();
+    if(id==IMPORT){
+        if(!catalog(app.window,path))return;
+        if(!readAsset(path,&a)){tell(L"资产损坏或格式不支持。");return;}
+        int choice=assetDialog(app.window,path,&a,TRUE);
+        if(!choice)return;
+        if(choice==2&&o&&o->source==a.id){
+            int instance=o->id;*o=a.object;o->id=instance;
+            tell(L"所选实例已切换至指定版本，其他实例未变。");
+        }else{
+            Project *p=&app.project;
+            if(a.object.type==STREET)for(int j=0;j<p->count;j++)if(p->obj[j].type==STREET){
+                tell(L"当前场景已有街区。");return;
+            }
+            int index=insertObject(p,a.object.type,a.object.base.position);
+            if(index<0){tell(L"场景已满。");return;}
+            int instance=p->obj[index].id;
+            p->obj[index]=a.object;p->obj[index].id=instance;
+            selectRow(index);app.tab=0;tell(L"已导入，工程内嵌当前版本。");
+        }
+    }else{
+        if(!o){tell(L"请先选择对象。");return;}
+        if(!pick(app.window,path,ASSET_FILE,TRUE))return;
+        a.object=*o;a.version=id==FORK?1:o->revision+1;
+        a.parent=o->source;a.parentVersion=o->revision;
+        if(!assetDialog(app.window,path,&a,FALSE))return;
+        tell(publishVersion(path,o,id==FORK,a.tags,a.note,a.object.privateOnly)?
+            L"已写入新版本并更新当前实例。":L"发布失败。已有版本不可覆盖，请使用新文件名。");
+    }
+}
+static void edit(int id){
+    Project *p=&app.project;
+    Camera *c=&p->cam[activeCam()];
+    Object *o=selected();
+    WCHAR path[MAX_PATH]=L"";
+    if(id>=LESS){
+        float step=(GetKeyState(VK_SHIFT)&0x8000)?1.f:.1f;
+        adjust(id%100,id>=MORE?step:-step);return;
+    }
+    if(id>=ADD&&id<ADD+TYPES){
+        if(id==ADD+STREET)for(int j=0;j<p->count;j++)if(p->obj[j].type==STREET){
+            tell(L"当前场景已包含街区。");return;
+        }
+        int i=insertObject(p,id-ADD,vec(0,0,0));
+        if(i<0){tell(L"场景对象已达上限。");return;}
+        selectRow(i);app.tab=0;return;
+    }
+    switch(id){
+        case REMOVE:
+            if(o){
+                if(usedSeat(p,o)&&MessageBoxW(app.window,L"删除已使用座位将清空本镜头的排演并释放相关座位，是否继续？",L"删除道具",MB_YESNO|MB_DEFBUTTON2)!=IDYES)break;
+                if(o->type==ACTOR&&p->drama.count&&MessageBoxW(app.window,L"删除演员将同时清空本镜头的排演，是否继续？",L"删除演员",MB_YESNO|MB_DEFBUTTON2)!=IDYES)break;
+                for(int k=0;k<2;k++)if(p->cam[k].target==o->id&&p->cam[k].mode!=FREE){
+                    View last=cameraAt(p,app.frame,k);
+                    Camera *cam=&p->cam[k];
+                    cam->eye=last.eye;cam->count=0;
+                    // Keep the last valid look direction in fixed-camera angles.
+                    Vec dir=unit(sub(last.aim,last.eye));float best=-2;
+                    for(int j=-180;j<=180;j++){
+                        float score=dot(turn(vec(0,1,0),(float)j),dir);
+                        if(score>best){best=score;cam->yaw=(float)j;}
+                    }
+                    best=-2;
+                    for(int j=-89;j<=89;j++){
+                        float score=dot(turn(vec(0,cosine(j*DEG),sine(j*DEG)),cam->yaw),dir);
+                        if(score>best){best=score;cam->pitch=(float)j;}
+                    }
+                }
+                removeObject(p,app.selected);selectRow(minI(app.selected,p->count-1));
+            }break;
+        case DUPLICATE:
+            if(o&&o->type!=STREET){
+                int i=insertObject(p,o->type,o->base.position);
+                if(i<0){tell(L"场景对象已达上限。");break;}
+                int key=p->obj[i].id;p->obj[i]=*o;
+                if(o->type==ACTOR){
+                    Role *role=&p->drama.roles[i];
+                    *role=p->drama.roles[app.selected];
+                    p->profiles[i]=p->profiles[app.selected];
+                    p->faces[i]=p->faces[app.selected];
+                    // Clones inherit casting and wardrobe, not personal secrets.
+                    memset(p->profiles[i].privateFacts,0,sizeof p->profiles[i].privateFacts);
+                    memset(role->memory,0,sizeof role->memory);
+                    wsprintfW(role->name,L"演员%d",key);
+                }
+                p->obj[i].id=key;p->obj[i].base.position.x+=1;
+                for(int k=0;k<o->count;k++)p->obj[i].keys[k].pose.position.x+=1;
+                selectRow(i);
+            }else tell(L"请选择街区以外的对象进行复制。");
+            break;
+        case IMPORT:case PUBLISH:case FORK:assetAction(id);break;
+        case MOTION_SAVE:case MOTION_LOAD:
+            if(!o||o->type!=ACTOR){tell(L"请选择使用内置骨架的演员。");break;}
+            if(pick(app.window,path,MOTION_FILE,id==MOTION_SAVE))
+                tell(motionPreset(path,o,id==MOTION_SAVE)?L"动作预设已处理。":L"请检查骨架版本、授权和文件名。");
+            break;
+        case LIGHT_SAVE:case LIGHT_LOAD:
+            if(pick(app.window,path,LIGHT_FILE,id==LIGHT_SAVE))
+                tell(lightingPreset(path,p,id==LIGHT_SAVE)?L"光照预设已处理。":L"请检查文件格式或改用新文件名。");
+            break;
+        case PRESET_SAVE:
+            if(pick(app.window,path,CAMERA_FILE,TRUE))
+                tell(saveCamera(path,c)?L"机位预设已保存。":L"保存失败，请使用新文件名。");
+            break;
+        case PRESET_LOAD:
+            if(pick(app.window,path,CAMERA_FILE,FALSE)){
+                if(!loadCamera(path,c))tell(L"无效机位预设。");
+                else if(c->mode!=FREE)c->target=o?o->id:0;
+            }break;
+        case COLOR:
+            if(o){
+                static const U32 colors[]={0xe46540,0xf7bc54,0x47aa93,0x478bc0,0x89579b,0xd36389,0xf7e4ce,0x444253};
+                int i=0;while(i<COUNT(colors)&&colors[i]!=o->color)i++;
+                o->color=colors[(i+1)%COUNT(colors)];
+            }break;
+        case AI_CAST:
+            if(!o||o->type!=ACTOR){tell(L"请先选中一位演员，再打开 AI 排演。");break;}
+            if(castDialog(app.window,p,app.selected,&app.frame)){
+                app.cam=-1;
+                tell(L"角色与排演已更新。按空格回放，Ctrl+S 保存工程。");
+            }
+            break;
+        case APPEARANCE:if(o&&o->type==ACTOR)o->appearance=!o->appearance;break;
+        case WALK:if(o)o->walk=!o->walk;break;
+        case MODE:c->mode=(c->mode+1)%4;break;
+        case BIND:if(o){c->target=o->id;if(!c->mode)c->mode=LOOK;}else tell(L"请先选中目标。");break;
+        case KEY_ADD:case KEY_DELETE:
+            if(app.tab==1&&c->mode>=CHASE)tell(L"跟随机位由目标轨道驱动。");
+            else autoKey(id,0);break;
+        case INTERPOLATION:
+            app.hold=!app.hold;
+            if(app.tab==1){
+                for(int i=0;i<c->count;i++)if(c->keys[i].frame==app.frame)c->keys[i].hold=app.hold;
+            }else if(o)for(int i=0;i<o->count;i++)if(o->keys[i].frame==app.frame)o->keys[i].hold=app.hold;
+            break;
+        case CUT:p->cut=p->cut==app.frame?MAX_FRAMES:app.frame;app.cam=-1;break;
+        case NIGHT:p->night=p->night==app.frame?MAX_FRAMES:app.frame;break;
+        case FOG:p->fog=p->fog==app.frame?MAX_FRAMES:app.frame;break;
+        case SEASON:p->season=(p->season+1)%4;break;
+        case FPS:p->fps=p->fps==24?25:p->fps==25?30:24;changeDuration(p,p->frames);break;
+    }
+}
+
+static int shotsMenu(void){
+    HMENU menu=CreatePopupMenu();
+    for(int i=0;i<app.book.count;i++){
+        WCHAR title[72];
+        wsprintfW(title,L"第 %d 集    镜头 %02d",app.book.episode[i],i+1);
+        AppendMenuW(menu,MF_STRING|(app.book.current==i?MF_CHECKED:0),SHOT_SELECT+i,title);
+    }
+    AppendMenuW(menu,MF_SEPARATOR,0,NULL);
+    AppendMenuW(menu,MF_STRING,SHOT_NEW,L"新增空白镜头");
+    AppendMenuW(menu,MF_STRING,SHOT_COPY,L"复制为新镜头");
+    AppendMenuW(menu,MF_STRING,SHOT_CONTINUE,L"接续排演 · 保留站位和记忆");
+    AppendMenuW(menu,MF_STRING,EPISODE_NEW,L"新建一集");
+    AppendMenuW(menu,MF_STRING,SHOT_DELETE,L"删除当前镜头");
+    POINT pos;GetCursorPos(&pos);
+    int choice=TrackPopupMenu(menu,TPM_RETURNCMD,pos.x,pos.y,0,app.window,NULL);
+    DestroyMenu(menu);return choice;
+}
+static void switchShot(int command){
+    Book *b=&app.book;
+    if(!command)return;
+    int dirty=app.dirty;
+    b->shots[b->current]=app.project;
+    if(command>=SHOT_SELECT&&command<SHOT_SELECT+b->count)b->current=command-SHOT_SELECT;
+    else if(command==SHOT_DELETE){
+        if(b->count==1){tell(L"工程至少保留一个镜头。");return;}
+        if(MessageBoxW(app.window,L"永久删除当前镜头？此操作不可撤销。",L"工程",MB_YESNO|MB_DEFBUTTON2)!=IDYES)return;
+        for(int i=b->current;i+1<b->count;i++){
+            b->shots[i]=b->shots[i+1];b->episode[i]=b->episode[i+1];
+        }
+        b->count--;b->current=minI(b->current,b->count-1);
+        memset(&b->shots[b->count],0,sizeof(Project));b->episode[b->count]=0;dirty=1;
+    }else{
+        if(b->count>=SHOTS){tell(L"本版每个工程最多 12 个镜头。");return;}
+        int episode=b->episode[b->current];
+        if(command==EPISODE_NEW){
+            int maxEpisode=0;
+            for(int i=0;i<b->count;i++)maxEpisode=maxI(maxEpisode,b->episode[i]);
+            if(maxEpisode>=SHOTS){tell(L"已到集数上限。");return;}
+            episode=maxEpisode+1;
+        }
+        if(command==SHOT_CONTINUE){
+            if(!continueShot(&app.project,&b->shots[b->count])){
+                tell(L"当前镜头没有完整的表演回合，请先恢复镜头长度。");return;
+            }
+        }else if(command==SHOT_COPY)b->shots[b->count]=app.project;
+        else setup(&b->shots[b->count],0);
+        b->current=b->count++;b->episode[b->current]=episode;
+        dirty=1;
+    }
+    app.project=b->shots[b->current];resetEditor();
+    app.dirty=dirty;pendingRecovery=dirty;
+    tell(command==SHOT_CONTINUE?L"已接续站位、座位和个人记忆。选中演员按 A 开始下一场。":L"已切换镜头。撤销记录仅保留在当前镜头内。导出作用于当前镜头。");
+}
+void dispatch(int id,int x,int y){
+    if(app.mode){
+        if(id==STOP_JOB)endJob(L"已停止。视频可用原工程和原文件名续作，序列保留已完成的图片。");
+        return;
+    }
+    if(!id)return;
+    if(app.tab!=1&&selected()&&selected()->type==ACTOR&&app.project.drama.count&&
+        app.frame>=app.project.drama.beats[0].first&&
+        (id==KEY_ADD||id==KEY_DELETE||id==WALK||id==MOTION_LOAD||id==INTERPOLATION||
+         (id>=LESS&&id%100<=JOINT))){
+        tell(L"该帧由 AI 排演控制。按 A 清空排演后可调整原始轨道。");invalidate();return;
+    }
+    int wasPlaying=app.playing;app.playing=0;
+    Project *p=&app.project;
+    if(id>=CHOOSE&&id<CHOOSE+OBJECTS){selectRow(id-CHOOSE);app.tab=0;}
+    else switch(id){
+        case NEW_PROJECT:case SAMPLE:case OPEN:
+            if(canLeave()){
+                WCHAR path[MAX_PATH]=L"";
+                if(id==OPEN){
+                    if(!pick(app.window,path,PROJECT_FILE,FALSE))break;
+                    if(!restoreBook(path)){tell(L"工程损坏或版本不兼容，原工程已保留。");break;}
+                }else {initBook();if(id==SAMPLE)demoProject(p);else setup(p,0);}
+                clearRecovery();resetEditor();lstrcpyW(app.path,path);
+            }break;
+        case SAVE:case SAVE_AS:if(saveAs(id==SAVE_AS))clearRecovery();break;
+        case GUIDE:guide();break;
+        case SHOTS_MENU:switchShot(shotsMenu());break;
+        case SHOT_COPY:case SHOT_NEW:case EPISODE_NEW:case SHOT_CONTINUE:switchShot(id);break;
+        case EXPORT:{int mode=exportMenu();if(mode)beginJob(mode);break;}
+        case PLAY:
+            if(!wasPlaying){
+                if(app.frame==p->frames-1)app.frame=0;
+                app.started=ticks();app.startFrame=app.frame;app.playing=1;
+            }break;
+        case PREV:app.frame--;break;
+        case NEXT:app.frame++;break;
+        case REWIND:app.frame=0;break;
+        case END_FRAME:app.frame=p->frames-1;break;
+        case SEEK:{
+            int width=maxI(1,app.track.right-app.track.left);
+            app.frame=((x-app.track.left)*(p->frames-1)+width/2)/width;break;
+        }
+        case VIEWPORT:{
+            RECT a=app.area;
+            int u=(x-a.left)*app.viewport.w/(a.right-a.left);
+            int v=(y-a.top)*app.viewport.h/(a.bottom-a.top);
+            if(u>=0&&v>=0&&u<app.viewport.w&&v<app.viewport.h){
+                int i=findObject(p,app.viewport.ids[v*app.viewport.w+u]);
+                if(i>=0){selectRow(i);app.tab=0;}
+            }
+            break;
+        }
+        case UNDO:case REDO:{
+            int *n=id==UNDO?&app.history:&app.future;
+            if(*n){
+                remember(id==UNDO?redo:history,id==UNDO?&app.future:&app.history,p);
+                *p=(id==UNDO?history:redo)[--*n];app.dirty=1;pendingRecovery=TRUE;
+                selectRow(minI(p->count-1,app.selected));
+            }break;
+        }
+        case SCROLL_UP:app.first--;break;
+        case SCROLL_DOWN:app.first++;break;
+        case QUALITY:app.quality=(app.quality+1)%4;break;
+        case CAM_A:case CAM_B:app.cam=id-CAM_A;app.tab=1;break;
+        case AUTO_CAM:app.cam=-1;break;
+        case TAB_ITEM:case TAB_CAMERA:case TAB_SHOT:app.tab=id-TAB_ITEM;break;
+        default:before=*p;edit(id);changed();break;
+    }
+    seekTo(app.frame);
+}
+static void action(int id,int x,int y){
+    if(modal||(app.drag==2&&id!=SEEK))return;
+    modal=1;dispatch(id,x,y);modal=0;
+}
+static int shortcut(WPARAM key){
+    if(GetKeyState(VK_CONTROL)&0x8000){
+        switch(key){
+            case 'O':return OPEN;
+            case 'N':return NEW_PROJECT;
+            case 'S':return SAVE;
+            case 'Z':return UNDO;
+            case 'Y':return REDO;
+        }
+    }else switch(key){
+        case VK_SPACE:return PLAY;
+        case VK_LEFT:return PREV;
+        case VK_RIGHT:return NEXT;
+        case VK_HOME:return REWIND;
+        case VK_END:return END_FRAME;
+        case VK_DELETE:return REMOVE;
+        case VK_ESCAPE:return STOP_JOB;
+        case VK_F1:return GUIDE;
+        case 'A':return AI_CAST;
+        case 'K':return KEY_ADD;
+    }
+    return 0;
+}
+// Drag against the plane through the selected point, using the original camera.
+static Vec dragRight,dragUp;
+static int dragX,dragY;
+static void beginDrag(int x,int y){
+    Object *o=selected();Surface *s=&app.viewport;
+    if(!o||o->type==STREET||o->type==GROUND||app.mode)return;
+    if(o->type==ACTOR&&app.project.drama.count&&app.frame>=app.project.drama.beats[0].first)return;
+    int u=(x-app.area.left)*s->w/(app.area.right-app.area.left);
+    int v=(y-app.area.top)*s->h/(app.area.bottom-app.area.top);
+    if((U32)u>=(U32)s->w||(U32)v>=(U32)s->h||s->ids[v*s->w+u]!=o->id)return;
+    float scale=(float)s->h/((float)(app.area.bottom-app.area.top)*s->focal*s->depth[v*s->w+u]);
+    dragRight=mul(s->right,scale);dragUp=mul(s->up,scale);
+    dragX=x;dragY=y;before=app.project;app.drag=2;
+    SetCapture(app.window);
+}
+static void moveDrag(int x,int y){
+    if(x==dragX&&y==dragY)return;
+    Object *o=selected();
+    if(!o)return;
+    Pose a=atFrame(&before.obj[app.selected],app.frame);
+    Vec delta=add(mul(dragRight,(float)(x-dragX)),mul(dragUp,(float)(dragY-y)));
+    a.position=add(a.position,delta);
+    if(o->count){
+        if(setKey(o->keys,&o->count,app.frame,a,app.hold)<0)tell(L"已达到关键帧上限。");
+    }else o->base=a;
+    if(!validObject(o))*o=before.obj[app.selected];
+    invalidate();
+}
+static void finishDrag(void){
+    if(app.drag==2)changed();
+    app.drag=0;
+}
+static LRESULT CALLBACK procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
+    int x=(short)LOWORD(lp),y=(short)HIWORD(lp);
+    switch(msg){
+        case WM_GETMINMAXINFO:{
+            MINMAXINFO *m=(MINMAXINFO *)lp;
+            m->ptMinTrackSize.x=1040;m->ptMinTrackSize.y=675;return 0;
+        }
+        case WM_SIZE:
+            if(wp!=SIZE_MINIMIZED){app.w=LOWORD(lp);app.h=HIWORD(lp);InvalidateRect(hwnd,NULL,FALSE);}
+            return 0;
+        case WM_ERASEBKGND:return 1;
+        case WM_PAINT:{
+            PAINTSTRUCT ps;HDC dc=BeginPaint(hwnd,&ps);
+            if(app.w&&app.h){
+                paint();BitBlt(dc,0,0,app.w,app.h,app.dc,0,0,SRCCOPY);
+            }
+            EndPaint(hwnd,&ps);return 0;
+        }
+        case WM_TIMER:
+            if(modal||app.drag)return 0;
+            if(wp==2){
+                if(*recovery&&pendingRecovery){
+                    if(storeBook(recovery))pendingRecovery=FALSE;
+                    else tell(L"自动恢复文件写入失败，请手动保存。");
+                }
+            }else if(app.mode)exportStep();
+            else if(app.playing){
+                int i=app.startFrame+(int)((ticks()-app.started)*(U32)app.project.fps/1000);
+                if(i>=app.project.frames)app.playing=0;
+                if(i!=app.frame)seekTo(i);
+            }else if(!app.quality&&!app.renderNeeded&&app.refineAt&&ticks()>=app.refineAt){
+                app.renderNeeded=2;
+                InvalidateRect(hwnd,NULL,FALSE);
+            }
+            return 0;
+        case WM_LBUTTONDOWN:{
+            int id=hitAt(x,y);
+            if(id==SEEK){SetCapture(hwnd);app.drag=1;}
+            action(id,x,y);
+            if(id==VIEWPORT)beginDrag(x,y);
+            return 0;
+        }
+        case WM_LBUTTONUP:finishDrag();ReleaseCapture();return 0;
+        case WM_CAPTURECHANGED:finishDrag();return 0;
+        case WM_MOUSEMOVE:{
+            int id=hitAt(x,y);
+            if(app.drag==1)action(SEEK,x,y);
+            if(app.drag==2)moveDrag(x,y);
+            if(id!=app.hover){app.hover=id;InvalidateRect(hwnd,NULL,FALSE);}
+            return 0;
+        }
+        case WM_MOUSEWHEEL:action((short)HIWORD(wp)>0?LESS+FOV:MORE+FOV,0,0);return 0;
+        case WM_KEYDOWN:
+            if(modal)return 0;
+            if(!(lp&(1L<<30))||wp==VK_LEFT||wp==VK_RIGHT)action(shortcut(wp),0,0);
+            return 0;
+        case WM_CLOSE:
+            if(modal)return 0;
+            finishDrag();modal=1;
+            if(!app.mode||MessageBoxW(hwnd,L"停止当前导出并退出？",L"导出",MB_YESNO)==IDYES){
+                if(canLeave()){
+                    if(app.mode==VIDEO||app.mode==SEGMENTS)pauseMovie(&video);
+                    clearRecovery();DestroyWindow(hwnd);
+                }
+            }
+            modal=0;return 0;
+        case WM_DESTROY:PostQuitMessage(0);return 0;
+    }
+    return DefWindowProcW(hwnd,msg,wp,lp);
+}
+int studio(void){
+    SetProcessDPIAware();
+    HINSTANCE instance=GetModuleHandleW(NULL);
+    WNDCLASSW wc={0};
+    wc.lpfnWndProc=procedure;wc.hInstance=instance;wc.lpszClassName=L"EH.Studio.Native";
+    wc.hCursor=LoadCursorW(NULL,IDC_ARROW);
+    if(!RegisterClassW(&wc))return 2;
+    initEditor(TRUE);
+    WCHAR folder[MAX_PATH];
+    HANDLE lock=NULL;
+    if(privateFolder(folder)){
+        WCHAR path[MAX_PATH];wsprintfW(path,L"%s\\editor.lock",folder);
+        lock=CreateFileW(path,GENERIC_WRITE,0,NULL,OPEN_ALWAYS,0,NULL);
+        if(lock!=INVALID_HANDLE_VALUE){
+            wsprintfW(recovery,L"%s\\recovery.ehp",folder);
+            if(GetFileAttributesW(recovery)!=INVALID_FILE_ATTRIBUTES&&
+                MessageBoxW(NULL,L"检测到上次中断的编辑。恢复工程？",L"电子好莱坞",MB_YESNO)==IDYES&&
+                restoreBook(recovery)){resetEditor();app.dirty=1;}
+        }
+    }
+    app.window=CreateWindowW(wc.lpszClassName,L"电子好莱坞    /    Electronic Hollywood",
+        WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,1280,760,NULL,NULL,instance,NULL);
+    if(!app.window)return 3;
+    ULONGLONG installedKiB=0;
+    if(GetPhysicallyInstalledSystemMemory(&installedKiB)&&installedKiB<16ULL*1024*1024)
+        tell(L"最低支持 16 GB 安装内存。系统报告的安装容量偏低，请及时保存。");
+    if(!*recovery)tell(L"此窗口自动恢复不可用，请及时手动保存。");
+    ShowWindow(app.window,SW_MAXIMIZE);UpdateWindow(app.window);
+    SetTimer(app.window,1,12,NULL);SetTimer(app.window,2,10000,NULL);
+    MSG msg;
+    while(GetMessageW(&msg,NULL,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
+    disposeUI();
+    if(lock&&lock!=INVALID_HANDLE_VALUE)CloseHandle(lock);
+    return 0;
+}
+BOOL drawTest(const WCHAR *path){
+    initEditor(FALSE);app.w=1366;app.h=705;paint();GdiFlush();
+    if(app.viewport.w!=1280||!bitmap(path,app.w,app.h,app.image))return FALSE;
+    dispatch(APPEARANCE,0,0);
+    if(!app.project.obj[1].appearance)return FALSE;
+    dispatch(UNDO,0,0);
+    if(app.project.obj[1].appearance)return FALSE;
+    U32 original=digest(&app.project,sizeof app.project);
+    dispatch(ADD+BOX,0,0);dispatch(MORE+POS_X,0,0);dispatch(UNDO,0,0);dispatch(UNDO,0,0);
+    if(original!=digest(&app.project,sizeof app.project))return FALSE;
+    dispatch(SEEK,app.track.right,0);
+    if(app.frame!=119||activeCam()!=1)return FALSE;
+    dispatch(CHOOSE+1,0,0);dispatch(REMOVE,0,0);paint();
+    if(!app.viewport.missing)return FALSE;
+    dispatch(UNDO,0,0);dispatch(CAM_A,0,0);dispatch(KEY_ADD,0,0);
+    if(app.project.cam[0].count!=1)return FALSE;
+    dispatch(SHOT_COPY,0,0);
+    if(app.book.count!=2||app.book.current!=1)return FALSE;
+    dispatch(ADD+COLUMN,0,0);
+    dispatch(EPISODE_NEW,0,0);
+    if(app.book.episode[2]!=2||app.project.count||!storeBook(L"Series.ehp"))return FALSE;
+    initBook();
+    if(!restoreBook(L"Series.ehp")||app.book.shots[1].count!=4||app.book.shots[0].count!=3)return FALSE;
+    switchShot(SHOT_SELECT);
+    if(app.project.count!=3||app.frame!=0)return FALSE;
+    if(!shareBook(L"Public.ehp",&app.book))return FALSE;
+    app.book.shots[1].obj[1].privateOnly=1;
+    if(shareBook(L"Restricted.ehp",&app.book))return FALSE;
+    // Exercise the real window procedure, including Win32 input routing, without showing a GUI.
+    HINSTANCE inst=GetModuleHandleW(NULL);
+    WNDCLASSW wc={0};wc.hInstance=inst;wc.lpfnWndProc=procedure;wc.lpszClassName=L"EH.Smoke";
+    if(!RegisterClassW(&wc))return FALSE;
+    HWND w=CreateWindowW(wc.lpszClassName,L"Smoke",WS_OVERLAPPEDWINDOW,0,0,1366,740,NULL,NULL,inst,NULL);
+    if(!w)return FALSE;
+    app.window=w;
+    if(!castControlTest(w)||shortcut('A')!=AI_CAST||hitAt(450,78)!=AI_CAST)return FALSE;
+    SendMessageW(w,WM_KEYDOWN,VK_RIGHT,0);
+    if(app.frame!=1)return FALSE;
+    SendMessageW(w,WM_KEYDOWN,VK_HOME,0);
+    paint();
+    if(hitAt(214,78)!=AUTO_CAM||hitAt(30,118)!=CHOOSE)return FALSE;
+    app.refineAt=1;SendMessageW(w,WM_TIMER,1,0);
+    paint();
+    if(app.viewport.w!=1280||app.refineAt)return FALSE;
+    SendMessageW(w,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(30,118));
+    if(app.selected!=0)return FALSE;
+    dispatch(CAM_B,0,0);dispatch(END_FRAME,0,0);paint();GdiFlush();
+    if(!bitmap(L"Follow.bmp",app.w,app.h,app.image))return FALSE;
+    app.project.frames=121;
+    lstrcpyW(app.output,L"Long.avi");
+    app.done=0;
+    if(!segmentDirectory()||video.frames!=120)return FALSE;
+    // A changed shot must never inherit the former segment directory.
+    pauseMovie(&video);
+    lstrcpyW(app.output,L"Long.avi");app.project.frames=122;
+    if(segmentDirectory())return FALSE;
+    if(!loadProject(L"Harbor-AI.ehp",&app.project))return FALSE;
+    resetEditor();app.frame=66;app.renderNeeded=2;
+    tell(L"排演回放   ·   中文对白和行动已保存在镜头中。按 A 查看角色记忆。");
+    paint();GdiFlush();
+    if(!bitmap(L"AI-Studio.bmp",app.w,app.h,app.image))return FALSE;
+    initBook();
+    if(!loadProject(L"Cafe.ehp",&app.project))return FALSE;
+    resetEditor();app.frame=110;app.renderNeeded=2;
+    tell(L"咖啡馆排演   ·   点击镜头菜单中的「接续排演」保留角色站位和个人记忆。");
+    paint();GdiFlush();
+    if(hitAt(559,76)!=ADD+CHAIR||!bitmap(L"Cafe-Studio.bmp",app.w,app.h,app.image))return FALSE;
+    dispatch(SHOT_CONTINUE,0,0);
+    if(app.book.count!=2||app.project.drama.count||seatAt(&app.project,2,0)!=-4)return FALSE;
+    if(!storeBook(L"Cafe-series.ehp")||!restoreBook(L"Cafe-series.ehp"))return FALSE;
+    if(app.book.shots[0].drama.count!=4||!app.project.prior[1].notes[0])return FALSE;
+    dispatch(CHOOSE,0,0);
+    float seatX=app.project.obj[1].base.position.x;
+    dispatch(MORE+POS_X,0,0);
+    if(seatAt(&app.project,2,0)!=-4||app.project.obj[1].base.position.x<=seatX)return FALSE;
+    dispatch(UNDO,0,0);
+    if(seatAt(&app.project,2,0)!=-4||app.project.obj[1].base.position.x!=seatX)return FALSE;
+    dispatch(ADD+CHAIR,0,0);
+    if(!selected()||selected()->type!=CHAIR)return FALSE;
+    DestroyWindow(w);disposeUI();return TRUE;
+}

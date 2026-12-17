@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Electronic Hollywood V1.0 开源与许可证合规指南</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0;
+    --head: #f6f8fa; --accent: #0969da; --red: #cf222e; --amber: #9a6700; --green: #1a7f37;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #3d444d;
+      --head: #151b23; --accent: #4493f8; --red: #f85149; --amber: #d29922; --green: #3fb950; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+    font: 15px/1.7 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+  main { max-width: 1080px; margin: 0 auto; padding: 32px 24px 64px; }
+  h1 { font-size: 28px; margin: 0 0 4px; }
+  h2 { font-size: 21px; margin: 40px 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  h3 { font-size: 17px; margin: 24px 0 8px; }
+  p.meta { color: var(--muted); margin: 0 0 24px; }
+  nav { background: var(--head); border: 1px solid var(--line); border-radius: 8px; padding: 12px 20px; }
+  nav ol { margin: 0; padding-left: 20px; columns: 2; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0 16px; font-size: 14px; }
+  th, td { border: 1px solid var(--line); padding: 7px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--head); white-space: nowrap; }
+  code { font-family: Consolas, "SFMono-Regular", monospace; font-size: 13px;
+    background: var(--head); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+  pre { background: var(--head); border: 1px solid var(--line); border-radius: 6px;
+    padding: 12px 16px; overflow-x: auto; font-size: 13px; line-height: 1.5; }
+  pre code { border: 0; padding: 0; background: none; }
+  .warn { border: 1px solid var(--line); border-left: 4px solid var(--red);
+    border-radius: 6px; padding: 10px 16px; margin: 12px 0; }
+  .note { border: 1px solid var(--line); border-left: 4px solid var(--amber);
+    border-radius: 6px; padding: 10px 16px; margin: 12px 0; }
+  .ok { border: 1px solid var(--line); border-left: 4px solid var(--green);
+    border-radius: 6px; padding: 10px 16px; margin: 12px 0; }
+  .summary { background: var(--head); border: 1px solid var(--line); border-radius: 8px; padding: 12px 20px; }
+  ul.checklist { list-style: none; padding-left: 0; }
+  ul.checklist li::before { content: "☐ "; color: var(--muted); }
+  footer { margin-top: 48px; color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+<h1>Electronic Hollywood V1.0 开源与许可证合规指南</h1>
+<p class="meta">依据：PRD V1.0 第 2、9、17、18 章　｜　整理日期：2026-11-18　｜　状态：供法律审查和阶段 1 初始化使用</p>
+
+<nav>
+<ol>
+  <li><a href="#intro">开源范围与三层许可证</a></li>
+  <li><a href="#platform">平台代码许可证选型</a></li>
+  <li><a href="#deps">第三方依赖许可证审查</a></li>
+  <li><a href="#ue">Unreal Engine 与开源的边界</a></li>
+  <li><a href="#asset">用户资产许可证管理</a></li>
+  <li><a href="#realworld">真实场景的权利与合规</a></li>
+  <li><a href="#contrib">贡献者协议</a></li>
+  <li><a href="#file">仓库文件清单</a></li>
+  <li><a href="#check">合规自检清单</a></li>
+  <li><a href="#workflow">许可证变更流程</a></li>
+  <li><a href="#risk">法律风险与待确认事项</a></li>
+  <li><a href="#sources">参考来源</a></li>
+  <li><a href="#action">阶段 1 行动清单</a></li>
+</ol>
+</nav>
+
+<div class="warn">
+<p><strong>免责声明：</strong>本文档是技术团队基于公开资料和常见开源实践整理的合规建议，<strong>不构成法律意见</strong>。涉及许可证选择、第三方授权、知识产权和测绘法规的决策，必须咨询专业律师。</p>
+</div>
+
+<h2 id="intro">1. 开源范围与三层许可证</h2>
+<p>PRD 2.1 节明确："平台代码采用开源方式发布"，但"平台代码开源不意味着所有用户资产自动开源"（PRD 9.1）。本项目涉及三个层次的许可证，必须分别管理：</p>
+
+<table>
+<tr><th>层次</th><th>内容</th><th>版权人</th><th>许可证</th><th>约束对象</th></tr>
+<tr><td>1. 平台代码</td><td>Web 应用、API、Worker、平台插件、基础设施代码</td><td>Electronic Hollywood 项目</td><td>待选（建议 Apache-2.0）</td><td>使用、修改、分发平台代码的人</td></tr>
+<tr><td>2. 第三方依赖</td><td>Next.js、NestJS、PostgreSQL、UE5 等</td><td>各自的版权人</td><td>MIT、BSD、PostgreSQL License、UE EULA 等</td><td>Electronic Hollywood 项目</td></tr>
+<tr><td>3. 用户资产</td><td>用户上传的场景、角色、道具、动画</td><td>资产上传者</td><td>用户自选（CC-BY、CC0、MIT、私有等）</td><td>下载和使用资产的人</td></tr>
+</table>
+
+<p>PRD 原则 8："授权清晰：平台代码许可证与用户资产许可证必须分开。"</p>
+
+<h2 id="platform">2. 平台代码许可证选型</h2>
+<p>平台代码许可证在阶段 1 初始化仓库时必须确定，一旦有外部贡献者加入，变更许可证的难度会急剧上升。</p>
+
+<h3>2.1 候选许可证对比</h3>
+<table>
+<tr><th>许可证</th><th>商用</th><th>衍生作品开源义务</th><th>专利授予</th><th>代表项目</th><th>适用场景</th></tr>
+<tr><td>MIT</td><td>✓</td><td>✗</td><td>✗</td><td>React、Vue、Express</td><td>最宽松，鼓励最广泛采用</td></tr>
+<tr><td>Apache-2.0</td><td>✓</td><td>✗</td><td>✓</td><td>Kubernetes、TensorFlow、Android</td><td>明确专利授权，商业友好</td></tr>
+<tr><td>GPL-3.0</td><td>✓</td><td>✓（分发衍生作品时必须开源）</td><td>✓</td><td>Bash、GIMP（Linux 内核是 GPL-2.0）</td><td>要求分发的衍生作品也开源</td></tr>
+<tr><td>AGPL-3.0</td><td>✓</td><td>✓（通过网络提供服务也算）</td><td>✓</td><td>Grafana、Mastodon、Nextcloud</td><td>防止他人修改后做成闭源云服务</td></tr>
+<tr><td>SSPL</td><td>✓</td><td>✓（提供服务时整个服务栈都要开源）</td><td>—</td><td>MongoDB（2018 年起）</td><td>阻止云厂商托管；OSI 不认可为开源许可证</td></tr>
+<tr><td>双许可（GPL/AGPL + 商业许可）</td><td>✓</td><td>开源版有开源义务，购买商业许可可以免除</td><td>取决于所选许可证</td><td>Qt、MySQL</td><td>项目方必须有权对全部代码再授权，通常要求贡献者签 CLA</td></tr>
+</table>
+
+<h3>2.2 推荐方案</h3>
+<div class="ok">
+<p><strong>推荐：Apache License 2.0</strong></p>
+<ul>
+  <li><strong>商业友好：</strong>企业、云厂商、独立开发者都可以自由使用和修改，不必开源自己的衍生作品，符合 PRD"开源、开放、社区共建"的定位。</li>
+  <li><strong>明确的专利授权：</strong>第 3 条规定，每个贡献者把自己贡献部分涉及的专利授权给所有使用者；起诉本项目侵犯专利的人会失去这项授权。它只覆盖贡献者自己的专利，不能免除第三方专利（例如 H.264 编码专利）。</li>
+  <li><strong>要求标记修改：</strong>分发修改后的文件时必须注明修改过，用户能区分官方版本和他人修改的版本。</li>
+  <li><strong>与技术栈兼容：</strong>Next.js（MIT）、NestJS（MIT）、PostgreSQL（PostgreSQL License）都可以和 Apache-2.0 组合。</li>
+</ul>
+</div>
+
+<div class="note">
+<p><strong>备选：MIT License</strong></p>
+<p>如果希望许可证尽可能简短（3 段），选 MIT。缺点是没有明确的专利授权条款，未来有专利纠纷时不如 Apache-2.0 清晰。</p>
+</div>
+
+<div class="warn">
+<p><strong>不推荐：AGPL-3.0 或 SSPL</strong></p>
+<p>AGPL 要求：任何人修改平台后通过网络向用户提供服务，都必须向这些用户提供修改后的源代码。不少企业的合规政策禁止使用 AGPL 软件（例如 Google），平台被企业采用的可能会降低。如果团队最看重的是防止他人把平台改成闭源云服务，AGPL 是合理选择，这需要团队明确取舍。SSPL 不被 OSI（开源促进会）认可为开源许可证，不应使用。</p>
+</div>
+
+<h3>2.3 未来商业化的两种模式</h3>
+<table>
+<tr><th>模式</th><th>做法</th><th>前提</th></tr>
+<tr><td>开源核心（Open Core）</td><td>平台主体用 Apache-2.0 开源；企业功能（如私有部署管理、单点登录、审计报表）放在单独的闭源仓库，按商业许可销售；另外可以卖托管服务和技术支持</td><td>闭源部分只能包含项目方自己拥有版权的代码</td></tr>
+<tr><td>双许可</td><td>开源版用 GPL 或 AGPL；不愿履行开源义务的客户购买商业许可</td><td>项目方必须有权对全部代码再授权，外部贡献者需要签 CLA</td></tr>
+</table>
+<p>Apache-2.0 和 MIT 本身已经允许闭源商用，在它们之上再卖“商业许可”没有意义，所以选了 Apache-2.0 就只适合开源核心模式。阶段 1 只需要决定是否保留商业化的可能，因为它会影响第 7 章选 DCO 还是 CLA。</p>
+
+<h2 id="deps">3. 第三方依赖许可证审查</h2>
+<p>平台代码使用第三方开源组件时，必须遵守它们的许可证，并确保与平台许可证兼容。</p>
+
+<h3>3.1 主要依赖许可证清单</h3>
+<table>
+<tr><th>组件</th><th>许可证</th><th>与 Apache-2.0 兼容性</th><th>说明</th></tr>
+<tr><td>Next.js</td><td>MIT</td><td>✓</td><td>—</td></tr>
+<tr><td>React</td><td>MIT</td><td>✓</td><td>—</td></tr>
+<tr><td>NestJS</td><td>MIT</td><td>✓</td><td>—</td></tr>
+<tr><td>TypeScript</td><td>Apache-2.0</td><td>✓</td><td>—</td></tr>
+<tr><td>PostgreSQL</td><td>PostgreSQL License（类 BSD）</td><td>✓</td><td>—</td></tr>
+<tr><td>Valkey</td><td>BSD 3-Clause</td><td>✓</td><td>Redis 8 的宽松许可替代品</td></tr>
+<tr><td>Redis 8</td><td>AGPL-3.0 / RSALv2 / SSPLv1（三选一）</td><td>⚠️</td><td>不修改、作为独立服务通过网络使用时，不影响平台代码的许可证；如果修改 Redis 并对外提供服务，要公开修改。想完全避免这类问题就用 Valkey</td></tr>
+<tr><td>BullMQ</td><td>MIT</td><td>✓</td><td>—</td></tr>
+<tr><td>Prisma / Drizzle ORM</td><td>Apache-2.0 / Apache-2.0</td><td>✓</td><td>—</td></tr>
+<tr><td>SeaweedFS</td><td>Apache-2.0</td><td>✓</td><td>对象存储</td></tr>
+<tr><td>NVIDIA GeForce 驱动</td><td>NVIDIA 专有许可</td><td>不涉及（不分发）</td><td>许可条款禁止数据中心部署（区块链处理除外）。云端和机房节点必须用数据中心 GPU，GeForce RTX 只用于本地开发机</td></tr>
+<tr><td>Garage</td><td>AGPL-3.0</td><td>⚠️</td><td>另一个 S3 兼容存储。不修改、通过 S3 API 使用时不影响平台代码；本项目默认选 SeaweedFS</td></tr>
+<tr><td>FFmpeg</td><td>LGPL-2.1+；启用 libx264 等组件后为 GPL-2.0+</td><td>✓（独立进程调用）</td><td>以命令行进程调用，不链接 FFmpeg 库，平台代码不受影响。如果在公开发布的 Docker 镜像里附带 FFmpeg，需要提供对应的源码或获取方式。H.264/H.265 还涉及专利，见第 11 章</td></tr>
+<tr><td>three.js</td><td>MIT</td><td>✓</td><td>—</td></tr>
+<tr><td>Playwright</td><td>Apache-2.0</td><td>✓</td><td>—</td></tr>
+</table>
+
+<h3>3.2 AGPL 组件处理原则</h3>
+<div class="warn">
+<p><strong>AGPL 传染性：</strong>如果平台代码和 AGPL 组件构成"一个程序"（链接、派生、紧耦合），平台代码也必须 AGPL。通过网络协议（TCP、HTTP、Redis 协议）通信的独立程序，不构成"一个程序"。</p>
+</div>
+<p><strong>安全做法：</strong></p>
+<ul>
+  <li>只通过 Docker、网络端口或命令行调用 AGPL 组件，不把它们的代码或库链接进平台代码。</li>
+  <li>AGPL 组件作为独立容器运行，不把它们的源码放进平台仓库（只放 Docker Compose 配置）。</li>
+  <li>优先选择宽松许可的替代品（Redis 8 → Valkey，Garage → SeaweedFS）。</li>
+</ul>
+
+<h3>3.3 自动化许可证扫描</h3>
+<p>在 CI 中加入许可证扫描步骤，检测新依赖的许可证是否兼容：</p>
+<pre><code># 列出生产依赖的许可证（pnpm 自带）
+pnpm licenses list --prod
+
+# package.json scripts：不在允许列表中的许可证会让 CI 失败
+"license:check": "license-checker-rseidelsohn --production --onlyAllow 'MIT;Apache-2.0;BSD-2-Clause;BSD-3-Clause;ISC;0BSD;Unlicense;CC0-1.0;BlueOak-1.0.0;CC-BY-4.0;Python-2.0' --summary"</code></pre>
+<p>AGPL、GPL、SSPL 不在允许列表中，出现时 CI 检查失败，需要人工评审后加入例外。允许列表里的 <code>CC-BY-4.0</code> 是为了 Next.js 依赖的 caniuse-lite 数据包，漏掉它会导致检查一直失败。</p>
+
+<h2 id="ue">4. Unreal Engine 与开源的边界</h2>
+<p>Unreal Engine 不是开源软件。Epic 允许被许可人查看源码、编译、修改引擎，这是 EULA 授予的权利，不是开源许可证。</p>
+
+<h3>4.1 EULA 核心限制（要点转述，以 EULA 原文为准）</h3>
+<div class="warn">
+<ul>
+  <li><strong>引擎代码不能公开分发。</strong>引擎源码（包括你修改过的版本）只能分享给同样接受了 EULA 的被许可人，例如通过 Epic 在 GitHub 上的私有仓库网络。</li>
+  <li><strong>分发给最终用户的产品不能包含 Engine Tools。</strong>Engine Tools 包括 Unreal Editor 等编辑工具，以及 <code>Developer</code>、<code>Editor</code> 目录下的代码和模块。</li>
+  <li>你们自己写的插件代码版权归你们，可以用 Apache-2.0 开源。插件里不能复制引擎源码片段。</li>
+</ul>
+</div>
+
+<h3>4.2 可以开源的内容</h3>
+<table>
+<tr><th>可以</th><th>不可以</th></tr>
+<tr><td>✓ 你们自研的平台插件源代码（C++、Blueprint）</td><td>✗ UE 引擎二进制文件（UnrealEditor.exe、Binaries/、DLLs）</td></tr>
+<tr><td>✓ 项目配置（.uproject、DefaultEngine.ini、Config/）</td><td>✗ UE 引擎源代码（即使你修改过）</td></tr>
+<tr><td>✓ 自有的测试资产（场景、角色、材质）</td><td>✗ UE 自带的 Starter Content、模板内容</td></tr>
+<tr><td>✓ 指向 UE 引擎路径的符号引用（如 EngineAssociation: "5.8"）</td><td>✗ UE 引擎插件源码（即使是官方插件）</td></tr>
+<tr><td>✓ README 说明如何安装 UE 5.8</td><td>✗ Fab 商城购买的资产（源格式不能再分发）</td></tr>
+<tr><td>✓ UE 工程的 Git 仓库（只包含上述内容）</td><td>✗ Megascans 资产（Cook 后可以打包到产品，源文件不能分享）</td></tr>
+</table>
+
+<h3>4.3 仓库结构建议</h3>
+<pre><code>electronic-hollywood/
+├── apps/                   # Web、API、Worker（开源，Apache-2.0）
+├── packages/               # 共享库（开源）
+├── infrastructure/         # Docker、K8s 配置（开源）
+├── unreal/                 # UE 工程目录（开源，但不包含引擎）
+│   ├── ElectronicHollywood.uproject   # 工程配置（开源）
+│   ├── Config/             # 引擎和项目配置（开源）
+│   ├── Content/            # 自有资产（开源，小型测试资产）
+│   ├── Plugins/            # 平台自研插件（开源）
+│   │   ├── PlatformBridge/
+│   │   ├── AssetRuntime/
+│   │   └── ShotSystem/
+│   ├── Source/             # C++ 源码（开源）
+│   ├── .gitignore          # 忽略 Binaries/、Intermediate/、Saved/、DerivedDataCache/
+│   └── README.md           # "需要自行安装 UE 5.8.x，从 Epic Games Launcher 或 GitHub"
+├── docs/
+├── LICENSE                 # Apache-2.0 全文
+├── NOTICE                  # 第三方依赖和商标声明
+├── CONTRIBUTING.md         # 贡献者协议和流程
+└── README.md</code></pre>
+
+<h3>4.4 README 中的引擎安装说明</h3>
+<pre><code>## 开发环境要求
+
+### Unreal Engine 5.8
+
+本项目基于 Unreal Engine 5.8 开发。**引擎不包含在本仓库中**，你需要自行安装：
+
+**方式 1：Epic Games Launcher（推荐）**
+1. 安装 [Epic Games Launcher](https://www.unrealengine.com/download)
+2. 登录后在"虚幻引擎"选项卡安装 5.8.x（当前锁定版本：5.8.4）
+
+**方式 2：从源码编译**
+1. 将你的 GitHub 账号关联到 Epic 账号（[说明](https://www.unrealengine.com/ue-on-github)）
+2. 克隆 [UnrealEngine 仓库](https://github.com/EpicGames/UnrealEngine) 的 5.8 分支
+3. 按官方文档编译引擎
+
+安装完成后，右键 `unreal/ElectronicHollywood.uproject` 选择"生成项目文件"，然后用 Visual Studio 或 Rider 打开。
+
+### 许可证
+
+Electronic Hollywood 的代码采用 Apache License 2.0 开源。Unreal Engine 受 Epic 的 EULA 约束，请在安装时仔细阅读。</code></pre>
+
+<h3>4.5 Fab 商城内容的处理</h3>
+<div class="warn">
+<p><strong>Fab Standard License 核心限制：</strong>不能以源格式（未 Cook 的 <code>.uasset</code>、<code>.fbx</code>、纹理）再分发资产。可以打包到你的产品中（Cook 后的 Pak），但不能提取后作为独立资产分享。</p>
+</div>
+<p><strong>对本项目的影响：</strong></p>
+<ul>
+  <li>平台自带的测试资产只能用 CC0 素材、自己制作，或者用 Blender 开源资产。</li>
+  <li>用户上传 Fab 内容时，资产流水线要检测并拒绝（技术实现：Manifest 中要求用户声明素材来源，结合资产指纹库比对）。</li>
+  <li>天气和环境系统不使用 Fab 插件（如 Ultra Dynamic Sky），基于引擎内置功能自己实现（技术栈文档已说明）。</li>
+</ul>
+
+<h3>4.6 UE 的商业授权费用</h3>
+<p>平台代码开源，不等于使用 UE 免费。Epic 目前的公开条款：</p>
+<table>
+<tr><th>情况</th><th>费用</th></tr>
+<tr><td>学生、教育者、个人，或上一年总收入低于 100 万美元的公司</td><td>免费</td></tr>
+<tr><td>游戏和运行时应用（向第三方最终用户提供运行引擎代码的程序）</td><td>单个产品终身总收入超过 100 万美元后，超出部分按 5% 分成</td></tr>
+<tr><td>非游戏用途（影视、动画等线性内容）且公司年收入达到 100 万美元</td><td>席位订阅，每用户每年 1,850 美元</td></tr>
+</table>
+<p><strong>对本项目的影响：</strong>平台用 UE 渲染视频交付给用户，接近“线性内容”；云端摄影棚（P1）则是向用户提供运行引擎代码的程序，很可能属于 5% 分成的产品。平台收入里哪些部分要计入分成，需要向 Epic 书面确认，可以和 Editor 推流授权问题一起咨询。另外，社区用户在本地用 UE 制作资产时，各自接受 EULA，按各自的情况付费。</p>
+
+<h2 id="asset">5. 用户资产许可证管理</h2>
+<p>PRD 9.1："平台代码开源不意味着所有用户资产自动开源。用户必须能为自己的资产选择适用许可证或设置为私有。"</p>
+
+<h3>5.1 资产许可证类型</h3>
+<p>数据库 <code>assets</code> 表有 <code>license_type</code> 字段（枚举），<code>asset_licenses</code> 表存储完整许可证信息。建议支持以下许可证：</p>
+
+<table>
+<tr><th>许可证</th><th>商用</th><th>署名</th><th>相同许可</th><th>适用场景</th></tr>
+<tr><td>CC0 1.0</td><td>✓</td><td>✗</td><td>✗</td><td>完全放弃版权，公有领域</td></tr>
+<tr><td>CC BY 4.0</td><td>✓</td><td>✓</td><td>✗</td><td>允许商用和修改，需署名</td></tr>
+<tr><td>CC BY-SA 4.0</td><td>✓</td><td>✓</td><td>✓</td><td>衍生作品必须用相同许可证，类似 GPL</td></tr>
+<tr><td>CC BY-NC 4.0</td><td>✗</td><td>✓</td><td>✗</td><td>禁止商用</td></tr>
+<tr><td>MIT（针对代码）</td><td>✓</td><td>✓</td><td>✗</td><td>适用于 Blueprint、材质函数等代码类资产</td></tr>
+<tr><td>Private（平台自定义）</td><td>取决于作者</td><td>—</td><td>—</td><td>私有资产，只有作者和授权用户可下载</td></tr>
+</table>
+
+<div class="note">
+<p><strong>CC BY-NC（非商业）的定义争议：</strong>"商业用途"边界模糊（广告收入算不算商业？）。建议在用户协议中明确，或者干脆不支持 NC 许可证，改用 Private + 付费下载。</p>
+</div>
+
+<h3>5.2 上传流程中的许可证声明</h3>
+<p>用户上传资产时（PRD 场景 A 第 4 步），必须：</p>
+<ol>
+  <li>选择许可证类型（下拉菜单，必填）。</li>
+  <li>填写素材来源和作者信息（Manifest 的 <code>credits</code> 字段）。</li>
+  <li>勾选"我确认拥有此资产的版权或已获得授权，并同意按所选许可证发布"（法律免责）。</li>
+  <li>如果选择 Private，还需设置访问权限（仅自己、特定用户、团队）。</li>
+</ol>
+<p>后端校验：<code>license_type</code> 不能为空；Private 资产必须设置 <code>visibility</code> 字段。</p>
+
+<h3>5.3 资产详情页和下载接口</h3>
+<p>PRD EH-029："许可证和来源信息上传和展示正常"。实现要求：</p>
+<ul>
+  <li>资产详情页显著位置展示许可证徽章和全文链接（如 CC BY 4.0 链接到 creativecommons.org）。</li>
+  <li>显示作者、贡献者、来源、修改说明（PRD 9.4）。</li>
+  <li>下载按钮旁提示"下载即表示同意遵守 [许可证名称]"。</li>
+  <li>Private 资产的下载接口必须校验权限（满足 EH-015）。</li>
+  <li>下载的 ZIP 包中包含 <code>LICENSE.txt</code> 和 <code>CREDITS.txt</code>。</li>
+</ul>
+
+<h3>5.4 Fork 和衍生作品</h3>
+<p>PRD EH-031："保留上游作者和许可证"。实现要求：</p>
+<ul>
+  <li>Fork 时自动继承上游资产的 <code>license_type</code>（只读，不可修改）。</li>
+  <li>如果上游是 CC BY-SA，Fork 后的版本必须也是 CC BY-SA（系统强制）。</li>
+  <li><code>asset_forks</code> 表记录 Fork 关系，详情页显示"Fork 自 [原作者] 的 [原资产]"。</li>
+  <li>修改说明字段（<code>modification_notes</code>）必填。</li>
+</ul>
+
+<h2 id="realworld">6. 真实场景的权利与合规</h2>
+<p>PRD 场景 A 是"真实场景贡献"。用户用摄影测量或激光扫描重建真实世界,涉及建筑、商标、肖像、地理信息等多重权利，还受测绘法规管制。</p>
+
+<h3>6.1 建筑外观与公共艺术</h3>
+<table>
+<tr><th>对象</th><th>中国法律</th><th>风险等级</th><th>处理建议</th></tr>
+<tr><td>一般建筑外观</td><td>《著作权法》不保护建筑外观的著作权（只保护建筑设计图）</td><td>低</td><td>可以扫描和发布</td></tr>
+<tr><td>建筑上的艺术装饰、雕塑</td><td>受著作权保护</td><td>中</td><td>教育、评论用途可能构成合理使用；商业用途有风险</td></tr>
+<tr><td>公共空间的雕塑</td><td>受著作权保护，但《著作权法》第 24 条允许对室外公共场所艺术品"临摹、绘画、摄影、录像"</td><td>中</td><td>3D 扫描是否属于"摄影、录像"存在争议；建议加用户协议免责条款</td></tr>
+<tr><td>标志性建筑（如鸟巢、水立方）</td><td>建筑本身不受保护，但名称可能是商标</td><td>中</td><td>可以扫描外观，但不能暗示与权利人有关联</td></tr>
+</table>
+
+<h3>6.2 商标与商业标识</h3>
+<p>真实场景里的招牌、品牌 logo、店铺名称都是商标。扫描后的 3D 场景包含这些内容时：</p>
+<ul>
+  <li><strong>教育、新闻、评论用途：</strong>一般构成合理使用。</li>
+  <li><strong>商业作品：</strong>如果平台上有人用这个场景拍了一部讽刺某品牌的漫剧，品牌可能以商标侵权或诋毁商誉起诉。</li>
+  <li><strong>建议：</strong>上传协议要求用户保证拥有权利或已获授权；平台保留审查和下架权利；不主动推荐包含明显商标的场景用于商业项目。</li>
+</ul>
+
+<h3>6.3 人物肖像</h3>
+<p>扫描真实场景时，可能扫进路人的脸。《民法典》第 1019 条规定肖像权，未经同意不得使用他人肖像。</p>
+<ul>
+  <li><strong>低风险：</strong>场景里的人物模糊、背景化、无法识别身份。</li>
+  <li><strong>高风险：</strong>清晰可识别的人脸，尤其是名人或未成年人。</li>
+  <li><strong>建议：</strong>资产流水线增加人脸检测（如 OpenCV 或云 API），上传时提示用户"检测到人脸，请确保已获得授权"；平台审核时人工复查。</li>
+</ul>
+
+<h3>6.4 测绘法规（中国特有，高风险）</h3>
+<div class="warn">
+<p><strong>《中华人民共和国测绘法》核心要求：</strong></p>
+<ul>
+  <li>采集、存储、处理、提供地理信息，从事测绘活动的单位需要测绘资质（第 29 条）。</li>
+  <li>公开地图必须送审（第 32 条）。"地图"包括纸质、电子、网络地图，三维实景模型是否属于"地图"，法律未明确，但有被认定的先例。</li>
+  <li>地理信息精度不得超过公开许可范围。精确到厘米级的实景模型可能触及限制。</li>
+  <li>禁止采集军事设施、国防设施、保密单位等敏感区域（第 42、48 条）。</li>
+</ul>
+</div>
+
+<p><strong>对本项目的影响：</strong></p>
+<ol>
+  <li><strong>立项前必须咨询律师。</strong>平台是否需要测绘资质，取决于业务定性（提供工具 vs. 提供地理信息服务）。</li>
+  <li><strong>用户上传真实场景时，</strong>Manifest 必须填写地理坐标、采集时间、采集方式（Manifest 的 <code>geolocation</code> 和 <code>captureMethod</code> 字段）。</li>
+  <li><strong>审核机制：</strong>禁止上传军事设施、敏感区域。可以参考地图 API 的敏感词库，或人工审核带坐标的资产。</li>
+  <li><strong>精度限制：</strong>如果法律要求降低精度，可以在资产流水线中对几何体做轻微简化或坐标偏移。</li>
+  <li><strong>用户协议：</strong>明确用户上传资产即声明"已遵守测绘法规和取得必要授权"，平台不承担连带责任（但实际发生纠纷时，平台仍可能被追责，所以主动审核很重要）。</li>
+</ol>
+
+<p><strong>国外部署的特殊情况：</strong>测绘法主要约束在中国境内的采集和发布。如果平台服务器部署在境外、用户主要在境外，法律适用存在争议。但如果提供中文服务、面向中国用户，仍可能被认为受中国法律管辖。</p>
+
+<h3>6.5 用户协议和免责条款</h3>
+<p>上传真实场景时,用户必须同意以下条款（示例，需律师审查）：</p>
+<blockquote>
+<p>我声明并保证：</p>
+<ol>
+  <li>我对上传的资产拥有完整版权，或已获得必要的授权和许可。</li>
+  <li>资产不包含侵犯他人著作权、商标权、肖像权、隐私权的内容。</li>
+  <li>采集和发布该资产已遵守所在地的测绘法规，不涉及敏感区域或保密信息。</li>
+  <li>我理解 Electronic Hollywood 有权审查、修改或下架我的资产，以遵守法律或平台政策。</li>
+  <li>我同意对因资产引发的法律纠纷承担全部责任，并赔偿 Electronic Hollywood 因此遭受的损失。</li>
+</ol>
+</blockquote>
+
+<h2 id="contrib">7. 贡献者协议</h2>
+<p>外部开发者向平台贡献代码时，必须声明他们有权贡献这些代码，并同意按项目许可证发布。有两种主流方式：</p>
+
+<h3>7.1 CLA（Contributor License Agreement，贡献者许可协议）</h3>
+<p><strong>做法：</strong>贡献者签署协议，授予项目明确的版权和专利许可，并声明有权做出贡献。</p>
+<p><strong>优点：</strong>项目拥有更明确的权利，未来可以变更许可证（需要所有 CLA 签署者同意，或在 CLA 中预留条款）。</p>
+<p><strong>缺点：</strong>流程较重，需要贡献者签字（电子签名），可能降低参与意愿。</p>
+<p><strong>代表项目：</strong>Apache 基金会、.NET、TensorFlow。</p>
+<p><strong>实现：</strong>GitHub 上用 <a href="https://cla-assistant.io/">CLA Assistant</a> 自动化。首次提交 PR 时，机器人提示签署。</p>
+
+<h3>7.2 DCO（Developer Certificate of Origin，开发者来源证书）</h3>
+<p><strong>做法：</strong>贡献者在每次 commit 中加上 <code>Signed-off-by: Name &lt;email&gt;</code>，表示同意 DCO 声明（来自 Linux 内核项目）。</p>
+<p><strong>DCO 1.1 全文：</strong></p>
+<blockquote style="font-size: 13px;">
+Developer Certificate of Origin<br>
+Version 1.1<br><br>
+By making a contribution to this project, I certify that:<br>
+(a) The contribution was created in whole or in part by me and I have the right to submit it under the open source license indicated in the file; or<br>
+(b) The contribution is based upon previous work that, to the best of my knowledge, is covered under an appropriate open source license and I have the right under that license to submit that work with modifications, whether created in whole or in part by me, under the same open source license (unless I am permitted to submit under a different license), as indicated in the file; or<br>
+(c) The contribution was provided directly to me by some other person who certified (a), (b) or (c) and I have not modified it.<br>
+(d) I understand and agree that this project and the contribution are public and that a record of the contribution (including all personal information I submit with it, including my sign-off) is maintained indefinitely and may be redistributed consistent with this project or the open source license(s) involved.
+</blockquote>
+<p><strong>优点：</strong>轻量，不需要单独签字，贡献者用 <code>git commit -s</code> 自动加上 sign-off。</p>
+<p><strong>缺点：</strong>不如 CLA 明确，未来变更许可证更困难。</p>
+<p><strong>代表项目：</strong>Linux、Git、Kubernetes、GitLab。</p>
+<p><strong>实现：</strong>GitHub 上用 <a href="https://probot.github.io/apps/dco/">DCO app</a>，PR 没有 sign-off 时自动提示。</p>
+
+<h3>7.3 推荐方案</h3>
+<div class="ok">
+<p><strong>推荐：DCO（Developer Certificate of Origin）</strong></p>
+<p>理由：Electronic Hollywood 是社区驱动的开源项目，DCO 的轻量流程更适合吸引贡献者。未来如果需要变更许可证，可以联系主要贡献者征得同意（GitHub 有贡献者列表）。</p>
+</div>
+
+<p><strong>CONTRIBUTING.md 示例：</strong></p>
+<pre><code>## 贡献代码
+
+感谢你对 Electronic Hollywood 的贡献！
+
+### Developer Certificate of Origin
+
+本项目要求所有贡献者签署 DCO（Developer Certificate of Origin）。
+提交代码时，请在 commit message 中加上你的 sign-off：
+
+```bash
+git commit -s -m "Add new feature"
+```
+
+这会在 commit 中添加一行：
+
+```
+Signed-off-by: Your Name &lt;your.email@example.com&gt;
+```
+
+表示你同意 DCO 1.1 声明（全文见 https://developercertificate.org/）。
+
+如果你忘记加 -s，可以用以下命令修正最后一个 commit：
+
+```bash
+git commit --amend --signoff
+```
+
+### Pull Request 流程
+
+1. Fork 本仓库
+2. 创建功能分支
+3. 确保所有 commit 都有 sign-off
+4. 提交 Pull Request
+
+PR 会自动运行 CI 检查（lint、测试、DCO 校验）。</code></pre>
+
+<h2 id="file">8. 仓库文件清单</h2>
+<p>阶段 1 初始化仓库时，必须包含以下许可证和法律文件：</p>
+
+<table>
+<tr><th>文件</th><th>必需</th><th>内容</th></tr>
+<tr><td><code>LICENSE</code></td><td>✓</td><td>平台代码许可证全文（Apache-2.0 或 MIT）</td></tr>
+<tr><td><code>NOTICE</code></td><td>✓</td><td>第三方依赖声明、商标声明、专利声明（Apache-2.0 要求）</td></tr>
+<tr><td><code>CONTRIBUTING.md</code></td><td>✓</td><td>贡献流程、DCO 说明、代码规范</td></tr>
+<tr><td><code>CODE_OF_CONDUCT.md</code></td><td>建议</td><td>社区行为准则（可用 Contributor Covenant 模板）</td></tr>
+<tr><td><code>README.md</code></td><td>✓</td><td>项目介绍、许可证声明、UE 安装说明</td></tr>
+<tr><td><code>SECURITY.md</code></td><td>建议</td><td>安全漏洞报告流程</td></tr>
+<tr><td><code>docs/licenses/</code></td><td>建议</td><td>第三方依赖的许可证全文（npm 包一般在 node_modules 里，可以不单独放）</td></tr>
+<tr><td>每个源文件头</td><td>建议</td><td>SPDX 许可证标识符：<code>// SPDX-License-Identifier: Apache-2.0</code></td></tr>
+</table>
+
+<h3>8.1 NOTICE 文件示例</h3>
+<pre><code>Electronic Hollywood
+Copyright 2026 Electronic Hollywood Contributors
+
+This product includes software developed by the Electronic Hollywood project
+(https://github.com/[org]/electronic-hollywood).
+
+---
+
+This product includes the following third-party components:
+
+Next.js (MIT License)
+  Copyright (c) 2024 Vercel, Inc.
+  https://github.com/vercel/next.js
+
+NestJS (MIT License)
+  Copyright (c) 2017-2024 Kamil Myśliwiec
+  https://github.com/nestjs/nest
+
+PostgreSQL (PostgreSQL License)
+  Portions Copyright (c) 1996-2024, The PostgreSQL Global Development Group
+  https://www.postgresql.org/
+
+[... 列出主要依赖 ...]
+
+---
+
+Unreal® is a trademark or registered trademark of Epic Games, Inc. in the
+United States of America and elsewhere. This project is not affiliated with,
+endorsed by, or sponsored by Epic Games, Inc.
+
+---
+
+This project may contain patented technology. By using this software, you
+agree to the patent license terms in the Apache License 2.0.</code></pre>
+
+<h3>8.2 README 中的许可证声明</h3>
+<pre><code>## License
+
+Electronic Hollywood is licensed under the [Apache License 2.0](LICENSE).
+
+### Third-Party Components
+
+This project uses several open-source components. See [NOTICE](NOTICE) for
+details and their respective licenses.
+
+### Unreal Engine
+
+This project is built on Unreal Engine 5, which is subject to Epic Games'
+End User License Agreement. You must install Unreal Engine separately and
+agree to Epic's terms. See our [documentation](docs/) for instructions.</code></pre>
+
+<h2 id="check">9. 合规自检清单</h2>
+<p>阶段 1 和上线前必须完成的检查项：</p>
+
+<h3>9.1 阶段 1（仓库初始化）</h3>
+<ul class="checklist">
+  <li>已选定平台代码许可证（Apache-2.0 或 MIT），并写入 LICENSE 文件。</li>
+  <li>LICENSE 文件放在仓库根目录，GitHub 自动识别。</li>
+  <li>NOTICE 文件列出了主要第三方依赖和商标声明。</li>
+  <li>CONTRIBUTING.md 说明了 DCO 流程和如何 sign-off。</li>
+  <li>已安装 DCO GitHub App 或 CLA Assistant。</li>
+  <li>README 中包含许可证声明和 UE 安装说明。</li>
+  <li>package.json 中加入 <code>license: "Apache-2.0"</code> 字段。</li>
+  <li>每个源文件头加上 SPDX 标识符（可选但建议）。</li>
+  <li>CI 中加入 <code>license-checker</code> 扫描，拒绝 AGPL/GPL/SSPL 依赖。</li>
+  <li>unreal/ 目录的 .gitignore 排除了 Binaries/、Intermediate/、Saved/、DerivedDataCache/。</li>
+  <li>unreal/ 目录不包含 UE 引擎文件、Starter Content、Fab 商城资产。</li>
+  <li>unreal/ 的 README 说明了如何安装 UE 5.8.x。</li>
+</ul>
+
+<h3>9.2 资产系统上线前</h3>
+<ul class="checklist">
+  <li>资产上传表单包含许可证选择（必填）和素材来源声明。</li>
+  <li>用户协议包含版权、肖像权、商标、测绘法规的声明和免责条款。</li>
+  <li>资产详情页显著展示许可证、作者、来源。</li>
+  <li>Private 资产的下载接口实现了权限校验。</li>
+  <li>Fork 功能自动继承上游许可证，CC BY-SA 强制传染。</li>
+  <li>资产流水线拒绝明显的 Fab 商城内容（可选：指纹库比对）。</li>
+  <li>真实场景上传时提示填写地理坐标和采集方式。</li>
+  <li>敏感词库过滤涉及军事设施、敏感区域的资产（人工审核为主）。</li>
+  <li>人脸检测提示用户确认肖像权（可选，成本较高）。</li>
+</ul>
+
+<h3>9.3 公开发布前</h3>
+<ul class="checklist">
+  <li>已咨询律师，确认平台代码许可证、用户协议、测绘合规方案。</li>
+  <li>商标检索："Electronic Hollywood"不与已注册商标冲突。</li>
+  <li>品牌指南明确 Unreal 商标使用规范（"built with Unreal Engine"）。</li>
+  <li>隐私政策、服务条款已发布。</li>
+  <li>安全漏洞报告流程已建立（SECURITY.md）。</li>
+</ul>
+
+<h2 id="workflow">10. 许可证变更流程</h2>
+<p>变更平台代码许可证的难度与项目阶段成正比：</p>
+
+<table>
+<tr><th>阶段</th><th>难度</th><th>流程</th></tr>
+<tr><td>只有核心团队贡献</td><td>低</td><td>核心团队达成一致，更新 LICENSE，发布声明</td></tr>
+<tr><td>有少量外部贡献者（< 10 人）</td><td>中</td><td>联系所有贡献者征得书面同意（邮件或 GitHub Issue），更新 LICENSE</td></tr>
+<tr><td>大量外部贡献者（> 50 人）</td><td>高</td><td>几乎不可能（除非 CLA 中预留了许可证变更条款）；只能放弃变更，或重写所有代码</td></tr>
+</table>
+
+<p><strong>建议：</strong>阶段 1 选定许可证后,至少两年内不要变更。如果未来考虑双许可商业化，可以在 CLA 中预留条款。</p>
+
+<h2 id="risk">11. 法律风险与待确认事项</h2>
+
+<h3>11.1 高风险项（必须在立项前确认）</h3>
+<table>
+<tr><th>风险</th><th>影响</th><th>需要确认</th></tr>
+<tr><td>测绘法规</td><td>平台可能需要测绘资质；用户上传真实场景可能违法</td><td>咨询律师：平台业务定性、是否需要资质、审图流程、地理信息精度限制</td></tr>
+<tr><td>UE 云端 Editor 推流</td><td>向未签署 EULA 的用户提供 Editor 访问可能违反 EULA</td><td>向 Epic 获取书面授权（见技术栈文档第 2.1 节）</td></tr>
+<tr><td>Fab 商城内容再分发</td><td>用户上传 Fab 素材会违反 Fab 许可证</td><td>资产流水线技术方案（指纹库、人工审核）</td></tr>
+<tr><td>用户生成内容的侵权责任</td><td>平台可能因用户上传侵权内容被起诉</td><td>用户协议免责条款、避风港原则适用条件、内容审核义务</td></tr>
+</table>
+
+<h3>11.2 中等风险项（上线前确认）</h3>
+<table>
+<tr><th>风险</th><th>影响</th><th>需要确认</th></tr>
+<tr><td>商标</td><td>"Electronic Hollywood"可能与已注册商标冲突</td><td>商标检索（中国、美国、欧盟）</td></tr>
+<tr><td>CC BY-NC 的"非商业"定义</td><td>用户对"商业用途"理解不一致，引发纠纷</td><td>用户协议中明确定义，或不支持 NC 许可证</td></tr>
+<tr><td>AGPL 传染性</td><td>错误使用 AGPL 组件可能导致平台代码必须开源</td><td>依赖扫描、架构审查（Redis 8 → Valkey）</td></tr>
+<tr><td>视频编码专利</td><td>H.264/H.265 有专利费，自研编码器不能规避</td><td>使用硬件编码器（NVENC 已付费）或 AV1、VP9</td></tr>
+<tr><td>GPU 驱动许可</td><td>NVIDIA GeForce 驱动许可禁止数据中心部署（区块链处理除外），云端或机房使用 GeForce RTX 违反许可</td><td>云端和机房节点使用 L4、L40S、A10G 等数据中心 GPU；GeForce RTX 只用于办公室里的开发机和本地渲染机</td></tr>
+<tr><td>建筑艺术装饰、公共雕塑</td><td>真实场景中的艺术品受著作权保护</td><td>用户协议声明、平台审核、教育 vs. 商业用途区分</td></tr>
+</table>
+
+<h3>11.3 低风险项（常规合规即可）</h3>
+<ul>
+  <li>隐私政策和 GDPR 合规（标准做法）。</li>
+  <li>安全漏洞披露流程（SECURITY.md）。</li>
+  <li>出口管制（加密算法使用标准库，一般无问题）。</li>
+  <li>儿童在线隐私保护（COPPA、中国《未成年人保护法》）。</li>
+</ul>
+
+<h3>11.4 待律师确认的清单</h3>
+<p>立项会议或法律审查时，建议向律师提出以下问题：</p>
+<ol>
+  <li>平台业务是否需要测绘资质？真实场景的采集和发布有哪些限制？</li>
+  <li>用户上传侵权内容时，平台的"避风港"保护是否适用？需要满足哪些条件？</li>
+  <li>用户协议和免责条款的措辞是否足够？</li>
+  <li>"Electronic Hollywood"商标是否可以注册？是否与现有商标冲突？</li>
+  <li>向 Epic 咨询云端 Editor 推流的授权条件和书面答复。</li>
+  <li>如果用户用平台制作的漫剧侵权（如讽刺某品牌），平台是否承担连带责任？</li>
+  <li>平台服务器部署在境外，是否仍受中国测绘法约束？</li>
+  <li>隐私政策是否满足 GDPR、PIPL（中国《个人信息保护法》）要求？</li>
+  <li>开源许可证选择（Apache-2.0 vs. MIT）在法律层面的区别？</li>
+  <li>DCO 是否足够保护项目未来变更许可证的权利？</li>
+</ol>
+
+<h2 id="sources">12. 参考来源</h2>
+<ul>
+  <li><a href="https://www.apache.org/licenses/LICENSE-2.0">Apache License 2.0 全文</a> / <a href="https://opensource.org/license/mit">MIT License 全文</a></li>
+  <li><a href="https://choosealicense.com/">Choose a License（GitHub 许可证选择工具）</a></li>
+  <li><a href="https://www.gnu.org/licenses/license-list.html">GNU：各类自由软件许可证</a></li>
+  <li><a href="https://creativecommons.org/licenses/">Creative Commons 许可证</a></li>
+  <li><a href="https://developercertificate.org/">Developer Certificate of Origin (DCO) 全文</a></li>
+  <li><a href="https://www.unrealengine.com/eula">Unreal Engine EULA</a> / <a href="https://www.unrealengine.com/faq">UE FAQ</a></li>
+  <li><a href="https://www.fab.com/cla">Fab Standard License</a> / <a href="https://dev.epicgames.com/documentation/fab/licenses-and-pricing-in-fab">Fab Licenses and Pricing</a></li>
+  <li><a href="http://www.npc.gov.cn/npc/c2193/200212/06f195abc4c04006bbb798a989f76b8e.shtml">中华人民共和国测绘法</a></li>
+  <li><a href="http://www.npc.gov.cn/npc/c238/202012/9d044d802a0f4792adb7bcfe99afa535.shtml">中华人民共和国著作权法</a></li>
+  <li><a href="http://www.npc.gov.cn/npc/c30834/202006/75ba6483b8344591abd07917e1d25cc8.shtml">中华人民共和国民法典</a>（肖像权、隐私权）</li>
+  <li><a href="https://tldrlegal.com/">TLDRLegal（许可证速查）</a></li>
+  <li><a href="https://www.oshwa.org/faq/#what-is-the-difference-between-hardware-and-software-licenses">OSHWA：硬件与软件许可证的区别</a></li>
+  <li><a href="https://opensource.google/documentation/reference/using/agpl-policy">Google Open Source：AGPL Policy</a></li>
+  <li><a href="https://www.linuxfoundation.org/blog/blog/a-summary-of-census-ii-open-source-software-application-libraries-the-world-depends-on">Linux Foundation：Census II（依赖许可证审查案例）</a></li>
+</ul>
+
+<h2 id="action">13. 行动清单（阶段 1）</h2>
+<div class="summary">
+<p><strong>开发团队需要在阶段 1 完成的许可证相关任务：</strong></p>
+<ol>
+  <li><strong>确定平台代码许可证</strong>（推荐 Apache-2.0），团队达成一致。</li>
+  <li><strong>创建许可证文件：</strong>LICENSE、NOTICE、CONTRIBUTING.md、CODE_OF_CONDUCT.md。</li>
+  <li><strong>配置 DCO：</strong>安装 GitHub DCO app，CONTRIBUTING.md 中说明 sign-off 流程。</li>
+  <li><strong>更新 README：</strong>许可证声明、UE 安装说明、第三方依赖说明。</li>
+  <li><strong>扫描依赖许可证：</strong><code>license-checker</code> 或 <code>licensee</code>，确认无 AGPL/GPL/SSPL。</li>
+  <li><strong>配置 CI：</strong>每次 PR 运行许可证扫描、DCO 检查。</li>
+  <li><strong>清理 UE 工程：</strong>确保不包含引擎文件、Starter Content、Fab 内容。</li>
+  <li><strong>设计资产许可证字段：</strong>数据库表 <code>assets.license_type</code>、<code>asset_licenses</code>，上传表单。</li>
+  <li><strong>起草用户协议：</strong>版权、肖像权、商标、测绘法规声明（需律师审查）。</li>
+  <li><strong>联系律师：</strong>预约法律审查会议，准备上面第 11.4 节的问题清单。</li>
+</ol>
+</div>
+
+<footer>本文档为技术合规建议，不构成法律意见。许可证选择、用户协议、知识产权和测绘法规的最终决策，必须由专业律师审查并出具正式意见。本文档将随项目进展持续更新。</footer>
+</main>
+</body>
+</html>
+</main>
+</body>
+</html>
