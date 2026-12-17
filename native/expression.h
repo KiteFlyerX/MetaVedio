@@ -45,6 +45,6 @@ float focusYaw(const Project *p,int index,int frame,Pose pose);
 Expression expressionAt(const Project *p,int index,int frame,Pose pose,const Beat *beat);
 Vec expressPoint(const Expression *e,const FacialFrame *face,Vec rest,float rowZ,BOOL lower,const Features *f,
     float eyeCenter,float opening);
-void attachLines(FaceSide *side,Vec corner,Vec lip,Vec maxilla,const Muscles *muscle);
+void attachLines(FaceSide *side,Vec corner,Vec lip,Vec maxilla,const Expression *e);
 Vec musclePull(const FaceSide *side,Vec rest);
 Vec movePad(const FacialFrame *face,Vec q,const Features *f,const Expression *e);

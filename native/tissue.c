@@ -18,12 +18,15 @@ static FaceLine fibre(Vec origin,Vec insert,float radius,float effort,float stra
     float travel=effort*clamp(length*strain,0,limit);
     return (FaceLine){origin,insert,unit(path),length,travel,radius};
 }
-void attachLines(FaceSide *s,Vec corner,Vec lip,Vec maxilla,const Muscles *m){
+void attachLines(FaceSide *s,Vec corner,Vec lip,Vec maxilla,const Expression *e){
     float k=corner.x>0?1.f:-1.f;
+    const Muscles *m=e->muscle+(corner.x>0);
     Vec zygoma=add(s->malar,vec(6*k,4,-4));
-    Vec fascia=mixV(s->angle,s->malar,.35f);
+    Vec angle=mul(jawPoint(e,mul(s->angle,.001f)),1000);
+    Vec fascia=mixV(angle,s->malar,.35f);
     fascia.x+=8*k;fascia.y+=13;
     Vec base=add(s->angle,vec(-7*k,19,-6));
+    base=mul(jawPoint(e,mul(base,.001f)),1000);
     s->line[SMILE_LINE]=fibre(zygoma,corner,17,m->zygomatic,.118f,5.7f);
     s->line[WIDEN_LINE]=fibre(fascia,corner,14,m->risorius,.082f,3.9f);
     s->line[LOWER_LINE]=fibre(base,corner,14,m->depressor,.103f,5.6f);

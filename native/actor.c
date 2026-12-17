@@ -168,6 +168,17 @@ static Vertex drape(Rig *r,Section s,float width,float u,float ease){
     Vec p=jacketPoint(s,width,u,ease,0);
     return sample(r,p,vec(u,root(1-u*u)*s.width/s.depth,.27f),u,s.t);
 }
+// The sternoclavicular attachment follows the upper chest. The outer
+// end of the clavicle rolls forward with the arm and rises with a shrug.
+// Use one displacement for the sleeve socket and the coat above it.
+static Vec shoulderTravel(const Rig *r,const Anatomy *body,float side){
+    float arm=side>0?r->greeting:0;
+    float forward=.001f*(body->sternumLift-3.5f);
+    float sideLift=-side*(.007f*body->cervicalTurn+.012f*r->expression.roll);
+    return vec(side*(.0005f*(body->ribExpansion-2)-.007f*arm),
+        .018f*arm+.008f*r->seated+.56f*forward,
+        .001f*body->clavicleLift+sideLift+.017f*arm);
+}
 // Build the neck and the folded collar as separate continuous surfaces.
 // Their irregular profiles need derivatives along both mesh directions.
 static void neckline(Rig *r,float width,float yaw,int sides,U32 skin,U32 shirt,int fabric,const Anatomy *body){
@@ -200,6 +211,9 @@ static void neckline(Rig *r,float width,float yaw,int sides,U32 skin,U32 shirt,i
                     float a=2*PI*j/sides,c=cosine(a),d=sine(a);
                     float h=clamp((s.t-1.485f)*8,0,1);
                     float z=s.t,rx=s.width,ry=s.depth;
+                    float side=c<0?-1.f:1.f;
+                    Vec socket=shoulderTravel(r,body,side);
+                    float ax=c*rx*width,ay=0;
                     if(cloth){
                         // Lower the front roll under the chin and let
                         // each diagonal fold flatten as it turns inward.
@@ -210,10 +224,23 @@ static void neckline(Rig *r,float width,float yaw,int sides,U32 skin,U32 shirt,i
                         rx+=wrinkle;ry+=wrinkle;
                         z+=.00078f*body->clavicleLift*(1-.31f*roll);
                         ry+=.00052f*(body->ribExpansion-2)*clamp(d,0,1);
+                        float fold=roll*(1-roll);
+                        z+=.32f*socket.z*c*c+.0028f*fold*sine(4*a-1.2f);
+                        ay=.0013f*(body->breath-.5f)+.25f*socket.y*c*c;
+                        rx+=.003f*fold*cosine(4*a+3*roll);
+                        ry+=.003f*fold*cosine(4*a+3*roll);
                     }else{
                         // The sternomastoids run back towards the ears.
                         // The lower insertion stays fixed during a turn.
                         float phase=a-yaw*h;
+                        float follow=h*h*(3-2*h);
+                        float axisShift=(s.t-1.594f)*follow;
+                        ax+=axisShift*r->expression.roll;
+                        ay-=axisShift*r->expression.pitch;
+                        ay+=.0015f*(body->breath-.5f)*(1-follow);
+                        z+=.001f*body->clavicleLift*(1-follow)+
+                            follow*(.003f*(body->breath-.5f)/.43f+.0016f*body->inhale);
+                        z+=follow*(d*s.depth*r->expression.pitch-c*s.width*r->expression.roll);
                         float muscle=cosine(phase);
                         float ridge=mound((muscle<0?-muscle:muscle)-.11f-.92f*h,h-.48f,.31f,.56f);
                         float lift=.001f*body->larynxLift;
@@ -223,9 +250,15 @@ static void neckline(Rig *r,float width,float yaw,int sides,U32 skin,U32 shirt,i
                         float tension=clamp(1-1.17f*yaw*muscle,.70f,1.31f);
                         rx+=.0041f*ridge*tension;
                         ry+=.0042f*ridge*tension;
+                        float fascia=mound(c-side*(.33f+.46f*h),s.t-1.554f,.21f,.046f)*clamp(d,0,1);
+                        ry+=fascia*(.0024f+.0018f*body->inhale+.0012f*body->swallow)*tension;
+                        // A local pulse under the neck muscle, damped as
+                        // the overlying tissue tightens on a swallow.
+                        ry+=.00036f*fascia*body->pulse*(1-.55f*body->swallow);
+                        rx+=.0014f*fascia;
                         ry+=.0015f*body->jaw*mound(c,s.t-1.578f,.60f,.022f)*clamp(d,0,1);
                     }
-                    rings[row%3][j]=vec(c*rx*width,(s.front+d*ry)*width,z);
+                    rings[row%3][j]=vec(ax+c*(rx-s.width)*width,(s.front+d*ry)*width+ay,z);
                 }
             }
             if(!row)continue;
@@ -247,6 +280,39 @@ static void neckline(Rig *r,float width,float yaw,int sides,U32 skin,U32 shirt,i
                 if(i)last=previous[j];
                 previous[j]=prev=v;
             }
+        }
+    }
+}
+// Carry the shoulder offset down the outside of the sleeve opening.
+// Finite differences keep the normals attached through each breath.
+static Vec jacketShell(const Rig *r,const Anatomy *body,Section s,float a,float width){
+    float c=cosine(a),d=sine(a),side=c<0?-1.f:1.f;
+    float ease=clamp((1.03f-s.t)*4,0,.38f);
+    float crease=.008f*sine(6*a+7*s.t);
+    Vec p=vec(c*s.width*width*(1+crease),(s.front+d*s.depth*(1+ease*c*c)*(1+crease))*width,s.t);
+    Vec socket=shoulderTravel(r,body,side);
+    socket.z-=.001f*body->clavicleLift;
+    float blend=mound(0,s.t-1.402f,1,.127f)*c*c*c*c;
+    float clavicle=mound((c<0?-c:c)-.68f,s.t-1.44f,.52f,.046f)*clamp(d,0,1);
+    p.y+=clavicle*(.004f+.0018f*body->breath);
+    return add(p,mul(socket,blend));
+}
+static void jacketMesh(Rig *r,const Anatomy *body,const Section *p,int count,float width,U32 coat,int sides){
+    Vertex ring[41];
+    for(int i=0;i<count;i++){
+        Vertex last={0},prev={0};
+        for(int j=0;j<=sides;j++){
+            float u=(float)j/sides,a=u*2*PI;
+            Vec q=jacketShell(r,body,p[i],a,width);
+            Vec du=sub(jacketShell(r,body,p[i],a+.035f,width),jacketShell(r,body,p[i],a-.035f,width));
+            Vec dv=sub(jacketShell(r,body,p[minI(count-1,i+1)],a,width),jacketShell(r,body,p[maxI(0,i-1)],a,width));
+            Vertex v=sample(r,q,cross(du,dv),u,p[i].t*2);
+            if(i&&j){
+                emit(r,last,ring[j],v,coat,CLOTH);
+                emit(r,last,v,prev,coat,CLOTH);
+            }
+            if(i)last=ring[j];
+            ring[j]=prev=v;
         }
     }
 }
@@ -310,7 +376,7 @@ static void tailor(Rig *r,int longHair,float width,U32 coat,U32 trim,U32 pants,i
             s->t+=.001f*body->clavicleLift*shoulder+.00048f*(body->sternumLift-3.5f)*chest;
         }
     }
-    sweep(r,base,up,back,used,width,coat,CLOTH,sides+6);
+    jacketMesh(r,body,back,used,width,coat,r->headDetail==2?40:sides+6);
     U32 shirt=longHair?0xc3ad92:0x323e48;
     U32 skin=r->shape->skin?mixColor(r->shape->skin,0x452917,36):(longHair?0xd5a180:0xba8565);
     neckline(r,width,yaw,r->headDetail==2?40:sides,skin|SKIN,shirt,longHair?RIB:CLOTH,body);
@@ -403,8 +469,7 @@ void buildActor(Rig *r,const Object *o,Pose pose,int frame,int fps){
         float gesture=side>0?r->greeting:0;
         float arm=k*(pose.pose*DEG-pace*.32f)+(phase<0?k*.115f:0)+gesture*1.22f;
         arm+=(.113f+k*.057f-arm)*r->seated*(1-gesture);
-        float rise=.001f*organs.clavicleLift;
-        Vec shoulder=vec(k*.174f*width,-.002f,1.394f+rise);
+        Vec shoulder=add(vec(k*.174f*width,-.002f,1.394f),shoulderTravel(r,&organs,k));
         Vec elbow=add(shoulder,vec(k*.042f*width,.312f*sine(arm)-.036f,-.312f*cosine(arm)));
         float fore=arm+.28f+(phase<0&&side>0?.32f:0);
         fore+=gesture*1.16f;

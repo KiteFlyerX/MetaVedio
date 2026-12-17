@@ -356,9 +356,17 @@ static BOOL articulationTest(Surface *s,Project *p,int i,const WCHAR *stem){
     if(gap<.5f)return FALSE;
     WCHAR file[64];
     Inspection layers={FACE_MASK,-1,1,0,0,1};
+    // The offline comparison shows these exact frames next to the AVI
+    // samples. Keep them in head space, without the camera's nod or yaw.
+    if(argument(L"--casting")||argument(L"--fit")){
+        for(int j=0;j<26;j++){
+            int frame=j<13?12+j:146+j-13;
+            inspectBody(s,p,i,frame,layers,1280,480);
+            wsprintfW(file,L"%s-layers-%d.bmp",stem,frame);
+            if(!bitmap(file,1280,480,s->pixels))return FALSE;
+        }
+    }
     inspectBody(s,p,i,peak,layers,1280,480);
-    wsprintfW(file,L"%s-layers.bmp",stem);
-    if(!bitmap(file,1280,480,s->pixels))return FALSE;
     U32 visible=0;
     for(int k=0;k<1280*480;k++)if(s->depth[k]&&s->ids[k])visible|=PART_BIT(s->ids[k]-1);
     if(visible!=FACE_MASK)return FALSE;

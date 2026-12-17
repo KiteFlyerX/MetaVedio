@@ -250,7 +250,6 @@ static void facialMuscles(Rig *r){
         for(int i=0;i<FACE_LINES;i++){
             const FaceLine *line=s->line+i;
             Vec origin=line->origin;
-            if(i==LOWER_LINE)origin=mandiblePoint(r,origin);
             Vec v=add(line->insertion,musclePull(s,line->insertion));
             v.y-=3;
             float stretch=1-line->travel/line->length;

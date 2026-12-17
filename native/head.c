@@ -350,7 +350,7 @@ void prepareHead(Rig *r,int hair,FacialFrame *face){
         s->lowPad=lower;
         s->highDepth=clamp(5+.28f*f->cheekOffset+.10f*(upper.y-s->orbit.y-5),2.4f,8);
         s->lowDepth=clamp(4+.12f*(absF(s->angle.x)-36)+.06f*(lower.y-corner.y),2,7);
-        attachLines(s,corner,lip,add(maxilla,vec(0,-7,0)),r->expression.muscle+j);
+        attachLines(s,corner,lip,add(maxilla,vec(0,-7,0)),&r->expression);
     }
     r->face=face;
 }
