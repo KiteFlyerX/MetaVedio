@@ -1,4 +1,4 @@
-#include "mesh.h"
+#include "anatomy.h"
 
 // Each section is an elliptical cross-section of a continuous swept mesh.
 // t is the distance along its axis; front is a shift in the sagittal plane.
@@ -170,12 +170,13 @@ static Vertex drape(Rig *r,Section s,float width,float u,float ease){
 }
 // Build the neck and the folded collar as separate continuous surfaces.
 // Their irregular profiles need derivatives along both mesh directions.
-static void neckline(Rig *r,float width,float yaw,int sides,U32 skin,U32 shirt,int fabric){
+static void neckline(Rig *r,float width,float yaw,int sides,U32 skin,U32 shirt,int fabric,const Anatomy *body){
     static const Section neck[]={
         {1.453f,.071f,.064f,-.003f},{1.488f,.062f,.058f,-.002f},
         {1.505f,.056f,.055f,0},{1.52f,.051f,.053f,.001f},
-        {1.535f,.046f,.051f,.003f},{1.551f,.043f,.050f,.005f},
-        {1.567f,.042f,.051f,.007f},{1.584f,.043f,.052f,.009f},
+        {1.535f,.046f,.051f,.003f},{1.543f,.044f,.050f,.004f},
+        {1.551f,.043f,.050f,.005f},{1.559f,.042f,.050f,.006f},
+        {1.567f,.042f,.051f,.007f},{1.575f,.042f,.051f,.008f},{1.584f,.043f,.052f,.009f},
         {1.598f,.046f,.055f,.011f},{1.624f,.050f,.055f,.013f}
     };
     static const Section collar[]={
@@ -207,18 +208,22 @@ static void neckline(Rig *r,float width,float yaw,int sides,U32 skin,U32 shirt,i
                         float wrinkle=.0016f*sine((s.t-1.49f)*142+2.6f*c+.9f*d)*
                             mound(0,s.t-1.504f,1,.029f);
                         rx+=wrinkle;ry+=wrinkle;
+                        z+=.00078f*body->clavicleLift*(1-.31f*roll);
+                        ry+=.00052f*(body->ribExpansion-2)*clamp(d,0,1);
                     }else{
                         // The sternomastoids run back towards the ears.
                         // The lower insertion stays fixed during a turn.
                         float phase=a-yaw*h;
                         float muscle=cosine(phase);
                         float ridge=mound((muscle<0?-muscle:muscle)-.11f-.92f*h,h-.48f,.31f,.56f);
-                        float raise=r->expression.swallow;
-                        float throat=mound(c,s.t-1.551f-.013f*raise,.33f,.022f)*clamp(d,0,1);
-                        z+=.005f*raise*throat;
-                        ry+=.0033f*raise*throat;
-                        rx+=.0041f*ridge;
-                        ry+=.0042f*ridge+.0031f*throat;
+                        float lift=.001f*body->larynxLift;
+                        float throat=mound(muscle,s.t-1.551f-.72f*lift,.34f,.019f)*clamp(d,0,1);
+                        z+=.28f*lift*throat;
+                        ry+=(.0031f+.27f*lift)*throat;
+                        float tension=clamp(1-1.17f*yaw*muscle,.70f,1.31f);
+                        rx+=.0041f*ridge*tension;
+                        ry+=.0042f*ridge*tension;
+                        ry+=.0015f*body->jaw*mound(c,s.t-1.578f,.60f,.022f)*clamp(d,0,1);
                     }
                     rings[row%3][j]=vec(c*rx*width,(s.front+d*ry)*width,z);
                 }
@@ -245,7 +250,7 @@ static void neckline(Rig *r,float width,float yaw,int sides,U32 skin,U32 shirt,i
         }
     }
 }
-static void tailor(Rig *r,int longHair,float width,U32 coat,U32 trim,U32 pants,int sides,float yaw){
+static void tailor(Rig *r,int longHair,float width,U32 coat,U32 trim,U32 pants,int sides,float yaw,const Anatomy *body){
     // Pelvis and jacket fold independently. Keep the seat of the trousers
     // in contact with the cushion instead of flaring the coat over the legs.
     static const Section seat[]={
@@ -265,9 +270,6 @@ static void tailor(Rig *r,int longHair,float width,U32 coat,U32 trim,U32 pants,i
     Section fitted[COUNT(torso)];
     for(int j=0;j<COUNT(torso);j++){
         Section s=torso[j];
-        float inhale=r->expression.inhalation;
-        s.front+=.0027f*inhale*mound(0,s.t-1.30f,1,.24f);
-        s.t+=.0032f*inhale*mound(0,s.t-1.41f,1,.24f);
         if(longHair){
             s.width+=.014f*mound(0,s.t-.94f,1,.135f)-.012f*mound(0,s.t-1.125f,1,.117f);
             s.front+=.009f*mound(0,s.t-1.304f,1,.115f);
@@ -292,10 +294,26 @@ static void tailor(Rig *r,int longHair,float width,U32 coat,U32 trim,U32 pants,i
         }
         back[used++]=fitted[j];
     }
+    // Drive both the coat and the lapel anchors from the same rib cage.
+    for(int pass=0;pass<2;pass++){
+        Section *profile=pass?fitted:back;
+        int count=pass?COUNT(fitted):used;
+        for(int j=0;j<count;j++){
+            Section *s=profile+j;
+            float chest=mound(0,s->t-1.275f,1,.202f);
+            float belly=mound(0,s->t-1.112f,1,.154f);
+            float shoulder=mound(0,s->t-1.41f,1,.16f);
+            s->width+=.0009f*(body->ribExpansion-2)*chest;
+            s->depth+=.00043f*(body->sternumLift-3.5f)*chest;
+            s->front+=.00049f*(body->sternumLift-3.5f)*chest+
+                .00027f*(body->diaphragmDrop-7.5f)*belly;
+            s->t+=.001f*body->clavicleLift*shoulder+.00048f*(body->sternumLift-3.5f)*chest;
+        }
+    }
     sweep(r,base,up,back,used,width,coat,CLOTH,sides+6);
     U32 shirt=longHair?0xc3ad92:0x323e48;
     U32 skin=r->shape->skin?mixColor(r->shape->skin,0x452917,36):(longHair?0xd5a180:0xba8565);
-    neckline(r,width,yaw,r->headDetail==2?40:sides,skin|SKIN,shirt,longHair?RIB:CLOTH);
+    neckline(r,width,yaw,r->headDetail==2?40:sides,skin|SKIN,shirt,longHair?RIB:CLOTH,body);
     U32 facing=mixColor(coat,trim,197),thread=mixColor(coat,trim,109);
     for(int i=1;i<=13;i++){
         Section p=fitted[i-1],q=fitted[i];
@@ -358,7 +376,9 @@ void buildActor(Rig *r,const Object *o,Pose pose,int frame,int fps){
         leg(r,(float)side,phase<0?-1:t,pelvis,width,trousers,sides);
     }
     r->origin=world(r,vec(phase<0?-.009f:.012f*sway,0,pelvis-.975f));
-    float twist=pace*.078f,cs=cosine(twist),sn=sine(twist);
+    Anatomy organs=anatomyAt(&r->expression,frame,fps,longHair);
+    float twist=pace*.078f,chestTurn=twist+organs.shoulderTurn;
+    float cs=cosine(chestTurn),sn=sine(chestTurn);
     float original=r->cs;
     r->cs=original*cs-r->sn*sn;r->sn=original*sn+r->sn*cs;
     static const Section sleeve[]={
@@ -374,16 +394,16 @@ void buildActor(Rig *r,const Object *o,Pose pose,int frame,int fps){
     };
     // Keep the head level and the feet planted as the upper body leans in.
     float time=(float)frame/fps;
-    float breath=sine(time*1.64f+longHair);
+    float breath=(organs.breath-.5f)/.43f;
     r->lean=r->seated*((longHair?.067f:.115f)+.012f*breath+.009f*r->speech);
-    float turnTo=r->makeup?r->expression.yaw:0;
-    tailor(r,longHair,width,coat,trim,trousers,sides,turnTo-.73f*twist+.045f*sine(time*1.81f));
+    float turnTo=organs.shoulderTurn+organs.cervicalTurn;
+    tailor(r,longHair,width,coat,trim,trousers,sides,organs.cervicalTurn-.73f*twist+.045f*sine(time*1.81f),&organs);
     for(int side=-1;side<=1;side+=2){
         float k=(float)side;
         float gesture=side>0?r->greeting:0;
         float arm=k*(pose.pose*DEG-pace*.32f)+(phase<0?k*.115f:0)+gesture*1.22f;
         arm+=(.113f+k*.057f-arm)*r->seated*(1-gesture);
-        float rise=.0032f*r->expression.inhalation;
+        float rise=.001f*organs.clavicleLift;
         Vec shoulder=vec(k*.174f*width,-.002f,1.394f+rise);
         Vec elbow=add(shoulder,vec(k*.042f*width,.312f*sine(arm)-.036f,-.312f*cosine(arm)));
         float fore=arm+.28f+(phase<0&&side>0?.32f:0);
@@ -423,7 +443,7 @@ void buildActor(Rig *r,const Object *o,Pose pose,int frame,int fps){
     }
     if(longHair&&r->makeup){
         r->collarWidth=width;
-        r->collarYaw=gaze-pose.angle*DEG-twist;
+        r->collarYaw=gaze-pose.angle*DEG-chestTurn;
         r->collarLean=r->seated*(.067f+.012f*breath+.009f*r->speech);
     }
     r->detail=r->headDetail;

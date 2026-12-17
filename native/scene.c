@@ -1,4 +1,4 @@
-#include "mesh.h"
+#include "anatomy.h"
 
 enum { BATCH=64 };
 static void reserveMesh(Mesh *mesh,int capacity){
@@ -176,8 +176,37 @@ BOOL lockResponseTest(const Project *p,int i){
     for(int j=0;j<3;j++)if(!(peak[j]>1e-6f&&end[j]<peak[j]*.05f))return FALSE;
     return peak[0]!=peak[1]&&peak[1]!=peak[2];
 }
+// The inspector and the movie renderer run synchronously on the same
+// thread. Reuse one mesh arena and reset the street shadow cache on exit.
+static Mesh moving;
+static BOOL studyDirty;
+void inspectBody(Surface *s,const Project *p,int actor,int frame,Inspection view,int w,int h){
+    const Object *obj=p->obj+actor;
+    const Shape *shape=&p->profiles[actor].shape;
+    float height=shape->height?shape->height/180.f:(obj->appearance?.949f:1);
+    float width=shape->build?.0096f*shape->build:(obj->appearance?.91f:1);
+    startFrame(s,w,h,studyCamera(&view,height,width,w,h),0,0);
+    s->street=FALSE;s->clay=FALSE;s->study=TRUE;s->makeup=NULL;
+    s->light=unit(vec(.52f,.85f,.69f));
+    shadowBegin(s,vec(0,0,.96f),TRUE);studyDirty=TRUE;
+    reserveMesh(&moving,147456);
+    Pose pose=stagePose(p,obj,frame,NULL);
+    Expression e=expressionAt(p,actor,frame,pose,speakingAt(p,frame));
+    Anatomy body=anatomyAt(&e,frame,p->fps,obj->appearance);
+    body.explode=view.explode;body.selected=view.selected;
+    Rig r={&moving,{0},{width,width,height},s->light,1,0,2,s->eye,TRUE,FALSE};
+    r.expression=e;r.features=&p->faces[actor].features;r.shape=shape;
+    for(int id=0;id<PART_COUNT;id++)if(view.visible&PART_BIT(id)){
+        body.visible=PART_BIT(id);
+        s->current=id+1;moving.count=0;
+        assemble(&r,&body);
+        castShadow(s,&moving,0);
+        submit(s,&moving);
+    }
+    develop(s);
+}
 static void drawScene(Surface *s,const Project *p,int frame,int which,int w,int h,const EyePreview *eyes){
-    static Mesh harbor,moving;
+    static Mesh harbor;
     static Vec lastOrigin,lastScale,lastLight;
     static float lastAngle;
     static int lastSeason;
@@ -193,7 +222,8 @@ static void drawScene(Surface *s,const Project *p,int frame,int which,int w,int 
     for(int i=0;i<p->count;i++)if(p->obj[i].type==STREET)street=&p->obj[i];
     s->street=street!=NULL;
     Vec center=vec(0,4,0);
-    BOOL changed=hasHarbor!=s->street||!same(lastLight,s->light);
+    BOOL changed=studyDirty||hasHarbor!=s->street||!same(lastLight,s->light);
+    studyDirty=FALSE;
     if(street){
         Pose a=atFrame(street,frame);
         Rig r=rigFor(s,&harbor,street,a);

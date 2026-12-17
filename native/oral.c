@@ -1,4 +1,5 @@
 #include "oral.h"
+#include "anatomy.h"
 
 // All coordinates are local to the head, in metres. The deformed lip
 // boundary and the rigid dental arches deliberately use different frames.
@@ -239,6 +240,15 @@ void oralCavity(Rig *r,const FacePoint *low,const FacePoint *high,int sides,BOOL
         Vec uvula=add(f.centre,vec(0,-.035f,.0058f));
         oval(r,uvula,vec(.0022f,.0028f,.0048f),0x330e15,SOLID,10,6);
     }
+}
+void oralStudy(Rig *rig,const Anatomy *body){
+    // Same hinges, tooth spacing and tongue controls as the film mesh.
+    rig->origin=world(rig,vec(0,0,1.553f));
+    float mouth=rig->features->mouth?.001f*rig->features->mouth:.023f;
+    MouthFrame f={rig,vec(0,.074f,.04f),mouth,1};
+    f.extent=.036f;f.key=vec(0,1,0);
+    for(int i=0;i<COUNT(f.slit);i++)f.slit[i]=vec(.010f-.01f*body->jaw,.076f,.08f);
+    dentition(&f,FALSE);dentition(&f,TRUE);tongue(&f);
 }
 BOOL oralTest(void){
     Rig r={0};

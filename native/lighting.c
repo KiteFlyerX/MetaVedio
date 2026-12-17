@@ -328,7 +328,14 @@ BOOL skinTransportTest(void){
 }
 static U32 finishPixel(Surface *s,int i,Vec ray,int interior){
     float iz=s->depth[i];
-    if(!iz)return skyColor(s,ray);
+    if(!iz){
+        if(s->study){
+            float d=dot(ray,s->forward);
+            float radius=dot(ray,ray)/(d*d)-1;
+            return mixColor(0x263944,0x10181f,(int)(256*clamp(radius*5,0,1)));
+        }
+        return skyColor(s,ray);
+    }
     U32 color=s->pixels[i];
     float z=1/iz;
     float diffuse=s->diffuse[i];

@@ -454,6 +454,39 @@ static int hairTake(void){
     logLine(L"Fixed-camera hair take, project reload and reverse seek PASS\r\n");
     return 0;
 }
+static int checkAnatomy(void){
+    setup(&p,0);
+    int i=insertObject(&p,ACTOR,vec(0,0,0));
+    Inspection view={0,-1,0,0,0,1};
+    for(int part=0;part<PART_COUNT;part++){
+        view.visible=PART_BIT(part);view.selected=part;
+        inspectBody(&s,&p,i,0,view,320,320);
+        int seen=0;
+        for(int j=0;j<320*320;j++)if(s.depth[j]){
+            CHECK(s.ids[j]==part+1);seen++;
+        }
+        if(seen<32){
+            logLine(partNames[part]);logLine(L" has no visible geometry\r\n");return 1;
+        }
+        if(argument(L"--study")){
+            WCHAR name[48];wsprintfW(name,L"Part-%02d.bmp",part);
+            CHECK(bitmap(name,320,320,s.pixels));
+        }
+    }
+    view.selected=-1;view.visible=ORGAN_MASK;
+    inspectBody(&s,&p,i,0,view,384,512);
+    U32 start=digest(s.depth,384*512*4);
+    inspectBody(&s,&p,i,5,view,384,512);
+    CHECK(start!=digest(s.depth,384*512*4));
+    view.explode=1;
+    inspectBody(&s,&p,i,0,view,384,512);
+    CHECK(start!=digest(s.depth,384*512*4));
+    view.explode=0;
+    inspectBody(&s,&p,i,0,view,384,512);
+    CHECK(start==digest(s.depth,384*512*4));
+    logLine(L"Every part visible alone, organ motion, disassembly and exact reassembly PASS\r\n");
+    return 0;
+}
 int tests(void){
     WCHAR name[256],msg[256];
     BOOL demo=argument(L"--demo");
@@ -468,6 +501,7 @@ int tests(void){
     initSurface(&s);
     if(argument(L"--locks"))return hairTake();
     if(argument(L"--benchmark"))return benchmark();
+    CHECK(!checkAnatomy());
     CHECK(!checkSilhouettes());
     CHECK(!checkCasting());
     if(argument(L"--cafe"))return checkCafe(TRUE);

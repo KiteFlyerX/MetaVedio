@@ -148,6 +148,7 @@ static void clearRecovery(void){
 }
 static void guide(void){
     MessageBoxW(app.window,
+        L"选中演员按 F2 查看人体。拖动旋转，点名称单独查看，点方块切换显示，按 Esc 返回。\n\n"
         L"1   先打开示例，按空格播放，拖动时间轴定位。\n\n"
         L"2   点击人物或左侧对象，用右侧 + / − 修改参数。按住 Shift 可加大步长。先按 K 记录起点，再移动到另一帧修改位置，自动生成关键帧。\n\n"
         L"3   选择机位 B，在摄影机面板绑定演员，切换跟随模式。点击「按时间轴」检查切镜。滚轮调整视场角。\n\n"
@@ -529,12 +530,71 @@ static void switchShot(int command){
     app.dirty=dirty;pendingRecovery=dirty;
     tell(command==SHOT_CONTINUE?L"已接续站位、座位和个人记忆。选中演员按 A 开始下一场。":L"已切换镜头。撤销记录仅保留在当前镜头内。导出作用于当前镜头。");
 }
+static int nextActor(int start){
+    Project *p=&app.project;
+    for(int j=0;j<p->count;j++){
+        int i=(start+j)%p->count;
+        if(p->obj[i].type==ACTOR)return i;
+    }
+    return -1;
+}
+static BOOL studyAction(int id,int x,int y){
+    Inspection *v=&app.body;
+    if(id==INSPECT||(app.studying&&id==STOP_JOB)){
+        if(!app.studying){
+            app.actor=nextActor(maxI(0,app.selected));
+            if(app.actor<0){tell(L"请先向片场添加一位演员，再按 F2 查看人体。");invalidate();return TRUE;}
+            *v=(Inspection){ORGAN_MASK,-1,0,0,0,1};
+            app.previousMask=ORGAN_MASK;
+        }
+        app.studying=!app.studying;app.refineAt=0;app.playing=0;invalidate();return TRUE;
+    }
+    if(!app.studying)return FALSE;
+    if(id==PLAY||id==PREV||id==NEXT||id==SEEK||id==REWIND||id==END_FRAME)return FALSE;
+    if(id==STUDY_AREA){
+        RECT a=app.area;
+        if(!PtInRect(&a,(POINT){x,y}))return TRUE;
+        int u=(x-a.left)*app.viewport.w/(a.right-a.left);
+        int t=(y-a.top)*app.viewport.h/(a.bottom-a.top);
+        int k=t*app.viewport.w+u;
+        if(!app.viewport.depth[k]||!app.viewport.ids[k])return TRUE;
+        id=STUDY_CHOOSE+app.viewport.ids[k]-1;
+    }
+    if(id>=STUDY_BONES&&id<=STUDY_ALL){
+        static const U32 masks[]={BONES_MASK,MUSCLE_MASK,ORGAN_MASK,ALL_PARTS};
+        *v=(Inspection){masks[id-STUDY_BONES],-1,0,v->yaw,v->pitch,1};
+    }else if(id>=STUDY_HIDE&&id<STUDY_HIDE+PART_COUNT){
+        U32 mask=v->visible^PART_BIT(id-STUDY_HIDE);
+        if(!mask){tell(L"至少保留一个部件。");return TRUE;}
+        v->visible=mask;v->selected=-1;v->zoom=1;
+    }else if(id==STUDY_BACK||id==STUDY_CHOOSE+v->selected){
+        v->selected=-1;v->visible=app.previousMask;v->zoom=1;
+    }else if(id>=STUDY_CHOOSE&&id<STUDY_CHOOSE+PART_COUNT){
+        if(v->selected<0)app.previousMask=v->visible;
+        v->selected=id-STUDY_CHOOSE;v->visible=PART_BIT(v->selected);v->zoom=1;
+    }else switch(id){
+        case STUDY_IN:v->zoom=clamp(v->zoom*1.18f,.44f,4);break;
+        case STUDY_OUT:v->zoom=clamp(v->zoom/1.18f,.44f,4);break;
+        case STUDY_NEXT:app.actor=nextActor(app.actor+1);break;
+        case STUDY_FRONT:v->yaw=v->pitch=0;break;
+        case STUDY_SIDE:v->yaw=90;v->pitch=0;break;
+        case STUDY_REAR:v->yaw=180;v->pitch=0;break;
+        case STUDY_RESET:v->yaw=v->pitch=0;v->zoom=1;break;
+        case STUDY_OPEN:
+            if(v->selected>=0){v->visible=app.previousMask;v->selected=-1;v->zoom=1;}
+            v->explode=clamp(v->explode+.25f,0,1);break;
+        case STUDY_CLOSE:v->explode=0;break;
+        default:return TRUE;
+    }
+    invalidate();return TRUE;
+}
 void dispatch(int id,int x,int y){
     if(app.mode){
         if(id==STOP_JOB)endJob(L"已停止。视频可用原工程和原文件名续作，序列保留已完成的图片。");
         return;
     }
     if(!id)return;
+    if(studyAction(id,x,y))return;
     if(app.tab!=1&&selected()&&selected()->type==ACTOR&&app.project.drama.count&&
         app.frame>=app.project.drama.beats[0].first&&
         (id==KEY_ADD||id==KEY_DELETE||id==WALK||id==MOTION_LOAD||id==INTERPOLATION||
@@ -622,6 +682,7 @@ static int shortcut(WPARAM key){
         case VK_DELETE:return REMOVE;
         case VK_ESCAPE:return STOP_JOB;
         case VK_F1:return GUIDE;
+        case VK_F2:return INSPECT;
         case 'A':return AI_CAST;
         case 'K':return KEY_ADD;
     }
@@ -667,7 +728,11 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             m->ptMinTrackSize.x=1040;m->ptMinTrackSize.y=675;return 0;
         }
         case WM_SIZE:
-            if(wp!=SIZE_MINIMIZED){app.w=LOWORD(lp);app.h=HIWORD(lp);InvalidateRect(hwnd,NULL,FALSE);}
+            if(wp!=SIZE_MINIMIZED){
+                app.w=LOWORD(lp);app.h=HIWORD(lp);
+                if(app.studying)app.renderNeeded=1;
+                InvalidateRect(hwnd,NULL,FALSE);
+            }
             return 0;
         case WM_ERASEBKGND:return 1;
         case WM_PAINT:{
@@ -696,21 +761,37 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             return 0;
         case WM_LBUTTONDOWN:{
             int id=hitAt(x,y);
+            if(id==STUDY_AREA&&app.studying){
+                app.turnX=x;app.turnY=y;app.drag=3;SetCapture(hwnd);return 0;
+            }
             if(id==SEEK){SetCapture(hwnd);app.drag=1;}
             action(id,x,y);
             if(id==VIEWPORT)beginDrag(x,y);
             return 0;
         }
-        case WM_LBUTTONUP:finishDrag();ReleaseCapture();return 0;
+        case WM_LBUTTONUP:
+            if(app.drag==3&&app.studying)action(STUDY_AREA,x,y);
+            finishDrag();ReleaseCapture();return 0;
         case WM_CAPTURECHANGED:finishDrag();return 0;
         case WM_MOUSEMOVE:{
+            if(app.drag>=3&&app.studying){
+                int dx=x-app.turnX,dy=y-app.turnY;
+                if(app.drag==3&&dx*dx+dy*dy<16)return 0;
+                app.drag=4;app.turnX=x;app.turnY=y;
+                app.body.yaw+=.48f*dx;
+                app.body.pitch=clamp(app.body.pitch+.36f*dy,-78,78);
+                invalidate();return 0;
+            }
             int id=hitAt(x,y);
             if(app.drag==1)action(SEEK,x,y);
             if(app.drag==2)moveDrag(x,y);
             if(id!=app.hover){app.hover=id;InvalidateRect(hwnd,NULL,FALSE);}
             return 0;
         }
-        case WM_MOUSEWHEEL:action((short)HIWORD(wp)>0?LESS+FOV:MORE+FOV,0,0);return 0;
+        case WM_MOUSEWHEEL:
+            if(app.studying)action((short)HIWORD(wp)>0?STUDY_IN:STUDY_OUT,0,0);
+            else action((short)HIWORD(wp)>0?LESS+FOV:MORE+FOV,0,0);
+            return 0;
         case WM_KEYDOWN:
             if(modal)return 0;
             if(!(lp&(1L<<30))||wp==VK_LEFT||wp==VK_RIGHT)action(shortcut(wp),0,0);
@@ -800,6 +881,30 @@ BOOL drawTest(const WCHAR *path){
     if(!w)return FALSE;
     app.window=w;
     if(!castControlTest(w)||shortcut('A')!=AI_CAST||hitAt(450,78)!=AI_CAST)return FALSE;
+    U32 saved=digest(&app.project,sizeof app.project);
+    SendMessageW(w,WM_KEYDOWN,VK_F2,0);
+    if(!app.studying)return FALSE;
+    paint();GdiFlush();
+    if(!bitmap(L"Anatomy.bmp",app.w,app.h,app.image))return FALSE;
+    dispatch(STUDY_ALL,0,0);
+    for(int n=0;n<4;n++)dispatch(STUDY_OPEN,0,0);
+    paint();GdiFlush();
+    if(!bitmap(L"Assembly.bmp",app.w,app.h,app.image))return FALSE;
+    dispatch(STUDY_CLOSE,0,0);dispatch(STUDY_BONES,0,0);paint();GdiFlush();
+    if(!bitmap(L"Bones.bmp",app.w,app.h,app.image))return FALSE;
+    dispatch(STUDY_MUSCLE,0,0);paint();GdiFlush();
+    if(!bitmap(L"Muscles.bmp",app.w,app.h,app.image))return FALSE;
+    dispatch(STUDY_CHOOSE+HEART,0,0);paint();GdiFlush();
+    if(!bitmap(L"Heart.bmp",app.w,app.h,app.image))return FALSE;
+    SendMessageW(w,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(420,210));
+    SendMessageW(w,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(490,250));
+    SendMessageW(w,WM_LBUTTONUP,0,MAKELPARAM(490,250));
+    if(!app.body.yaw||!app.body.pitch||app.body.selected!=HEART)return FALSE;
+    dispatch(STUDY_BACK,0,0);
+    if(app.body.visible!=MUSCLE_MASK||app.body.explode)return FALSE;
+    SendMessageW(w,WM_KEYDOWN,VK_ESCAPE,0);
+    if(app.studying||saved!=digest(&app.project,sizeof app.project))return FALSE;
+    logLine(L"Inspector layers, orbit, explode, restore and project isolation PASS\r\n");
     SendMessageW(w,WM_KEYDOWN,VK_RIGHT,0);
     if(app.frame!=1)return FALSE;
     SendMessageW(w,WM_KEYDOWN,VK_HOME,0);

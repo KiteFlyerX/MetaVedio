@@ -11,7 +11,7 @@ typedef unsigned char U8;
 typedef unsigned long long U64;
 typedef struct { float x,y,z; } Vec;
 #define COUNT(a) ((int)(sizeof(a)/sizeof((a)[0])))
-#define RENDER_VERSION 0x20261229u
+#define RENDER_VERSION 0x20261230u
 #define PI 3.14159265f
 #define DEG (PI/180.f)
 static inline int minI(int a,int b){return a<b?a:b;}
@@ -222,7 +222,7 @@ typedef struct {
     // Axis for comparing a single-actor side view against the photo.
     Vec profileRoot,profileBase;
     int fitRows[VIEW_TOTAL],fitYaw,matched[2];
-    BOOL clay;
+    BOOL clay,study;
 } Surface;
 typedef struct {Vec p;float u,v,light,bounce,sheen;} Vertex;
 void initSurface(Surface *s);

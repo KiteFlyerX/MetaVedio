@@ -6,6 +6,7 @@ void initSurface(Surface *s){
     s->pixels=allocate(bytes);s->depth=allocate(bytes);s->ids=allocate(bytes);s->diffuse=allocate(bytes);s->bounce=allocate(bytes);
 }
 void startFrame(Surface *s,int w,int h,View cam,int night,int fog){
+    s->study=FALSE;
     s->w=w;s->h=h;s->triangles=0;s->missing=cam.missing;
     s->eye=cam.eye;
     s->forward=unit(sub(cam.aim,cam.eye));

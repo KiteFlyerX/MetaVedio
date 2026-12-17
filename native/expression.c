@@ -334,6 +334,12 @@ Vec expressPoint(const Expression *e,Vec rest,float rowZ,BOOL lower,const Featur
     float eye=z-f->eyeZ,dx=x-eyeCenter;
     float mouth=z-f->lipZ,width=f->mouth?(float)f->mouth:25.f;
     Vec move={0};
+    // The floor of the mouth lifts toward the mandible at deglutition.
+    if(e->swallow&&mouth<-8){
+        float floor=bell(x,28)*bell(z-11,21)*e->swallow;
+        move.y-=1.16f*floor;
+        move.z+=1.54f*floor;
+    }
     if(eye> -34&&eye<48){
         float inner=bell(dx+11,18);
         float brow=bell(dx,29)*bell(eye-f->brow,16)*ease((eye-2)*.11f);

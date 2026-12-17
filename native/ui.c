@@ -255,9 +255,10 @@ static void viewport(int bottom){
     button(x+160,64,66,26,L"机位 B",CAM_B,app.cam==1);
     button(x+242,64,98,26,L"AI 排演   A",AI_CAST,2);
     button(x+348,64,84,26,L"+ 座椅",ADD+CHAIR,0);
-    if(app.project.drama.count&&w>=745){
+    if(w>=694)button(x+440,64,93,26,L"人体   F2",INSPECT,0);
+    if(app.project.drama.count&&w>=846){
         WCHAR turns[48];wsprintfW(turns,L"已记录 %d 轮",app.project.drama.count);
-        label(x+446,64,138,26,turns,GOLD,app.regular,0);
+        label(x+544,64,138,26,turns,GOLD,app.regular,0);
     }
     const WCHAR *quality[]={L"自动",L"流畅",L"清晰",L"原画"};
     WCHAR info[80];wsprintfW(info,L"%s   %d × %d",quality[app.quality],app.viewport.w,app.viewport.h);
@@ -315,8 +316,77 @@ static void timeline(int y){
     wsprintfW(t,L"CPU   /   %d 个三角形     ·     %c 机位",app.viewport.triangles,'A'+activeCam());
     label(app.w-250,y+119,242,26,t,GREEN,app.small,1);
 }
+static void studyPanel(void){
+    const Project *p=&app.project;
+    Inspection v=app.body;
+    int width=app.w-334,top=62,h=app.h-top-84,side=width+24;
+    int count=0;
+    for(int j=0;j<PART_COUNT;j++)if(v.visible&PART_BIT(j))count++;
+    if(app.renderNeeded){
+        float scale=clamp(980.f/width,0,1);
+        if(h*scale>900)scale=900.f/h;
+        inspectBody(&app.viewport,p,app.actor,app.frame,v,(int)(width*scale),(int)(h*scale));
+    }
+    rect(0,0,app.w,app.h,BG);
+    rect(0,0,app.w,54,PANEL);
+    button(14,10,116,34,L"返回片场   Esc",INSPECT,0);
+    label(150,7,174,40,L"人体结构查看器",TEXT_MAIN,app.title,0);
+    button(320,10,88,34,L"整身装配",STUDY_ALL,v.visible==ALL_PARTS);
+    button(416,10,72,34,L"骨架",STUDY_BONES,v.visible==BONES_MASK);
+    button(496,10,72,34,L"肌群",STUDY_MUSCLE,v.visible==MUSCLE_MASK);
+    button(576,10,72,34,L"器官",STUDY_ORGANS,v.visible==ORGAN_MASK);
+    button(app.w-211,10,120,34,p->drama.roles[app.actor].name,STUDY_NEXT,1);
+    button(app.w-84,10,70,34,L"换演员",STUDY_NEXT,0);
+    displayFrame(12,top,width,h);
+    app.area=(RECT){12,top,width+12,top+h};
+    hit(12,top,width,h,STUDY_AREA);
+    label(30,top+10,340,30,v.selected>=0?partNames[v.selected]:L"标准站姿   /   分层观察",TEXT_MAIN,app.title,0);
+    if(v.selected>=0)button(30,top+48,92,28,L"返回组合",STUDY_BACK,1);
+    button(26,top+h-44,62,30,L"正面",STUDY_FRONT,0);
+    button(96,top+h-44,62,30,L"侧面",STUDY_SIDE,0);
+    button(166,top+h-44,62,30,L"背面",STUDY_REAR,0);
+    button(width-213,top+h-44,50,30,L"−",STUDY_OUT,0);
+    button(width-155,top+h-44,92,30,L"重置视角",STUDY_RESET,0);
+    button(width-55,top+h-44,50,30,L"+",STUDY_IN,0);
+    rect(side,top,300,h,PANEL);
+    WCHAR info[120];
+    wsprintfW(info,L"显示部件     %02d / %02d",count,PART_COUNT);
+    label(side+12,top+5,282,30,info,TEXT_MAIN,app.bold,0);
+    label(side+12,top+31,282,22,L"点名称单独查看，点方块显示或隐藏",MUTED,app.small,0);
+    int row=(h-154)/12;
+    for(int i=0;i<PART_COUNT;i++){
+        int x=side+10+(i/12)*144,y=top+58+(i%12)*row;
+        BOOL on=(v.visible&PART_BIT(i))!=0;
+        U32 tint=i<NECK_MUSCLE?GOLD:i<BRAIN?0xf59079:GREEN;
+        if(app.hover==STUDY_CHOOSE+i||v.selected==i)rect(x+22,y,116,row-2,LAYER);
+        rect(x+3,y+row/2-6,11,11,on?tint:LINE);
+        if(!on)rect(x+5,y+row/2-4,7,7,PANEL);
+        label(x+26,y,112,row-1,partNames[i],on?TEXT_MAIN:MUTED,app.regular,0);
+        hit(x,y,22,row,STUDY_HIDE+i);
+        hit(x+22,y,119,row,STUDY_CHOOSE+i);
+    }
+    int y=top+h-88;
+    rect(side+12,y,276,1,LINE);
+    wsprintfW(info,L"拆分   %d%%",(int)(v.explode*100+.5f));
+    label(side+12,y+10,105,30,info,GREEN,app.bold,0);
+    button(side+119,y+10,78,30,L"拆开 +",STUDY_OPEN,1);
+    button(side+204,y+10,82,30,L"复原",STUDY_CLOSE,0);
+    label(side+12,y+49,280,26,L"表演用参数模型  ·  不用于医疗判断",MUTED,app.small,0);
+    y=app.h-70;
+    button(12,y,88,32,app.playing?L"暂停":L"播放动作",PLAY,2);
+    button(108,y,58,32,L"上一帧",PREV,0);
+    button(174,y,58,32,L"下一帧",NEXT,0);
+    int span=app.w-426,pos=span*app.frame/maxI(1,p->frames-1);
+    rect(254,y+14,span,4,LINE);rect(254,y+14,pos,4,GREEN);rect(250+pos,y+7,8,18,GREEN);
+    app.track=(RECT){254,y,254+span,y+32};hit(246,y,span+16,32,SEEK);
+    wsprintfW(info,L"%04d / %04d",app.frame,p->frames-1);
+    label(app.w-162,y,144,32,info,TEXT_MAIN,app.mono,1);
+    label(14,y+38,app.w-28,22,L"拖动旋转   ·   滚轮缩放   ·   单击部件聚焦   ·   空格播放   ·   结构视图共享表演时间，使用标准站姿",MUTED,app.small,0);
+    app.renderNeeded=0;
+}
 void paint(void){
     canvas();app.hitCount=0;
+    if(app.studying){studyPanel();return;}
     if(app.renderNeeded){
         BOOL refine=app.renderNeeded==2;
         int sizes[]={refine?1280:app.autoWidth,640,1280,1920},w=sizes[app.quality];

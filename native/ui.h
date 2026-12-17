@@ -1,5 +1,10 @@
 #pragma once
-#include "core.h"
+#include "study.h"
+enum {
+    INSPECT=520,STUDY_AREA,STUDY_OUT,STUDY_IN,STUDY_RESET,STUDY_BONES,
+    STUDY_MUSCLE,STUDY_ORGANS,STUDY_ALL,STUDY_OPEN,STUDY_CLOSE,STUDY_NEXT,
+    STUDY_FRONT,STUDY_SIDE,STUDY_REAR,STUDY_BACK,STUDY_CHOOSE=560,STUDY_HIDE=600
+};
 enum {
     NEW_PROJECT=1,SAMPLE,OPEN,SAVE,SAVE_AS,UNDO,REDO,GUIDE,EXPORT,
     IMPORT,PUBLISH,FORK,DUPLICATE,REMOVE,SCROLL_UP,SCROLL_DOWN,
@@ -31,6 +36,10 @@ typedef struct {
     U32 *image;
     int canvasW,canvasH;
     HFONT regular,bold,small,mono,title;
+    BOOL studying;
+    Inspection body;
+    int actor,turnX,turnY;
+    U32 previousMask;
 } Editor;
 extern Editor app;
 static inline int activeCam(void){return app.cam<0?app.frame>=app.project.cut:app.cam;}
