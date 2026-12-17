@@ -2,6 +2,7 @@
 #include "mesh.h"
 #include "study.h"
 #include "motion.h"
+#include "shoulder.h"
 // Film coordinates relative to the actor's moving root, in metres.
 typedef struct { Vec shoulder,elbow,wrist,palm; } ArmJoints;
 typedef struct {
@@ -9,6 +10,7 @@ typedef struct {
     ArmJoints arm[2];
     float width,height;
     Rig trunk,head;
+    Shoulder shoulder[2];
 } StudyPose;
 void poseLimbs(Mesh *mesh,int id,const StudyPose *pose,Vec offset);
 void capturePose(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyPose *study);
@@ -28,6 +30,7 @@ typedef struct {
     BOOL faceOnly;
     int hair;
     float opening;
+    Shoulder shoulder[2];
 } Anatomy;
 Anatomy anatomyAt(const Expression *e,int frame,int fps,int appearance);
 void oralStudy(Rig *rig,const Anatomy *body);

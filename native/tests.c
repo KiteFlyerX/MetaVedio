@@ -1,6 +1,8 @@
 #include "ui.h"
 #include "drama.h"
 #include "motion.h"
+#include "shoulder.h"
+int reachTest(void);
 #define CHECK(test) do{if(!(test)){logLine(L"FAILED " #test L"\r\n");return 1;}}while(0)
 static Project p,copy;
 static Surface s;
@@ -637,6 +639,9 @@ int tests(void){
     CHECK(GlobalMemoryStatusEx(&memory));
     wsprintfW(msg,L"Host physical %u MiB, available %u MiB\r\n",
         (U32)(memory.ullTotalPhys>>20),(U32)(memory.ullAvailPhys>>20));logLine(msg);
+    CHECK(shoulderTestCases());
+    logLine(L"Scapular glide, socket tracking, deltoid and neck stretch PASS\r\n");
+    if(argument(L"--reach"))return reachTest();
     initSurface(&s);
     CHECK(motionTestCases());
     logLine(L"Planted feet, shoe clearance, leg lengths, chair transfer, holds and pivot PASS\r\n");

@@ -57,5 +57,5 @@ __declspec(safebuffers) void entry(void){
     __security_cookie=((U64)&now^(U64)now.QuadPart^((U64)ft.dwLowDateTime<<16)^ft.dwHighDateTime
         ^GetCurrentThreadId()^((U64)GetCurrentProcessId()<<32)) & 0xffffffffffffULL;
     if(!__security_cookie || __security_cookie==0x2b992ddfa232ULL)ExitProcess(ERROR_INVALID_DATA);
-    ExitProcess((UINT)(argument(L"--test")||argument(L"--study")||argument(L"--casting")||argument(L"--fit")||argument(L"--demo")||argument(L"--benchmark")||argument(L"--gallery")||argument(L"--locks")||argument(L"--movement")||argument(L"--cafe")?tests():studio()));
+    ExitProcess((UINT)(argument(L"--test")||argument(L"--study")||argument(L"--casting")||argument(L"--fit")||argument(L"--demo")||argument(L"--benchmark")||argument(L"--gallery")||argument(L"--locks")||argument(L"--reach")||argument(L"--movement")||argument(L"--cafe")?tests():studio()));
 }

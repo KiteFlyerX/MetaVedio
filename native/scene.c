@@ -219,11 +219,7 @@ static void actorCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int f
     r->speech=r->expression.jaw;
     if(beat&&beat->actor==o->id){
         r->action=beat;r->route=p->routes+(beat-p->drama.beats);
-        float t=(float)(frame-beat->first)/(beat->last-beat->first);
-        if(beat->action==GREET){
-            float reach=sine(PI*t);
-            r->greeting=reach*reach;
-        }
+        r->greeting=reachAt(beat,(float)frame);
     }
 }
 static void updateBounds(Mesh *mesh){
@@ -265,6 +261,7 @@ void inspectBody(Surface *s,const Project *p,int actor,int frame,Inspection view
     }
     if(follow){
         capturePose(&r,&current,pose,frame,p->fps,follow);
+        memcpy(body.shoulder,follow->shoulder,sizeof body.shoulder);
         view.yaw-=pose.angle-stagePose(p,obj,0,NULL).angle;
     }
     startFrame(s,w,h,studyCamera(&view,height,width,w,h,follow),0,0);

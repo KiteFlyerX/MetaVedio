@@ -168,13 +168,40 @@ static Vertex drape(Rig *r,Section s,float width,float u,float ease){
 // The sternoclavicular attachment follows the upper chest. The outer
 // end of the clavicle rolls forward with the arm and rises with a shrug.
 // Use one displacement for the sleeve socket and the coat above it.
-static Vec shoulderTravel(const Rig *r,const Anatomy *body,float side){
-    float arm=side>0?r->greeting:0;
+static Vec restingSocket(const Rig *r,const Anatomy *body,float side){
     float forward=.001f*(body->sternumLift-3.5f);
     float sideLift=-side*(.007f*body->cervicalTurn+.012f*r->expression.roll);
-    return vec(side*(.0005f*(body->ribExpansion-2)-.007f*arm),
-        .018f*arm+.008f*r->seated+.56f*forward,
-        .001f*body->clavicleLift+sideLift+.017f*arm);
+    return vec(side*.0005f*(body->ribExpansion-2),
+        .008f*r->seated+.56f*forward,.001f*body->clavicleLift+sideLift);
+}
+typedef struct {Vec elbow,wrist;float angle;} ArmPose;
+// Solve before cutting the jacket: the armhole, lapel, skin and visible
+// skeleton must all start with the same elbow angle and shoulder socket.
+static ArmPose solveArm(const Rig *r,Anatomy *body,const BodyMotion *motion,
+    float side,float width,float control,float velocity,float time,int fps,int frame){
+    float gesture=side>0?r->greeting:0;
+    float lagged=side>0?reachAt(r->action,frame-.072f*fps):0;
+    // Bring the hand to rest before the end of the beat, even on a cut.
+    lagged=gesture+(lagged-gesture)*clamp(gesture*8,0,1);
+    float arm=side*(control+motion->swing*.34f+.115f*(1-motion->effort))+gesture*1.22f;
+    arm-=.42f*motion->lean;
+    float lap=r->seated*(1-gesture);
+    arm+=(.113f+side*.057f-arm)*lap;
+    float fore=arm+.28f+(side>0?.32f*(1-motion->effort):0)+
+        .16f*motion->effort+.09f*side*motion->swing+lagged*1.16f;
+    fore+=(1.45f+r->lean-.012f*side-fore)*lap;
+    if(side>0&&r->action&&r->action->action==GREET){
+        float rate=reachAt(r->action,frame+.5f)-reachAt(r->action,frame-.5f);
+        velocity+=1.22f*fps*rate;
+    }
+    Shoulder *q=body->shoulder+(side>0);
+    *q=shoulderAt(restingSocket(r,body,side),width,side,arm,fore-arm,velocity*(1-lap));
+    Vec socket=add(vec(side*.174f*width,-.002f,1.394f),q->socket);
+    Vec humerus=vec(side*(.042f+.052f*gesture)*width,.312f*sine(arm)-.036f,-.312f*cosine(arm));
+    Vec elbow=add(socket,mul(unit(humerus),.316f));
+    float wave=gesture*.052f*sine(10.f*time);
+    Vec radius=vec(-side*(.016f+.104f*lap)+wave,.268f*sine(fore),-.268f*cosine(fore));
+    return (ArmPose){elbow,add(elbow,mul(unit(radius),.271f)),arm};
 }
 // Build the neck and the folded collar as separate continuous surfaces.
 // Their irregular profiles need derivatives along both mesh directions.
@@ -209,7 +236,8 @@ static void neckline(Rig *r,float width,float yaw,int sides,U32 skin,U32 shirt,i
                     float h=clamp((s.t-1.485f)*8,0,1);
                     float z=s.t,rx=s.width,ry=s.depth;
                     float side=c<0?-1.f:1.f;
-                    Vec socket=shoulderTravel(r,body,side);
+                    const Shoulder *joint=body->shoulder+(side>0);
+                    Vec socket=joint->socket;
                     float ax=c*rx*width,ay=0;
                     if(cloth){
                         // Lower the front roll under the chin and let
@@ -255,7 +283,9 @@ static void neckline(Rig *r,float width,float yaw,int sides,U32 skin,U32 shirt,i
                         rx+=.0014f*fascia;
                         ry+=.0015f*body->jaw*mound(c,s.t-1.578f,.60f,.022f)*clamp(d,0,1);
                     }
-                    rings[row%3][j]=vec(ax+c*(rx-s.width)*width,(s.front+d*ry)*width+ay,z);
+                    Vec point=vec(ax+c*(rx-s.width)*width,(s.front+d*ry)*width+ay,z);
+                    if(!cloth)point=add(point,neckStretch(joint,side,c*side,s.t));
+                    rings[row%3][j]=point;
                 }
             }
             if(!row)continue;
@@ -285,9 +315,9 @@ static void neckline(Rig *r,float width,float yaw,int sides,U32 skin,U32 shirt,i
 static Vec jacketShell(const Rig *r,const Anatomy *body,Section s,float a,float width){
     float c=cosine(a),d=sine(a),side=c<0?-1.f:1.f;
     float ease=clamp((1.03f-s.t)*4,0,.38f);
-    float crease=.008f*sine(6*a+7*s.t);
+    float crease=r->detail?.008f*sine(6*a+7*s.t):0;
     Vec p=vec(c*s.width*width*(1+crease),(s.front+d*s.depth*(1+ease*c*c)*(1+crease))*width,s.t);
-    Vec socket=shoulderTravel(r,body,side);
+    Vec socket=body->shoulder[side>0].socket;
     socket.z-=.001f*body->clavicleLift;
     float blend=mound(0,s.t-1.402f,1,.127f)*c*c*c*c;
     float clavicle=mound((c<0?-c:c)-.68f,s.t-1.44f,.52f,.046f)*clamp(d,0,1);
@@ -443,7 +473,7 @@ static void articulate(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyP
     }else for(int j=0;j<2;j++)leg(r,motion.leg+j,width,trousers,sides);
     r->origin=world(r,sub(motion.center,vec(0,0,.975f)));
     Anatomy organs=anatomyAt(&r->expression,frame,fps,longHair);
-    float twist=motion.twist,chestTurn=twist+organs.shoulderTurn;
+    float twist=motion.twist+.067f*r->greeting,chestTurn=twist+organs.shoulderTurn;
     float cs=cosine(chestTurn),sn=sine(chestTurn);
     float original=r->cs;
     r->cs=original*cs-r->sn*sn;r->sn=original*sn+r->sn*cs;
@@ -461,30 +491,36 @@ static void articulate(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyP
     // Keep the head level and the feet planted as the upper body leans in.
     float time=(float)frame/fps;
     float breath=(organs.breath-.5f)/.43f;
-    r->lean=motion.lean+r->seated*((longHair?.067f:.115f)+.012f*breath+.009f*r->speech);
+    r->lean=motion.lean+r->seated*((longHair?.067f:.115f)+.012f*breath+.009f*r->speech)-.022f*r->greeting;
     r->leanScale=1/root(1+sq(r->lean));
     float turnTo=organs.shoulderTurn+organs.cervicalTurn;
+    float velocity=0;
+    if(!r->action&&o->count>1){
+        // Ignore held keys and cuts: an instantaneous edit has no impulse.
+        for(int i=1;i<o->count;i++){
+            const Key *a=o->keys+i-1,*b=a+1;
+            if(a->hold||frame<=a->frame||frame>=b->frame)continue;
+            float ramp=clamp(12.f*minI(frame-a->frame,b->frame-frame)/fps,0,1);
+            velocity=(b->pose.pose-a->pose.pose)*DEG*fps*ramp/(b->frame-a->frame);
+        }
+    }
+    ArmPose arms[2];
+    for(int i=0;i<2;i++){
+        float side=i?1.f:-1.f;
+        arms[i]=solveArm(r,&organs,&motion,side,width,pose.pose*DEG,side*velocity,time,fps,frame);
+    }
     if(study){
+        memcpy(study->shoulder,organs.shoulder,sizeof study->shoulder);
         study->trunk=*r;
         study->trunk.scale.x=study->trunk.scale.y=width;
     }else tailor(r,longHair,width,coat,trim,trousers,sides,organs.cervicalTurn-.73f*twist+.045f*sine(time*1.81f),&organs);
     for(int side=-1;side<=1;side+=2){
         float k=(float)side;
-        float gesture=side>0?r->greeting:0;
-        float arm=k*(pose.pose*DEG+motion.swing*.34f+.115f*(1-motion.effort))+gesture*1.22f;
-        arm-=.42f*motion.lean;
-        arm+=(.113f+k*.057f-arm)*r->seated*(1-gesture);
-        Vec shoulder=add(vec(k*.174f*width,-.002f,1.394f),shoulderTravel(r,&organs,k));
-        Vec humerus=vec(k*.042f*width,.312f*sine(arm)-.036f,-.312f*cosine(arm));
-        Vec elbow=add(shoulder,mul(unit(humerus),.316f));
-        float fore=arm+.28f+(side>0?.32f*(1-motion.effort):0)+
-            .16f*motion.effort+.09f*k*motion.swing;
-        fore+=gesture*1.16f;
-        float lap=r->seated*(1-gesture);
-        fore+=(1.45f+r->lean-.012f*k-fore)*lap;
-        float wave=gesture*.062f*sine(12.f*time);
-        Vec radius=vec(-k*(.016f+.104f*lap)+wave,.268f*sine(fore),-.268f*cosine(fore));
-        Vec wrist=add(elbow,mul(unit(radius),.271f));
+        ArmPose armPose=arms[side>0];
+        float arm=armPose.angle;
+        Vec elbow=armPose.elbow,wrist=armPose.wrist;
+        const Shoulder *joint=organs.shoulder+(side>0);
+        Vec shoulder=add(vec(k*.174f*width,-.002f,1.394f),joint->socket);
         if(study){
             ArmJoints *a=&study->arm[side>0];
             a->shoulder=world(r,shoulder);a->elbow=world(r,elbow);a->wrist=world(r,wrist);
