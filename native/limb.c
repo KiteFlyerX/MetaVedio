@@ -112,6 +112,17 @@ static Vec deform(const Chain *chain,int part,Vec p,float along){
     return q;
 }
 
+// Loaded muscles are swept around an already posed centreline. Return
+// to the same unscaled millimetres used by the anatomical sweep so that
+// pose and rest volumes share one final actor-scale determinant.
+Vec bundlePoint(const StudyPose *pose,int part,float side,BOOL leg,Vec point,float t){
+    Chain chain=links(pose,side>0,leg);
+    float w=.001f*pose->width,h=.001f*pose->height;
+    Vec p=vec(point.x*w,point.y*w,point.z*h);
+    Vec q=deform(&chain,part,p,t);
+    return vec(q.x/w,q.y/w,q.z/h);
+}
+
 // Solid meshes contain separate vertex copies. Weld only the shading
 // normals at shared rest positions, never surfaces merely touching after
 // flexion. The temporary table is local to the selected inspection layer.
@@ -134,6 +145,7 @@ static int collect(Smooth *nodes,int *heads,int *used,Vec p,int link,Vec normal)
     return i;
 }
 void poseLimbs(Mesh *mesh,int id,const StudyPose *pose,Vec offset){
+    if(pose->motion.load.kind&&(id==ARM_MUSCLE||id==LEG_MUSCLE))return;
     BOOL leg=id==LEG_BONES||id==LEG_MUSCLE;
     if((!leg&&id!=ARM_BONES&&id!=ARM_MUSCLE)||!mesh->count)return;
     Chain both[]={links(pose,0,leg),links(pose,1,leg)};

@@ -1,0 +1,292 @@
+#include "soft.h"
+
+// Recruitment is shared by the inspection bundles and the film envelope.
+// A grasp recruits the forearm even before the load leaves its support.
+float recruitment(const LoadPose *p,int region,float side){
+    float hand=liftingHand(p,(int)side)?1.f:0.f;
+    float drive;
+    switch(region){
+        case SOFT_UPPER:drive=hand*(.16f*p->reach+.28f*p->lift+.65f*p->effort);break;
+        case SOFT_FOREARM:drive=hand*(.26f*p->grip+.75f*p->effort);break;
+        case SOFT_THIGH:drive=.68f*p->squat+.58f*p->effort;break;
+        case SOFT_CALF:drive=.36f*p->squat+.49f*p->effort+.09f*p->reach;break;
+        case SOFT_TRAP:drive=.18f*p->reach*hand+.62f*p->effort;break;
+        default:drive=.28f*p->reach*hand+.21f*p->squat+.56f*p->effort;
+    }
+    return clamp(drive,0,1);
+}
+// A contracting belly pulls material in from both ends. Its attachment
+// points stay fixed. The derivative is positive even at full contraction.
+float fibreStation(float drive,float t){
+    return t+.54f*drive*t*(1-t)*(1-2*t);
+}
+static float distance(Vec a,Vec b){
+    Vec d=sub(a,b);return root(dot(d,d));
+}
+// Volume of a series of elliptical frusta, omitting the shared factor
+// pi * width * depth / 3. First compensate local centreline strain, then
+// close the residual volume error over the complete curved muscle.
+static float volume(const Vec *path,const float *radius,int count){
+    float total=0;
+    for(int i=1;i<count;i++){
+        float a=radius[i-1],b=radius[i];
+        total+=distance(path[i-1],path[i])*(a*a+a*b+b*b);
+    }
+    return total;
+}
+void balanceVolume(const Vec *rest,const Vec *posed,const float *profile,float *radius,int count){
+    for(int i=0;i<count;i++){
+        int a=maxI(0,i-1),b=minI(count-1,i+1);
+        float before=distance(rest[a],rest[b]),after=distance(posed[a],posed[b]);
+        radius[i]=profile[i]*root(clamp(before/clamp(after,.001f,10000),.48f,1.95f));
+    }
+    float actual=volume(posed,radius,count);
+    if(actual>.00001f){
+        float adjust=root(volume(rest,profile,count)/actual);
+        for(int i=0;i<count;i++)radius[i]*=adjust;
+    }
+}
+
+// A small cylindrical cloth patch follows each panel in its moving frame.
+// Warp, weft and bias distances couple neighbours. A second-neighbour bend
+// constraint limits creases. Rest lengths are never inferred from a fold.
+typedef struct {
+    Vec pos,prior;
+    float fascia,fat,skin,bulge;
+} Node;
+typedef struct {
+    Node nodes[PANEL_Y][PANEL_X];
+    Vec radial[PANEL_X];
+    float pitch,radius,ease;
+} Patch;
+static void constrain(Node *a,Node *b,float rest,float stiffness){
+    Vec delta=sub(a->pos,b->pos);
+    float length=root(dot(delta,delta));
+    if(length<.00001f)return;
+    Vec d=mul(delta,.5f*stiffness*(1-rest/length));
+    a->pos=sub(a->pos,d);b->pos=add(b->pos,d);
+}
+static void relax(Patch *panel,int region){
+    float pitch=panel->pitch;
+    float across=2*sine(PI/PANEL_X)*(panel->radius+panel->ease);
+    float bias=root(across*across+pitch*pitch);
+    for(int k=0;k<3;k++){
+        for(int j=0;j<PANEL_Y;j++)for(int i=0;i<PANEL_X;i++){
+            int next=(i+1)%PANEL_X;
+            Node *v=&panel->nodes[j][i];
+            constrain(v,&panel->nodes[j][next],across,.58f);
+            if(j){
+                constrain(v,&panel->nodes[j-1][i],pitch,.75f);
+                constrain(v,&panel->nodes[j-1][next],bias,.20f);
+                constrain(&panel->nodes[j][next],&panel->nodes[j-1][i],bias,.20f);
+            }
+            if(j>1)constrain(v,&panel->nodes[j-2][i],2*pitch,.12f);
+        }
+        // Project onto the local skin tangent plane. The cuff, ankle and
+        // top seam are stitched. The coat hem can swing free of the body.
+        for(int j=0;j<PANEL_Y;j++)for(int i=0;i<PANEL_X;i++){
+            Node *v=&panel->nodes[j][i];
+            Vec r=panel->radial[i];
+            float support=panel->radius+v->bulge;
+            float axial=pitch*j+v->skin;
+            float delta=dot(v->pos,r)-support;
+            v->pos=add(v->pos,mul(r,clamp(delta,.0012f,.016f)-delta));
+            v->pos.z=clamp(v->pos.z,axial-.012f,axial+.014f);
+            if(!j||(j==PANEL_Y-1&&region!=SOFT_COAT))
+                v->pos=add(mul(r,support+panel->ease),vec(0,0,axial));
+        }
+    }
+}
+static float mound(float x,float width){
+    float u=x/width,v=clamp(1-u*u,0,1);
+    return v*v;
+}
+// Approximate the moving support for the inertial term. The final mesh
+// is always placed on the actual joint frames by the garment renderer.
+static Vec anchor(const LoadPose *p,int region,float side,float t){
+    float hip=.183f*p->squat;
+    if(region==SOFT_THIGH)
+        return vec(0,.138f*p->squat*mound(t-.5f,.55f),hip*(1-t));
+    Vec root=vec(0,.39f*p->lean,hip);
+    if(region==SOFT_COAT)return vec(0,root.y*(1-t),hip);
+    if(!liftingHand(p,(int)side))return root;
+    Vec wrist=vec(p->prop.x-side*.18f,p->prop.y,.80f-p->prop.z);
+    return mixV(root,wrist,t*p->reach);
+}
+static void advance(Patch *panel,int region,float side,const LoadPose *p,
+                    const LoadPose *last,const LoadPose *prior,int first){
+    float upper=recruitment(p,region,side),lower=recruitment(p,region+1,side);
+    float elbow=liftingHand(p,(int)side)?(.27f*p->reach+.73f*p->lift):0;
+    float bend=region==SOFT_UPPER?elbow:region==SOFT_THIGH?-p->squat:p->lean;
+    float joint=region==SOFT_UPPER?.54f:.5f;
+    const float g=9.81f/(60*60);
+    for(int j=0;j<PANEL_Y;j++){
+        float t=(float)j/(PANEL_Y-1);
+        float u=t<joint?t/joint:(t-joint)/(1-joint);
+        float drive=t<joint?upper:lower;
+        float tilt=region==SOFT_COAT?p->lean:region==SOFT_UPPER?
+            (.28f*p->reach+.67f*elbow)*t:p->squat*(.80f-1.60f*t);
+        Vec fall=mul(unit(vec(0,-tilt,1)),g);
+        Vec motion=sub(add(anchor(p,region,side,t),anchor(prior,region,side,t)),
+            mul(anchor(last,region,side,t),2));
+        Vec accel=sub(fall,mul(motion,clamp(.005f/clamp(root(dot(motion,motion)),.0001f,10),0,1)));
+        for(int i=0;i<PANEL_X;i++){
+            Vec r=panel->radial[i];
+            Node *v=&panel->nodes[j][i];
+            float centre=mound(t-joint,.29f);
+            float shear=.012f*bend*centre*r.y;
+            float pull,bulge;
+            if(region==SOFT_COAT){
+                float chest=recruitment(p,region,r.x<0?-1.f:1.f);
+                float chestWall=mound(t-.29f,.24f);
+                pull=-.013f*chest*chestWall+.010f*p->lean*r.y*t;
+                bulge=.006f*chest*chestWall+.0035f*upper*mound(t-.70f,.24f);
+            }else{
+                // The bone is rigid. Only the muscle fraction of each
+                // cross section follows shortening of the centreline.
+                float front=region==SOFT_THIGH&&t>joint?-r.y:r.y;
+                float active=drive*(.81f+.19f*front);
+                float strain=.54f*active*(1-6*u*(1-u));
+                pull=.104f*(fibreStation(active,u)-u);
+                bulge=.53f*panel->radius*(1/root(1+strain)-1)*mound(u-.5f,.48f);
+            }
+            // Deep fascia tracks the shortening belly. Fat lags and
+            // slides under acceleration. Dermis couples to both layers
+            // and follows the crease around the joint.
+            v->fascia+=.61f*(pull+.35f*shear-v->fascia);
+            v->fat+=.21f*(v->fascia-.57f*motion.z-v->fat);
+            v->skin+=.37f*(.74f*v->fat+.26f*v->fascia+.65f*shear-v->skin);
+            v->skin=clamp(v->skin,-.015f,.015f);
+            v->bulge+=.42f*(bulge+.21f*(v->fat-v->fascia)-v->bulge);
+            float fold=centre*bend*r.y;
+            Vec target=mul(r,panel->radius+v->bulge+panel->ease+.0023f*fold);
+            target.z=j*panel->pitch+v->skin+fold*.009f;
+            if(first)v->prior=v->pos=target;
+            Vec delta=add(mul(sub(v->pos,v->prior),.78f),accel);
+            v->prior=v->pos;
+            v->pos=add(v->pos,add(delta,mul(sub(target,v->pos),.16f)));
+        }
+    }
+    relax(panel,region);
+}
+void solveFabric(Fabric *out,const LoadPose *p,int region,float side){
+    out->squat=p->squat;out->lean=p->lean;
+    out->hip[0]=out->hip[1]=out->thigh[0]=out->thigh[1]=vec(0,0,0);
+    Patch *panel=allocate(sizeof *panel);
+    panel->pitch=(region==SOFT_UPPER?.587f:region==SOFT_THIGH?.91f:.55f)/(PANEL_Y-1);
+    panel->radius=region==SOFT_UPPER?.049f:region==SOFT_THIGH?.061f:.13f;
+    panel->ease=region==SOFT_UPPER?.005f:.006f;
+    for(int i=0;i<PANEL_X;i++){
+        float a=i*(2*PI/PANEL_X);
+        panel->radial[i]=unit(vec(cosine(a),sine(a),0));
+    }
+    // Reconstruct a bounded 300 ms history at 60 Hz. No previous frame,
+    // cached character, or render order is needed when seeking the film.
+    LoadPose prior={0},last={0};
+    for(int k=18;k>=0;k--){
+        LoadPose q=k?sampleLoad(p->kind,p->phase-k/(60*p->seconds),p->seconds):*p;
+        if(k==18)last=prior=q;
+        advance(panel,region,side,&q,&last,&prior,k==18);
+        prior=last;last=q;
+    }
+    float fade=clamp(8*p->seconds*p->phase,0,1)*clamp(8*p->seconds*(1-p->phase),0,1);
+    for(int j=0;j<PANEL_Y;j++)for(int i=0;i<PANEL_X;i++){
+        Node *v=&panel->nodes[j][i];
+        Vec r=panel->radial[i];
+        float gap=dot(v->pos,r)-panel->radius-v->bulge;
+        float carry=v->pos.z-panel->pitch*j-v->skin;
+        float skew=dot(v->pos,vec(-r.y,r.x,0));
+        out->grid[j][i]=(Swatch){v->bulge*fade,v->skin*fade,
+            panel->ease+fade*(gap-panel->ease),carry*fade,clamp(skew,-.012f,.012f)*fade};
+    }
+    release(panel);
+}
+static Swatch blend(Swatch a,Swatch b,float u){
+    return (Swatch){a.skin+u*(b.skin-a.skin),a.slide+u*(b.slide-a.slide),
+        a.gap+u*(b.gap-a.gap),a.carry+u*(b.carry-a.carry),a.skew+u*(b.skew-a.skew)};
+}
+Swatch clothAt(const Fabric *panel,float c,float d,float t){
+    float x=c<0?-c:c,y=d<0?-d:d;
+    float a=x>y?y/x:2-x/clamp(y,.0001f,1);
+    if(c<0)a=4-a;
+    if(d<0)a=8-a;
+    float v=clamp(t,0,1)*(PANEL_Y-1);
+    int i=(int)a%PANEL_X,k=(i+1)%PANEL_X,j=minI((int)v,PANEL_Y-2);
+    const Swatch *row=panel->grid[j],*next=panel->grid[j+1];
+    float f=a-(int)a;
+    return blend(blend(row[i],row[k],f),blend(next[i],next[k],f),v-j);
+}
+Vec coatMotion(const Fabric *panel,float c,float d,float z,float width){
+    if(!panel)return vec(0,0,0);
+    Swatch q=clothAt(panel,c,d,(1.466f-z)/.55f);
+    float radial=q.skin+q.gap-.006f;
+    float scale=clamp((1.485f-z)*16,0,1);
+    return mul(vec(width*(c*radial-d*q.skew),width*(d*radial+c*q.skew),
+        -q.slide-q.carry),scale);
+}
+Vec clearThighs(const Fabric *panel,Vec p,float d,float width){
+    if(!panel||p.z>=1.17f)return p;
+    // The hem belongs to the pelvis. Remove the trunk pitch there and
+    // let the front edge ride up as each thigh comes forward.
+    float hem=clamp((1.16f-p.z)/.25f,0,1);
+    hem*=hem;
+    float angle=panel->lean*hem,scale=1/root(1+angle*angle);
+    float h=p.z-.975f;
+    p.z=.975f+(h+angle*p.y)*scale+.084f*panel->squat*hem*clamp(.30f+d,0,1);
+    p.y=(p.y-h*angle)*scale;
+    // Both legs are expressed in the coat's local frame. Keep the fold,
+    // pocket and button anchors outside the same trouser capsules.
+    for(int j=0;j<2;j++){
+        Vec axis=panel->thigh[j];
+        Vec delta=sub(p,panel->hip[j]);
+        float t=clamp(dot(delta,axis),0,.455f);
+        Vec normal=sub(delta,mul(axis,t));
+        float length=root(dot(normal,normal));
+        float margin=width*(.096f+.007f*panel->squat);
+        if(length<margin)p=add(p,mul(unit(normal),margin-length));
+    }
+    return p;
+}
+int softTests(void){
+    static const float profile[]={.025f,.21f,.61f,.92f,1,.90f,.62f,.23f,.025f};
+    Vec rest[COUNT(profile)],posed[COUNT(profile)];
+    float radius[COUNT(profile)];
+    for(int j=0;j<=10;j++){
+        float tension=.1f*j;
+        for(int i=0;i<COUNT(profile);i++){
+            float t=.125f*i,u=fibreStation(tension,t);
+            rest[i]=vec(0,20*t*(1-t),300*t);
+            posed[i]=vec(0,20*u*(1-u),300*u*(1-.20f*tension));
+            if(i&&posed[i].z<=posed[i-1].z)return FALSE;
+        }
+        balanceVolume(rest,posed,profile,radius,COUNT(profile));
+        float ratio=volume(posed,radius,COUNT(profile))/volume(rest,profile,COUNT(profile));
+        if(!(ratio>.99999f&&ratio<1.00001f)||(j==10&&radius[4]<1.20f))return FALSE;
+    }
+    Fabric panel;
+    for(int region=SOFT_UPPER;region<=SOFT_COAT;region+=2){
+        LoadPose held=sampleLoad(LIFT_CRATE,.399f,5);
+        solveFabric(&panel,&held,region,1);
+        U32 stamp=digest(&panel,sizeof panel);
+        float slide=0,slip=0,skin=0;
+        for(int k=LIFT_CUP;k<=LIFT_CRATE;k++)for(int f=0;f<=12;f++){
+            LoadPose p=sampleLoad(k,f/12.f,5);
+            solveFabric(&panel,&p,region,1);
+            for(int j=0;j<PANEL_Y;j++)for(int i=0;i<PANEL_X;i++){
+                Swatch q=panel.grid[j][i];
+                if(!(q.gap>.00119f&&q.gap<.0161f&&q.slide>=-.015f&&q.slide<=.015f))return FALSE;
+                if((!f||f==12)&&(q.skin||q.slide||q.carry||q.skew))return FALSE;
+                if(!j&&(q.carry>.00001f||q.carry<-.00001f))return FALSE;
+                slide+=q.slide*q.slide;slip+=q.carry*q.carry;
+                skin+=q.skin*q.skin;
+            }
+        }
+        if(!(slide>.0001f&&slip>.0001f&&skin>.0001f))return FALSE;
+        solveFabric(&panel,&held,region,1);
+        if(stamp!=digest(&panel,sizeof panel))return FALSE;
+        held.seconds=3;
+        solveFabric(&panel,&held,region,1);
+        if(stamp==digest(&panel,sizeof panel))return FALSE;
+    }
+    return TRUE;
+}

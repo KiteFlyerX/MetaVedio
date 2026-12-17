@@ -1,5 +1,6 @@
 #include "anatomy.h"
 #include "motion.h"
+#include "grip.h"
 
 enum { BATCH=64 };
 static void reserveMesh(Mesh *mesh,int capacity){
@@ -221,6 +222,19 @@ static void actorCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int f
     if(beat&&beat->actor==o->id){
         r->action=beat;r->route=p->routes+(beat-p->drama.beats);
         r->greeting=reachAt(beat,(float)frame);
+        r->load=beatLoad(beat,frame,p->fps);
+        if(r->load.kind){
+            const LoadPose *load=&r->load;
+            Expression *e=&r->expression;
+            float watch=load->focus;
+            e->pitch-=watch*(.50f-.115f*load->lift);
+            e->gazeZ+=watch*(-1.75f-e->gazeZ);
+            e->gazeX+=watch*((load->kind==LIFT_CRATE?0:1.4f)-e->gazeX);
+            e->focusMeters+=watch*(.65f-e->focusMeters);
+            e->inhalation+=.25f*load->effort;
+            e->squint=clamp(e->squint+.24f*load->effort,0,1);
+            e->press=clamp(e->press+.26f*load->effort,0,1);
+        }
     }
 }
 static void updateBounds(Mesh *mesh){
@@ -247,6 +261,8 @@ void inspectBody(Surface *s,const Project *p,int actor,int frame,Inspection view
     actorCues(&r,p,actor,obj,pose,frame);
     Expression e=r.expression;
     Anatomy body=anatomyAt(&e,frame,p->fps,obj->appearance);
+    body.follow=follow;
+    if(!follow)r.load=(LoadPose){0};
     body.explode=follow?0:view.explode;body.selected=view.selected;
     FacialFrame face;
     Features features;
@@ -288,6 +304,15 @@ void inspectBody(Surface *s,const Project *p,int actor,int frame,Inspection view
         assemble(&layer,&body);
         if(follow&&(id==ARM_BONES||id==LEG_BONES||id==ARM_MUSCLE||id==LEG_MUSCLE)){
             poseLimbs(&moving,id,follow,offset);
+            if(id==ARM_BONES&&r.load.kind){
+                Rig hands=r;
+                hands.scale=vec(1,1,height);hands.origin=offset;
+                for(int i=0;i<2;i++)if(liftingHand(&r.load,i?1:-1)){
+                    Vec wrist=follow->arm[i].wrist,elbow=follow->arm[i].elbow;
+                    wrist.z/=height;elbow.z/=height;
+                    loadHand(&hands,i?1:-1,wrist,elbow,1,0);
+                }
+            }
             updateBounds(&moving);
         }
         castShadow(s,&moving,0);

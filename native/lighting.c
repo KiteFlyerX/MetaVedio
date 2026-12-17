@@ -158,8 +158,12 @@ void groundContact(Surface *s,const Project *p,int frame){
     if(!soleCount)return;
     for(int i=0;i<p->count;i++){
         const Object *o=p->obj+i;
-        if(o->type!=GROUND&&o->type!=STREET)continue;
+        // Flat stage platforms have their pivot at the bottom of the slab.
+        // shadeSole limits the footprint to pixels owned by this support.
+        BOOL platform=o->type==BOX&&o->size.z<=.15f;
+        if(o->type!=GROUND&&o->type!=STREET&&!platform)continue;
         float z=atFrame(o,frame).position.z;
+        if(platform)z+=o->size.z;
         for(int j=0;j<soleCount;j++){
             shadeSole(s,soles+j,o->id,z);
             if(o->type==STREET)shadeSole(s,soles+j,o->id,z+.093f*o->size.z);

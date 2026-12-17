@@ -1,4 +1,5 @@
 #include "anatomy.h"
+#include "soft.h"
 
 // Local dimensions in millimetres, with a separate origin for each
 // selectable part. Only the final position is converted to metres.
@@ -58,14 +59,48 @@ static Vec lateral(Vec a,Vec b){
     Vec t=unit(sub(b,a));
     return t.x*t.x>.8f?vec(0,0,1):vec(1,0,0);
 }
+typedef struct {
+    const StudyPose *pose;
+    int group;
+    float side;
+    Vec midDelta,endDelta;
+} Bundle;
+static Vec centreline(Vec a,Vec mid,Vec b,float t){
+    return add(mixV(a,b,t),mul(sub(mid,mixV(a,b,.5f)),4*t*(1-t)));
+}
 static void muscleBelly(Rig *r,Vec a,Vec mid,Vec b,float width,float depth,U32 color,
-    const Shoulder *joint,float anterior){
+    const Shoulder *joint,float anterior,const Bundle *bundle){
     // Independent origin/insertion tendons and a curved belly.
     static const float profile[]={.025f,.21f,.61f,.92f,1,.90f,.62f,.23f,.025f};
     Ring path[COUNT(profile)];
+    if(bundle&&bundle->pose&&r->load.kind){
+        int group=bundle->group;
+        BOOL leg=group==LEG_MUSCLE;
+        int region=leg?(mid.z>531?SOFT_THIGH:SOFT_CALF):
+            group==ARM_MUSCLE?(mid.z>1086?SOFT_UPPER:SOFT_FOREARM):
+            group==NECK_MUSCLE?SOFT_TRAP:SOFT_COAT;
+        float drive=recruitment(&r->load,region,bundle->side);
+        if(joint)drive=clamp(.70f*drive+.30f*joint->activation*(1+anterior*.25f),0,1);
+        if((leg||group==ARM_MUSCLE)&&mid.y<0&&!joint)drive*=.6f;
+        Vec rest[COUNT(profile)],posed[COUNT(profile)];
+        float radius[COUNT(profile)];
+        for(int i=0;i<COUNT(profile);i++){
+            float t=i*.125f,u=fibreStation(drive,t);
+            rest[i]=centreline(a,sub(mid,bundle->midDelta),sub(b,bundle->endDelta),t);
+            Vec p=centreline(a,mid,b,u);
+            if(leg||group==ARM_MUSCLE)
+                p=bundlePoint(bundle->pose,joint?6:5,bundle->side,leg,p,u);
+            posed[i]=p;
+        }
+        balanceVolume(rest,posed,profile,radius,COUNT(profile));
+        for(int i=0;i<COUNT(profile);i++)
+            path[i]=ring(posed[i],width*radius[i],depth*radius[i]);
+        sweep(r,path,COUNT(path),lateral(posed[0],posed[COUNT(posed)-1]),10,color,TRUE);
+        return;
+    }
     for(int i=0;i<COUNT(profile);i++){
         float t=i*.125f;
-        Vec p=add(mixV(a,b,t),mul(sub(mid,mixV(a,b,.5f)),4*t*(1-t)));
+        Vec p=centreline(a,mid,b,t);
         // The deltoid inserts about halfway down the humerus. Match
         // the same contraction profile as the sleeve around this arm.
         float scale=profile[i]*(joint?deltoidScale(joint,.48f*t,anterior):1);
@@ -74,7 +109,10 @@ static void muscleBelly(Rig *r,Vec a,Vec mid,Vec b,float width,float depth,U32 c
     sweep(r,path,COUNT(path),lateral(a,b),10,color,TRUE);
 }
 static void belly(Rig *r,Vec a,Vec mid,Vec b,float width,float depth,U32 color){
-    muscleBelly(r,a,mid,b,width,depth,color,NULL,0);
+    muscleBelly(r,a,mid,b,width,depth,color,NULL,0,NULL);
+}
+static void contract(Rig *r,const Bundle *bundle,Vec a,Vec mid,Vec b,float width,float depth,U32 color){
+    muscleBelly(r,a,mid,b,width,depth,color,NULL,0,bundle);
 }
 static void shaft(Rig *r,Vec a,Vec b,float proximal,float stem,float distal,float bow){
     static const float stations[]={0,.024f,.066f,.16f,.37f,.62f,.80f,.91f,.967f,.99f,1};
@@ -359,39 +397,46 @@ static void limbs(Rig *r,float s,BOOL legs){
         shaft(r,vec(s*246,10,1085),vec(s*297,14,810),10,8,15,4);
         bindSegment(r->mesh,&start,2*s);
         bulge(r,vec(s*291,3,808),20,27,11,JOINT);
-        digits(r,s,FALSE);
+        if(!liftingHand(&r->load,(int)s))digits(r,s,FALSE);
     }
     bindSegment(r->mesh,&start,3*s);
 }
 // The three deltoid heads share the insertion on the humerus. The
 // origins coincide with the distal clavicle, acromion and scapular spine
 // used in girdle(). Pose the fibres once, in poseLimbs, after assembly.
-static void deltoid(Rig *r,float s,const Shoulder *q){
+static void deltoid(Rig *r,float s,const Anatomy *body){
+    const Shoulder *q=body->shoulder+(s>0);
+    Bundle f={body->follow,ARM_MUSCLE,s};
     Vec tendon=vec(210*s,0,1245);
     muscleBelly(r,vec(147*s,32,1415),vec(185*s,36,1361),
-        add(tendon,vec(-3*s,6,5)),31,26,LIGHT_RED,q,1);
+        add(tendon,vec(-3*s,6,5)),31,26,LIGHT_RED,q,1,&f);
     muscleBelly(r,vec(171*s,10,1411),vec(204*s,0,1360),
-        tendon,32,35,RED,q,0);
+        tendon,32,35,RED,q,0,&f);
     muscleBelly(r,vec(144*s,-64,1386),vec(184*s,-37,1353),
-        add(tendon,vec(-3*s,-6,6)),32,25,DARK_RED,q,-1);
+        add(tendon,vec(-3*s,-6,6)),32,25,DARK_RED,q,-1,&f);
 }
 // Endpoints follow the same bony landmarks as the articulated layers.
 static void muscles(Rig *r,float s,int group,const Anatomy *body){
     float b=body->breath;
+    Bundle f={body->follow,group,s};
     const Shoulder *q=body->shoulder+(s>0);
     if(group==NECK_MUSCLE){
-        belly(r,vec(53*s,-8,1620),vec(34*s,31,1512),vec(12*s,81,1388),15,12,RED);
-        belly(r,vec(23*s,44,1576),vec(14*s,48+5*body->swallow,1499),vec(7*s,71,1396),10,8,LIGHT_RED);
+        contract(r,&f,vec(53*s,-8,1620),vec(34*s,31,1512),vec(12*s,81,1388),15,12,RED);
+        contract(r,&f,vec(23*s,44,1576),vec(14*s,48+5*body->swallow,1499),vec(7*s,71,1396),10,8,LIGHT_RED);
         // Superior trapezius fans from the neck into the spine of
         // the scapula. Its medial attachments stay on the midline.
         Vec ridge=shoulderPoint(q,s,vec(144*s,-64,1386));
         Vec high=shoulderPoint(q,s,vec(157*s,-26,1401));
         Vec stretch=mul(neckStretch(q,s,.68f,1.474f),1000);
-        belly(r,vec(22*s,-62,1613),add(vec(55*s,-64,1474),stretch),high,
-            37+4*q->activation,20+3*q->activation,DARK_RED);
+        f.midDelta=stretch;f.endDelta=sub(high,vec(157*s,-26,1401));
+        float size=r->load.kind?0:q->activation;
+        contract(r,&f,vec(22*s,-62,1613),add(vec(55*s,-64,1474),stretch),high,
+            37+4*size,20+3*size,DARK_RED);
         Vec pull=sub(ridge,vec(144*s,-64,1386));
-        belly(r,vec(7*s,-83,1441),add(vec(72*s,-84,1422),mul(pull,.56f)),ridge,24,14,RED);
-        belly(r,vec(8*s,-92,1287),add(vec(60*s,-108,1364),mul(pull,.47f)),ridge,29,11,DARK_RED);
+        f.midDelta=mul(pull,.56f);f.endDelta=pull;
+        contract(r,&f,vec(7*s,-83,1441),add(vec(72*s,-84,1422),f.midDelta),ridge,24,14,RED);
+        f.midDelta=mul(pull,.47f);
+        contract(r,&f,vec(8*s,-92,1287),add(vec(60*s,-108,1364),f.midDelta),ridge,29,11,DARK_RED);
     }else if(group==CHEST_MUSCLE){
         // The sternal origin expands with breathing, while the lateral
         // insertion follows the crest just below the humeral head.
@@ -403,38 +448,45 @@ static void muscles(Rig *r,float s,int group,const Anatomy *body){
             Vec end=add(socket,vec((4+.12f*arm)*s,18*c+arm*sn,18*sn-arm*c));
             Vec pull=sub(end,vec((178+.12f*arm)*s,16,1394-arm));
             Vec mid=add(vec(79*s,98+6*b-j*4,h+10*j),mul(pull,.37f));
-            belly(r,vec(4*s,96+7*b,h),mid,end,25,23+2*q->activation,j%2?RED:LIGHT_RED);
+            f.midDelta=mul(pull,.37f);f.endDelta=pull;
+            contract(r,&f,vec(4*s,96+7*b,h),mid,end,25,r->load.kind?23:23+2*q->activation,j%2?RED:LIGHT_RED);
         }
-        belly(r,vec(s*63,-87,1404),vec(s*91,-105,1274),vec(s*33,-82,1040),75,22,DARK_RED);
-        belly(r,vec(s*146,26,1234),vec(s*116,46,1126),vec(s*91,30,977),34,45,RED);
+        f.midDelta=f.endDelta=vec(0,0,0);
+        contract(r,&f,vec(s*63,-87,1404),vec(s*91,-105,1274),vec(s*33,-82,1040),75,22,DARK_RED);
+        contract(r,&f,vec(s*146,26,1234),vec(s*116,46,1126),vec(s*91,30,977),34,45,RED);
         for(int j=0;j<4;j++){
             float h=1217.f-67*j;
-            belly(r,vec(33*s,90,h+18),vec(33*s,94+4*b,h-18),vec(29*s,84,h-55),30,18,j%2?RED:LIGHT_RED);
+            contract(r,&f,vec(33*s,90,h+18),vec(33*s,94+4*b,h-18),vec(29*s,84,h-55),30,18,j%2?RED:LIGHT_RED);
         }
         for(int j=0;j<5;j++){
             float h=1331.f-j*29;
-            belly(r,vec(111*s,67,h),vec(139*s,37,h-24),vec(144*s,-15,h-61),14,15,LIGHT_RED);
+            contract(r,&f,vec(111*s,67,h),vec(139*s,37,h-24),vec(144*s,-15,h-61),14,15,LIGHT_RED);
         }
     }else if(group==ARM_MUSCLE){
-        belly(r,vec(170*s,27,1371),vec(204*s,32,1214),vec(241*s,20,1073),37,28,LIGHT_RED);
-        belly(r,vec(168*s,-31,1379),vec(206*s,-33,1220),vec(238*s,-21,1084),39,27,DARK_RED);
-        belly(r,vec(215*s,16,1208),vec(234*s,7,1134),vec(239*s,12,1070),29,21,RED);
-        belly(r,vec(245*s,-2,1146),vec(267*s,19,1022),vec(295*s,16,842),29,23,RED);
-        belly(r,vec(218*s,2,1096),vec(239*s,22,1002),vec(279*s,4,812),22,23,LIGHT_RED);
-        belly(r,vec(252*s,-9,1090),vec(261*s,-24,991),vec(293*s,-13,810),32,22,DARK_RED);
+        contract(r,&f,vec(170*s,27,1371),vec(204*s,32,1214),vec(241*s,20,1073),37,28,LIGHT_RED);
+        contract(r,&f,vec(168*s,-31,1379),vec(206*s,-33,1220),vec(238*s,-21,1084),39,27,DARK_RED);
+        contract(r,&f,vec(215*s,16,1208),vec(234*s,7,1134),vec(239*s,12,1070),29,21,RED);
+        contract(r,&f,vec(245*s,-2,1146),vec(267*s,19,1022),vec(295*s,16,842),29,23,RED);
+        contract(r,&f,vec(218*s,2,1096),vec(239*s,22,1002),vec(279*s,4,812),22,23,LIGHT_RED);
+        contract(r,&f,vec(252*s,-9,1090),vec(261*s,-24,991),vec(293*s,-13,810),32,22,DARK_RED);
     }else{
-        belly(r,vec(56*s,-68,1002),vec(82*s,-75,916),vec(130*s,-16,803),76,49,RED);
-        belly(r,vec(113*s,25,980),vec(105*s,63,740),vec(96*s,34,531),43,33,LIGHT_RED);
-        belly(r,vec(138*s,3,916),vec(147*s,14,716),vec(104*s,34,511),39,55,RED);
-        belly(r,vec(68*s,9,880),vec(58*s,34,675),vec(82*s,33,505),36,41,RED);
-        belly(r,vec(49*s,-21,868),vec(70*s,-49,719),vec(84*s,-14,497),47,38,DARK_RED);
-        belly(r,vec(109*s,-25,900),vec(128*s,-46,720),vec(122*s,-15,504),34,37,RED);
-        belly(r,vec(124*s,34,964),vec(79*s,80,751),vec(66*s,14,498),14,11,0xba624b);
-        belly(r,vec(72*s,-16,530),vec(88*s,-43,369),vec(106*s,-40,109),33,36,RED);
-        belly(r,vec(120*s,-15,501),vec(127*s,-37,355),vec(111*s,-40,109),27,34,LIGHT_RED);
-        belly(r,vec(111*s,24,495),vec(115*s,32,340),vec(96*s,26,62),29,21,LIGHT_RED);
-        belly(r,vec(126*s,4,492),vec(141*s,-2,328),vec(136*s,-10,79),19,26,DARK_RED);
-        pin(r,vec(s*110,-45,179),vec(s*110,-48,35),11,9,FASCIA);
+        contract(r,&f,vec(56*s,-68,1002),vec(82*s,-75,916),vec(130*s,-16,803),76,49,RED);
+        contract(r,&f,vec(113*s,25,980),vec(105*s,63,740),vec(96*s,34,531),43,33,LIGHT_RED);
+        contract(r,&f,vec(138*s,3,916),vec(147*s,14,716),vec(104*s,34,511),39,55,RED);
+        contract(r,&f,vec(68*s,9,880),vec(58*s,34,675),vec(82*s,33,505),36,41,RED);
+        contract(r,&f,vec(49*s,-21,868),vec(70*s,-49,719),vec(84*s,-14,497),47,38,DARK_RED);
+        contract(r,&f,vec(109*s,-25,900),vec(128*s,-46,720),vec(122*s,-15,504),34,37,RED);
+        contract(r,&f,vec(124*s,34,964),vec(79*s,80,751),vec(66*s,14,498),14,11,0xba624b);
+        contract(r,&f,vec(72*s,-16,530),vec(88*s,-43,369),vec(106*s,-40,109),33,36,RED);
+        contract(r,&f,vec(120*s,-15,501),vec(127*s,-37,355),vec(111*s,-40,109),27,34,LIGHT_RED);
+        contract(r,&f,vec(111*s,24,495),vec(115*s,32,340),vec(96*s,26,62),29,21,LIGHT_RED);
+        contract(r,&f,vec(126*s,4,492),vec(141*s,-2,328),vec(136*s,-10,79),19,26,DARK_RED);
+        Vec a=vec(s*110,-45,179),end=vec(s*110,-48,35);
+        if(f.pose&&r->load.kind){
+            a=bundlePoint(f.pose,5,s,TRUE,a,0);
+            end=bundlePoint(f.pose,5,s,TRUE,end,1);
+        }
+        pin(r,a,end,11,9,FASCIA);
     }
 }
 void skeleton(Rig *rig,const Anatomy *body){
@@ -452,8 +504,8 @@ void skeleton(Rig *rig,const Anatomy *body){
             case ARM_MUSCLE:case LEG_MUSCLE:{
                 int start=part.mesh->count;
                 if(id==ARM_MUSCLE){
-                    deltoid(&part,-1,body->shoulder);bindSegment(part.mesh,&start,-6);
-                    deltoid(&part,1,body->shoulder+1);bindSegment(part.mesh,&start,6);
+                    deltoid(&part,-1,body);bindSegment(part.mesh,&start,-6);
+                    deltoid(&part,1,body);bindSegment(part.mesh,&start,6);
                 }
                 muscles(&part,-1,id,body);bindSegment(part.mesh,&start,-5);
                 muscles(&part,1,id,body);bindSegment(part.mesh,&start,5);

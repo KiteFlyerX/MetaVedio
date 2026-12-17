@@ -1,4 +1,5 @@
 #include "anatomy.h"
+#include "soft.h"
 
 // Continuous garment in material coordinates. Station zero is the shoulder
 // centre. Distances follow the upper arm and forearm in the rest pose.
@@ -16,6 +17,7 @@ typedef struct {
     Vec elbow,upper,lower,lateral;
     float rounding,side;
     const Shoulder *joint;
+    const Fabric *panel;
 } Sleeve;
 typedef struct {Vec centre,x,y;float s,w,d;} Ring;
 static float bell(float d,float span){
@@ -77,11 +79,19 @@ static Vec sleeveVertex(const Sleeve *s,const Ring *r,float c,float d,int folds)
     float strain;
     Vec skin=skinEnvelope(s,r,c,d,&strain);
     float ease=0;
+    Swatch h={0,0,.005f};
+    if(s->panel){
+        h=clothAt(s->panel,c,d,r->s/.587f);
+        Vec normal=add(mul(r->x,c),mul(r->y,d));
+        Vec tangent=add(mul(r->x,-d),mul(r->y,c));
+        Vec movement=add(mul(normal,h.skin*q->width),mul(tangent,h.skew));
+        skin=add(skin,add(movement,mul(cross(r->y,r->x),h.slide+h.carry)));
+    }
     if(folds){
         // Shortening is concentrated on the inside of the joint. The
         // fold crests wrap obliquely and fade on the stretched outside.
         float ruck=bell(t-1,.48f)*(.15f+.85f*inside)*clamp(1-strain*2,.45f,1.2f);
-        float angle=t+.054f*outer-.038f*d+.026f*q->lag;
+        float angle=t+.054f*outer-.038f*d+.026f*q->lag+3*h.carry;
         float first=sine(31*angle+1.8f*d);
         float second=sine(47*angle-2.8f*outer);
         ease+=ruck*(.0016f+.0059f*bend)*(.78f*first+.37f*second);
@@ -95,7 +105,7 @@ static Vec sleeveVertex(const Sleeve *s,const Ring *r,float c,float d,int folds)
     // Keep the innermost valley outside the skin. Cuff and top close
     // towards the body where the pattern has no allowance.
     float coverage=clamp((t+.17f)*10,0,1)*clamp((.587f-r->s)*130,0,1);
-    float gap=clamp(.005f+ease-.004f*strain,.0012f,.016f)*coverage;
+    float gap=clamp(h.gap+ease-.004f*strain,.0012f,.016f)*coverage;
     return add(skin,mul(add(mul(r->x,c),mul(r->y,d)),gap*q->width));
 }
 BOOL sleeveTestCases(void){
@@ -121,6 +131,12 @@ BOOL sleeveTestCases(void){
 enum { SIDES=24 };
 void dressArm(Rig *r,Vec socket,Vec elbow,Vec wrist,float side,const Shoulder *q,U32 coat,U32 trim){
     Sleeve s=sleeveFrame(socket,elbow,wrist,side,q);
+    Fabric *panel=NULL;
+    if(r->load.kind){
+        panel=allocate(sizeof *panel);
+        solveFabric(panel,&r->load,SOFT_UPPER,side);
+        s.panel=panel;
+    }
     int sides=r->detail==2?SIDES:r->detail?16:10;
     Vec ring[3][SIDES];
     Vertex row[SIDES+1];
@@ -163,4 +179,5 @@ void dressArm(Rig *r,Vec socket,Vec elbow,Vec wrist,float side,const Shoulder *q
             index++;
         }
     }
+    release(panel);
 }

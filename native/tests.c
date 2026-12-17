@@ -2,6 +2,10 @@
 #include "drama.h"
 #include "motion.h"
 #include "shoulder.h"
+#include "grip.h"
+#include "soft.h"
+BOOL loadTests(void);
+int loadMovies(Surface *s);
 int reachTest(void);
 #define CHECK(test) do{if(!(test)){logLine(L"FAILED " #test L"\r\n");return 1;}}while(0)
 static Project p,copy;
@@ -646,6 +650,11 @@ int tests(void){
     if(argument(L"--reach"))return reachTest();
     initSurface(&s);
     CHECK(motionTestCases());
+    CHECK(loadTests());
+    CHECK(gripTests());
+    CHECK(softTests());
+    logLine(L"Load transfer, contact IK, finger hinges, tissue and fabric PASS\r\n");
+    if(argument(L"--loads"))return loadMovies(&s);
     logLine(L"Planted feet, shoe clearance, leg lengths, chair transfer, holds and pivot PASS\r\n");
     if(argument(L"--locks"))return hairTake();
     if(argument(L"--movement"))return movementTake(L"Lin")||movementTake(L"Zhou");

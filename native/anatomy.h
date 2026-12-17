@@ -13,6 +13,7 @@ typedef struct {
     Shoulder shoulder[2];
 } StudyPose;
 void poseLimbs(Mesh *mesh,int id,const StudyPose *pose,Vec offset);
+Vec bundlePoint(const StudyPose *pose,int part,float side,BOOL leg,Vec point,float t);
 void dressArm(Rig *r,Vec socket,Vec elbow,Vec wrist,float side,const Shoulder *q,U32 coat,U32 trim);
 void capturePose(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyPose *study);
 static inline void studyHead(Rig *r){
@@ -32,6 +33,8 @@ typedef struct {
     int hair;
     float opening;
     Shoulder shoulder[2];
+    const StudyPose *follow;
+    const struct Fabric *coat;
 } Anatomy;
 Anatomy anatomyAt(const Expression *e,int frame,int fps,int appearance);
 void oralStudy(Rig *rig,const Anatomy *body);

@@ -473,6 +473,9 @@ static void progress(HWND w){
             memcpy(job->project.routes,app.project.routes,sizeof job->project.routes);
             memcpy(job->project.reactions,app.project.reactions,sizeof job->project.reactions);
             job->project.frames=app.project.frames;
+            job->project.cut=app.project.cut;
+            job->project.night=app.project.night;
+            job->project.fog=app.project.fog;
         }
         status(w,msg);
     }else if(done<0)status(w,job->error);
