@@ -14,6 +14,12 @@ enum { UNLIT=0x1000000, METAL=0x2000000, SKIN=0x4000000, LEAF=0x8000000, WATER=0
 #define PHOTO_SKIN (-3.f)
 // The interval [-2,-1.25] stores the longitudinal hair highlight.
 static inline BOOL hairSample(float value){return value>=PHOTO_FILL&&value<=PHOTO_FILL+.75f;}
+// Integer part stores the glint and the fractional part stores how
+// much sky remains visible through subpixel fibres at the silhouette.
+static inline float hairSky(float value){
+    float tag=(value-PHOTO_FILL)*256;
+    return 2*(tag-(int)tag);
+}
 // Ordinary reflected light is below 1. Oral surfaces carry the amount
 // of light scattered back from the buccal walls above this threshold.
 #define ORAL_FILL 2.f
@@ -30,6 +36,7 @@ typedef struct {
     const float *gain;
     int side,mirror;
     float u,v,scale;
+    const float *surfaceGain;
 } Projection;
 typedef struct {
     float x,z,radius,glintX,glintZ;
@@ -60,6 +67,7 @@ typedef struct Makeup {
 } Makeup;
 BOOL bindMakeup(Makeup *out,const Project *p,int i,float pixels);
 BOOL exposureTest(void);
+BOOL skinTransportTest(void);
 U32 sampleMakeup(const Makeup *face,int part,float x,float y,float z,float *diffuse,float *specular);
 U32 readPortrait(const Projection *p,float u,float v);
 typedef struct {

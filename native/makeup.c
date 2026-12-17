@@ -14,6 +14,7 @@ typedef struct {
     U64 front,last;
     FaceSet set;
     float gain[VIEW_TOTAL][GRID*GRID];
+    float eyeGain[GRID*GRID];
     BOOL valid[VIEW_TOTAL];
 } Exposure;
 static Exposure fields[16];
@@ -106,6 +107,7 @@ static float smooth(float x){
     float t=clamp(x,0,1);return t*t*(3-2*t);
 }
 static int channel(U32 color,int i){return (color>>(16-8*i))&255;}
+static float square(float x){return x*x;}
 U32 readPortrait(const Projection *p,float u,float v){
     U32 c=raw(p,u,v);
     if(!p->gain)return c;
@@ -119,7 +121,12 @@ U32 readPortrait(const Projection *p,float u,float v){
     k+=1;
     return (U32)(r*k+.5f)<<16|(U32)(g*k+.5f)<<8|(U32)(b*k+.5f);
 }
-static U32 bilinear(const Projection *p,float u,float v){return readPortrait(p,u,v);}
+static U32 bilinear(const Projection *p,float u,float v){
+    if(!p->surfaceGain)return readPortrait(p,u,v);
+    Projection skin=*p;
+    skin.gain=p->surfaceGain;
+    return readPortrait(&skin,u,v);
+}
 typedef struct {float u,v,light,trust;} Probe;
 // Reject clipped highlights, non-skin colours and high contrast edges.
 // Sample on the immutable preview so a cut to a close-up cannot rebalance
@@ -140,7 +147,7 @@ static Probe measure(const Projection *p,float u,float v){
     float trust=smooth((n-12)/10)*smooth(1.23f-(squares/n-mean*mean)/(65+.012f*mean*mean));
     return (Probe){u,v,mean,trust};
 }
-static BOOL estimate(float *field,Projection p,int view,float tilt,float *reference){
+static BOOL estimate(float *field,Projection p,int view,float tilt,float *reference,float *eyes){
     // The oblique and profile images face right after mirroring. Their
     // unobstructed cheek lies to the left of the nose, not centred on it.
     float center=p.u+(view==FRONT_REF?0:view==SIDE_REF?48:25)*p.scale;
@@ -177,6 +184,26 @@ static BOOL estimate(float *field,Projection p,int view,float tilt,float *refere
     mean=light/weight;
     if(view==FRONT_REF)*reference=mean;
     if(mean<.58f*(*reference)||mean>1.64f*(*reference))return FALSE;
+    // Fit the studio key from patches at the same height. This avoids
+    // mistaking the natural difference between beard and forehead for
+    // light. Reject strong local marks and poorly supported pairs.
+    float slope=0,spread=0,support=0;
+    if(view==FRONT_REF)for(int i=0;i<count;i++){
+        Probe a=probe[i];
+        if(a.u>=center||a.v>p.v+64*p.scale)continue;
+        for(int j=i+1;j<count;j++){
+            Probe b=probe[j];
+            if(square(a.u+b.u-2*center)>.01f||
+               square(b.v-a.v-(b.u-a.u)*tilt)>.01f)continue;
+            float distance=(b.u-a.u)/p.scale,delta=b.light-a.light;
+            float q=a.trust*b.trust*smooth(1.4f-square(delta/(mean*.53f)));
+            slope+=q*distance*delta;
+            spread+=q*distance*distance;
+            support+=q;
+        }
+    }
+    float confidence=smooth((support-1)*.45f);
+    slope=clamp(slope/(spread+64),-.005f*mean,.005f*mean);
     // Smooth only the estimated illumination. The original skin texture,
     // eyebrow, lip and iris detail is never blurred. Weak support fades
     // to an identity transform rather than extrapolating onto the scalp.
@@ -191,9 +218,24 @@ static BOOL estimate(float *field,Projection p,int view,float tilt,float *refere
             float q=fall*fall*fall*b.trust;
             w+=q;sum+=q*b.light;
         }
-        float local=(sum+.32f*mean)/(w+.32f);
-        float k=.75f*(mean-local)+.72f*(*reference-mean);
-        field[y*GRID+x]=smooth(w*.82f)*clamp(k/(local+8),-.15f,.16f);
+        // Keep the original contrast calibration for the iris locator.
+        // Changing the strength of skin relighting must not move an eye.
+        if(eyes){
+            float signal=(sum+.32f*mean)/(w+.32f);
+            eyes[y*GRID+x]=smooth(w*.82f)*clamp(.75f*(mean-signal)/(signal+8),-.15f,.16f);
+        }
+        float local=(sum+.21f*mean)/(w+.21f);
+        float reliability=smooth(w*.91f);
+        float offset=(x*8-center)/p.scale;
+        float predicted=mean+slope*clamp(offset,-47,47);
+        local+=(predicted-local)*confidence*(1-.48f*reliability);
+        float key=.94f*(mean-local)+.82f*(*reference-mean);
+        // Fill gaps across the eye band without extending the estimate
+        // to the full width of the original portrait.
+        float face=smooth((72.f-(offset<0?-offset:offset))*.064f)*
+            smooth((y*8-p.v+68*p.scale)/(21*p.scale))*smooth((p.v+103*p.scale-y*8)/(23*p.scale));
+        reliability+=confidence*face*(1-reliability);
+        field[y*GRID+x]=reliability*clamp(key/(local+6),-.175f,.21f);
     }
     return TRUE;
 }
@@ -208,10 +250,16 @@ BOOL exposureTest(void){
         pixels[y*PHOTO_SIDE+x]=((k+30)<<16)|(k<<8)|(k-14);
     }
     float reference=0;
-    BOOL ok=estimate(gain,p,FRONT_REF,0,&reference);
+    BOOL ok=estimate(gain,p,FRONT_REF,0,&reference,NULL);
     p.gain=gain;
     int left=channel(readPortrait(&p,96,128),1),right=channel(readPortrait(&p,160,128),1);
-    ok=ok&&left>110&&right<142&&right-left<23&&left<right;
+    ok=ok&&left>110&&right<142&&right-left<11&&left<=right;
+    // A mirrored light must produce a mirrored correction.
+    p.mirror=1;
+    ok=ok&&estimate(gain,p,FRONT_REF,0,&reference,NULL);
+    int reversed=channel(readPortrait(&p,96,128),1)-channel(readPortrait(&p,160,128),1);
+    ok=ok&&reversed>=0&&reversed<11;
+    p.mirror=0;
     // A linear ramp has zero residual. A small recess must instead
     // produce opposite slopes along both of its axes.
     for(int y=128;y<130;y++)for(int x=128;x<130;x++)pixels[y*PHOTO_SIDE+x]-=0x0a0a0a;
@@ -222,7 +270,7 @@ BOOL exposureTest(void){
         channel(test[c-stride],1)<128&&channel(test[c+stride],1)>128;
     release(test);
     memset(pixels,0,PHOTO_PIXELS*sizeof(U32));
-    ok=ok&&!estimate(gain,p,FRONT_REF,0,&reference);
+    ok=ok&&!estimate(gain,p,FRONT_REF,0,&reference,NULL);
     release(pixels);release(gain);return ok;
 }
 static void separate(Makeup *m){
@@ -247,11 +295,16 @@ static void separate(Makeup *m){
             p.pixels=getPhoto(v==FRONT_REF?m->frontId:v==OBLIQUE_REF?slot->set.oblique:slot->set.side);
             p.side=PHOTO_SIDE;
             slot->valid[v]=m->map[v].pixels&&p.pixels&&(v==FRONT_REF||slot->valid[0])&&
-                estimate(slot->gain[v],p,v,v==FRONT_REF?m->tilt:0,&reference);
+                estimate(slot->gain[v],p,v,v==FRONT_REF?m->tilt:0,&reference,
+                         v==FRONT_REF?slot->eyeGain:NULL);
         }
     }
     slot->last=++serial;
     for(int v=0;v<VIEW_TOTAL;v++)if(slot->valid[v])m->map[v].gain=slot->gain[v];
+    if(slot->valid[FRONT_REF]){
+        m->map[FRONT_REF].surfaceGain=slot->gain[FRONT_REF];
+        m->map[FRONT_REF].gain=slot->eyeGain;
+    }
 }
 static U32 tint(const Makeup *m,U32 c){
     U32 result=0;

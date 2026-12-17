@@ -290,7 +290,7 @@ static BOOL partnerTest(Surface *s,Project *p,int i,const WCHAR *stem){
     return TRUE;
 }
 // Two off-camera partners and one reply. No gaze or head keyframes.
-static BOOL focusTake(Surface *s,Project *p,int i){
+static BOOL focusTake(Surface *s,Project *p,int i,BOOL memory){
     clearBeats(p);
     Object *star=p->obj+i;
     int a=insertObject(p,ACTOR,vec(.54f,1.32f,0));
@@ -307,7 +307,13 @@ static BOOL focusTake(Surface *s,Project *p,int i){
     take[1]=(Beat){right->id,star->id,STAY,36,71,right->base,right->base,L"你还走吗？"};
     take[2]=(Beat){star->id,right->id,STAY,72,107,star->base,star->base,L"我想再等一会儿。"};
     lstrcpyW(p->reactions[2].mood,L"释然");
-    if(!saveProject(L"Lin-focus.ehp",p)||!loadProject(L"Lin-focus.ehp",p))return FALSE;
+    const WCHAR *project=memory?L"Lin-memory.ehp":L"Lin-focus.ehp";
+    const WCHAR *film=memory?L"Lin-memory.avi":L"Lin-focus.avi";
+    p->drama.roles[i].memory[0]=0;
+    if(memory)lstrcpyW(p->drama.roles[i].memory,L"上一次没来得及道别，我害怕再听见别人问我还走吗。");
+    if(!saveProject(project,p)||!loadProject(project,p))return FALSE;
+    Expression reaction=expressionAt(p,i,51,p->obj[i].base,take+1);
+    if(memory?(reaction.avert<.5f):(reaction.avert>0))return FALSE;
     render(s,p,51,0,960,540);
     U32 held=digest(s->pixels,960*540*4);
     render(s,p,15,0,960,540);
@@ -317,13 +323,13 @@ static BOOL focusTake(Surface *s,Project *p,int i){
     if(held!=digest(s->pixels,960*540*4))return FALSE;
     if(argument(L"--casting")){
         static Movie clip;
-        if(!openMovie(&clip,L"Lin-focus.avi",p,960,540))return FALSE;
+        if(!openMovie(&clip,film,p,960,540))return FALSE;
         for(int j=0;j<p->frames;j++){
             render(s,p,j,0,960,540);
             if(j==51&&held!=digest(s->pixels,960*540*4))return FALSE;
             if(!appendMovie(&clip,s->pixels))return FALSE;
         }
-        if(!finishMovie(&clip)||!checkMovie(L"Lin-focus.avi",960,540,p->fps,p->frames))return FALSE;
+        if(!finishMovie(&clip)||!checkMovie(film,960,540,p->fps,p->frames))return FALSE;
     }
     logLine(L"Two partner turns, spoken reply and focus replay PASS\r\n");
     return TRUE;
@@ -544,10 +550,10 @@ static BOOL shootTest(Surface *s,const Project *p,int index){
         Project *take=allocate(sizeof *take);
         *take=*shot;
         ok=ok&&expressionTest(s,take,i,&p->drama.roles[index],second);
-        if(!second){
+        for(int memory=0;!second&&memory<2;memory++){
             *take=*shot;
             take->drama.roles[i]=p->drama.roles[index];
-            ok=ok&&focusTake(s,take,i);
+            ok=ok&&focusTake(s,take,i,memory);
         }
         release(take);
     }
@@ -670,12 +676,16 @@ int auditionTest(Surface *s){
     logLine(L"Paired facial pulls, lip seal, dental hinge and tongue targets PASS\r\n");
     VERIFY(reliefTest());
     VERIFY(exposureTest());
+    VERIFY(skinTransportTest());
+    logLine(L"Diffuse skin transport, flat field and material boundaries PASS\r\n");
     logLine(L"Low-frequency illumination gradient and fallback PASS\r\n");
     logLine(L"Depth parallax, exposure invariance and flat rejection PASS\r\n");
     static Rehearsal job;
     static Project again;
     Project *p=&job.project;
     VERIFY(trackingTest(p));
+    VERIFY(responseTest(p));
+    logLine(L"Personal recall, hesitation, swallowing and unseen or private cues PASS\r\n");
     logLine(L"Paired fixation, neck lag, disengagement and replay PASS\r\n");
     BOOL real=argument(L"--casting")||argument(L"--fit");
     VERIFY(checkTracing());

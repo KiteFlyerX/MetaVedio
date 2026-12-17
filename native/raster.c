@@ -51,6 +51,15 @@ static U32 eyeColor(float x,float y){
     return mixColor(0x231920,0x805137,(int)(101-16400*y+22*striae));
 }
 // Barycentrics in screen space. Interpolate 1/z and UV/z before sampling.
+// Intersect the projected triangle with a one-pixel segment across the
+// shaft. Use its actual covered length and sample at the interval centre.
+// This also resolves fragments that never hit a pixel centre.
+static inline BOOL clipFibre(float a,float reciprocal,float *lo,float *hi){
+    if(reciprocal>0){float edge=-a*reciprocal;if(edge>*lo)*lo=edge;}
+    else if(reciprocal<0){float edge=-a*reciprocal;if(edge<*hi)*hi=edge;}
+    else if(a<0)return FALSE;
+    return *hi>*lo;
+}
 static void fill(Surface *s,Vertex a,Vertex b,Vertex c,U32 color,int texture){
     a=project(s,a);b=project(s,b);c=project(s,c);
     int x0=maxI(0,minI((int)a.p.x,minI((int)b.p.x,(int)c.p.x)));
@@ -62,12 +71,23 @@ static void fill(Surface *s,Vertex a,Vertex b,Vertex c,U32 color,int texture){
     float det=d.x*e.y-d.y*e.x;
     if(det>-.001f&&det<.001f)return;
     float dx=e.y/det,dy=-e.x/det,ex=-d.y/det,ey=d.x/det;
+    BOOL fibre=texture==ROOT_MAP||(texture==LOCK_MAP&&a.bounce<0&&b.bounce<0&&c.bounce<0);
+    BOOL vertical=d.y*d.y+e.y*e.y>d.x*d.x+e.x*e.x;
+    float du=vertical?dx:dy,dv=vertical?ex:ey;
+    float ru=fibre&&du?1/du:0,rv=fibre&&dv?1/dv:0,rw=fibre&&du+dv?-1/(du+dv):0;
     float start=(float)x0+.5f-a.p.x;
     for(int y=y0;y<=y1;y++){
         float row=(float)y+.5f-a.p.y;
-        float u=start*dx+row*dy,v=start*ex+row*ey;
-        for(int x=x0;x<=x1;x++,u+=dx,v+=ex){
-            if(u<-.00001f||v<-.00001f||u+v>1.00001f)continue;
+        float bu=start*dx+row*dy,bv=start*ex+row*ey;
+        for(int x=x0;x<=x1;x++,bu+=dx,bv+=ex){
+            float u=bu,v=bv,coverage=1;
+            if(fibre){
+                float lo=-.5f,hi=.5f;
+                if(!clipFibre(u,ru,&lo,&hi)||!clipFibre(v,rv,&lo,&hi)||
+                    !clipFibre(1-u-v,rw,&lo,&hi)||hi-lo<.035f)continue;
+                float mid=.5f*(lo+hi);
+                u+=du*mid;v+=dv*mid;coverage=hi-lo;
+            }else if(u<-.00001f||v<-.00001f||u+v>1.00001f)continue;
             int i=y*s->w+x;
             float z=a.p.z+d.z*u+e.z*v;
             // The cap may be closer than its aperture mesh. Test the
@@ -110,10 +130,23 @@ static void fill(Surface *s,Vertex a,Vertex b,Vertex c,U32 color,int texture){
                 int ty=(int)((a.v+(b.v-a.v)*u+(c.v-a.v)*v)*scale)&511;
                 pixel=materialColor(texture,color,tx,ty);
             }
+            float sky=0;
+            if(fibre&&coverage<1){
+                if(!s->depth[i])sky=1-coverage;
+                else{
+                    float background=hairSample(s->bounce[i])?hairSky(s->bounce[i]):0;
+                    sky=background*(1-coverage);
+                    float alpha=coverage/(1-sky);
+                    pixel=mixColor(s->pixels[i],pixel,(int)(256*alpha))|PERSON|SKIN;
+                    diffuse=s->diffuse[i]+(diffuse-s->diffuse[i])*alpha;
+                    if(hairSample(s->bounce[i]))sheen=alpha*sheen+(1-alpha)*(s->bounce[i]-PHOTO_FILL)/.75f;
+                    else sheen*=alpha;
+                }
+            }
             s->diffuse[i]=diffuse;
             if(color&PERSON){
                 if(texture==HAIR_MAP||texture==LOCK_MAP||texture==ROOT_MAP)
-                    s->bounce[i]=PHOTO_FILL+.75f*clamp(sheen,0,1);
+                    s->bounce[i]=PHOTO_FILL+((int)(191*clamp(sheen,0,1))+.5f*sky)/256;
                 else if(texture>=FACE_MAP){
                     s->bounce[i]=PHOTO_SKIN-clamp(sheen,0,1);
                 }

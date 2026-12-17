@@ -177,7 +177,7 @@ static void fixation(Expression *e,const Project *p,int i,int frame,Pose pose){
         float past=(float)(frame-b->last)/p->fps;
         if(past>.72f)break;
         BOOL hearing=b->actor!=role;
-        if(hearing&&!*b->line)continue;
+        if(hearing&&!*b->line&&b->action!=GREET&&b->action!=APPROACH&&b->action!=STAND_UP)continue;
         int target=hearing?b->actor:b->target>0?b->target:p->reactions[j].next;
         if(target<=0||target==role)continue;
         float dt=(float)(minI(frame,b->last)-b->first)/p->fps;
@@ -260,22 +260,27 @@ Expression expressionAt(const Project *p,int index,int frame,Pose pose,const Bea
         remaining*=1-attack;
         if(remaining<=0)break;
     }
+    float delay=microAct(&e,p,index,frame,pose,beat,seed);
     if(beat){
         float duration=maxI(1,beat->last-beat->first)*rate;
         float t=clamp((frame-beat->first)*rate/duration,0,1);
         float weight=ease(t*7)*ease((1-t)*7);
         if(beat->actor==role){
-            speak(&e,beat->line,t,duration,gain);
+            float seconds=duration-delay;
+            float spoken=clamp((t*duration-delay)/seconds,0,1);
+            float press=e.press;
+            speak(&e,beat->line,spoken,seconds,gain);
+            e.press=clamp(e.press+press*(1-e.jaw)*ease(spoken*12),0,1);
             // Anticipation at the mouth and delayed mass in the cheek.
             // Evaluate in time rather than sampling previous rendered frames.
             Expression prior={0},next={0};
-            speak(&prior,beat->line,t-.067f/duration,duration,gain);
-            speak(&next,beat->line,t+.046f/duration,duration,gain);
+            speak(&prior,beat->line,spoken-.067f/seconds,seconds,gain);
+            speak(&next,beat->line,spoken+.046f/seconds,seconds,gain);
             e.cheekLoad=weight*(.68f*prior.jaw+.32f*e.jaw);
             e.lipLead=weight*clamp(next.round+.74f*next.press,0,1);
             e.brow+=.14f*e.jaw;
         }
-        if(*beat->line){
+        if(*beat->line&&(beat->actor==role||e.focusMeters>0)){
             BOOL listening=beat->actor!=role;
             float elapsed=(frame-beat->first)*rate;
             float phase=noiseAt(seed,beat->first);
@@ -286,8 +291,8 @@ Expression expressionAt(const Project *p,int index,int frame,Pose pose,const Bea
             float nod=listening?-.037f*bell(t-.64f,.16f)+.011f*bell(t-.80f,.17f):
                 (.014f*e.brow+.015f*e.smile-.024f)*accent+.015f*release-.012f*e.jaw;
             float pitch=nod+.006f*sine(elapsed*4.1f+phase);
-            e.pitch=weight*pitch;
-            e.roll=weight*(.027f*e.asymmetry+.012f*side*release+.009f*phase*accent);
+            e.pitch+=weight*pitch;
+            e.roll+=weight*(.027f*e.asymmetry+.012f*side*release+.009f*phase*accent);
             // Fixate, then saccade. The eyes counter-rotate a little
             // during a nod, even if the partner remains stationary.
             float time=frame*rate;
@@ -298,6 +303,8 @@ Expression expressionAt(const Project *p,int index,int frame,Pose pose,const Bea
             e.flare=weight*(.44f*e.jaw+.21f*e.smile+.19f*accent+.08f*sine(3.7f*time));
         }
     }
+    e.gazeX=clamp(e.gazeX,-3.8f,3.8f);
+    e.gazeZ=clamp(e.gazeZ,-2.1f,2.1f);
     float lead=.06f*side*(.55f+.45f*sine(frame*rate*5))+.10f*e.asymmetry;
     actuate(&e,lead);
     return e;

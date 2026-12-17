@@ -1044,19 +1044,19 @@ static void strands(Rig *r,const HairShape *h,int section,U32 *seed,U32 hair){
 // length vary per follicle, staying fixed in the actor's coordinates.
 static void hairlineFibres(Rig *r,const HairShape *h,int detail){
     U32 seed=0x59bc;
-    int count=detail==2?364:82,steps=detail==2?6:3;
+    int count=detail==2?540:108,steps=detail==2?6:3;
     for(int i=0;i<count;i++){
         float a=3.36f*((i+random01(&seed))/count-.5f);
         float side=a>0?1.f:-1.f;
         float temple=mound(absF(a)-1.19f,0,.38f,1);
-        float spread=.0014f+.007f*random01(&seed)+.003f*temple;
+        float spread=.001f+.009f*random01(&seed)+.005f*temple;
         float angle=side*(-.01f+.16f*random01(&seed))-.035f*h->sign;
-        float width=.00012f+.00019f*random01(&seed);
+        float width=.00016f+.00023f*random01(&seed);
         float height=.00045f+.0013f*random01(&seed);
         float phase=random01(&seed)*6.28f;
         Vec n,base=hairCap(h,a,0,&n);
         float endZ=base.z+.004f+.006f*random01(&seed);
-        float offset=.6f+random01(&seed)*2.3f;
+        float offset=.5f+random01(&seed)*(2.1f+1.4f*temple);
         Vertex prev[2];
         Vec last={0};
         for(int j=0;j<=steps;j++){
@@ -1113,6 +1113,37 @@ static void templeFibres(Rig *r,const HairShape *h,U32 hair){
         }
     }
 }
+// On a cropped head the terminal hairs turn downwards in a shallow
+// fan beside the ear. Stop ahead of the helix and taper each end.
+static void sideburnFibres(Rig *r,const HairShape *h,U32 hair){
+    U32 seed=3984;
+    for(int side=-1;side<=1;side+=2)for(int i=0;i<76;i++){
+        float u=(i+random01(&seed))/76;
+        float a=side*(1.038f+.305f*u);
+        Vec n,base=hairCap(h,a,0,&n);
+        float reach=.007f+.010f*random01(&seed)+.008f*mound(u-.78f,0,.33f,1);
+        float sweep=.018f+.081f*random01(&seed);
+        float phase=random01(&seed)*6.28f;
+        float width=.00010f+.00011f*random01(&seed);
+        float tint=.10f+.63f*random01(&seed);
+        Vertex prev[2];
+        Vec prior={0};
+        for(int j=0;j<=7;j++){
+            float t=j/7.f;
+            float angle=a+side*(sweep*t*(1.23f-u)+.015f*sine(phase+4*t));
+            float z=base.z+.008f-t*reach;
+            Vec normal=vec(sine(angle),cosine(angle),0);
+            Vec p=add(headPoint(r,angle,z,FALSE),mul(normal,.0005f+.0022f*sine(t*PI)));
+            Vec tangent=j?sub(p,prior):vec(0,0,-1);
+            Vec d=mul(unit(cross(normal,tangent)),width*sine(PI*t));
+            prior=p;
+            Vertex l=sample(r,sub(p,d),normal,tint,t),b=sample(r,add(p,d),normal,tint,t);
+            l.bounce=b.bounce=-1;
+            l.sheen=b.sheen=.34f*strandSheen(r,l.p,tangent,normal,0);
+            strip(r,prev,j,l,b,hair,LOCK_MAP);
+        }
+    }
+}
 static void fittedHair(Rig *r,int detail,U32 hair){
     HairShape h;
     measureHair(&h,r->makeup);
@@ -1121,8 +1152,7 @@ static void fittedHair(Rig *r,int detail,U32 hair){
     int samples=detail==2?100:40;
     static Vertex ring[101];
     U32 seed=425;
-    hairlineFibres(r,&h,detail);
-    if(detail==2&&h.drop>.72f)templeFibres(r,&h,hair);
+
     for(int section=0;section<(h.shortCut?1:h.drop>.72f?4:3);section++){
         int steps=detail==2?26:11;
         int first=section?0:-1;
@@ -1153,11 +1183,14 @@ static void fittedHair(Rig *r,int detail,U32 hair){
                 prev=ring[j]=v;
             }
         }
-        if(detail==2){
-            hairLocks(r,&h,section,hair);
-            strands(r,&h,section,&seed,hair);
-        }
+        if(detail==2)hairLocks(r,&h,section,hair);
     }
+    // Composite subpixel hairs after the opaque scalp and all locks.
+    if(detail==2)for(int section=0;section<(h.shortCut?1:h.drop>.72f?4:3);section++)
+        strands(r,&h,section,&seed,hair);
+    hairlineFibres(r,&h,detail);
+    if(detail==2&&h.drop>.72f)templeFibres(r,&h,hair);
+    if(detail==2&&h.shortCut)sideburnFibres(r,&h,hair);
 }
 static void hairMesh(Rig *r,int longHair,int detail,U32 hair){
     if(r->makeup){fittedHair(r,detail,hair);return;}

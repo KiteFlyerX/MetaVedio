@@ -213,7 +213,10 @@ static void neckline(Rig *r,float width,float yaw,int sides,U32 skin,U32 shirt,i
                         float phase=a-yaw*h;
                         float muscle=cosine(phase);
                         float ridge=mound((muscle<0?-muscle:muscle)-.11f-.92f*h,h-.48f,.31f,.56f);
-                        float throat=mound(c,s.t-1.551f,.31f,.020f)*clamp(d,0,1);
+                        float raise=r->expression.swallow;
+                        float throat=mound(c,s.t-1.551f-.013f*raise,.33f,.022f)*clamp(d,0,1);
+                        z+=.005f*raise*throat;
+                        ry+=.0033f*raise*throat;
                         rx+=.0041f*ridge;
                         ry+=.0042f*ridge+.0031f*throat;
                     }
@@ -262,6 +265,9 @@ static void tailor(Rig *r,int longHair,float width,U32 coat,U32 trim,U32 pants,i
     Section fitted[COUNT(torso)];
     for(int j=0;j<COUNT(torso);j++){
         Section s=torso[j];
+        float inhale=r->expression.inhalation;
+        s.front+=.0027f*inhale*mound(0,s.t-1.30f,1,.24f);
+        s.t+=.0032f*inhale*mound(0,s.t-1.41f,1,.24f);
         if(longHair){
             s.width+=.014f*mound(0,s.t-.94f,1,.135f)-.012f*mound(0,s.t-1.125f,1,.117f);
             s.front+=.009f*mound(0,s.t-1.304f,1,.115f);
@@ -377,7 +383,8 @@ void buildActor(Rig *r,const Object *o,Pose pose,int frame,int fps){
         float gesture=side>0?r->greeting:0;
         float arm=k*(pose.pose*DEG-pace*.32f)+(phase<0?k*.115f:0)+gesture*1.22f;
         arm+=(.113f+k*.057f-arm)*r->seated*(1-gesture);
-        Vec shoulder=vec(k*.174f*width,-.002f,1.394f);
+        float rise=.0032f*r->expression.inhalation;
+        Vec shoulder=vec(k*.174f*width,-.002f,1.394f+rise);
         Vec elbow=add(shoulder,vec(k*.042f*width,.312f*sine(arm)-.036f,-.312f*cosine(arm)));
         float fore=arm+.28f+(phase<0&&side>0?.32f:0);
         fore+=gesture*1.16f;
@@ -389,7 +396,7 @@ void buildActor(Rig *r,const Object *o,Pose pose,int frame,int fps){
         rod(r,mixV(elbow,wrist,.87f),wrist,.04f*width,.036f*width,trim,CLOTH,sides);
         hand(r,wrist,k,skin);
     }
-    r->origin=world(r,vec(0,.032f,1.553f+.003f*breath));
+    r->origin=world(r,vec(0,.032f,1.553f+.003f*breath+.0016f*r->expression.inhalation));
     r->lean=0;
     float gaze=pose.angle*DEG+twist*.27f+.045f*sine(time*1.81f)+turnTo;
     r->cs=cosine(gaze);r->sn=sine(gaze);
@@ -405,7 +412,7 @@ void buildActor(Rig *r,const Object *o,Pose pose,int frame,int fps){
     r->scale.x*=shape->face?ratio(shape->face):(longHair?.97f:1.012f);
     r->scale.y*=shape->face?1:(longHair?.96f:1);
     U32 identity=r->makeup?(U32)r->makeup->frontId:(U32)o->id;
-    float opening=blinkAperture(time,identity,longHair);
+    float opening=blinkAperture(time,identity,longHair)*(1-r->expression.lidDrop);
     if(r->preview){
         if(r->preview->aim||r->preview->x||r->preview->z){
             r->expression.focusMeters=0;

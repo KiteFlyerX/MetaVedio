@@ -267,14 +267,13 @@ static U32 displayGlass(Surface *s,U32 color,Vec pos,Vec ray,float z,float ao){
 }
 // Integrate incident light, never neighbouring pigment or specular. The
 // diffuse buffer holds the signed cosine, so rectify before averaging.
-// The shadow map is coarser (18 mm per texel) than either scattering lobe.
+// The shadow map is coarser (18 mm per texel) than all scattering lobes.
 static float skinFlux(float n){
     float t=clamp(n+.32f,0,1.32f);
     return t<.54f?t*t*(.5f/.54f):t-.27f;
 }
-static float scatterRing(const Surface *s,int i,float z,int radius,float reach,float centre){
-    int w=s->w;
-    int step[4]={radius,-radius,w*radius,-w*radius};
+static float scatterRing(const Surface *s,int i,float z,int ax,int ay,float reach,float centre){
+    int step[4]={ax,-ax,ay,-ay};
     float gain=0,weight=0;
     float inv=s->depth[i],scale=z*z/reach;
     for(int k=0;k<4;k++){
@@ -282,10 +281,50 @@ static float scatterRing(const Surface *s,int i,float z,int radius,float reach,f
         if(!s->depth[j]||s->ids[j]!=s->ids[i]||s->bounce[j]>PHOTO_SKIN||!(s->pixels[j]&SKIN))continue;
         float dz=(s->depth[j]-inv)*scale;
         float t=clamp(1-dz*dz,0,1);
-        weight+=t;
-        gain+=t*(skinFlux(s->diffuse[j])-centre);
+        weight+=t*t;
+        gain+=t*t*(skinFlux(s->diffuse[j])-centre);
     }
     return gain/(1+weight);
+}
+// Quadrature of three diffusion profiles in millimetres. The middle
+// ring is staggered to avoid axial streaks. Each channel conserves flat
+// illumination and leaves part of the signal local to the epidermis.
+static Vec skinTransport(const Surface *s,int i,float z,float density,float flux){
+    if(density<=.33f)return vec(flux,flux,flux);
+    int inner=limit((int)(density*.64f+.5f),1,5);
+    int mid=limit((int)(density*1.23f+.5f),1,7);
+    int outer=limit((int)(density*3.7f+.5f),2,10);
+    float a=scatterRing(s,i,z,inner,inner*s->w,.0025f,flux);
+    float b=scatterRing(s,i,z,mid*(s->w-1),mid*(s->w+1),.0048f,flux);
+    float c=scatterRing(s,i,z,outer,outer*s->w,.008f,flux);
+    float t=clamp((density-.33f)*1.7f,0,1);
+    return vec(flux+t*(.24f*a+.31f*b+.33f*c),
+               flux+t*(.4f*a+.22f*b+.09f*c),
+               flux+t*(.42f*a+.13f*b+.02f*c));
+}
+BOOL skinTransportTest(void){
+    enum { N=11, C=N*N/2 };
+    U32 color[N*N];
+    int id[N*N];
+    float depth[N*N],bounce[N*N],light[N*N];
+    Surface s={0};
+    s.w=s.h=N;s.pixels=color;s.depth=depth;s.ids=id;s.bounce=bounce;s.diffuse=light;
+    for(int j=0;j<N*N;j++){
+        color[j]=PERSON|SKIN;depth[j]=1;id[j]=7;bounce[j]=PHOTO_SKIN;light[j]=0;
+    }
+    float zero=skinFlux(0);
+    Vec flat=skinTransport(&s,C,1,1,zero);
+    if(flat.x!=zero||flat.y!=zero||flat.z!=zero)return FALSE;
+    light[C+4]=1;
+    Vec edge=skinTransport(&s,C,1,1,zero);
+    if(!(edge.x>edge.y&&edge.y>edge.z&&edge.z>zero))return FALSE;
+    // Disconnected surfaces, another performer, hair and cornea must
+    // contribute no light even where their projections touch.
+    depth[C+4]=.95f;
+    light[C-4]=light[C+1]=light[C-N]=1;
+    id[C-4]=3;bounce[C+1]=PHOTO_FILL;color[C-N]=PERSON;
+    edge=skinTransport(&s,C,1,1,zero);
+    return edge.x==zero&&edge.y==zero&&edge.z==zero;
 }
 static U32 finishPixel(Surface *s,int i,Vec ray,int interior){
     float iz=s->depth[i];
@@ -331,20 +370,14 @@ static U32 finishPixel(Surface *s,int i,Vec ray,int interior){
             base=.89f+.048f*glancing;
             sun=.17f*nl*visibility;
             if(flesh&&(color&SKIN)){
-                float flux=skinFlux(diffuse),nearby=0,wide=0;
+                float flux=skinFlux(diffuse);
                 float density=s->focal*iz*.001f; // pixels per millimetre
-                if(interior&&density>.32f){
-                    float fade=clamp((density-.32f)*2,0,1);
-                    nearby=fade*scatterRing(s,i,z,limit((int)(density+.5f),1,5),.0035f,flux);
-                    wide=fade*scatterRing(s,i,z,limit((int)(density*2.9f+.5f),2,10),.007f,flux);
-                }
-                // A short epidermal lobe carries all channels. The wider
-                // dermal lobe carries more red through shadow boundaries.
-                float key=.268f*(.32f+.68f*visibility);
-                base=.828f+.054f*glancing;
-                sun=key*(flux+.47f*nearby+.09f*wide);
-                redScatter=key*(.28f*wide-.08f*nearby);
-                blueScatter=-key*(.07f*wide+.14f*nearby);
+                Vec scatter=interior?skinTransport(s,i,z,density,flux):vec(flux,flux,flux);
+                float key=.296f*(.29f+.71f*visibility);
+                base=.818f+.043f*glancing;
+                sun=key*scatter.y;
+                redScatter=key*(scatter.x-scatter.y);
+                blueScatter=key*(scatter.z-scatter.y);
             }else if(flesh){
                 base=.83f+.05f*glancing;
                 sun=.245f*skinFlux(diffuse)*(.32f+.68f*visibility);
@@ -389,8 +422,12 @@ static U32 finishPixel(Surface *s,int i,Vec ray,int interior){
             b=b*(base+(sun+blueScatter)*.945f)*ao;
             if(flesh&&(color&SKIN)){
                 float warmEdge=clamp(1-diffuse*diffuse*2,0,1)*(.37f+.63f*visibility);
-                float highlight=(PHOTO_SKIN-s->bounce[i])*visibility*26.f;
-                r+=4.8f*warmEdge+highlight;g+=1.42f*warmEdge+highlight*.99f;b+=highlight*.96f;
+                float reflection=PHOTO_SKIN-s->bounce[i];
+                float highlight=visibility*reflection*23.f/(1+.36f*reflection);
+                r+=4.1f*warmEdge+highlight;g+=1.54f*warmEdge+highlight*.99f;b+=highlight*.96f;
+                // Roll off the bright end smoothly, retaining local contrast.
+                float excess=clamp(r-218,0,120);
+                r-=excess*excess/(excess+61);
             }
         }else{
             r=r*(base*.86f+.95f*sun)*ao+6;
@@ -416,7 +453,12 @@ static U32 finishPixel(Surface *s,int i,Vec ray,int interior){
         color=pack(r,g,b);
     }
     int depth=(int)(256*z/(z+(s->fog?24.f:86.f)));
-    return mixColor(color,s->haze,depth);
+    color=mixColor(color,s->haze,depth);
+    if(hair){
+        float sky=hairSky(s->bounce[i]);
+        if(sky>0)color=mixColor(color,skyColor(s,ray),(int)(sky*256));
+    }
+    return color;
 }
 static void lampBloom(Surface *s,U32 *pixels){
     for(int j=0;j<8;j++){
