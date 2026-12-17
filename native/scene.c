@@ -212,48 +212,86 @@ BOOL lockResponseTest(const Project *p,int i){
 // thread. Reuse one mesh arena and reset the street shadow cache on exit.
 static Mesh moving;
 static BOOL studyDirty;
+static void actorCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int frame){
+    r->seated=sittingAt(p,o->id,frame,&r->cushion);
+    const Beat *beat=speakingAt(p,frame);
+    r->expression=expressionAt(p,i,frame,a,beat);
+    r->speech=r->expression.jaw;
+    if(beat&&beat->actor==o->id){
+        r->action=beat;r->route=p->routes+(beat-p->drama.beats);
+        float t=(float)(frame-beat->first)/(beat->last-beat->first);
+        if(beat->action==GREET){
+            float reach=sine(PI*t);
+            r->greeting=reach*reach;
+        }
+    }
+}
+static void updateBounds(Mesh *mesh){
+    for(int i=0;i<mesh->count;i++){
+        Bounds *b=mesh->bounds+i/BATCH;
+        Facet *f=mesh->faces+i;
+        if(i%BATCH==0)b->lo=b->hi=f->a.p;
+        else extend(b,f->a.p);
+        extend(b,f->b.p);extend(b,f->c.p);
+    }
+}
 void inspectBody(Surface *s,const Project *p,int actor,int frame,Inspection view,int w,int h){
     const Object *obj=p->obj+actor;
     const Shape *shape=&p->profiles[actor].shape;
     float height=shape->height?shape->height/180.f:(obj->appearance?.949f:1);
     float width=shape->build?.0096f*shape->build:(obj->appearance?.91f:1);
-    startFrame(s,w,h,studyCamera(&view,height,width,w,h),0,0);
-    s->street=FALSE;s->clay=FALSE;s->study=TRUE;s->makeup=NULL;
-    s->light=unit(vec(.52f,.85f,.69f));
-    shadowBegin(s,vec(0,0,.96f),TRUE);studyDirty=TRUE;
-    reserveMesh(&moving,147456);
-    Pose pose=stagePose(p,obj,frame,NULL);
-    Expression e=expressionAt(p,actor,frame,pose,speakingAt(p,frame));
+    static StudyPose study;
+    static Object current;
+    StudyPose *follow=view.follow&&(view.visible&~FACE_MASK)?&study:NULL;
+    Pose pose=stagePose(p,obj,frame,follow?&current:NULL);
+    Vec light=unit(vec(.52f,.85f,.69f));
+    Rig r={&moving,{0},{width,width,height},light,1,0,2,{0},TRUE,FALSE};
+    r.features=&p->faces[actor].features;r.shape=shape;
+    actorCues(&r,p,actor,obj,pose,frame);
+    Expression e=r.expression;
     Anatomy body=anatomyAt(&e,frame,p->fps,obj->appearance);
-    body.explode=view.explode;body.selected=view.selected;
-    Rig r={&moving,{0},{width,width,height},s->light,1,0,2,s->eye,TRUE,FALSE};
-    r.expression=e;r.features=&p->faces[actor].features;r.shape=shape;
+    body.explode=follow?0:view.explode;body.selected=view.selected;
     FacialFrame face;
     Features features;
     static Makeup makeup;
     body.faceOnly=(view.visible&~FACE_MASK)==0;
     body.hair=obj->appearance;
-    if(view.visible&FACE_MASK){
+    if(follow||(view.visible&FACE_MASK)){
         if(bindMakeup(&makeup,p,actor,360))r.makeup=&makeup;
         features=headFeatures(&r);r.features=&features;
         prepareHead(&r,body.hair,&face);
         U32 seed=r.makeup?(U32)r.makeup->frontId:(U32)obj->id;
         body.opening=blinkAperture((float)frame/p->fps,seed,body.hair)*(1-e.lidDrop);
     }
+    if(follow){
+        capturePose(&r,&current,pose,frame,p->fps,follow);
+        view.yaw-=pose.angle-stagePose(p,obj,0,NULL).angle;
+    }
+    startFrame(s,w,h,studyCamera(&view,height,width,w,h,follow),0,0);
+    s->street=FALSE;s->clay=FALSE;s->study=TRUE;s->makeup=NULL;
+    s->light=light;r.eye=s->eye;
+    shadowBegin(s,vec(0,0,.96f),TRUE);studyDirty=TRUE;
+    reserveMesh(&moving,147456);
+    if(follow)follow->trunk.eye=follow->head.eye=s->eye;
     for(int id=0;id<PART_COUNT;id++)if(view.visible&PART_BIT(id)){
         body.visible=PART_BIT(id);
         s->current=id+1;moving.count=0;
         Rig layer=r;
+        Vec offset=follow?posedLayer(&layer,follow,id,view.explode):vec(0,0,0);
         if(PART_BIT(id)&FACE_MASK){
             layer.scale.x=shape->face?shape->face*.01f:(body.hair?.97f:1.012f);
             layer.scale.y=shape->face?1:(body.hair?.96f:1);
             if(layer.makeup&&id==GLOBES){
                 Rig head=layer;
-                head.origin=world(&layer,vec(0,0,1.553f));
+                studyHead(&head);
                 placeGlobes(&head,body.hair,body.opening,160);
             }
         }
         assemble(&layer,&body);
+        if(follow&&(id==ARM_BONES||id==LEG_BONES||id==ARM_MUSCLE||id==LEG_MUSCLE)){
+            poseLimbs(&moving,id,follow,offset);
+            updateBounds(&moving);
+        }
         castShadow(s,&moving,0);
         submit(s,&moving);
     }
@@ -319,7 +357,7 @@ static void drawScene(Surface *s,const Project *p,int frame,int which,int w,int 
                 r.detail=height>240?2:height>64?1:0;
                 r.shape=&p->profiles[i].shape;
                 r.features=&p->faces[i].features;
-                r.seated=sittingAt(p,o->id,frame,&r.cushion);
+                actorCues(&r,p,i,o,a,frame);
                 // The head and the body need different subdivisions. A close
                 // camera may be much nearer the eyes than the actor's feet.
                 float stature=o->size.z*(r.shape->height?.01f*r.shape->height:(o->appearance?1.71f:1.8f));
@@ -330,17 +368,7 @@ static void drawScene(Surface *s,const Project *p,int frame,int which,int w,int 
                 if(bindMakeup(&makeup,p,i,headPixels))r.makeup=&makeup;
                 if(frame>0&&o->appearance&&r.makeup&&r.headDetail)
                     lockMotion(&r,p,i,a,frame);
-                const Beat *beat=speakingAt(p,frame);
-                r.expression=expressionAt(p,i,frame,a,beat);
-                r.speech=r.expression.jaw;
-                if(beat&&beat->actor==o->id){
-                    r.action=beat;r.route=p->routes+(beat-p->drama.beats);
-                    float t=(float)(frame-beat->first)/(beat->last-beat->first);
-                    if(beat->action==GREET){
-                        float reach=sine(PI*t);
-                        r.greeting=reach*reach;
-                    }
-                }
+
                 r.preview=eyes;
                 buildActor(&r,o,a,frame,p->fps);
                 if(p->count==1&&r.makeup){

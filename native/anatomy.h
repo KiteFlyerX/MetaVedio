@@ -1,6 +1,21 @@
 #pragma once
 #include "mesh.h"
 #include "study.h"
+#include "motion.h"
+// Film coordinates relative to the actor's moving root, in metres.
+typedef struct { Vec shoulder,elbow,wrist,palm; } ArmJoints;
+typedef struct {
+    BodyMotion motion;
+    ArmJoints arm[2];
+    float width,height;
+    Rig trunk,head;
+} StudyPose;
+void poseLimbs(Mesh *mesh,int id,const StudyPose *pose,Vec offset);
+void capturePose(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyPose *study);
+static inline void studyHead(Rig *r){
+    r->origin=world(r,vec(0,0,1.553f));
+    r->pivot=vec(0,0,0);
+}
 typedef struct {
     float breath,swallow,pulse,jaw;
     float explode;
@@ -18,7 +33,8 @@ Anatomy anatomyAt(const Expression *e,int frame,int fps,int appearance);
 void oralStudy(Rig *rig,const Anatomy *body);
 void studySurface(Rig *rig,const Anatomy *body,int layer);
 void assemble(Rig *rig,const Anatomy *body);
-View studyCamera(const Inspection *view,float height,float width,int w,int h);
+View studyCamera(const Inspection *view,float height,float width,int w,int h,StudyPose *follow);
+Vec posedLayer(Rig *layer,StudyPose *follow,int id,float explode);
 void skeleton(Rig *rig,const Anatomy *body);
 void viscera(Rig *rig,const Anatomy *body);
 BOOL organRig(Rig *part,const Rig *rig,const Anatomy *body,int id);

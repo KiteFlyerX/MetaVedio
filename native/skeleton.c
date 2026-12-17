@@ -97,6 +97,11 @@ static void column(Rig *r){
         };
         sweep(r,body,COUNT(body),vec(1,0,0),10,IVORY,FALSE);
         if(j<23)bulge(r,mixV(p,next,.5f),w*.87f,w*.72f,4.3f*scale,CARTILAGE);
+        else for(int side=-1;side<=1;side+=2){
+            Vec top=add(p,vec(side*11.f,9,16));
+            pin(r,p,top,9,11,IVORY);
+            bulge(r,top,9,13,7,JOINT);
+        }
         for(int i=-1;i<=1;i+=2){
             Vec q=add(p,vec(i*w*.62f,-w*.85f,0));
             pin(r,add(p,vec(i*w*.57f,0,0)),q,w*.39f,w*.36f,IVORY);
@@ -194,7 +199,7 @@ static Vec condyle(const FacialFrame *face,int j){
 }
 static void skull(Rig *r){
     const FacialFrame *face=r->face;
-    r->origin=world(r,vec(0,0,1.553f));
+    studyHead(r);
     float brow=(float)(r->features->eyeZ+r->features->brow);
     float w=.5f*(face->side[1].temple.x-face->side[0].temple.x)+8;
     Ring cap[]={ring(vec(0,-21,41),28,36),ring(vec(0,-27,62),42,51),
@@ -239,7 +244,7 @@ static void skull(Rig *r){
 // commissure moves under the combined pull of all three corner muscles.
 static void facialMuscles(Rig *r){
     const FacialFrame *face=r->face;
-    r->origin=world(r,vec(0,0,1.553f));
+    studyHead(r);
     for(int j=0;j<2;j++){
         const FaceSide *s=face->side+j;
         float k=j?1.f:-1.f;
@@ -295,25 +300,40 @@ static void digits(Rig *r,float s,BOOL foot){
         }
     }
 }
+// Solid anatomy has no texture coordinates. Store the signed bone link
+// on the first vertex so overlapping joint surfaces stay independent.
+static void bindSegment(Mesh *mesh,int *start,float link){
+    while(*start<mesh->count)mesh->faces[(*start)++].a.u=link;
+}
 static void limbs(Rig *r,float s,BOOL legs){
+    int start=r->mesh->count;
     if(legs){
         bulge(r,vec(82*s,0,916),24,25,25,IVORY);
         pin(r,vec(82*s,0,916),vec(s*122,0,883),16,20,IVORY);
         shaft(r,vec(125*s,-4,905),vec(91*s,6,512),23,14,32,12);
+        for(int k=-1;k<=1;k+=2)bulge(r,vec(91*s+k*15,3,518),16,23,17,JOINT);
+        bindSegment(r->mesh,&start,s);
         bulge(r,vec(95*s,37,534),18,11,23,JOINT);
+        bindSegment(r->mesh,&start,4*s);
         shaft(r,vec(91*s,6,515),vec(107*s,0,65),32,13,21,10);
         shaft(r,vec(123*s,2,492),vec(138*s,-6,49),10,7,12,-4);
+        bindSegment(r->mesh,&start,2*s);
+        bulge(r,vec(s*110,-6,66),23,28,20,JOINT);
         bulge(r,vec(s*110,-21,38),29,40,25,IVORY);
         bulge(r,vec(s*110,20,47),34,48,25,IVORY);
         digits(r,s,TRUE);
     }else{
         bulge(r,vec(s*175,0,1390),25,24,24,IVORY);
         shaft(r,vec(s*175,0,1390),vec(s*238,0,1086),22,11,24,-5);
+        bulge(r,vec(s*238,0,1086),21,16,14,JOINT);
+        bindSegment(r->mesh,&start,s);
         shaft(r,vec(s*231,-9,1098),vec(s*282,-14,812),16,7,10,-4);
         shaft(r,vec(s*246,10,1085),vec(s*297,14,810),10,8,15,4);
+        bindSegment(r->mesh,&start,2*s);
         bulge(r,vec(s*291,3,808),20,27,11,JOINT);
         digits(r,s,FALSE);
     }
+    bindSegment(r->mesh,&start,3*s);
 }
 // Endpoints follow the same bony landmarks as the articulated layers.
 static void muscles(Rig *r,float s,int group,const Anatomy *body){
@@ -372,6 +392,12 @@ void skeleton(Rig *rig,const Anatomy *body){
             case PELVIS:basin(&part);break;
             case ARM_BONES:case LEG_BONES:
                 limbs(&part,-1,id==LEG_BONES);limbs(&part,1,id==LEG_BONES);break;
+            case ARM_MUSCLE:case LEG_MUSCLE:{
+                int start=part.mesh->count;
+                muscles(&part,-1,id,body);bindSegment(part.mesh,&start,-5);
+                muscles(&part,1,id,body);bindSegment(part.mesh,&start,5);
+                break;
+            }
             default:
                 muscles(&part,-1,id,body);muscles(&part,1,id,body);break;
         }

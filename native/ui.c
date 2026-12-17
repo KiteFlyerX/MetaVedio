@@ -319,6 +319,10 @@ static void timeline(int y){
 static void studyPanel(void){
     const Project *p=&app.project;
     Inspection v=app.body;
+    // Lock local facial views only for drawing. Returning from a close-up
+    // restores the chosen body mode without changing the project.
+    BOOL faceOnly=(v.visible&~FACE_MASK)==0;
+    if(faceOnly)v.follow=FALSE;
     int width=app.w-334,top=62,h=app.h-top-84,side=width+24;
     int count=0;
     for(int j=0;j<PART_COUNT;j++)if(v.visible&PART_BIT(j))count++;
@@ -341,11 +345,21 @@ static void studyPanel(void){
     displayFrame(12,top,width,h);
     app.area=(RECT){12,top,width+12,top+h};
     hit(12,top,width,h,STUDY_AREA);
-    label(30,top+10,340,30,v.selected>=0?partNames[v.selected]:L"标准站姿   /   分层观察",TEXT_MAIN,app.title,0);
+    const WCHAR *mode=faceOnly?L"面部特写":v.follow?L"跟随表演":L"标准站姿";
+    WCHAR title[64];
+    wsprintfW(title,L"%s   /   %s",mode,v.selected>=0?partNames[v.selected]:L"分层观察");
+    label(30,top+10,340,30,title,TEXT_MAIN,app.title,0);
     if(v.selected>=0)button(30,top+48,92,28,L"返回组合",STUDY_BACK,1);
     button(26,top+h-44,62,30,L"正面",STUDY_FRONT,0);
     button(96,top+h-44,62,30,L"侧面",STUDY_SIDE,0);
     button(166,top+h-44,62,30,L"背面",STUDY_REAR,0);
+    int center=(228+width-213)/2;
+    if(faceOnly){
+        label(center-104,top+h-44,208,30,L"固定头部   ·   表情随时间播放",GREEN,app.regular,1);
+    }else{
+        button(center-98,top+h-44,94,30,L"跟随表演",STUDY_FOLLOW,v.follow);
+        button(center+4,top+h-44,94,30,L"标准站姿",STUDY_REST,!v.follow);
+    }
     button(width-213,top+h-44,50,30,L"−",STUDY_OUT,0);
     button(width-155,top+h-44,92,30,L"重置视角",STUDY_RESET,0);
     button(width-55,top+h-44,50,30,L"+",STUDY_IN,0);
@@ -382,7 +396,10 @@ static void studyPanel(void){
     app.track=(RECT){254,y,254+span,y+32};hit(246,y,span+16,32,SEEK);
     wsprintfW(info,L"%04d / %04d",app.frame,p->frames-1);
     label(app.w-162,y,144,32,info,TEXT_MAIN,app.mono,1);
-    label(14,y+38,app.w-28,22,L"拖动旋转   ·   滚轮缩放   ·   单击部件聚焦   ·   空格播放   ·   结构视图共享表演时间，使用标准站姿",MUTED,app.small,0);
+    label(14,y+38,app.w-28,22,faceOnly?
+        L"拖动旋转   ·   滚轮缩放   ·   单击部件聚焦   ·   空格播放表情   ·   左右键逐帧":
+        L"拖动旋转   ·   滚轮缩放   ·   单击部件聚焦   ·   空格播放   ·   左右键逐帧   ·   F 切换跟随表演与标准站姿",
+        MUTED,app.small,0);
     app.renderNeeded=0;
 }
 void paint(void){

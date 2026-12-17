@@ -59,10 +59,14 @@ static float ratio(int value){return value?value*.01f:1;}
 // A single local frame carries the palm, thumb and curled fingers through
 // resting, walking, bracing on the lap and waving. No topology switch at
 // the first frame of a gesture.
-static void hand(Rig *r,Vec wrist,float k,float pendulum,float effort,U32 skin){
+static void hand(Rig *r,Vec wrist,float k,float pendulum,float effort,U32 skin,ArmJoints *arm){
     float wave=k>0?r->greeting:0,lap=r->seated*(1-wave);
     float tilt=(.13f+.37f*pendulum)*(1-lap-wave)+1.32f*lap+2.94f*wave;
     Vec down=unit(vec(-.17f*k*lap,sine(tilt),-cosine(tilt)));
+    if(arm){
+        arm->palm=world(r,add(wrist,mul(down,.066f)));
+        return;
+    }
     float roll=1.38f*lap+1.15f*wave;
     Vec side=vec(k*sine(roll),cosine(tilt)*cosine(roll),sine(tilt)*cosine(roll));
     side=unit(sub(side,mul(down,dot(side,down))));
@@ -412,7 +416,9 @@ static void tailor(Rig *r,int longHair,float width,U32 coat,U32 trim,U32 pants,i
         }
     }
 }
-void buildActor(Rig *r,const Object *o,Pose pose,int frame,int fps){
+// Capture and render run exactly the same joint solver. In capture mode
+// record the joint frames before tailoring and skip all costume geometry.
+static void articulate(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyPose *study){
     // Appearance is part of the asset and independent of its instance ID.
     int longHair=o->appearance,sides=r->detail==2?20:r->detail?14:10;
     U32 skin=(longHair?0xeaba96:0xd39c77)|SKIN,hair=longHair?0x462a22:0x281f1c;
@@ -426,7 +432,15 @@ void buildActor(Rig *r,const Object *o,Pose pose,int frame,int fps){
     float height=shape->height?shape->height/180.f:(longHair?.949f:1);
     BodyMotion motion=bodyMotion(o,pose,r->action,r->route,frame,fps,width,height,r->seated,r->cushion);
     r->scale.z*=height;
-    for(int j=0;j<2;j++)leg(r,motion.leg+j,width,trousers,sides);
+    if(study){
+        study->motion=motion;
+        study->width=width;study->height=height;
+        for(int j=0;j<2;j++){
+            LegPose *q=&study->motion.leg[j];
+            q->hip=world(r,q->hip);q->knee=world(r,q->knee);
+            q->ankle=world(r,q->ankle);q->sole=world(r,q->sole);
+        }
+    }else for(int j=0;j<2;j++)leg(r,motion.leg+j,width,trousers,sides);
     r->origin=world(r,sub(motion.center,vec(0,0,.975f)));
     Anatomy organs=anatomyAt(&r->expression,frame,fps,longHair);
     float twist=motion.twist,chestTurn=twist+organs.shoulderTurn;
@@ -450,7 +464,10 @@ void buildActor(Rig *r,const Object *o,Pose pose,int frame,int fps){
     r->lean=motion.lean+r->seated*((longHair?.067f:.115f)+.012f*breath+.009f*r->speech);
     r->leanScale=1/root(1+sq(r->lean));
     float turnTo=organs.shoulderTurn+organs.cervicalTurn;
-    tailor(r,longHair,width,coat,trim,trousers,sides,organs.cervicalTurn-.73f*twist+.045f*sine(time*1.81f),&organs);
+    if(study){
+        study->trunk=*r;
+        study->trunk.scale.x=study->trunk.scale.y=width;
+    }else tailor(r,longHair,width,coat,trim,trousers,sides,organs.cervicalTurn-.73f*twist+.045f*sine(time*1.81f),&organs);
     for(int side=-1;side<=1;side+=2){
         float k=(float)side;
         float gesture=side>0?r->greeting:0;
@@ -468,19 +485,33 @@ void buildActor(Rig *r,const Object *o,Pose pose,int frame,int fps){
         float wave=gesture*.062f*sine(12.f*time);
         Vec radius=vec(-k*(.016f+.104f*lap)+wave,.268f*sine(fore),-.268f*cosine(fore));
         Vec wrist=add(elbow,mul(unit(radius),.271f));
+        if(study){
+            ArmJoints *a=&study->arm[side>0];
+            a->shoulder=world(r,shoulder);a->elbow=world(r,elbow);a->wrist=world(r,wrist);
+            hand(r,wrist,k,arm,motion.effort,skin,a);
+            continue;
+        }
         sweep(r,shoulder,elbow,sleeve,COUNT(sleeve),width,coat,CLOTH,sides);
         sweep(r,elbow,wrist,forearm,COUNT(forearm),width,coat,CLOTH,sides);
         rod(r,mixV(elbow,wrist,.87f),wrist,.04f*width,.036f*width,trim,CLOTH,sides);
-        hand(r,wrist,k,arm,motion.effort,skin);
+        hand(r,wrist,k,arm,motion.effort,skin,NULL);
     }
     r->origin=world(r,vec(0,.032f,1.553f+.003f*breath+.0016f*r->expression.inhalation));
     r->lean=0;
-    float gaze=pose.angle*DEG+twist*.27f+.045f*sine(time*1.81f)+turnTo;
+    float gaze=(study?0:pose.angle*DEG)+twist*.27f+.045f*sine(time*1.81f)+turnTo;
     r->cs=cosine(gaze);r->sn=sine(gaze);
     if(r->makeup&&(r->expression.pitch||r->expression.roll||motion.bank)){
         r->pivot=vec(0,-.024f,.048f);
         r->nodSin=sine(r->expression.pitch);r->nodCos=cosine(r->expression.pitch);
         r->tiltSin=sine(r->expression.roll+motion.bank);r->tiltCos=cosine(r->expression.roll+motion.bank);
+    }
+    if(study){
+        study->head=*r;
+        study->head.scale.x=shape->face?ratio(shape->face):(longHair?.97f:1.012f);
+        study->head.scale.y=shape->face?1:(longHair?.96f:1);
+        study->head.origin.z-=1.553f*height;
+        study->head.pivot.z+=1.553f;
+        return;
     }
     if(r->makeup){
         Vec d=sub(r->eye,r->origin);
@@ -506,4 +537,12 @@ void buildActor(Rig *r,const Object *o,Pose pose,int frame,int fps){
     }
     r->detail=r->headDetail;
     faceDetails(r,longHair,r->detail,skin,hair,opening);
+}
+void buildActor(Rig *r,const Object *o,Pose pose,int frame,int fps){
+    articulate(r,o,pose,frame,fps,NULL);
+}
+void capturePose(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyPose *study){
+    Rig local=*r;
+    local.scale=vec(1,1,1);
+    articulate(&local,o,pose,frame,fps,study);
 }

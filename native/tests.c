@@ -457,6 +457,34 @@ static int hairTake(void){
 }
 // A locked side view keeps the paving, chair and both feet in frame.
 // Start from a carried seat, then follow the ordinary rehearsal routes.
+enum { STUDY_WIDTH=384, TAKE_WIDTH=960, TAKE_HEIGHT=540, STRIP_WIDTH=TAKE_WIDTH+2*STUDY_WIDTH };
+static BOOL movementStudy(const Project *project,int index,int frame,U32 *strip){
+    // Copy the film before the inspector reuses the shared frame buffers.
+    for(int y=0;y<TAKE_HEIGHT;y++)
+        memcpy(strip+y*STRIP_WIDTH,s.pixels+y*TAKE_WIDTH,TAKE_WIDTH*sizeof(U32));
+    Inspection v={BONES_MASK,-1,0,-90,4,1.24f,TRUE};
+    for(int pane=0;pane<2;pane++){
+        if(pane){
+            // A three-quarter view opens the chest to the observer.
+            // Leave the hands, feet and sockets visible under the muscles.
+            v.yaw=-47;
+            v.visible=ORGAN_MASK|PART_BIT(ARM_MUSCLE)|PART_BIT(LEG_MUSCLE)|
+                PART_BIT(NECK_MUSCLE)|PART_BIT(FACE_MUSCLE)|(BONES_MASK^PART_BIT(RIBS));
+        }
+        inspectBody(&s,project,index,frame,v,STUDY_WIDTH,TAKE_HEIGHT);
+        int seen=0;
+        for(int y=0;y<TAKE_HEIGHT;y++){
+            int src=y*STUDY_WIDTH;
+            memcpy(strip+y*STRIP_WIDTH+TAKE_WIDTH+pane*STUDY_WIDTH,s.pixels+src,STUDY_WIDTH*sizeof(U32));
+            for(int x=0;x<STUDY_WIDTH;x++)if(s.depth[src+x]){
+                if(x==0||x==STUDY_WIDTH-1||y==0||y==TAKE_HEIGHT-1)return FALSE;
+                if(s.ids[src+x]==(pane?LEG_MUSCLE:LEG_BONES)+1)seen++;
+            }
+        }
+        if(seen<60)return FALSE;
+    }
+    return TRUE;
+}
 static int movementTake(const WCHAR *stem){
     enum { W=960,H=540,N=168 };
     WCHAR path[64],clip[64];
@@ -493,7 +521,12 @@ static int movementTake(const WCHAR *stem){
     wsprintfW(path,L"%s-movement.ehp",stem);
     wsprintfW(clip,L"%s-movement.avi",stem);
     CHECK(saveProject(path,&p));
+    static Movie study;
+    WCHAR side[64];wsprintfW(side,L"%s-structure.avi",stem);
     CHECK(openMovie(&movie,clip,&p,W,H));
+    CHECK(openMovie(&study,side,&p,STRIP_WIDTH,H));
+    U32 *strip=allocate(STRIP_WIDTH*H*sizeof(U32));
+    U32 poses[N];
     U32 hash[N];
     for(int j=0;j<N;j++){
         render(&s,&p,j,0,W,H);
@@ -511,8 +544,12 @@ static int movementTake(const WCHAR *stem){
         }
         hash[j]=digest(s.pixels,W*H*4);
         if(!appendMovie(&movie,s.pixels)){pauseMovie(&movie);return 1;}
+        CHECK(movementStudy(&p,index,j,strip));
+        poses[j]=digest(strip,STRIP_WIDTH*H*4);
+        CHECK(appendMovie(&study,strip));
     }
     CHECK(finishMovie(&movie)&&checkMovie(clip,W,H,p.fps,N));
+    CHECK(finishMovie(&study)&&checkMovie(side,STRIP_WIDTH,H,p.fps,N));
     clearTextureCache();
     CHECK(loadProject(path,&copy));
     static const int sample[]={0,29,45,61,71,82,94,108,118,140,N-1};
@@ -522,7 +559,12 @@ static int movementTake(const WCHAR *stem){
         CHECK(hash[j]==digest(s.pixels,W*H*4));
         WCHAR image[64];wsprintfW(image,L"%s-movement-%d.bmp",stem,j);
         CHECK(bitmap(image,W,H,s.pixels));
+        CHECK(movementStudy(&copy,index,j,strip));
+        CHECK(poses[j]==digest(strip,STRIP_WIDTH*H*4));
+        wsprintfW(image,L"%s-structure-%d.bmp",stem,j);
+        CHECK(bitmap(image,STRIP_WIDTH,H,strip));
     }
+    release(strip);
     logLine(L"Seated start, rise, walk, stop, turn and reverse seek PASS\r\n");
     return 0;
 }
@@ -557,6 +599,31 @@ static int checkAnatomy(void){
     inspectBody(&s,&p,i,0,view,384,512);
     CHECK(start==digest(s.depth,384*512*4));
     logLine(L"Every part visible alone, organ motion, disassembly and exact reassembly PASS\r\n");
+    // The camera stays actor-relative. Translation alone cannot make a
+    // static layer pass this test. Require the standing mode to stay still.
+    Object *o=p.obj+i;
+    o->walk=1;o->count=2;
+    o->keys[0]=(Key){0,0,o->base};o->keys[1]=(Key){72,0,o->base};
+    o->keys[1].pose.position.y+=3;
+    static const int links[]={ARM_BONES,ARM_MUSCLE,LEG_BONES,LEG_MUSCLE};
+    for(int j=0;j<COUNT(links);j++){
+        view=(Inspection){PART_BIT(links[j]),links[j],0,-72,0,1,TRUE};
+        inspectBody(&s,&p,i,15,view,256,320);
+        U32 pose=digest(s.depth,256*320*4);
+        inspectBody(&s,&p,i,25,view,256,320);
+        CHECK(pose!=digest(s.depth,256*320*4));
+        view.follow=FALSE;
+        inspectBody(&s,&p,i,15,view,256,320);
+        U32 rest=digest(s.depth,256*320*4);
+        inspectBody(&s,&p,i,25,view,256,320);
+        CHECK(rest==digest(s.depth,256*320*4)&&rest!=pose);
+        view.follow=TRUE;view.explode=1;
+        inspectBody(&s,&p,i,25,view,256,320);
+        view.explode=0;
+        inspectBody(&s,&p,i,15,view,256,320);
+        CHECK(pose==digest(s.depth,256*320*4));
+    }
+    logLine(L"Following limb layers, reference pose and reverse seek PASS\r\n");
     return 0;
 }
 int tests(void){

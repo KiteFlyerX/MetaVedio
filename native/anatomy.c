@@ -64,7 +64,7 @@ Anatomy anatomyAt(const Expression *e,int frame,int fps,int appearance){
 BOOL organRig(Rig *part,const Rig *rig,const Anatomy *body,int id){
     if(!(body->visible&PART_BIT(id)))return FALSE;
     *part=*rig;
-    part->origin=world(part,mul(layerOffset(id,body->faceOnly),body->explode));
+    if(body->explode)part->origin=world(part,mul(layerOffset(id,body->faceOnly),body->explode));
     return TRUE;
 }
 static void eyeballs(Rig *r,const Anatomy *body){
@@ -95,7 +95,31 @@ void assemble(Rig *rig,const Anatomy *a){
     if(organRig(&part,rig,a,DENTAL))oralStudy(&part,a);
     for(int i=CHEEK_FAT;i<=FACE_SKIN;i++)if(organRig(&part,rig,a,i))studySurface(&part,a,i);
 }
-View studyCamera(const Inspection *v,float height,float width,int w,int h){
+static BOOL limb(int id){
+    return id==ARM_BONES||id==ARM_MUSCLE||id==LEG_BONES||id==LEG_MUSCLE;
+}
+static Rig *carrier(StudyPose *follow,int id){
+    return id==BRAIN||(PART_BIT(id)&FACE_MASK)?&follow->head:&follow->trunk;
+}
+// Keep exploded layers apart in the study frame. Applying the offset
+// before rotation would swing the isolated heart around the pelvis.
+Vec posedLayer(Rig *layer,StudyPose *follow,int id,float explode){
+    if(!limb(id))*layer=*carrier(follow,id);
+    if(id==PELVIS){
+        // Anchor the acetabula on the femoral heads. The pelvis twists
+        // opposite the shoulders, even when the chest pitches forward.
+        Vec a=follow->motion.leg[0].hip,b=follow->motion.leg[1].hip;
+        Vec across=unit(sub(b,a));
+        layer->cs=across.x;layer->sn=across.y;
+        layer->lean=0;
+        layer->origin=sub(mixV(a,b,.5f),vec(0,0,.916f*follow->height));
+    }
+    Vec offset=mul(parts[id].offset,explode);
+    offset=vec(offset.x*layer->scale.x,offset.y*layer->scale.y,offset.z*layer->scale.z);
+    layer->origin=add(layer->origin,offset);
+    return offset;
+}
+View studyCamera(const Inspection *v,float height,float width,int w,int h,StudyPose *follow){
     BOOL single=v->selected>=0&&v->selected<PART_COUNT&&v->visible==PART_BIT(v->selected);
     BOOL faceOnly=(v->visible&~FACE_MASK)==0;
     Vec centre=vec(0,0,.90f);
@@ -111,7 +135,23 @@ View studyCamera(const Inspection *v,float height,float width,int w,int h){
         centre.z=1.30f;diameter=1.14f;
     }
     if(!single&&!faceOnly){diameter+=.68f*v->explode;centre.z+=.10f*v->explode;}
-    centre=vec(centre.x*width,centre.y*width,centre.z*height);
+    if(follow&&single){
+        int id=v->selected;
+        Rig r={0};r.scale=vec(width,width,height);
+        Vec offset=posedLayer(&r,follow,id,v->explode);
+        if(limb(id)){
+            BOOL leg=id==LEG_BONES||id==LEG_MUSCLE;
+            Vec mid={0};
+            for(int j=0;j<2;j++){
+                if(leg){
+                    LegPose *l=follow->motion.leg+j;
+                    mid=add(mid,add(l->hip,l->sole));
+                }else mid=add(mid,add(follow->arm[j].shoulder,follow->arm[j].wrist));
+            }
+            centre=add(offset,mul(mid,.25f));diameter=leg?1.36f:1.59f;
+        }else centre=world(&r,parts[id].centre);
+    }else if(follow&&!(v->visible&~ORGAN_MASK))centre=world(&follow->trunk,centre);
+    else centre=vec(centre.x*width,centre.y*width,centre.z*height);
     float aspect=faceOnly&&!single?1:clamp((float)h/w,1,1.8f);
     float range=diameter*2.07f*aspect*clamp(height,.94f,1.17f)/v->zoom;
     float pitch=v->pitch*DEG;

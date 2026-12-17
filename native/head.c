@@ -532,7 +532,7 @@ static void fittedMesh(Rig *r,int longHair,int detail,float opening,int layer){
     }
 }
 void studySurface(Rig *rig,const Anatomy *body,int layer){
-    rig->origin=world(rig,vec(0,0,1.553f));
+    studyHead(rig);
     rig->projectedHead=360;
     fittedMesh(rig,body->hair,2,body->opening,layer);
 }

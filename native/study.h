@@ -19,6 +19,7 @@ typedef struct {
     U32 visible;
     int selected;
     float explode,yaw,pitch,zoom;
+    BOOL follow;
 } Inspection;
 extern const WCHAR *const partNames[PART_COUNT];
 void inspectBody(Surface *s,const Project *p,int actor,int frame,Inspection view,int w,int h);

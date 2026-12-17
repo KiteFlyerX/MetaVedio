@@ -285,7 +285,7 @@ void oralCavity(Rig *r,const FacePoint *low,const FacePoint *high,int sides,BOOL
 }
 void oralStudy(Rig *rig,const Anatomy *body){
     // Same hinges, tooth spacing and tongue controls as the film mesh.
-    rig->origin=world(rig,vec(0,0,1.553f));
+    studyHead(rig);
     float mouth=clamp(.001f*rig->features->mouth,.021f,.026f);
     MouthFrame f={rig,mul(rig->face->lip,.001f),mouth,1};
     f.extent=.036f;f.key=vec(0,1,0);

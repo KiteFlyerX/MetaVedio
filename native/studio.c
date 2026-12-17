@@ -148,7 +148,8 @@ static void clearRecovery(void){
 }
 static void guide(void){
     MessageBoxW(app.window,
-        L"选中演员按 F2 查看人体。拖动旋转，点名称单独查看，点方块切换显示，按 Esc 返回。\n\n"
+        L"选中演员按 F2 查看人体。按 F 切换跟随表演和标准站姿。面部特写固定头部，保留表情。\n"
+        L"拖动旋转，点名称单独查看，点方块切换显示，按 Esc 返回。\n\n"
         L"1   先打开示例，按空格播放，拖动时间轴定位。\n\n"
         L"2   点击人物或左侧对象，用右侧 + / − 修改参数。按住 Shift 可加大步长。先按 K 记录起点，再移动到另一帧修改位置，自动生成关键帧。\n\n"
         L"3   选择机位 B，在摄影机面板绑定演员，切换跟随模式。点击「按时间轴」检查切镜。滚轮调整视场角。\n\n"
@@ -544,7 +545,7 @@ static BOOL studyAction(int id,int x,int y){
         if(!app.studying){
             app.actor=nextActor(maxI(0,app.selected));
             if(app.actor<0){tell(L"请先向片场添加一位演员，再按 F2 查看人体。");invalidate();return TRUE;}
-            *v=(Inspection){ORGAN_MASK,-1,0,0,0,1};
+            *v=(Inspection){ORGAN_MASK,-1,0,0,0,1,TRUE};
             app.previousMask=ORGAN_MASK;
         }
         app.studying=!app.studying;app.refineAt=0;app.playing=0;invalidate();return TRUE;
@@ -562,9 +563,9 @@ static BOOL studyAction(int id,int x,int y){
     }
     if(id>=STUDY_BONES&&id<=STUDY_ALL){
         static const U32 masks[]={BONES_MASK,MUSCLE_MASK,ORGAN_MASK,ALL_PARTS};
-        *v=(Inspection){masks[id-STUDY_BONES],-1,0,v->yaw,v->pitch,1};
+        *v=(Inspection){masks[id-STUDY_BONES],-1,0,v->yaw,v->pitch,1,TRUE};
     }else if(id==STUDY_FACE){
-        *v=(Inspection){FACE_MASK,-1,0,0,0,1};
+        *v=(Inspection){FACE_MASK,-1,0,0,0,1,v->follow};
     }else if(id>=STUDY_HIDE&&id<STUDY_HIDE+PART_COUNT){
         U32 mask=v->visible^PART_BIT(id-STUDY_HIDE);
         if(!mask){tell(L"至少保留一个部件。");return TRUE;}
@@ -575,6 +576,9 @@ static BOOL studyAction(int id,int x,int y){
         if(v->selected<0)app.previousMask=v->visible;
         v->selected=id-STUDY_CHOOSE;v->visible=PART_BIT(v->selected);v->zoom=1;
     }else switch(id){
+        case STUDY_FOLLOW:case STUDY_REST:
+            if(!(v->visible&~FACE_MASK))return TRUE;
+            v->follow=id==STUDY_FOLLOW;break;
         case STUDY_IN:v->zoom=clamp(v->zoom*1.18f,.44f,4);break;
         case STUDY_OUT:v->zoom=clamp(v->zoom/1.18f,.44f,4);break;
         case STUDY_NEXT:app.actor=nextActor(app.actor+1);break;
@@ -685,6 +689,7 @@ static int shortcut(WPARAM key){
         case VK_ESCAPE:return STOP_JOB;
         case VK_F1:return GUIDE;
         case VK_F2:return INSPECT;
+        case 'F':return app.studying?(app.body.follow?STUDY_REST:STUDY_FOLLOW):0;
         case 'A':return AI_CAST;
         case 'K':return KEY_ADD;
     }
@@ -847,6 +852,18 @@ int studio(void){
     if(lock&&lock!=INVALID_HANDLE_VALUE)CloseHandle(lock);
     return 0;
 }
+// Click actual hit targets so an obscured control fails the UI check.
+static BOOL clickStudyControl(HWND w,int id){
+    for(int i=0;i<app.hitCount;i++)if(app.hits[i].id==id){
+        RECT r=app.hits[i].rect;
+        int x=(r.left+r.right)/2,y=(r.top+r.bottom)/2;
+        if(hitAt(x,y)!=id)return FALSE;
+        SendMessageW(w,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(x,y));
+        SendMessageW(w,WM_LBUTTONUP,0,MAKELPARAM(x,y));
+        return TRUE;
+    }
+    return FALSE;
+}
 BOOL drawTest(const WCHAR *path){
     initEditor(FALSE);app.w=1366;app.h=705;paint();GdiFlush();
     if(app.viewport.w!=1280||!bitmap(path,app.w,app.h,app.image))return FALSE;
@@ -884,11 +901,21 @@ BOOL drawTest(const WCHAR *path){
     app.window=w;
     if(!castControlTest(w)||shortcut('A')!=AI_CAST||hitAt(450,78)!=AI_CAST)return FALSE;
     U32 saved=digest(&app.project,sizeof app.project);
+    int past=app.history,ahead=app.future,edited=app.dirty;
     SendMessageW(w,WM_KEYDOWN,VK_F2,0);
-    if(!app.studying)return FALSE;
+    if(!app.studying||!app.body.follow)return FALSE;
     paint();GdiFlush();
     if(!bitmap(L"Anatomy.bmp",app.w,app.h,app.image))return FALSE;
+    if(!clickStudyControl(w,STUDY_REST)||app.body.follow||!app.renderNeeded)return FALSE;
+    dispatch(STUDY_IN,0,0);dispatch(STUDY_SIDE,0,0);
+    if(!clickStudyControl(w,STUDY_FOLLOW)||!app.body.follow)return FALSE;
+    SendMessageW(w,WM_KEYDOWN,'F',0);
+    if(app.body.follow||app.body.zoom<=1||app.body.yaw!=90)return FALSE;
+    dispatch(STUDY_RESET,0,0);dispatch(STUDY_OPEN,0,0);dispatch(STUDY_CLOSE,0,0);
+    dispatch(UNDO,0,0);dispatch(REDO,0,0);
+    if(app.body.follow||app.body.zoom!=1||app.body.yaw||app.body.explode)return FALSE;
     dispatch(STUDY_ALL,0,0);
+    if(!app.body.follow)return FALSE;
     for(int n=0;n<4;n++)dispatch(STUDY_OPEN,0,0);
     paint();GdiFlush();
     if(!bitmap(L"Assembly.bmp",app.w,app.h,app.image))return FALSE;
@@ -902,16 +929,22 @@ BOOL drawTest(const WCHAR *path){
     SendMessageW(w,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(490,250));
     SendMessageW(w,WM_LBUTTONUP,0,MAKELPARAM(490,250));
     if(!app.body.yaw||!app.body.pitch||app.body.selected!=HEART)return FALSE;
-    dispatch(STUDY_BACK,0,0);
-    if(app.body.visible!=MUSCLE_MASK||app.body.explode)return FALSE;
+    dispatch(STUDY_REST,0,0);dispatch(STUDY_BACK,0,0);
+    if(app.body.visible!=MUSCLE_MASK||app.body.explode||app.body.follow)return FALSE;
     dispatch(STUDY_FACE,0,0);
     for(int n=0;n<4;n++)dispatch(STUDY_OPEN,0,0);
     paint();GdiFlush();
     if(app.body.visible!=FACE_MASK||!bitmap(L"FaceLayers.bmp",app.w,app.h,app.image))return FALSE;
-    dispatch(STUDY_CHOOSE+CHEEK_FAT,0,0);dispatch(STUDY_BACK,0,0);
-    if(app.body.visible!=FACE_MASK)return FALSE;
+    SendMessageW(w,WM_KEYDOWN,'F',0);
+    if(app.body.follow)return FALSE;
+    dispatch(STUDY_CHOOSE+CHEEK_FAT,0,0);dispatch(STUDY_FOLLOW,0,0);dispatch(STUDY_BACK,0,0);
+    if(app.body.visible!=FACE_MASK||app.body.follow)return FALSE;
+    dispatch(STUDY_BONES,0,0);
+    if(!app.body.follow)return FALSE;
     SendMessageW(w,WM_KEYDOWN,VK_ESCAPE,0);
-    if(app.studying||saved!=digest(&app.project,sizeof app.project))return FALSE;
+    if(app.studying||saved!=digest(&app.project,sizeof app.project)||
+       app.history!=past||app.future!=ahead||app.dirty!=edited)return FALSE;
+    logLine(L"Inspector follow and rest controls, facial isolation and undo isolation PASS\r\n");
     logLine(L"Inspector layers, orbit, explode, restore and project isolation PASS\r\n");
     SendMessageW(w,WM_KEYDOWN,VK_RIGHT,0);
     if(app.frame!=1)return FALSE;
