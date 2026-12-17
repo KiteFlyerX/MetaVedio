@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>抬臂与落臂 · 林舟的肩部试镜</title>
+<style>
+:root{color-scheme:dark;--mint:#91dccb;--sand:#f3c48b;--line:#374141;--muted:#afbebb}
+*{box-sizing:border-box}
+body{margin:0;background:#101516;color:#f5f3eb;font:15px/1.56 "Microsoft YaHei UI","PingFang SC",sans-serif}
+main{width:min(1550px,94%);margin:auto;padding:2.5vh 0}
+.row,header,footer,.tools,button{display:flex;align-items:center;gap:10px}
+.row,header,footer{justify-content:space-between;flex-wrap:wrap}
+.tools{gap:6px;flex-wrap:wrap}
+.brand{border-bottom:1px solid var(--line);padding-bottom:12px;color:var(--muted);font-size:13px}
+.brand b{color:var(--mint);letter-spacing:.08em}
+header{padding:clamp(10px,2.3vh,24px) 0 14px}
+h1{font-size:clamp(22px,2.3vw,36px);font-weight:600;letter-spacing:.04em;margin:0}
+h1 small{font-size:14px;color:var(--muted);font-weight:400;letter-spacing:0}
+button{border:1px solid var(--line);background:#1e2626;color:inherit;border-radius:6px;font:inherit;font-size:14px;cursor:pointer;justify-content:center;min-height:36px;padding:6px 14px}
+button:hover{border-color:var(--mint)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--sand);outline-offset:3px}
+button[disabled]{opacity:.4;cursor:default}
+button[aria-pressed=true]{color:var(--mint);border-color:#597d73;background:#213e38}
+#play{background:var(--mint);color:#0c2721;min-width:95px;font-weight:600}
+.status,output,.tag,nav span{font-family:Consolas,monospace;font-variant-numeric:tabular-nums}
+figure{margin:0;position:relative}
+figcaption{display:grid;grid-template-columns:640fr 544fr 544fr;color:#cbd7d2;font-size:14px}
+figcaption span{padding:7px 12px;background:#20292a;border-left:1px solid #485554}
+figcaption span:first-child{border:none}
+figcaption b{color:var(--sand);font-size:12px;margin-right:10px}
+canvas{width:100%;height:auto;background:#091115;display:block}
+.split:first-child{margin-top:12px}
+.split{display:flex;align-items:center;gap:8px;margin:10px 0 6px;color:var(--mint);font-size:14px}
+.split::after{content:"";height:1px;flex:1;background:var(--line)}
+#reference .split{color:var(--sand)}
+[hidden]{display:none!important}
+#film:not(.compare) .split{display:none}
+.compare{width:min(100%,95vh);margin:auto}
+#transport{margin-top:16px}
+output{color:var(--mint);font-size:16px}
+#track{width:100%;display:block;margin:12px 0 8px;accent-color:var(--mint);cursor:pointer;height:20px}
+nav{display:grid;grid-template-columns:repeat(6,1fr);gap:7px}
+nav button{background:transparent;border-color:transparent;border-top:2px solid var(--line);border-radius:0;text-align:left;justify-content:flex-start;padding:8px 10px}
+nav span{color:var(--sand);font-size:13px}
+#cue{min-height:24px;margin:12px 0 16px}
+footer{border-top:1px solid var(--line);padding-top:12px;color:var(--muted);font-size:13px}
+#error{color:var(--sand)}
+@media(max-width:780px){
+ main{width:96%;padding:12px 0}.brand{font-size:12px}
+ h1 small{display:block}header{padding:10px 0}button{font-size:13px;padding:5px 9px}
+ figcaption span{padding:6px;font-size:12px}figcaption b{display:none}
+ nav{grid-template-columns:repeat(3,1fr);gap:3px}nav button{padding:5px}
+ #transport{gap:6px;margin-top:8px}output{font-size:13px}#play{min-width:65px}
+}
+</style>
+</head>
+<body>
+<main>
+  <div class="row brand"><b>电子好莱坞　/　动作试镜</b><span class="status">24 fps　·　4 秒　·　无声</span></div>
+  <header>
+    <h1>抬臂与落臂　<small>林舟　/　右臂挥手</small></h1>
+    <div class="tools">
+      <button id="zoom" aria-pressed="false">放大肩部</button>
+      <button id="compare" aria-pressed="false">对照抬臂前</button>
+    </div>
+  </header>
+  <figure id="film">
+    <figcaption>
+      <span><b class="tag">01</b>肩头与袖口</span>
+      <span><b class="tag">02</b>背部衣褶</span>
+      <span><b class="tag">03</b>肩胛与肌肉</span>
+    </figcaption>
+    <div id="reference" hidden>
+      <div class="split">抬臂前　·　第 12 帧</div>
+      <canvas id="rest" width="1728" height="540" aria-label="抬臂前的固定参照"></canvas>
+    </div>
+    <div class="split" id="live">当前帧</div>
+    <canvas id="current" width="1728" height="540" aria-label="前斜侧、后斜侧及同帧肩带结构"></canvas>
+  </figure>
+  <p id="error" role="alert" hidden></p>
+  <div class="row" id="transport">
+    <div class="tools">
+      <button id="prev" aria-label="上一帧">‹</button>
+      <button id="play" aria-pressed="false">播放</button>
+      <button id="next" aria-label="下一帧">›</button>
+      <button id="slow" aria-pressed="false">慢放 ¼×</button>
+    </div>
+    <output for="track" id="counter"></output>
+  </div>
+  <input id="track" type="range" min="0" max="95" step="1" value="48" aria-label="定位帧号">
+  <nav aria-label="动作阶段">
+    <button data-frame="0"><span>00</span>静立</button>
+    <button data-frame="12"><span>12</span>准备</button>
+    <button data-frame="30"><span>30</span>抬臂</button>
+    <button data-frame="48"><span>48</span>挥手</button>
+    <button data-frame="66"><span>66</span>落臂</button>
+    <button data-frame="84"><span>84</span>复位</button>
+  </nav>
+  <p id="cue"></p>
+  <footer><span>空格播放或暂停　← → 逐帧　拖动进度条定位</span><span>三栏同帧，右栏为影视结构示意。帧号从 0 开始。</span></footer>
+  <noscript>请启用本地 JavaScript 后播放。</noscript>
+</main>
+@@FRAMES@@
+<script>
+const el = id => document.getElementById(id)
+const frames = document.querySelectorAll('script[type="application/octet-stream"]')
+const marks = Array.from(document.querySelectorAll('[data-frame]'))
+const notes = [
+  '观察静止时的肩线和呼吸起伏。',
+  '留意右肩与衣领的距离。这一帧也是上方对照图的基准。',
+  '从右向左看，肩胛骨向外滑动，三角肌收紧，袖山随肩头抬起。',
+  '打开「对照抬臂前」，比较背部斜褶和肘弯内侧的衣料堆叠。',
+  '打开慢放，比较放下手臂时手腕和上臂的先后次序。',
+  '肩部恢复，衣褶逐渐舒展。呼吸仍在继续。'
+]
+let zoom=false,compare=false,slow=false,running=false,waiting=false,poster=true
+let shown=-1,target=48,tick=0,due=0,reference=null,current=null
+function decode(index) {
+  return new Promise((resolve,reject) => {
+    const image=new Image()
+    image.onload=()=>image.naturalWidth===1728&&image.naturalHeight===540 ? resolve(image) : reject()
+    image.onerror=reject
+    image.src='data:image/jpeg;base64,'+frames[index].textContent
+  })
+}
+function draw(id,image) {
+  if (!image) return
+  const ctx=el(id).getContext('2d',{alpha:false})
+  if (!zoom) return ctx.drawImage(image,0,0)
+  ctx.drawImage(image,155,109,320,270,0,0,640,540)
+  ctx.drawImage(image,803,115,272,270,640,0,544,540)
+  ctx.drawImage(image,1296,131,272,270,1184,0,544,540)
+}
+function paint() {
+  if (compare) draw('rest',reference)
+  draw('current',current)
+}
+function press(id,state){ el(id).setAttribute('aria-pressed',String(state)) }
+function interval(){ return 1000/(slow?6:24) }
+function play(on) {
+  cancelAnimationFrame(tick)
+  running=on
+  press('play',on)
+  el('play').textContent=on?'暂停':shown===95?'重播':'播放'
+  if (!on) return
+  if (poster||target===95) seek(0)
+  poster=false
+  due=performance.now()+interval()
+  tick=requestAnimationFrame(update)
+}
+function update(now) {
+  if (!running) return
+  if (!waiting&&now>=due) {
+    if (shown>=95) return play(false)
+    seek(shown+1)
+    due=Math.max(now,due+interval())
+  }
+  tick=requestAnimationFrame(update)
+}
+async function seek(frame) {
+  target=Math.max(0,Math.min(95,frame))
+  el('track').value=target
+  if (waiting||target===shown) return
+  const index=target
+  waiting=true
+  try {
+    if (!reference) reference=await decode(12)
+    const image=index===12?reference:await decode(index)
+    if (index!==target) return
+    current=image
+    shown=index
+    paint()
+    el('error').hidden=true
+    el('live').textContent='当前　·　第 '+shown+' 帧'
+    el('counter').textContent='第 '+String(shown).padStart(2,'0')+' 帧　'+(shown/24).toFixed(2)+' / 4.00 秒'
+    el('prev').disabled=shown===0
+    el('next').disabled=shown===95
+    const active=marks.filter(m=>Number(m.dataset.frame)<=shown).length-1
+    marks.forEach((m,i)=>m.setAttribute('aria-pressed',String(i===active)))
+    el('cue').textContent=notes[active]
+    if (shown===95||!running) play(false)
+  } catch {
+    if (index===target) {
+      play(false)
+      el('error').textContent='画面解码失败，请检查对照网页是否完整。'
+      el('error').hidden=false
+    }
+  } finally {
+    waiting=false
+    if (index!==target) seek(target)
+  }
+}
+function inspect(frame){ poster=false;play(false);seek(frame) }
+el('zoom').onclick=()=>{
+  zoom=!zoom;press('zoom',zoom)
+  el('zoom').textContent=zoom?'完整画幅':'放大肩部'
+  paint()
+}
+el('compare').onclick=()=>{
+  compare=!compare;press('compare',compare)
+  el('reference').hidden=!compare
+  el('film').classList.toggle('compare',compare)
+  el('compare').textContent=compare?'关闭对照':'对照抬臂前'
+  paint()
+}
+el('slow').onclick=()=>{slow=!slow;press('slow',slow);due=performance.now()+interval()}
+el('play').onclick=()=>play(!running)
+el('prev').onclick=()=>inspect(target-1)
+el('next').onclick=()=>inspect(target+1)
+el('track').oninput=()=>inspect(Number(el('track').value))
+marks.forEach(m=>m.onclick=()=>inspect(Number(m.dataset.frame)))
+document.onkeydown=event=>{
+  if (event.altKey||event.ctrlKey||event.metaKey) return
+  if (event.key==='ArrowLeft'||event.key==='ArrowRight') inspect(target+(event.key==='ArrowLeft'?-1:1))
+  else if (event.key===' ') { if (!event.repeat) play(!running) }
+  else return
+  event.preventDefault()
+}
+document.onvisibilitychange=()=>{if(document.hidden)play(false)}
+if (frames.length===96) seek(48)
+else {
+  el('error').textContent='请打开由导出脚本生成的 Shoulder.html。'
+  el('error').hidden=false
+}
+</script>
+</body>
+</html>
