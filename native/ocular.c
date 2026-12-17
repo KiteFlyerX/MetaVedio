@@ -85,12 +85,12 @@ void fitEyes(Rig *r,float opening){
         eye->up=cross(eye->right,eye->axis);
         eye->pigment=mixColor(frontal(m,eye->x-3.2f,eye->z),frontal(m,eye->x+3.2f,eye->z),128);
         eye->sclera=mixColor(frontal(m,eye->x-8,eye->z),frontal(m,eye->x+8,eye->z),128);
-        Vec view=unit(sub(r->eye,world(r,vec(.001f*eye->x,.073f,.001f*m->eye))));
-        Vec half=unit(add(view,r->light));
+        Vec view=unit(sub(m->camera,vec(eye->x,73,m->eye+eye->z)));
+        Vec half=unit(add(view,m->key));
         // A catchlight travels across the cornea with the light and
         // camera, independently of the iris and the painted skin.
-        eye->glintX=7.6f*(half.x*r->cs+half.y*r->sn);
-        eye->glintZ=7.6f*half.z;
+        eye->glintX=5.38f*eye->axis.x+7.8f*half.x;
+        eye->glintZ=5.38f*eye->axis.z+7.8f*half.z;
     }
     m->spark=ease((m->profile-.30f)*2)*ease((r->cs*r->light.y-r->sn*r->light.x+.15f)*2);
 }
@@ -100,8 +100,9 @@ static Margins margins(const Makeup *m,const Iris *eye,float x){
     float q=clamp(1-t*t,0,1);
     float weight=ease((1.17f-mag(t))/.34f);
     float outer=ease((t-.24f)*1.56f);
-    float corner=outer*(.76f*eye->squeeze+.24f*(1-m->opening));
-    float meet=eye->z-.35f+1.05f*t-2.7f*q+corner+.46f*eye->squeeze*q;
+    float close=1-m->opening;
+    float corner=outer*(1.12f*eye->squeeze+.30f*close);
+    float meet=eye->z-.35f+1.05f*t-2.43f*q+corner+.68f*eye->squeeze*q;
     float offset=eye->z+1.05f*t-.25f+corner;
     float arc=.61f*q+.39f*root(q);
     // The upper tarsus follows vertical gaze. Cheek contraction raises
@@ -110,8 +111,12 @@ static Margins margins(const Makeup *m,const Iris *eye,float x){
     float gaze=eye->aimX*(eye->x<0?-1.f:1.f);
     float upper=offset+m->aperture*arc*(.93f-.13f*t)*(1-.18f*m->squint);
     float lower=offset-m->aperture*arc*(.76f+.08f*t)*(1-.12f*m->squint);
-    upper+=q*(.41f*m->gazeZ+eye->lift-.62f*eye->squeeze+.19f*t*gaze);
-    lower+=q*(.12f*m->gazeZ+(.89f+.27f*t)*eye->squeeze-.095f*t*gaze);
+    // The apex follows the iris before the lid reaches the canthus.
+    // During closure the lower margin rises a little, then settles on
+    // the seam. Orbicularis tightens the temporal half more strongly.
+    float press=eye->squeeze*(1+.30f*t);
+    upper+=q*(.57f*m->gazeZ+eye->lift-.81f*press+.32f*t*gaze+.52f*close);
+    lower+=q*(.19f*m->gazeZ+1.24f*press-.11f*t*gaze+.74f*close);
     return (Margins){t,weight,meet,meet+(lower-meet)*m->opening,meet+(upper-meet)*m->opening};
 }
 // The equatorial skin ring crosses both pupils. Use its *unposed* depth
@@ -132,6 +137,19 @@ static float sphereHit(Vec p,Vec dir,float radius){
     Vec nearest=sub(p,mul(dir,along));
     float q=radius*radius-dot(nearest,nearest);
     return q>0?-along-root(q):1000.f;
+}
+// The moving patch and the ray-traced cap share a scleral colour.
+// Keep the photographed cast, but exclude lashes and dark iris edges
+// when uncovering the part of the white hidden in the source portrait.
+static U32 scleraAt(const Makeup *m,const Iris *eye,float lateral,float z){
+    float col=clamp(mag(lateral),7.4f,9.6f);
+    float sign=lateral<0?-1.f:1.f;
+    U32 sample=frontal(m,eye->x+sign*col,eye->z+clamp(z,-1.34f,1.45f));
+    float dark=ease((luma(eye->sclera)-luma(sample)-5)/47.f);
+    U32 white=mixColor(sample,eye->sclera,(int)(88+168*dark));
+    float neutral=ease((158-luma(white))/78.f);
+    white=mixColor(white,0xded6ce,(int)(43+33*neutral));
+    return mixColor(white,0x9b625c,(int)(73*ease((mag(lateral)-7)/5)));
 }
 void traceEye(const Makeup *m,Vec ray,float x,float h,float *depth,float *diffuse,U32 *color){
     const Iris *eye=m->iris+(x>0);
@@ -173,10 +191,7 @@ void traceEye(const Makeup *m,Vec ray,float x,float h,float *depth,float *diffus
     // Keep the photographed vessels and colour without dragging a
     // second pupil across the whites as the eye turns.
     float lateral=dot(contact,eye->right);
-    float col=(lateral<0?-1.f:1.f)*clamp(mag(lateral),7.25f,10.3f);
-    U32 white=frontal(m,eye->x+col,eye->z+clamp(dot(contact,eye->up),-1.9f,1.9f));
-    U32 paint=mixColor(mixColor(eye->sclera,white,144),0xd9d2c8,55);
-    paint=mixColor(paint,0x995855,(int)(53*ease((mag(lateral)-7)/5)));
+    U32 paint=scleraAt(m,eye,lateral,dot(contact,eye->up));
     if(limbus>0){
         U32 sample=frontal(m,eye->x+u,eye->z+clamp(v,-3.45f,3.35f));
         float clip=ease((luma(sample)-luma(eye->pigment)-22)/70.f);
@@ -192,13 +207,18 @@ void traceEye(const Makeup *m,Vec ray,float x,float h,float *depth,float *diffus
     float shade=ease(1-gap*(1-t)/2.9f);
     paint=mixColor(paint,0x301d1c,(int)(58*shade));
     Vec half=unit(sub(m->key,dir));
-    float spec=ease((dot(normal,half)-.992f)*125)*(clear?1.f:.06f);
+    float spec=ease((dot(normal,half)-.990f)*100)*(clear?1.f:.06f);
     float sky=ease((normal.z-.12f)*3)*ease((.71f-normal.z)*4);
-    paint=mixColor(paint,0xfff7ec,(int)((166*spec+18*sky)*ease((1-t)*6)));
+    // A broad reflected sky stays visible with a backlit key. Its
+    // position follows the curved surface, independent of iris pigment.
+    Vec reflected=add(dir,mul(normal,2*view));
+    float window=ease((reflected.z-.24f)*5)*ease((.83f-reflected.z)*6);
+    window*=ease((.34f-mag(reflected.x+.27f))*4)*limbus;
+    paint=mixColor(paint,0xfff7ec,(int)((180*spec+15*sky+39*window)*ease((1-t)*6)));
     // Keep the photographed lash shadow and iris fibres around the
     // limbus. As gaze moves, expose more of the refracted pigment.
     float motion=ease((mag(eye->aimX)+mag(m->gazeZ))*.46f);
-    float blend=.38f+.35f*motion+.15f*limbus;
+    float blend=.48f+.27f*motion+.17f*limbus;
     *color=mixColor(*color&0xffffff,paint,(int)(256*show*blend))|PERSON;
     *diffuse+=show*(dot(m->key,normal)+.13f*normal.z-*diffuse);
     float distance=mm+show*hit/length;
@@ -222,6 +242,15 @@ static BOOL focusTest(void){
     Iris *a=m.iris,*b=m.iris+1;
     BOOL ok=a->valid&&b->valid&&!a->aimX&&!b->aimX;
     Margins open=margins(&m,a,a->x);
+    // Vertical fixation raises the upper margin farther than the
+    // lower one. The nasal attachment must stay put throughout.
+    Margins inner=margins(&m,a,a->x+15.4f);
+    r.expression.gazeZ=2;
+    fitEyes(&r,1);
+    Margins up=margins(&m,a,a->x),fixed=margins(&m,a,a->x+15.4f);
+    ok=ok&&up.high-open.high>up.low-open.low&&up.low>open.low&&
+        fixed.high==inner.high&&fixed.low==inner.low&&a->glintZ>0;
+    r.expression.gazeZ=0;
     r.expression.focusMeters=1;
     fitEyes(&r,1);
     float gaze=a->aimX;
@@ -332,6 +361,15 @@ void shapeEye(const Makeup *m,Vec *point,float h){
     float lateral=ease((a.t-.30f)*1.4f);
     float band=ease(1-mag(d-1.65f)/3.4f);
     depth+=press*band*(h<0?.62f:.19f)*width*m->opening;
+    // The pretarsal band rolls forward as the surrounding muscle
+    // shortens. Its lower boundary becomes a shallow moving crease.
+    float wrap=press*ease((a.t+.86f)*1.7f);
+    if(h<0){
+        float foldAt=4.9f-.88f*press-.52f*a.t;
+        float valley=ease(1-sq((d-foldAt)/1.9f));
+        depth+=wrap*(.61f*band*m->opening-.58f*valley);
+        point->z+=.00061f*w*wrap*ease(d*.41f)*m->opening;
+    }
     if(h>0)depth+=.44f*ease(1-sq((d-1.6f)/2.1f))*width*m->opening;
     point->x-=.00058f*(x<0?-1.f:1.f)*press*w*lateral;
     point->y+=.001f*w*depth;
@@ -447,23 +485,22 @@ U32 shadeEye(const Makeup *m,U32 skin,float x,float y,float z,int part){
         // Undo the rotation of a 12 mm globe, then sample the iris in its
         // rest coordinates. The two lid rims clip it in posed coordinates.
         float dx=x-eye->x,dz=h-eye->z;
-        float depth=root(clamp(144-dx*dx-dz*dz,0,144));
-        float gx=eye->aimX/12,gz=m->gazeZ/12;
-        float u=dx*root(1-gx*gx)-depth*gx;
-        float v=dz*root(1-gz*gz)-depth*gz;
-        float iris=ease((eye->radius+.65f-root(u*u+v*v))/.98f);
-        float moving=ease((mag(eye->aimX)+mag(m->gazeZ))/.9f);
+        float depth=root(clamp(146.41f-dx*dx-dz*dz,0,146.41f));
+        Vec contact=vec(dx,depth,dz);
+        float u=dot(contact,eye->right),v=dot(contact,eye->up);
+        float iris=ease((eye->radius+.94f-root(u*u+v*v))/1.72f);
+        float moving=ease((mag(eye->aimX)+mag(m->gazeZ))/1.55f);
         U32 globe=frontal(m,x,h);
         if(moving>0){
-            U32 sclera=frontal(m,eye->x+(dx<0?-8.4f:8.4f),eye->z-.4f);
-            float patch=ease((eye->radius+2.6f-mag(dx))/2.2f);
-            globe=mixColor(globe,sclera,(int)(247*patch*moving));
-            globe=mixColor(globe,frontal(m,eye->x+u,eye->z+v),(int)(256*iris*moving));
+            U32 white=scleraAt(m,eye,u,v);
+            float patch=ease((eye->radius+5.65f-mag(dx))/4.7f);
+            U32 moved=mixColor(white,frontal(m,eye->x+u,eye->z+clamp(v,-3.4f,3.25f)),(int)(256*iris));
+            globe=mixColor(globe,moved,(int)(256*clamp(patch+iris,0,1)*moving));
         }
         float catchlight=ease(1-sq((dx-eye->glintX)/.95f)-sq((dz-eye->glintZ)/.79f));
-        globe=mixColor(globe,0xfff8e9,(int)(200*m->spark*catchlight*iris*ease(dUpper)));
-        float shade=ease((1.6f-dUpper)*.78f);
-        globe=mixColor(globe,0x291218,(int)(36*shade));
+        globe=mixColor(globe,0xfff8e9,(int)(155*m->spark*catchlight*iris*ease(dUpper)));
+        float shade=ease((2.43f-dUpper)*.50f);
+        globe=mixColor(globe,0x291218,(int)((39+69*moving)*shade));
         skin=mixColor(skin,globe,(int)(256*frontalView*mask));
     }
     float line=ease((.81f-dUpper)/.78f)*ease((1.02f-mag(a.t))/.34f);
