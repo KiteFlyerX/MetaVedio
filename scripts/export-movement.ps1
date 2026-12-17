@@ -3,15 +3,19 @@
     Compare two builds of --movement for Lin and Zhou in one offline HTML file.
 .EXAMPLE
     .\scripts\export-movement.ps1 -Baseline out\test-A -Current out\test-B -OutputFile out\Movement.html
+.EXAMPLE
+    .\scripts\export-movement.ps1 -Structure -Current out\test-B -OutputFile out\Structure.html
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][string]$Baseline,
+    [Parameter(Mandatory,ParameterSetName='Compare')][string]$Baseline,
+    [Parameter(Mandatory,ParameterSetName='Anatomy')][switch]$Structure,
     [Parameter(Mandatory)][string]$Current,
     [Parameter(Mandatory)][string]$OutputFile
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+$width = if ($Structure) { 1728 } else { 960 }
 
 # Read the exact single-stream MJPEG layout written by native/media.c.
 # Keep just one compressed frame in memory and retain its original bytes.
@@ -23,9 +27,9 @@ function Write-MovementTake([IO.StreamWriter]$Writer, [string]$File) {
         $header = foreach ($word in 0..55) { $reader.ReadUInt32() }
         if ($header[0] -ne 0x46464952 -or $header[1]+8 -ne $movie.Length -or
             $header[2] -ne 0x20495641 -or $header[12] -ne 168 -or $header[14] -ne 1 -or
-            $header[16] -ne 960 -or $header[17] -ne 540 -or $header[28] -ne 0x47504a4d -or
+            $header[16] -ne $width -or $header[17] -ne 540 -or $header[28] -ne 0x47504a4d -or
             $header[32] -ne 1 -or $header[33] -ne 24 -or $header[55] -ne 0x69766f6d) {
-            throw "Expected 168 frames of 960 x 540 MJPEG at 24 fps: $File"
+            throw "Expected 168 frames of $width x 540 MJPEG at 24 fps: $File"
         }
         $sizes = [int[]]::new(168)
         # Each JPEG is inert text. The browser need not compile a large
@@ -59,7 +63,9 @@ function Write-MovementTake([IO.StreamWriter]$Writer, [string]$File) {
 }
 
 $template = [IO.File]::ReadAllText("$PSScriptRoot\..\docs\movement.html") -split '@@FRAMES@@'
-if ($template.Length -ne 2) { throw 'Expected a single slot for four takes in movement.html' }
+if ($template.Length -ne 2) { throw 'Expected a single slot for movie data in movement.html' }
+$mode = if ($Structure) { 'anatomy' } else { 'compare' }
+$template[0] = $template[0].Replace('@@MODE@@',$mode)
 $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputFile)
 if (Test-Path -LiteralPath $path) { throw "Output already exists: $path" }
 [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
@@ -69,9 +75,13 @@ try {
     $writer = [IO.StreamWriter]::new($stream,[Text.UTF8Encoding]::new($false))
     try {
         $writer.Write($template[0])
-        foreach ($name in 'Lin-movement.avi','Zhou-movement.avi') {
-            Write-MovementTake $writer (Join-Path $Baseline $name)
-            Write-MovementTake $writer (Join-Path $Current $name)
+        foreach ($actor in 'Lin','Zhou') {
+            if ($Structure) {
+                Write-MovementTake $writer (Join-Path $Current "$actor-structure.avi")
+            } else {
+                Write-MovementTake $writer (Join-Path $Baseline "$actor-movement.avi")
+                Write-MovementTake $writer (Join-Path $Current "$actor-movement.avi")
+            }
         }
         $writer.Write($template[1])
     } finally { $writer.Dispose() }
