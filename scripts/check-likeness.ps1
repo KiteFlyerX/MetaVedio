@@ -25,13 +25,13 @@
 .EXAMPLE
     .\scripts\check-likeness.ps1 | Format-Table -AutoSize
 .EXAMPLE
-    .\scripts\check-likeness.ps1 -Current out\test-EXAMPLE -Previous out\before-focus -FromAvi -Verbose
+    .\scripts\check-likeness.ps1 -Current out\test-EXAMPLE -Previous out\before-organ -FromAvi -Verbose
 .EXAMPLE
     .\scripts\check-likeness.ps1 -Actor Lin -Previous out\before-identity -Current out\before-joint -FromAvi
 .EXAMPLE
     .\scripts\check-likeness.ps1 -Current out\review -Packaged -IncludeMatch
 .EXAMPLE
-    .\scripts\check-likeness.ps1 -FromAvi -Previous out\before-focus -Current out\test-EXAMPLE -ReportDirectory out\review
+    .\scripts\check-likeness.ps1 -FromAvi -Previous out\before-organ -Current out\test-EXAMPLE -ReportDirectory out\review
 #>
 [CmdletBinding()]
 param(
@@ -48,7 +48,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if (!$References) { $References = "$PSScriptRoot\..\out" }
-if (!$Previous) { $Previous = "$PSScriptRoot\..\out\before-focus" }
+if (!$Previous) { $Previous = "$PSScriptRoot\..\out\before-organ" }
 if (!$Current) { $Current = "$PSScriptRoot\..\out" }
 if ($Packaged -and $FromAvi) { throw 'The portable package contains extracted frames only.' }
 if ($ReportDirectory -and !$FromAvi) { throw 'ReportDirectory requires -FromAvi.' }
@@ -145,8 +145,8 @@ function Measure-Landmarks($Image, [int]$Left, [int]$Right, [int]$Eye, [int]$Chi
 function Measure-Profile($Image, [int]$Right, [int]$Eye, [int]$Chin, [int]$First, [int]$Last) {
     $height = $Chin - $Eye
     $end = [int]($Eye + 0.96 * $height)
-    $raw = [int[]]::new($end + 2)
-    for ($y = $First - 1; $y -le $end + 1; $y++) {
+    $raw = [int[]]::new($end + 3)
+    for ($y = $First - 2; $y -le $end + 2; $y++) {
         $bg = $Image.GetPixel($Right, $y)
         $run = 0
         for ($x = $Right - 2; $x -gt $Right - $height; $x--) {
@@ -162,10 +162,11 @@ function Measure-Profile($Image, [int]$Right, [int]$Eye, [int]$Chin, [int]$First
     }
     $edge = [int[]]::new($end + 1)
     for ($y = $First; $y -le $end; $y++) {
-        $a = $raw[$y - 1]
-        $b = $raw[$y]
-        $c = $raw[$y + 1]
-        $edge[$y] = $a + $b + $c - [math]::Min($a, [math]::Min($b, $c)) - [math]::Max($a, [math]::Max($b, $c))
+        # A lash or dark iris can fail the skin-colour test for two
+        # adjacent scanlines. Do not translate the whole profile by that gap.
+        $window = [int[]]$raw[($y-2)..($y+2)]
+        [array]::Sort($window)
+        $edge[$y] = $window[2]
     }
     $root = ($edge[$First..$Last] | Measure-Object -Minimum).Minimum
     Write-Verbose "Nasal root x=$root, marked eye y=$Eye and chin y=$Chin"
