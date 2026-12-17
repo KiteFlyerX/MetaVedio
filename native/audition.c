@@ -663,7 +663,8 @@ static BOOL closeShot(Project *p,int i){
     return TRUE;
 }
 int auditionTest(Surface *s){
-    VERIFY(muscleTest()&&oralTest());
+    VERIFY(muscleTest()&&oralTest()&&tissueTest());
+    logLine(L"Cheek patch compression, stretch, rigid motion and degeneration PASS\r\n");
     VERIFY(globeTest());
     logLine(L"Corneal depth and occlusion by closed lids PASS\r\n");
     logLine(L"Paired facial pulls, lip seal, dental hinge and tongue targets PASS\r\n");

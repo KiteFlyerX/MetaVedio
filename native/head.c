@@ -304,8 +304,6 @@ static void facialRing(Rig *r,FacePoint *ring,int sides,float z,int longHair,flo
         ring[i].posed=expressPoint(&r->expression,rest,z,lower,f,m->eyeCenter,eyePatch?1.f:opening);
         if(eyePatch)shapeEye(m,&ring[i].posed,z*1000-m->eye);
         ring[i].neutral=vec(rest.x*1000,rest.y*1000,z*1000);
-        if(i&&eyePatch&&absF(z*1000-m->eye)<.01f)
-            anchorEye(r->makeup,ring[i-1].neutral,ring[i].neutral);
     }
 }
 static void fittedMesh(Rig *r,int longHair,int detail,float opening){
@@ -333,25 +331,42 @@ static void fittedMesh(Rig *r,int longHair,int detail,float opening){
     BOOL close=detail==2&&r->projectedHead>=210;
     int sides=close?CLOSE_SIDES:detail==2?112:detail?56:32;
     int divisions[]={close?35:detail==2?24:9,1,close?56:detail==2?38:16,
-        close?12:detail==2?8:4,close?46:detail==2?32:14};
-    // Submission is synchronous on the render thread. Three rings suffice
-    // to compute normals after expression deformation without reevaluating
-    // the whole skin at four offset samples per vertex.
-    static FacePoint rings[3][CLOSE_SIDES+1];
+        close?12:detail==2?8:4,close?50:detail==2?32:14};
+    // Two sliding windows: estimate local tissue strain from the posed
+    // samples, then compute normals from the corrected surface.
+    static FacePoint raw[3][CLOSE_SIDES+1],rings[3][CLOSE_SIDES+1];
     static Vertex prior[CLOSE_SIDES+1];
+    // Both lids need their globe centre before the first inferior row.
+    // Sample the neutral equator once, independently of blink and gaze.
+    facialRing(r,rings[0],sides,e,longHair,opening,FALSE);
+    for(int i=1;i<=sides;i++)if(rings[0][i].neutral.y>29)
+        anchorEye(m,rings[0][i-1].neutral,rings[0][i].neutral);
     int seam=divisions[0]+1,row=0;
     int bottom=seam+divisions[2],top=bottom+divisions[3];
     int rows=0;
     for(int b=0;b<COUNT(divisions);b++)rows+=divisions[b];
     for(int band=0;band<COUNT(divisions);band++){
         int steps=divisions[band];
-        for(int j=band?1:0;j<=steps+(band==COUNT(divisions)-1);j++,row++){
+        for(int j=band?1:0;j<=steps+2*(band==COUNT(divisions)-1);j++,row++){
             if(row<=rows){
                 float z=cuts[band]+(cuts[band+1]-cuts[band])*j/steps;
-                facialRing(r,rings[row%3],sides,z,longHair,opening,!band);
+                // Resolve the upper lid roll and crease without changing
+                // the tessellation of the rest of the forehead.
+                if(close&&band==4){
+                    float rowIndex=j<=6?j/3.f:(float)(j-4);
+                    z=cuts[4]+(cuts[5]-cuts[4])*rowIndex/(steps-4);
+                }
+                facialRing(r,raw[row%3],sides,z,longHair,opening,!band);
             }
             if(!row)continue;
-            int n=row-1;
+            int k=row-1;
+            if(k<=rows){
+                FacePoint *lo=raw[(!k||k==seam?k:k-1)%3];
+                FacePoint *hi=raw[(k==rows||k==seam-1?k:k+1)%3];
+                conserveCheek(rings[k%3],raw[k%3],lo,hi,sides,f,&r->expression);
+            }
+            if(!k)continue;
+            int n=k-1;
             FacePoint *ring=rings[n%3];
             if(n==seam)oralCavity(r,rings[(n+2)%3],ring,sides,close);
             FacePoint *prev=!n||n==seam?ring:rings[(n+2)%3];

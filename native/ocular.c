@@ -118,7 +118,7 @@ static Margins margins(const Makeup *m,const Iris *eye,float x){
 // to anchor the two pivots, independent of gaze, blinking and light.
 void anchorEye(Makeup *m,Vec a,Vec b){
     Iris *eye=m->iris+(b.x>0);
-    if(a.x>eye->x||b.x<eye->x||b.x<=a.x||a.y<29)return;
+    if(!eye->valid||a.x>eye->x||b.x<eye->x||b.x<=a.x||a.y<29)return;
     float y=a.y+(b.y-a.y)*(eye->x-a.x)/(b.x-a.x);
     // Anchor at the globe pivot, behind the photographed iris. Without
     // a depth correction the forward cap widens the projected eye span.
@@ -242,8 +242,9 @@ static BOOL focusTest(void){
     release(pixels);
     return ok;
 }
+static BOOL lidTest(void);
 BOOL globeTest(void){
-    if(!focusTest())return FALSE;
+    if(!focusTest()||!lidTest())return FALSE;
     if(fixation(1,32,0)!=1||fixation(0,32,1)>=fixation(0,32,2)||
        fixation(0,32,.01f)<-.641f||fixation(0,-32,.01f)!=-fixation(0,32,.01f))return FALSE;
     // Look straight down either optical axis. The 7.8 mm cap must sit
@@ -271,10 +272,29 @@ BOOL globeTest(void){
     }
     return TRUE;
 }
+// In the inner canthus a small mound of tissue borders the tear lake.
+// Use the same attachment in the geometry and in the wet surface pass.
+static float caruncle(const Makeup *m,Margins a,float h){
+    float center=a.low+.43f*(a.high-a.low);
+    return m->opening*ease(1-sq((a.t+.79f)/.174f)-sq((h-center)/1.86f));
+}
+static float foldLevel(const Makeup *m,const Iris *eye,float t){
+    float arch=clamp(1-t*t,0,1);
+    return 2.35f+1.82f*arch+.7f*t+1.15f*(1-m->opening)-.31f*eye->lift;
+}
+// Contact envelope of the same two spheres that traceEye intersects.
+// The sclera sets the base and the rotating clear cap lifts the lid.
+static float eyeSurface(const Iris *eye,float x,float z){
+    Vec p=sub(vec(x,0,z),eye->center);
+    float sclera=root(clamp(146.41f-p.x*p.x-p.z*p.z,0,146.41f));
+    Vec c=mul(eye->axis,5.38f);
+    float dome=c.y+root(clamp(60.84f-sq(p.x-c.x)-sq(p.z-c.z),0,60.84f));
+    return eye->center.y+(dome>sclera?dome:sclera);
+}
 void shapeEye(const Makeup *m,Vec *point,float h){
     float x=point->x*1000;
     const Iris *eye=m->iris+(x>0);
-    if(mag(x-eye->x)>18)return;
+    if(mag(x-eye->x)>18||eye->center.y<=0)return;
     Margins a=margins(m,eye,x);
     float gap=m->aperture;
     float w=a.weight*ease((14-mag(h))/(14-gap));
@@ -283,29 +303,72 @@ void shapeEye(const Makeup *m,Vec *point,float h){
     float y=1000*point->z-m->eye;
     y+=(z-y)*w;
     point->z=.001f*(m->eye+y);
-    // A spherical cap behind the two lids. Compensate for the sloping
-    // orbital wall without using the camera to place the eyeball.
+    // At the corners the orbital wall takes over from the sphere. In the
+    // central zone place both lids on the actual rotating corneal dome.
     float dx=mag(x)-mag(eye->x),dz=y-eye->z;
     float cap=clamp(1-sq(dx/14.f)-sq(dz/13.f),0,1);
     float depth=(3.45f+.22f*dx)*cap;
-    float bulge=clamp(1-sq((x-eye->x-eye->aimX)/8.f)-sq((dz-m->gazeZ)/8.f),0,1);
-    depth+=.95f*bulge*bulge*(.52f+.48f*m->opening);
+    float contact=ease((115-sq(x-eye->center.x)-sq(dz))/76.f);
+    float surface=eyeSurface(eye,x,m->eye+y)-1000*point->y;
+    depth+=contact*clamp(surface-depth,-3.8f,3.8f);
     // Turn the free edge back into the eye. The upper lid is thicker
     // and the supratarsal fold follows its movement during a blink.
     float d=mag(h)-gap;
-    float rim=ease(1-mag(d)/(d<0?1.24f:3.2f));
-    float fold=ease(1-mag(d-(3.4f+1.2f*(1-m->opening)))/2.5f);
-    float tarsus=(h>0?1.35f:.96f)*rim-(h>0?.62f:.23f)*fold;
+    float rim=ease(1-mag(d-.46f)/(d<.46f?1.54f:3.32f));
+    float level=foldLevel(m,eye,a.t);
+    float fold=ease(1-mag(d-level)/(h>0?1.89f:2.55f));
+    float tarsus=(h>0?1.64f:1.22f)*rim-(h>0?.68f:.21f)*fold;
     float width=ease((1.12f-mag(a.t))/.35f);
-    depth+=tarsus*width*(.52f+.48f*m->opening);
+    float close=1-m->opening;
+    // When the lids meet the compressed rows form one continuous cover.
+    // Do not expose a ring of bare cornea above or below the seam.
+    float skin=close*ease((2.9f-d)/3)*.94f;
+    depth+=width*(skin+tarsus*m->opening);
+    depth+=.74f*caruncle(m,a,y);
+    depth-=.43f*ease(1-sq((a.t+.67f)/.25f)-sq((d-2.8f)/2.5f));
     // Shortening of the lateral orbicularis rolls the lower margin
     // forward and gathers the skin toward the outer corner.
     float press=clamp(eye->squeeze+.33f*(1-m->opening),0,1);
     float lateral=ease((a.t-.30f)*1.4f);
     float band=ease(1-mag(d-1.65f)/3.4f);
-    depth+=press*band*(h<0?.62f:.19f)*width;
+    depth+=press*band*(h<0?.62f:.19f)*width*m->opening;
+    if(h>0)depth+=.44f*ease(1-sq((d-1.6f)/2.1f))*width*m->opening;
     point->x-=.00058f*(x<0?-1.f:1.f)*press*w*lateral;
     point->y+=.001f*w*depth;
+}
+
+// Both lids must roll over the actual cap through a blink, including
+// when the corneal apex is displaced by an eccentric fixation.
+static BOOL lidTest(void){
+    Makeup m={0};
+    m.eye=110;m.aperture=6;
+    for(int j=0;j<2;j++){
+        float side=j?1.f:-1.f,x=31*side;
+        Iris *eye=m.iris+j;
+        eye->valid=TRUE;eye->x=x;
+        anchorEye(&m,vec(x-1,78.85f,110),vec(x+1,78.85f,110));
+        for(int gaze=-1;gaze<=1;gaze++){
+            eye->aimX=3.4f*gaze;eye->axis=unit(vec(eye->aimX,10.9f,0));
+            float apex=eyeSurface(eye,eye->center.x,110);
+            if(gaze?apex>=83.1f:mag(apex-83.18f)>.001f)return FALSE;
+            float prior=-1;
+            for(int step=0;step<=8;step++){
+                m.opening=step*.125f;
+                Vec high=vec(x*.001f,.07885f,.116f),low=vec(x*.001f,.07885f,.104f);
+                shapeEye(&m,&high,6);
+                shapeEye(&m,&low,-6);
+                float gap=high.z-low.z;
+                if(gap<=prior||(!step&&(mag(gap)>.00001f||mag(high.y-low.y)>.00001f)))return FALSE;
+                prior=gap;
+                if(high.y*1000<eyeSurface(eye,x,high.z*1000)+.38f||
+                   low.y*1000<eyeSurface(eye,x,low.z*1000)+.38f)return FALSE;
+                Margins a=margins(&m,eye,x-side*12);
+                float tear=caruncle(&m,a,a.low+.43f*(a.high-a.low));
+                if(mag(tear-m.opening)>.01f||caruncle(&m,margins(&m,eye,x+side*12),0))return FALSE;
+            }
+        }
+    }
+    return TRUE;
 }
 
 // Short tapered fibres grow from the actual posed margin. Their roots
@@ -313,31 +376,37 @@ void shapeEye(const Makeup *m,Vec *point,float h){
 void lidLashes(Rig *r,Vec start,Vec end,int upper,int index){
     const Makeup *m=r->makeup;
     const Iris *eye=m->iris+(end.x>0);
-    if(!eye->valid||(!upper&&(index%2||m->opening<.15f)))return;
+    if(!eye->valid||(!upper&&m->opening<.01f))return;
     float x=500*(start.x+end.x);
     float t=(mag(x)-mag(eye->x))/15.2f;
-    if(t<-.72f||t>.99f)return;
-    U32 seed=index*5893u+(upper?781u:465u);
-    float span=.72f+.28f*random01(&seed),turn=random01(&seed);
-    Vec base=mixV(start,end,.18f+.56f*random01(&seed));
-    float width=upper?.00011f:.000072f;
-    float k=(x<0?-1.f:1.f)*(.16f+.42f*t+.24f*turn);
-    float rise=upper?(.24f*m->opening-.39f):-.28f;
-    float curl=upper?.13f+.13f*turn:-.11f;
-    float length=(upper?.0038f:.0022f)*span*ease((t+.96f)*2.4f);
-    Vec mid=add(base,mul(vec(k*.48f,.53f,rise*.55f-.15f*curl),length));
-    Vec tip=add(base,mul(vec(k,.95f,rise+curl),length));
-    Vec widthV=vec(width,0,.45f*width);
-    Vec n=vec(.18f*k,.8f,.35f);
-    Vertex a=sample(r,sub(base,widthV),n,0,0),b=sample(r,add(base,widthV),n,0,0);
-    Vertex c=sample(r,sub(mid,mul(widthV,.70f)),n,0,0),d=sample(r,add(mid,mul(widthV,.70f)),n,0,0);
-    Vertex e=sample(r,tip,n,0,0);
-    // Narrow fibres cover only a fraction of a pixel in medium shots.
+    if(t<-.70f||t>.98f)return;
     float coverage=ease((r->projectedHead-210)*.002f);
-    U32 color=mixColor(m->hair,m->skin,(int)((upper?108:157)-64*coverage));
-    emit(r,a,b,d,color,SOLID);
-    emit(r,a,d,c,color,SOLID);
-    emit(r,c,d,e,color,SOLID);
+    U32 seed=index*5893u+(upper?781u:465u)+(U32)m->frontId;
+    int count=upper?3:1;
+    float lean=random01(&seed)*.22f;
+    for(int j=0;j<count;j++){
+        float span=.68f+.32f*random01(&seed),turn=random01(&seed);
+        Vec base=mixV(start,end,(j+.13f+.71f*random01(&seed))/count);
+        float width=upper?.000078f:.000052f;
+        float k=(x<0?-1.f:1.f)*(.18f+.48f*t+lean+.12f*(turn-.5f));
+        float rise=upper?(.31f*m->opening-.49f):-.32f;
+        float curl=upper?.19f+.16f*turn:-.11f;
+        float length=(upper?.0049f:.00255f)*span*ease((t+.93f)*2.4f)*ease((1.34f-t)*2.1f);
+        if(!upper)length*=ease(m->opening*3);
+        Vec mid=add(base,mul(vec(k*.48f,.53f,rise*.55f-.15f*curl),length));
+        Vec tip=add(base,mul(vec(k,.95f,rise+curl),length));
+        Vec widthV=vec(width,0,.45f*width);
+        Vec n=vec(.18f*k,.8f,.35f);
+        Vertex a=sample(r,sub(base,widthV),n,0,0),b=sample(r,add(base,widthV),n,0,0);
+        Vertex c=sample(r,sub(mid,mul(widthV,.70f)),n,0,0),d=sample(r,add(mid,mul(widthV,.70f)),n,0,0);
+        Vertex e=sample(r,tip,n,0,0);
+        // Narrow fibres cover only a fraction of a pixel in medium shots.
+        a.bounce=b.bounce=c.bounce=d.bounce=e.bounce=PHOTO_FILL+.012f;
+        U32 color=mixColor(m->hair,m->skin,(int)((upper?108:157)-49*coverage));
+        emit(r,a,b,d,color,SOLID);
+        emit(r,a,d,c,color,SOLID);
+        emit(r,c,d,e,color,SOLID);
+    }
 }
 
 U32 shadeEye(const Makeup *m,U32 skin,float x,float y,float z,int part){
@@ -355,6 +424,10 @@ U32 shadeEye(const Makeup *m,U32 skin,float x,float y,float z,int part){
         float source=(h>0?1.f:-1.f)*(7.95f+.55f*rim);
         if(w>0)skin=mixColor(skin,frontal(m,x,source),(int)(256*mask*w));
         float line=ease((1.37f-rim)*.87f)*ease((1.01f-mag(a.t))/.32f);
+        if(h>0){
+            float crease=ease(1-sq((rim-foldLevel(m,eye,a.t))/.98f));
+            skin=mixColor(skin,0x462522,(int)(39*mask*crease*m->opening));
+        }
         return mixColor(skin,mixColor(m->hair,0x41221b,152),(int)(mask*w*line*(h>0?179:94)));
     }
     float t=clamp(.5f+.5f*h/m->aperture,0,1);
@@ -397,11 +470,13 @@ U32 shadeEye(const Makeup *m,U32 skin,float x,float y,float z,int part){
     float lash=(.11f+.71f*close)*line;
     skin=mixColor(skin,mixColor(m->hair,0x291218,136),(int)(256*mask*lash));
     if(m->opening>.03f){
-        float inner=ease((-a.t-.63f)/.25f)*ease((2-mag(h-a.meet))/1.8f);
+        float inner=caruncle(m,a,h);
         float water=ease((.68f-mag(h-a.low-.28f))/.63f)*ease((.98f-mag(a.t))/.28f);
         float spec=ease(1-mag(x-eye->x-eye->glintX)/4)*m->spark;
         float show=mask*m->opening*frontalView;
-        skin=mixColor(skin,0xad685e,(int)(72*show*inner));
+        skin=mixColor(skin,0xbc645f,(int)(139*show*inner));
+        float glint=ease(1-sq((h-a.low-.54f)/.55f)-sq((a.t+.737f)/.063f));
+        skin=mixColor(skin,0xffdfcf,(int)((64+100*m->spark)*show*glint));
         skin=mixColor(skin,0xffebdc,(int)((30+110*spec)*show*water));
     }
     return skin;

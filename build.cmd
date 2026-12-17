@@ -14,7 +14,7 @@ if not exist out mkdir out
 pushd out
 ml64 /nologo /c /Foguard.obj ..\native\guard.asm || exit /b 1
 cl /nologo /MP /O2 /GS /utf-8 /W4 /WX /std:c17 /Zl /fp:precise /c ..\native\*.c || exit /b 1
-link /nologo /machine:x64 /nodefaultlib /incremental:no /dynamicbase /nxcompat /highentropyva /subsystem:windows /entry:entry /map:studio.map /out:ElectronicHollywood.exe guard.obj system.obj model.obj raster.obj lighting.obj scene.obj drama.obj navigation.obj prompt.obj provider.obj portrait.obj fit.obj reconstruct.obj relief.obj expression.obj ocular.obj makeup.obj fitting.obj cast.obj audition.obj oral.obj head.obj actor.obj cafe.obj harbor.obj jpeg.obj media.obj files.obj asset.obj catalog.obj studio.obj ui.obj tests.obj kernel32.lib user32.lib gdi32.lib comdlg32.lib advapi32.lib winhttp.lib || exit /b 1
+link /nologo /machine:x64 /nodefaultlib /incremental:no /dynamicbase /nxcompat /highentropyva /subsystem:windows /entry:entry /map:studio.map /out:ElectronicHollywood.exe guard.obj system.obj model.obj raster.obj lighting.obj scene.obj drama.obj navigation.obj prompt.obj provider.obj portrait.obj fit.obj reconstruct.obj relief.obj expression.obj ocular.obj makeup.obj fitting.obj cast.obj audition.obj oral.obj tissue.obj head.obj actor.obj cafe.obj harbor.obj jpeg.obj media.obj files.obj asset.obj catalog.obj studio.obj ui.obj tests.obj kernel32.lib user32.lib gdi32.lib comdlg32.lib advapi32.lib winhttp.lib || exit /b 1
 dumpbin /imports ElectronicHollywood.exe > imports.txt || exit /b 1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File ..\scripts\audit-native.ps1 || exit /b 1
 if /i "%~1"=="test" (
