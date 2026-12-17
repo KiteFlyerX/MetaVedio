@@ -30,7 +30,7 @@ static const WCHAR instructions[]=
     L"只回答一个 JSON 对象，必须包含四个字段，例如 "
     L"{\"action\":\"wait\",\"target\":0,\"line\":\"你听见了吗？\",\"memory\":\"我听到了船笛。\"}。"
     L"常规 action 为 wait 原地、face 转向、approach 靠近、greet 抬手致意、sit 入座、stand 起身。"
-    L"只有导演明确要求负重试镜时可用五秒的 lift_cup 拿空杯、lift_bottle 拿瓶装水、lift_crate 搬重箱。"
+    L"只有导演明确要求负重试镜，且 can_lift 为 true 时才可用五秒的 lift_cup 拿空杯、lift_bottle 拿瓶装水、lift_crate 搬重箱。"
     L"这些动作自带临时道具桌，原地站立拿起再放回，target 必须为 0。"
     L"坐下前选 type 为座椅、occupied 为 false 的目标，若 can_sit 为 false 先 approach，只有 can_sit 为 true 才能 sit。"
     L"自身 seat 非零表示已坐下，此时只允许 wait、greet 或 stand，stand 的 target 必须为 0。坐着也能对话。"
@@ -48,6 +48,7 @@ BOOL makeRequest(const Project *p,const Observation *s,const WCHAR *model,WCHAR 
     Writer data={allocate(REQUEST_CHARS*sizeof(WCHAR)),0,0},out={result,0,0};
     append(&data,L"{\"world\":");quoted(&data,p->world);
     append(&data,L",\"direction\":");quoted(&data,dr->direction);
+    append(&data,L",\"can_lift\":");append(&data,!s->seated&&s->frame<=55*p->fps?L"true":L"false");
     append(&data,L",\"self\":{\"id\":");number(&data,me);
     append(&data,L",\"name\":");quoted(&data,r->name);
     append(&data,L",\"identity\":");quoted(&data,r->identity);

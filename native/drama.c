@@ -378,6 +378,10 @@ BOOL rehearse(Rehearsal *job,Completion complete){
     for(int i=0;i<job->rounds;i++){
         Decision d={0};
         job->current=actor;
+        if(frame+2*p->fps>60*p->fps){
+            lstrcpyW(job->error,L"镜头剩余时间不足两秒，已停止请求。可保留已完成的排演。");
+            ok=FALSE;break;
+        }
         if(job->channels)job->provider=job->channels[actingChannel(p,actor)];
         observeScene(p,actor,frame,s);
         if(job->stop||!makeRequest(p,s,job->provider.model,request)||!complete(job,request,reply)||

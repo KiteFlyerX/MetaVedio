@@ -266,7 +266,7 @@ static void controls(HWND w){
     Role *r=&dr->roles[job->index];
     Profile *a=&p->profiles[job->index];
     WCHAR line[384];
-    wsprintfW(line,L"角色 #%d   ·   第 %d 帧开始   ·   已录 %d 轮   ·   每轮 2 秒",p->obj[job->index].id,job->start,dr->count);
+    wsprintfW(line,L"角色 #%d   ·   第 %d 帧开始   ·   已录 %d 轮   ·   常规 2 秒，负重 5 秒",p->obj[job->index].id,job->start,dr->count);
     label(w,line,16,4,510);
 #define ROW(id,n,title,value) label(w,L##title,16,32+n*28,90);field(w,id,109,32+n*28,407,value,COUNT(value))
     ROW(NAME_ID,0,"角色姓名",r->name);

@@ -13,6 +13,24 @@ static float acceleration(float t,float a,float b,float seconds){
     float u=clamp((t-a)/(b-a),0,1),dt=seconds*(b-a);
     return 60*u*(1-u)*(1-2*u)/(dt*dt);
 }
+// A short, damped response to the force at each handle. Replay from
+// the recent equilibrium to recover lag on pickup and rebound on landing.
+// The grip stays at the prop while the shoulder and knees take the shock.
+static void support(LoadPose *p,float travel,float start,float high,float down,float land){
+    float inv=1/(60*p->seconds),x=0,v=0;
+    for(int j=24;j>=0;j--){
+        float u=p->phase-j*inv;
+        float az=travel*(acceleration(u,start,high,p->seconds)-acceleration(u,down,land,p->seconds));
+        float share=ramp(u,.245f,start)-ramp(u,land,.787f);
+        float force=p->mass*clamp(9.81f+az,0,25)*share;
+        float rest=force*(p->kind==LIFT_CRATE?.5f:1)/4100;
+        if(j==24)x=rest;
+        v+=(625*(rest-x)-30*v)/60;
+        x+=v/60;
+        if(!j)p->force=force;
+    }
+    p->compression=clamp(x,-.003f,.024f);
+}
 LoadPose sampleLoad(int kind,float phase,float seconds){
     LoadPose p={0};
     if(!lifting(kind)||seconds<=0)return p;
@@ -31,9 +49,7 @@ LoadPose sampleLoad(int kind,float phase,float seconds){
     float down=.599f-.044f*weight,land=.735f+.022f*weight;
     float travel=box?.22f:kind==LIFT_BOTTLE?.30f:.38f;
     p.lift=ramp(t,start,high)-ramp(t,down,land);
-    float dz=travel*(acceleration(t,start,high,seconds)-acceleration(t,down,land,seconds));
-    float braced=ramp(t,.245f,start)-ramp(t,land,.787f);
-    p.force=p.mass*clamp(9.81f+dz,0,25)*braced;
+    support(&p,travel,start,high,down,land);
     float tuck=ramp(t,start+.009f,high+.034f)-ramp(t,down,land-.013f);
     p.prop=vec(box?0:.18f-.044f*tuck,box?.50f-.166f*tuck:.47f-.21f*tuck,.80f+travel*p.lift);
     // External moment at the pelvis, shared by two hands for the crate.
@@ -42,7 +58,7 @@ LoadPose sampleLoad(int kind,float phase,float seconds){
     float bend=ramp(t,.008f,.198f)-ramp(t,.809f,.992f);
     float drive=ramp(t,start-.032f,high)-ramp(t,down-.02f,land);
     float settle=ramp(t,land-.043f,land)-ramp(t,land,.841f);
-    p.squat=clamp((.209f+.535f*weight)*bend+.20f*weight*braced
+    p.squat=clamp((.209f+.535f*weight)*bend+10.8f*p.compression
         -(.186f+.61f*weight)*drive+.141f*weight*settle,0,1);
     p.lean=(.37f+.185f*weight)*bend-(.328f+.255f*weight)*drive;
     p.twist=box?0:.157f*bend-.103f*drive;

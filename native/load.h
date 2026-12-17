@@ -7,7 +7,7 @@ typedef struct {
     int kind;
     float mass,phase,seconds,reach,grip,lift,effort,squat;
     Vec prop;
-    float force,lean,twist,focus;
+    float force,lean,twist,focus,compression;
 } LoadPose;
 LoadPose sampleLoad(int kind,float phase,float seconds);
 LoadPose beatLoad(const Beat *b,int frame,int fps);

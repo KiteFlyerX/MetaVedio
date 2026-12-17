@@ -331,7 +331,7 @@ static ArmPose carry(Rig *r,Rig *base,Anatomy *body,ArmPose rest,int side,float 
     *q=shoulderAt(restingSocket(r,body,(float)side),width,(float)side,angle,
         .32f+.28f*u+1.29f*p->lift,0);
     q->activation=clamp(q->activation+.39f*p->effort,0,1);
-    q->socket.z-=.012f*p->effort;
+    q->socket.z-=.005f*p->effort+.64f*p->compression;
     q->socket.y+=.023f*(u-p->lift);
     Vec socket=add(vec(.174f*side*width,-.002f,1.394f),q->socket);
     Vec goal=toLocal(r,world(base,wrist));
@@ -354,6 +354,8 @@ static ArmPose solveArm(const Rig *r,Anatomy *body,const BodyMotion *motion,
     lagged=gesture+(lagged-gesture)*clamp(gesture*8,0,1);
     float arm=side*(control+motion->swing*.34f+.115f*(1-motion->effort))+gesture*1.22f;
     arm-=.42f*motion->lean;
+    // Leave the free arm hanging closer to gravity as the trunk tips.
+    if(r->load.kind&&!liftingHand(&r->load,(int)side))arm+=1.15f*r->load.lean;
     float lap=r->seated*(1-gesture);
     arm+=(.113f+side*.057f-arm)*lap;
     float fore=arm+.28f+(side>0?.32f*(1-motion->effort):0)+

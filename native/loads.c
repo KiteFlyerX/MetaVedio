@@ -21,6 +21,7 @@ static BOOL arms(const Project *p,int fps){
     rig.cs=1;rig.shape=&p->profiles[0].shape;
     Beat b=p->drama.beats[0];b.last=5*fps-1;
     rig.action=&b;
+    Vec previous[2]={{0}};
     for(int f=0;f<=b.last;f++){
         capturePose(&rig,o,b.from,f,fps,&pose);
         const LoadPose *load=&pose.motion.load;
@@ -30,6 +31,9 @@ static BOOL arms(const Project *p,int fps){
             ArmJoints a=pose.arm[i];
             a.shoulder.z/=pose.height;a.elbow.z/=pose.height;a.wrist.z/=pose.height;
             if(!closeTo(a.shoulder,a.elbow,.316f)||!closeTo(a.elbow,a.wrist,.271f))return FALSE;
+            Vec step=sub(a.elbow,previous[i]);
+            if(f&&dot(step,step)>.075f*.075f)return FALSE;
+            previous[i]=a.elbow;
             if(load->reach==1&&!closeTo(a.wrist,loadWrist(load,side),0)){
                 Vec d=sub(a.wrist,loadWrist(load,side));
                 WCHAR msg[112];
@@ -42,10 +46,10 @@ static BOOL arms(const Project *p,int fps){
 }
 static BOOL direct(Project *p,int which){
     static Observation seen;
-    WCHAR response[256];
+    int action=LIFT_CUP+which;
     Decision d={0};
-    wsprintfW(response,L"{\"choices\":[{\"message\":{\"content\":\"{\\\"action\\\":\\\"%s\\\",\\\"target\\\":0,\\\"line\\\":\\\"\\\",\\\"memory\\\":\\\"\\\"}\"}}]}",commands[which]);
-    if(!readDecision(response,&d)||d.action!=LIFT_CUP+which)return FALSE;
+    d.action=action;
+    if(!lifting(action))return FALSE;
     clearBeats(p);
     p->frames=p->night=p->fog=p->cut=48;p->fps=24;
     observeScene(p,0,0,&seen);
@@ -58,15 +62,29 @@ static BOOL direct(Project *p,int which){
        p->night!=FRAMES||p->fog!=FRAMES||!validProject(p))return FALSE;
     return arms(p,24)&&arms(p,25)&&arms(p,30);
 }
+static BOOL sequence(Rehearsal *job,const WCHAR *request,WCHAR *response){
+    if(!*request||job->completed>=COUNT(commands))return FALSE;
+    wsprintfW(response,L"{\"choices\":[{\"message\":{\"content\":\"{\\\"action\\\":\\\"%s\\\",\\\"target\\\":0,\\\"line\\\":\\\"\\\",\\\"memory\\\":\\\"\\\"}\"}}]}",commands[job->completed]);
+    return TRUE;
+}
 BOOL loadTests(void){
-    static Project p;
-    setup(&p,0);insertObject(&p,ACTOR,vec(0,0,0));
+    static Rehearsal job;
+    Project *p=&job.project;
+    setup(p,0);insertObject(p,ACTOR,vec(0,0,0));
     for(int i=0;i<COUNT(takes);i++){
         for(int j=0;j<3;j++){
-            p.profiles[0].shape.build=80+20*j;
-            p.profiles[0].shape.height=150+27*j;
-            if(!direct(&p,i))return FALSE;
+            p->profiles[0].shape.build=80+20*j;
+            p->profiles[0].shape.height=150+27*j;
+            if(!direct(p,i))return FALSE;
         }
+    }
+    clearBeats(p);
+    job.rounds=COUNT(takes);job.completed=0;
+    lstrcpyW(job.provider.model,L"test");
+    if(!rehearse(&job,sequence)||p->frames!=3*FRAMES||p->drama.count!=3)return FALSE;
+    for(int i=0;i<COUNT(takes);i++){
+        const Beat *b=p->drama.beats+i;
+        if(b->action!=LIFT_CUP+i||b->first!=i*FRAMES||b->last!=(i+1)*FRAMES-1)return FALSE;
     }
     return TRUE;
 }
@@ -81,9 +99,9 @@ static BOOL stage(Project *p){
     // A small neutral set with a skirting board. All pieces stay
     // editable and share the actor's ordinary shadow pass.
     static const struct { Vec at,size;U32 color; } room[]={
-        {{0,0,-.10f},{8,8,.10f},0x94877c},
-        {{0,-2.35f,-.12f},{15,.10f,5},0x748283},
-        {{0,-2.284f,0},{15,.06f,.082f},0x504940}
+        {{0,0,-.10f},{20,12,.10f},0x94877c},
+        {{0,-2.35f,-.12f},{14,.10f,5},0x748283},
+        {{0,-2.284f,-.04f},{14,.06f,.122f},0x504940}
     };
     for(int i=0;i<COUNT(room);i++){
         int index=insertObject(p,BOX,turn(room[i].at,-45));
@@ -95,15 +113,30 @@ static BOOL stage(Project *p){
         Camera *c=p->cam+i;*c=(Camera){0};
         c->yaw=i?173.f:120.f;c->pitch=i?-16.f:-6.f;c->fov=i?23.f:34.f;
         Vec aim=i?vec(.055f,.34f,1.072f):vec(0,.23f,.90f);
-        c->eye=add(aim,turn(i?vec(0,-1.95f,.559f):vec(0,-3.55f,.373f),c->yaw));
+        c->eye=add(aim,turn(i?vec(0,-1.95f,.559f):vec(0,-3.74f,.393f),c->yaw));
     }
     return TRUE;
+}
+// Four samples per output pixel keep the thin tendons, cuffs and metal
+// rails from flickering. Resolve in place in the normal 1080p workspace.
+static void filmFrame(Surface *s,const Project *p,int frame,int lens){
+    if(lens==2){
+        Inspection view={BONES_MASK|MUSCLE_MASK,-1,0,-52,0,1,TRUE};
+        inspectBody(s,p,0,frame,view,2*WIDTH,2*HEIGHT);
+    }else render(s,p,frame,lens,2*WIDTH,2*HEIGHT);
+    for(int y=0;y<HEIGHT;y++)for(int x=0;x<WIDTH;x++){
+        const U32 *q=s->pixels+4*y*WIDTH+2*x;
+        U32 a=q[0],b=q[1],c=q[2*WIDTH],d=q[2*WIDTH+1];
+        U32 rb=(a&0xff00ff)+(b&0xff00ff)+(c&0xff00ff)+(d&0xff00ff)+0x020002;
+        U32 g=(a&0xff00)+(b&0xff00)+(c&0xff00)+(d&0xff00)+0x0200;
+        s->pixels[y*WIDTH+x]=((rb>>2)&0xff00ff)|((g>>2)&0xff00);
+    }
 }
 static BOOL film(Surface *s,Project *p,int which,int lens){
     static Movie movie;
     WCHAR project[48],clip[48];
     wsprintfW(project,L"%s.ehp",takes[which]);
-    wsprintfW(clip,L"%s%s.avi",takes[which],lens?L"-detail":L"");
+    wsprintfW(clip,L"%s%s.avi",takes[which],lens==2?L"-structure":lens?L"-detail":L"");
     if(!lens){
         if(!direct(p,which))return FALSE;
         wsprintfW(p->drama.direction,L"林舟原地试镜，%s，稳住后放回桌面。",actionLabel(LIFT_CUP+which));
@@ -112,7 +145,7 @@ static BOOL film(Surface *s,Project *p,int which,int lens){
     if(!openMovie(&movie,clip,p,WIDTH,HEIGHT))return FALSE;
     U32 hash[FRAMES];
     for(int f=0;f<FRAMES;f++){
-        render(s,p,f,lens,WIDTH,HEIGHT);
+        filmFrame(s,p,f,lens);
         hash[f]=digest(s->pixels,WIDTH*HEIGHT*sizeof(U32));
         if(!appendMovie(&movie,s->pixels)){pauseMovie(&movie);return FALSE;}
     }
@@ -121,21 +154,10 @@ static BOOL film(Surface *s,Project *p,int which,int lens){
     if(!loadProject(project,p)||p->drama.count!=1||p->drama.beats[0].action!=LIFT_CUP+which)return FALSE;
     static const int order[]={119,64,40,90,30,0,52};
     for(int j=0;j<COUNT(order);j++){
-        int f=order[j];render(s,p,f,lens,WIDTH,HEIGHT);
+        int f=order[j];filmFrame(s,p,f,lens);
         if(hash[f]!=digest(s->pixels,WIDTH*HEIGHT*sizeof(U32)))return FALSE;
     }
-    if(!lens)return TRUE;
-    // Exercise the rearticulated hand and leg layers in the viewer.
-    Inspection view={PART_BIT(ARM_BONES)|PART_BIT(ARM_MUSCLE)|PART_BIT(LEG_MUSCLE),
-        -1,0,-32,0,1,TRUE};
-    U32 first=0;
-    for(int i=0;i<3;i++){
-        inspectBody(s,p,0,i==1?0:64,view,WIDTH,HEIGHT);
-        U32 now=digest(s->pixels,WIDTH*HEIGHT*sizeof(U32));
-        if(!i)first=now;
-        else if((i==2)!=(first==now))return FALSE;
-    }
-    return TRUE;
+    return hash[0]!=hash[64]&&hash[40]!=hash[64];
 }
 int loadMovies(Surface *s){
     static Project p;
@@ -143,11 +165,13 @@ int loadMovies(Surface *s){
     U64 start=ticks();
     for(int i=0;i<COUNT(takes);i++){
         logLine(takes[i]);
-        if(!film(s,&p,i,0)||!film(s,&p,i,1)){logLine(L" render or reverse seek FAILED\r\n");return 1;}
-        logLine(L" 2 x 120 frames, EHP, AVI, detail camera and F2 seek PASS\r\n");
+        for(int lens=0;lens<3;lens++){
+            if(!film(s,&p,i,lens)){logLine(L" render or reverse seek FAILED\r\n");return 1;}
+        }
+        logLine(L" 3 x 120 frames, EHP, AVI, detail camera and F2 seek PASS\r\n");
     }
     WCHAR report[100];
-    wsprintfW(report,L"720 frames with encoding, project I/O and replay checks: %u ms\r\n",(U32)(ticks()-start));
+    wsprintfW(report,L"1080 frames with encoding, project I/O and replay checks: %u ms\r\n",(U32)(ticks()-start));
     logLine(report);
     return 0;
 }
