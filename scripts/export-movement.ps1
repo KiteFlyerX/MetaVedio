@@ -1,0 +1,83 @@
+<#
+.SYNOPSIS
+    Compare two builds of --movement for Lin and Zhou in one offline HTML file.
+.EXAMPLE
+    .\scripts\export-movement.ps1 -Baseline out\test-A -Current out\test-B -OutputFile out\Movement.html
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$Baseline,
+    [Parameter(Mandatory)][string]$Current,
+    [Parameter(Mandatory)][string]$OutputFile
+)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+# Read the exact single-stream MJPEG layout written by native/media.c.
+# Keep just one compressed frame in memory and retain its original bytes.
+function Write-MovementTake([IO.StreamWriter]$Writer, [string]$File) {
+    $movie = Get-Item -LiteralPath $File
+    if ($movie.Length -gt 128MB) { throw "Unexpected sample size: $File" }
+    $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($movie.FullName))
+    try {
+        $header = foreach ($word in 0..55) { $reader.ReadUInt32() }
+        if ($header[0] -ne 0x46464952 -or $header[1]+8 -ne $movie.Length -or
+            $header[2] -ne 0x20495641 -or $header[12] -ne 168 -or $header[14] -ne 1 -or
+            $header[16] -ne 960 -or $header[17] -ne 540 -or $header[28] -ne 0x47504a4d -or
+            $header[32] -ne 1 -or $header[33] -ne 24 -or $header[55] -ne 0x69766f6d) {
+            throw "Expected 168 frames of 960 x 540 MJPEG at 24 fps: $File"
+        }
+        $sizes = [int[]]::new(168)
+        # Each JPEG is inert text. The browser need not compile a large
+        # JS array or split a second copy of the entire movie on startup.
+        for ($frame = 0; $frame -lt 168; $frame++) {
+            if ($reader.ReadUInt32() -ne 0x63643030) { throw "Missing frame $frame in $File" }
+            $size = $reader.ReadInt32()
+            if ($size -lt 4 -or $size -gt 16MB) { throw "Invalid frame size at $frame in $File" }
+            $jpeg = $reader.ReadBytes($size)
+            if ($jpeg.Length -ne $size -or $jpeg[0] -ne 255 -or $jpeg[1] -ne 216 -or
+                $jpeg[-2] -ne 255 -or $jpeg[-1] -ne 217) { throw "Invalid JPEG at $frame in $File" }
+            if ($size -band 1) { [void]$reader.ReadByte() }
+            $sizes[$frame] = $size
+            $Writer.Write('<script type="application/octet-stream">')
+            $Writer.Write([Convert]::ToBase64String($jpeg))
+            $Writer.WriteLine('</script>')
+        }
+        if ($reader.ReadUInt32() -ne 0x31786469 -or $reader.ReadUInt32() -ne 168*16) {
+            throw "Invalid movie index: $File"
+        }
+        $offset = 4
+        foreach ($size in $sizes) {
+            if ($reader.ReadUInt32() -ne 0x63643030 -or $reader.ReadUInt32() -ne 16 -or
+                $reader.ReadUInt32() -ne $offset -or $reader.ReadUInt32() -ne $size) {
+                throw "Incorrect movie index entry at offset $offset in $File"
+            }
+            $offset += 8 + $size + ($size -band 1)
+        }
+        if ($reader.BaseStream.Position -ne $movie.Length) { throw "Unexpected trailing bytes: $File" }
+    } finally { $reader.Dispose() }
+}
+
+$template = [IO.File]::ReadAllText("$PSScriptRoot\..\docs\movement.html") -split '@@FRAMES@@'
+if ($template.Length -ne 2) { throw 'Expected a single slot for four takes in movement.html' }
+$path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputFile)
+if (Test-Path -LiteralPath $path) { throw "Output already exists: $path" }
+[void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
+$part = "$path.$([Guid]::NewGuid().ToString('N')).part"
+$stream = [IO.File]::Open($part,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+try {
+    $writer = [IO.StreamWriter]::new($stream,[Text.UTF8Encoding]::new($false))
+    try {
+        $writer.Write($template[0])
+        foreach ($name in 'Lin-movement.avi','Zhou-movement.avi') {
+            Write-MovementTake $writer (Join-Path $Baseline $name)
+            Write-MovementTake $writer (Join-Path $Current $name)
+        }
+        $writer.Write($template[1])
+    } finally { $writer.Dispose() }
+    [IO.File]::Move($part,$path)
+} finally {
+    $stream.Dispose()
+    if ([IO.File]::Exists($part)) { [IO.File]::Delete($part) }
+}
+Get-Item -LiteralPath $path

@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>码头七秒 · 林夏与林舟的动作试镜</title>
+<style>
+:root{color-scheme:dark;--ink:#f4f0e7;--dim:#b3b3ad;--line:#3b3d3d;--warm:#efc088;--cool:#a4ccc8;--mono:Consolas,"Cascadia Mono",monospace}
+*{box-sizing:border-box}
+body{margin:0;background:#111313;color:var(--ink);font:15px/1.55 "Microsoft YaHei UI","PingFang SC",sans-serif}
+main{width:min(94%,1540px);margin:auto;padding:clamp(12px,2.6vh,32px) 0 24px}
+h1,p,figure{margin:0}
+.row,.cluster,figcaption,button{display:flex;align-items:center;gap:10px}
+.row,figcaption{justify-content:space-between}
+.cluster{flex-wrap:wrap}
+small,footer,.meta{color:var(--dim);font-size:13px}
+.meta{padding-bottom:12px;border-bottom:1px solid var(--line)}
+.meta b{font-weight:500;color:var(--ink);letter-spacing:.1em}
+svg{display:block;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round}
+.meta svg{color:var(--warm);width:22px;height:22px}
+header{padding:clamp(14px,2.4vh,26px) 0 12px;gap:18px}
+h1{font:500 clamp(32px,3.6vw,54px)/1.2 "Songti SC","STSong","SimSun",serif;letter-spacing:.05em;white-space:nowrap}
+.cast{display:flex;gap:4px;padding:3px;border:1px solid var(--line);border-radius:6px}
+.cast button{padding-inline:24px;font-size:16px;background:none;border-color:transparent}
+.cast button[aria-pressed=true]{background:var(--cool);color:#142525;font-weight:bold}
+.cast button:hover{border-color:var(--cool)}
+#views{display:grid;grid-template-columns:1fr 1fr;gap:clamp(8px,1.45vw,22px)}
+figure{min-width:0}
+figcaption{padding:10px 0;font-size:15px}
+figcaption b{display:inline-block;font:600 14px/22px var(--mono);text-align:center;background:var(--cool);width:23px;border-radius:3px;color:#172223}
+figure+figure b{background:var(--warm)}
+figcaption small{font:13px var(--mono)}
+.picture{overflow:hidden;background:#070808;aspect-ratio:16/9}
+canvas{width:100%;height:100%;display:block}
+.close canvas{transform:scale(2.45);transform-origin:var(--track,0%) 93%}
+#error{margin:14px 0;color:#ffaf98}
+.deck{padding:16px 0 12px}
+.deck>.row{display:grid;grid-template-columns:1fr auto 1fr}
+.options{justify-content:flex-end}
+output{display:flex;align-items:baseline;gap:13px;white-space:nowrap}
+#counter{font:500 22px var(--mono);color:var(--warm)}
+#time{color:var(--dim);font:14px var(--mono)}
+button{color:var(--ink);font:inherit;font-size:14px;border:1px solid #484b49;background:#1a1d1d;justify-content:center;border-radius:4px;cursor:pointer;min-height:38px;padding:6px 13px;touch-action:manipulation}
+button:hover{background:#282d2c;border-color:#969f9c}
+button:focus-visible,input:focus-visible{outline:2px solid var(--cool);outline-offset:4px}
+button:disabled{opacity:.4;cursor:default}
+#play{background:var(--warm);border-color:var(--warm);color:#231c15;min-width:101px;font-weight:600}
+#play svg{fill:currentColor;stroke:none}
+#play[aria-pressed=false] .pause,#play[aria-pressed=true] .start{display:none}
+.options button[aria-pressed=true]{color:var(--warm);border-color:var(--warm);background:#302923}
+.ruler{margin-top:8px;position:relative;padding-top:3px}
+.ruler::after{content:"";display:block;height:8px;background:repeating-linear-gradient(90deg,#83837c 0 1px,transparent 1px calc(100% / 167));opacity:.5;margin:0 8px}
+input[type=range]{display:block;margin:0;width:100%;height:24px;cursor:pointer;accent-color:var(--warm);touch-action:pan-y}
+nav{display:grid;gap:8px;grid-template-columns:repeat(6,minmax(0,1fr))}
+nav button{display:flex;justify-content:flex-start;gap:12px;border:none;border-top:2px solid var(--line);border-radius:0;text-align:left;min-height:48px}
+nav button[aria-pressed=true]{border-color:var(--warm);background:#302923;color:var(--warm)}
+nav span{font:13px var(--mono);color:var(--dim)}
+nav button[aria-pressed=true] span{color:inherit}
+#cue{padding:14px 0;color:#dcd6ca;min-height:50px}
+footer{border-top:1px solid var(--line);padding-top:12px;flex-wrap:wrap}
+kbd{font:13px var(--mono);color:var(--ink);margin:0 3px}
+@media(max-width:980px){
+ .deck>.row{grid-template-columns:auto 1fr}
+ output{grid-column:1/-1;grid-row:1;justify-content:center}
+ nav{grid-template-columns:repeat(3,minmax(0,1fr))}
+ nav button{min-height:40px}
+ .cluster{gap:6px}
+ button{padding:5px 10px}
+ #play{min-width:82px}
+}
+@media(max-width:690px){
+ header.row{padding:12px 0 0;gap:6px}
+ h1{font-size:28px}
+ .cast button{font-size:13px;padding-inline:12px;min-height:31px}
+ .meta{font-size:12px;gap:6px}
+ .meta .format{display:none}
+ #views{grid-template-columns:1fr;gap:2px}
+ .picture{max-width:min(100%,50svh);margin:auto}
+ figcaption{max-width:min(100%,50svh);margin:auto;font-size:13px;padding:6px 0}
+ figcaption small{font-size:11px}
+ .deck{padding:8px 0}
+ .deck>.row{gap:6px}
+ #play{min-width:62px}
+ #play svg{display:none}
+ #counter{font-size:18px}
+ .cluster{gap:4px}
+ .transport,.options{flex-wrap:nowrap}
+ .options button,#play{white-space:nowrap}
+ button{font-size:13px;padding:5px 8px;gap:5px}
+ nav{gap:4px}
+ nav button{display:block;text-align:center;padding:6px 0}
+ nav span{display:block;font-size:11px}
+ footer{font-size:12px}
+}
+@media(max-width:380px){
+ button{padding-inline:6px}
+ .options button,.meta{font-size:11px}
+}
+</style>
+</head>
+<body>
+<main>
+  <div class="row meta">
+    <div class="cluster">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7h20v14H2zM2 12h20M6 12l3-5m3 5 3-5m3 5 3-5M2 7V4l19-2 .5 2"/></svg>
+      <b>电子好莱坞</b>　/　动作试镜
+    </div>
+    <span><span class="format">960 × 540　·　</span>24 帧/秒　·　7 秒　·　无声</span>
+  </div>
+  <header class="row">
+    <h1>码头七秒</h1>
+    <div class="cast" role="group" aria-label="选择演员">
+      <button data-actor="0" aria-pressed="true">林夏</button>
+      <button data-actor="1" aria-pressed="false">林舟</button>
+    </div>
+  </header>
+  <section id="views" aria-label="同机位动作对照">
+    <figure>
+      <figcaption><span class="cluster"><b>A</b>上版</span><small class="take">Lin-movement.avi</small></figcaption>
+      <div class="picture"><canvas id="before" width="960" height="540" role="img" aria-label="上版动作试镜"></canvas></div>
+    </figure>
+    <figure>
+      <figcaption><span class="cluster"><b>B</b>本版</span><small class="take">Lin-movement.avi</small></figcaption>
+      <div class="picture"><canvas id="current" width="960" height="540" role="img" aria-label="本版动作试镜"></canvas></div>
+    </figure>
+  </section>
+  <p id="error" role="alert" hidden></p>
+  <section class="deck" aria-label="两组同步播放">
+    <div class="row">
+      <div class="cluster transport">
+        <button id="prev" aria-label="上一帧" title="上一帧"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4v12M16 4 7 10l9 6Z"/></svg></button>
+        <button id="play" aria-pressed="false">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path class="start" d="M5 2 18 10 5 18Z"/><path class="pause" d="M4 3h4v14H4zm8 0h4v14h-4z"/></svg>
+          <span id="playLabel">播放</span>
+        </button>
+        <button id="next" aria-label="下一帧" title="下一帧"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 4v12M4 4l9 6-9 6Z"/></svg></button>
+      </div>
+      <output for="bar"><span id="counter">第 000 帧</span><span id="time">0.00 / 7.00 秒</span></output>
+      <div class="cluster options">
+        <button id="slow" aria-pressed="false">慢放 ¼×</button>
+        <button id="zoom" aria-pressed="false" aria-controls="views">脚部放大</button>
+      </div>
+    </div>
+    <div class="ruler"><input id="bar" type="range" min="0" max="167" step="1" value="0" aria-label="同步定位到原片帧号"></div>
+  </section>
+  <nav aria-label="关键帧">
+    <button data-frame="0"><span>000</span>静坐</button>
+    <button data-frame="29"><span>029</span>起身</button>
+    <button data-frame="45"><span>045</span>迈步</button>
+    <button data-frame="82"><span>082</span>行走</button>
+    <button data-frame="108"><span>108</span>停步</button>
+    <button data-frame="120"><span>120</span>转身</button>
+  </nav>
+  <p id="cue"></p>
+  <footer class="row">
+    <span><kbd>空格</kbd>播放或暂停　<kbd>←</kbd><kbd>→</kbd>逐帧　拖动滑块或点击关键帧定位</span>
+    <span>同一机位、同一路线。脚部放大时，两幅画面同步平移裁切。</span>
+  </footer>
+  <noscript>启用本地 JavaScript 后即可离线播放两组画面。</noscript>
+</main>
+@@FRAMES@@
+<script>
+const samples = document.querySelectorAll('script[type="application/octet-stream"]')
+const get = id => document.getElementById(id)
+const actors = Array.from(document.querySelectorAll('[data-actor]'))
+const marks = Array.from(document.querySelectorAll('nav button'))
+const cues = [
+  '从侧面看座椅与髋部的接触位置，再对照两只脚落在哪条砖缝旁。',
+  '放慢起身过程，观察身体前倾、膝盖伸直和髋部离开座面的先后关系。',
+  '留意第一步如何离开座椅，支撑脚有没有滑过砖缝。',
+  '逐帧对照鞋跟着地、重心转移和脚尖离地，再看手臂与腿的摆动是否协调。',
+  '向前或向后逐帧查看，观察最后一步能否稳稳收住。',
+  '观察从侧身转向水面的过程，看肩膀、髋部和脚掌如何配合。'
+]
+const screens = ['before','current'].map(id => get(id).getContext('2d',{alpha:false}))
+const last = 167
+let target = 0, shown = -1, loading = false, running = false, slow = false
+let actor = 0, shownActor = -1
+let tick = 0, due = 0
+const interval = () => 1000/(slow ? 6 : 24)
+
+function decode(data) {
+  return new Promise((resolve,reject) => {
+    const image = new Image()
+    image.onload = () => image.naturalWidth === 960 && image.naturalHeight === 540 ? resolve(image) : reject()
+    image.onerror = reject
+    image.src = 'data:image/jpeg;base64,'+data
+  })
+}
+// Decode one pair at a time. If the slider has moved, skip the stale
+// pair. Commit both canvases and their labels in the same browser task.
+async function present() {
+  if (loading || (shown === target && shownActor === actor)) return
+  const index = target, person = actor
+  loading = true
+  try {
+    const pair = await Promise.all([0,1].map(side =>
+      decode(samples[(2*person+side)*(last+1)+index].textContent)))
+    if (index !== target || actor !== person) return
+    pair.forEach((image,i) => screens[i].drawImage(image,0,0))
+    shown = index
+    shownActor = person
+    actors.forEach((button,i) => button.setAttribute('aria-pressed',String(i === person)))
+    document.querySelectorAll('.take').forEach(el => el.textContent = (person ? 'Zhou' : 'Lin')+'-movement.avi')
+    // Keep the same crop on both sides. Match the fixed camera and
+    // approximate travel times of movementTake(), never a detected foot.
+    const progress = Math.max(0,Math.min(1,(index-38)/70))
+    get('views').style.setProperty('--track',(100*progress)+'%')
+    get('error').hidden = true
+    get('counter').textContent = '第 '+String(index).padStart(3,'0')+' 帧'
+    get('time').textContent = (index/24).toFixed(2)+' / 7.00 秒'
+    get('prev').disabled = index === 0
+    get('next').disabled = index === last
+    let active = 0
+    marks.forEach((button,i) => { if (index >= Number(button.dataset.frame)) active = i })
+    marks.forEach((button,i) => button.setAttribute('aria-pressed',String(i === active)))
+    get('cue').textContent = cues[active]
+    if (index === last) play(false)
+    else if (!running) get('playLabel').textContent = '播放'
+  } catch {
+    if (index === target && person === actor) {
+      play(false)
+      get('error').hidden = false
+      get('error').textContent = '第 '+index+' 帧未能解码。请检查导出的网页是否完整。'
+    }
+  } finally {
+    loading = false
+    if (target !== index || actor !== person) present()
+  }
+}
+function seek(frame) {
+  target = Math.max(0,Math.min(last,frame))
+  get('bar').value = target
+  present()
+}
+function update(now) {
+  if (!running) return
+  if (!loading && now >= due) {
+    if (shown === last) return play(false)
+    seek(shown+1)
+    due = Math.max(now,due+interval())
+  }
+  tick = requestAnimationFrame(update)
+}
+function play(on) {
+  cancelAnimationFrame(tick)
+  running = on
+  get('playLabel').textContent = on ? '暂停' : shown === last ? '重播' : '播放'
+  get('play').setAttribute('aria-pressed',String(on))
+  if (!on) return
+  if (target === last) seek(0)
+  due = performance.now()+interval()
+  tick = requestAnimationFrame(update)
+}
+function inspect(frame) {
+  play(false)
+  seek(frame)
+}
+get('play').onclick = () => play(!running)
+actors.forEach(button => button.onclick = () => {
+  actor = Number(button.dataset.actor)
+  present()
+})
+get('prev').onclick = () => inspect(target-1)
+get('next').onclick = () => inspect(target+1)
+get('bar').oninput = () => inspect(Number(get('bar').value))
+get('slow').onclick = () => {
+  slow = !slow
+  get('slow').setAttribute('aria-pressed',String(slow))
+  due = performance.now()+interval()
+}
+get('zoom').onclick = () => {
+  const close = get('views').classList.toggle('close')
+  get('zoom').setAttribute('aria-pressed',String(close))
+  get('zoom').textContent = close ? '完整画幅' : '脚部放大'
+}
+marks.forEach(button => button.onclick = () => inspect(Number(button.dataset.frame)))
+document.onkeydown = event => {
+  if (event.altKey || event.ctrlKey || event.metaKey) return
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') inspect(target + (event.key === 'ArrowLeft' ? -1 : 1))
+  else if (event.key === ' ') {
+    if (!event.repeat) play(!running)
+  } else return
+  event.preventDefault()
+}
+document.onvisibilitychange = () => { if (document.hidden) play(false) }
+if (samples.length === 4*(last+1)) seek(0)
+else {
+  get('error').hidden = false
+  get('error').textContent = '此文件尚未完整嵌入四段试镜，请打开导出的对照页。'
+}
+</script>
+</body>
+</html>

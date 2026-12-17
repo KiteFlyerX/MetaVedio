@@ -25,13 +25,13 @@
 .EXAMPLE
     .\scripts\check-likeness.ps1 | Format-Table -AutoSize
 .EXAMPLE
-    .\scripts\check-likeness.ps1 -Current out\test-EXAMPLE -Previous out\before-layer -FromAvi -Verbose
+    .\scripts\check-likeness.ps1 -Current out\test-EXAMPLE -Previous out\before-stride -FromAvi -Verbose
 .EXAMPLE
     .\scripts\check-likeness.ps1 -Actor Lin -Previous out\before-identity -Current out\before-joint -FromAvi
 .EXAMPLE
     .\scripts\check-likeness.ps1 -Current out\review -Packaged -IncludeMatch
 .EXAMPLE
-    .\scripts\check-likeness.ps1 -FromAvi -Previous out\before-layer -Current out\test-EXAMPLE -ReportDirectory out\review
+    .\scripts\check-likeness.ps1 -FromAvi -Previous out\before-stride -Current out\test-EXAMPLE -ReportDirectory out\review
 #>
 [CmdletBinding()]
 param(
@@ -48,7 +48,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if (!$References) { $References = "$PSScriptRoot\..\out" }
-if (!$Previous) { $Previous = "$PSScriptRoot\..\out\before-layer" }
+if (!$Previous) { $Previous = "$PSScriptRoot\..\out\before-stride" }
 if (!$Current) { $Current = "$PSScriptRoot\..\out" }
 if ($Packaged -and $FromAvi) { throw 'The portable package contains extracted frames only.' }
 if ($ReportDirectory -and !$FromAvi) { throw 'ReportDirectory requires -FromAvi.' }
