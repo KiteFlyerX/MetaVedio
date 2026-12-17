@@ -88,18 +88,23 @@ static void speak(Expression *e,const WCHAR *line,float t,float seconds,float ga
     Mouth next=k+1<slots?articulation(line[(k+1)*n/slots]):(Mouth){0};
     // Anticipate the next vowel with the lips. Briefly close for a
     // bilabial, then lower the jaw. Pauses retain a closed centre.
-    float before=.5f*ease((.34f-phase)/.34f),after=.5f*ease((phase-.66f)/.34f);
+    // A single cubic crosses each syllable boundary. Two separate
+    // half-curves would stop and restart the lips at every boundary.
+    float before=ease(.5f-phase/.91f),after=ease(.5f+(phase-1)/.91f);
     float now=1-before-after;
-    float accent=.48f+.52f*sine(PI*phase);
-    float contact=cur.closure*ease((.42f-phase)/.28f)+next.closure*ease((phase-.79f)/.21f);
-    float envelope=ease(t*14)*ease((1-t)*14);
+    float beat=sine(PI*phase);
+    float accent=.69f+.31f*beat*beat;
+    float contact=cur.closure*ease((.47f-phase)/.405f)+next.closure*ease((phase-.56f)/.42f);
+    // Measure phrase attack and release in seconds. A short response
+    // still needs time to open and a long one must not fade for seconds.
+    float envelope=ease(t*seconds/.126f)*ease((1-t)*seconds/.173f);
     e->jaw=clamp((prev.open*before+cur.open*now+next.open*after)*accent*
         (1-contact)*gain*envelope,0,1);
     e->spread=(prev.spread*before+cur.spread*now+next.spread*after)*envelope;
     e->round=(prev.round*before+cur.round*now+next.round*after)*envelope;
     e->press=clamp(contact,0,1)*envelope;
     Vec tongue=lingual(line[k*n/slots]);
-    if(k+1<slots)tongue=mixV(tongue,lingual(line[(k+1)*n/slots]),ease((phase-.51f)*1.8f));
+    if(k+1<slots)tongue=mixV(tongue,lingual(line[(k+1)*n/slots]),ease((phase-.42f)/.58f));
     e->tongueUp=tongue.x*envelope*(1-.72f*contact);
     e->tongueFront=tongue.y*envelope;
 }
@@ -181,7 +186,7 @@ static void fixation(Expression *e,const Project *p,int i,int frame,Pose pose){
         int target=hearing?b->actor:b->target>0?b->target:p->reactions[j].next;
         if(target<=0||target==role)continue;
         float dt=(float)(minI(frame,b->last)-b->first)/p->fps;
-        float eyes=ease((dt-(hearing?.063f:.022f))/.108f);
+        float eyes=ease((dt-(hearing?.063f:.022f))/(hearing?.183f:.159f));
         float head=ease((dt-(hearing?.159f:.105f))/.34f);
         float release=ease((.72f-past)/.48f);
         attend(e,p,i,frame,pose,target,eyes*eyeRemaining*release,head*neckRemaining*release,hearing);
@@ -250,7 +255,7 @@ Expression expressionAt(const Project *p,int index,int frame,Pose pose,const Bea
         // Crossfade from the previous reaction across consecutive turns.
         // Very short beats return only the fraction they reached on screen.
         float attack=ease((minI(frame,b->last)-b->first)*rate*3.1f);
-        float fade=ease(1-(frame-b->last)*rate/1.3f);
+        float fade=ease((1.3f-(frame-b->last)*rate)/1.07f);
         float strength=gain*attack*fade*remaining;
         Affect a=emotion(r->mood,b);
         e.smile+=a.smile*strength;
@@ -268,17 +273,20 @@ Expression expressionAt(const Project *p,int index,int frame,Pose pose,const Bea
         float weight=ease(t*7)*ease((1-t)*7);
         if(beat->actor==role){
             float seconds=duration-delay;
-            float spoken=clamp((t*duration-delay)/seconds,0,1);
+            float elapsed=t*duration-delay;
+            float spoken=clamp(elapsed/seconds,0,1);
             float press=e.press;
+            e.press=0;
             speak(&e,beat->line,spoken,seconds,gain);
-            e.press=clamp(e.press+press*(1-e.jaw)*ease(spoken*12),0,1);
+            e.press=clamp(e.press+press*(1-e.jaw),0,1);
             // Anticipation at the mouth and delayed mass in the cheek.
             // Evaluate in time rather than sampling previous rendered frames.
             Expression prior={0},next={0};
-            speak(&prior,beat->line,spoken-.067f/seconds,seconds,gain);
-            speak(&next,beat->line,spoken+.046f/seconds,seconds,gain);
-            e.cheekLoad=weight*(.68f*prior.jaw+.32f*e.jaw);
-            e.lipLead=weight*clamp(next.round+.74f*next.press,0,1);
+            speak(&prior,beat->line,(elapsed-.067f)/seconds,seconds,gain);
+            speak(&next,beat->line,(elapsed+.058f)/seconds,seconds,gain);
+            float settle=ease((duration-t*duration)/.102f);
+            e.cheekLoad=settle*(.68f*prior.jaw+.32f*e.jaw);
+            e.lipLead=ease(t*duration/.074f)*clamp(next.round+.74f*next.press,0,1);
             e.brow+=.14f*e.jaw;
         }
         if(*beat->line&&(beat->actor==role||e.focusMeters>0)){
@@ -299,13 +307,15 @@ Expression expressionAt(const Project *p,int index,int frame,Pose pose,const Bea
             float time=frame*rate;
             float search=e.focusMeters>0?.52f:1;
             e.gazeX+=weight*search*.43f*glance(seed,time);
-            e.gazeZ+=weight*search*.21f*glance(seed^0x13acu,time)-9*e.pitch;
+            e.gazeZ+=weight*search*.21f*glance(seed^0x13acu,time);
             e.brow+=weight*(listening?.072f*release:.088f*accent);
             e.flare=weight*(.44f*e.jaw+.21f*e.smile+.19f*accent+.08f*sine(3.7f*time));
         }
     }
     e.gazeX=clamp(e.gazeX,-3.8f,3.8f);
-    e.gazeZ=clamp(e.gazeZ,-2.1f,2.1f);
+    // The final nod may outlive its line. Release its counter-rotation
+    // with the neck instead of dropping it at the subtitle boundary.
+    e.gazeZ=clamp(e.gazeZ-9*e.pitch,-2.1f,2.1f);
     float lead=.06f*side*(.55f+.45f*sine(frame*rate*5))+.10f*e.asymmetry;
     actuate(&e,lead);
     return e;
@@ -435,7 +445,23 @@ Vec expressPoint(const Expression *e,const FacialFrame *face,Vec rest,float rowZ
     return add(add(rest,mul(jawMove,1-front)),mul(move,.001f*front));
 }
 
+static BOOL speechContinuity(void){
+    // Compare both sides of an exact syllable boundary. The tongue
+    // must arrive at the new target without snapping the final step.
+    Expression a={0},b={0},c={0};
+    speak(&a,L"我你",.49999f,1,1);
+    speak(&b,L"我你",.50001f,1,1);
+    speak(&c,L"啊妈",.5f,1,1);
+    if(magnitude(a.tongueFront-b.tongueFront)>.001f||
+       magnitude(a.tongueUp-b.tongueUp)>.001f||c.jaw||c.press<.99f)return FALSE;
+    Expression first={0},last={0},peak={0};
+    speak(&first,L"啊",1.f/12,.5f,1);
+    speak(&last,L"啊",11.f/12,.5f,1);
+    speak(&peak,L"啊",.5f,.5f,1);
+    return first.jaw<.25f&&last.jaw<first.jaw&&peak.jaw>.8f;
+}
 BOOL muscleTest(void){
+    if(!speechContinuity())return FALSE;
     Features f={111,10,15,70,14,36,23,12,0,0};
     Vec corner=vec(.023f,.066f,.036f);
     Rig rig={0};Shape shape={0};FacialFrame face;

@@ -118,9 +118,46 @@ static float visibleCue(const Project *p,int i,const Beat *b,int frame,Pose pose
     if(r2>81||turn(offset,-pose.angle).y<=0||!canObserve(p,frame,a,d))return 0;
     return fade((81-r2)/28);
 }
+typedef struct {float alarm,comfort,uneasy;} Tone;
+static Tone heardTone(const Project *p,int i,int j,float reserve){
+    const Beat *b=p->drama.beats+j;
+    float memory=recallAt(p,i,j,b->line);
+    float question=has(b->line,L"？")||has(b->line,L"?")||has(b->line,L"؟")||has(b->line,L"¿")?1.f:0;
+    float sharp=has(b->line,L"！")||has(b->line,L"!")||has(b->line,L"¡")||has(b->line,L"生气")?1.f:0;
+    float gentle=has(b->line,L"谢谢")||has(b->line,L"太好")||has(b->line,L"thank")||
+        has(b->line,L"merci")||has(b->line,L"gracias")||has(b->line,L"ありがとう")||
+        has(b->line,L"감사")||has(b->line,L"спасибо")||has(b->line,L"شكرا")?1.f:0;
+    sharp*=1-gentle;
+    float uneasy=clamp(memory+.22f*question+.29f*sharp+.41f*unease(b->line)+reserve,0,1);
+    return (Tone){sharp,clamp(gentle-memory,0,1),uneasy};
+}
+// Sample the reason for a hesitation at the end of the question. The
+// answer keeps that start time even after the reaction has faded or
+// either actor has walked away. Re-evaluate from immutable scene data.
+static float replyPause(const Project *p,int i,const Beat *reply,float reserve){
+    int role=p->obj[i].id;
+    if(!reply||reply->actor!=role||!*reply->line)return 0;
+    float amount=0;
+    for(int j=p->drama.count-1;j>=0;j--){
+        const Beat *b=p->drama.beats+j;
+        if(b->last>=reply->first)continue;
+        float gap=(float)(reply->first-b->last-1)/p->fps;
+        if(gap>=1.05f)break;
+        if(b->actor==role||!*b->line)continue;
+        int speaker=findObject(p,b->actor);
+        if(speaker<0)continue;
+        Vec to=stagePose(p,p->obj+i,b->last,NULL).position;
+        Vec from=stagePose(p,p->obj+speaker,b->last,NULL).position;
+        Vec d=sub(to,from);
+        float heard=fade((81-dot(d,d))/20)*(b->target==role?1.f:.67f);
+        if(!heard)continue;
+        amount+=heard*heardTone(p,i,j,reserve).uneasy*fade(1-gap/1.05f);
+    }
+    return amount;
+}
 float microAct(Expression *e,const Project *p,int i,int frame,Pose pose,const Beat *beat,U32 seed){
     int role=p->obj[i].id;
-    float hold=0,stress=0,warm=0,answer=0,breath=0,startle=0;
+    float hold=0,stress=0,warm=0,breath=0,startle=0;
     float variant=(float)((seed>>5)&255)/255;
     float side=seed&8192?1.f:-1.f;
     float tempo=.88f+.22f*variant;
@@ -178,28 +215,17 @@ float microAct(Expression *e,const Project *p,int i,int frame,Pose pose,const Be
         Vec dist=sub(pose.position,position);
         float heard=fade((81-dot(dist,dist))/20)*directed;
         if(!heard)continue;
-        float memory=recallAt(p,i,j,b->line);
-        float question=has(b->line,L"？")||has(b->line,L"?")||has(b->line,L"؟")||has(b->line,L"¿")?1.f:0;
-        float sharp=has(b->line,L"！")||has(b->line,L"!")||has(b->line,L"¡")||has(b->line,L"生气")?1.f:0;
-        float gentle=has(b->line,L"谢谢")||has(b->line,L"太好")||has(b->line,L"thank")||
-            has(b->line,L"merci")||has(b->line,L"gracias")||has(b->line,L"ありがとう")||
-            has(b->line,L"감사")||has(b->line,L"спасибо")||has(b->line,L"شكرا")?1.f:0;
-        sharp*=1-gentle;
-        float uneasy=clamp(memory+.22f*question+.29f*sharp+.41f*unease(b->line)+reserve,0,1);
+        Tone tone=heardTone(p,i,j,reserve);
         float t=(dt-delay)*tempo;
-        startle+=heard*sharp*pulse(t,0,.10f,.03f,.44f)*.72f;
-        warm+=heard*clamp(gentle-memory,0,1)*pulse(t,.08f,.28f,.16f,.62f);
-        float weight=heard*uneasy*tail;
+        startle+=heard*tone.alarm*pulse(t,0,.10f,.03f,.44f)*.72f;
+        warm+=heard*tone.comfort*pulse(t,.08f,.28f,.16f,.62f);
+        float weight=heard*tone.uneasy*tail;
         stress+=weight*pulse(t,.05f,.25f,.27f,.69f);
-        float alarm=weight*fade((uneasy-.45f)/.29f);
+        float alarm=weight*fade((tone.uneasy-.45f)/.29f);
         e->avert+=alarm*pulse(t,.19f,.13f,.28f,.36f);
         e->swallow+=alarm*pulse(t,.56f,.21f,.04f,.31f);
         e->lidDrop+=alarm*pulse(t,.22f,.067f,.012f,.14f);
         breath+=alarm*pulse(t,.03f,.32f,.07f,.64f);
-        if(beat&&beat->actor==role&&beat->first>b->last&&*beat->line){
-            float gap=(float)(beat->first-b->last-1)/p->fps;
-            answer+=heard*uneasy*fade(1-gap/1.05f);
-        }
     }
     stress=clamp(stress,0,1);warm=clamp(warm,0,1);
     e->swallow=clamp(e->swallow,0,1);
@@ -207,10 +233,10 @@ float microAct(Expression *e,const Project *p,int i,int frame,Pose pose,const Be
     e->lidDrop=clamp(e->lidDrop,0,.86f);
     if(beat&&beat->actor==role&&*beat->line){
         float dt=(float)(frame-beat->first)/p->fps;
-        hold=clamp(hold+.27f*answer,0,.34f);
+        hold=clamp(hold+.27f*replyPause(p,i,beat,reserve),0,.34f);
         hold=clamp(hold,0,.28f*(beat->last-beat->first)/p->fps);
         breath+=pulse(dt,0,.13f,.03f,.33f)*hold*2.4f;
-        e->swallow*=1-fade((dt-hold+.06f)/.12f);
+        e->swallow*=1-fade((dt-hold+.03f)/.12f)*fade(dt/.09f);
     }
     startle=clamp(startle,0,1);
     breath=clamp(breath+.24f*stress+.16f*warm+.54f*startle,0,1);
@@ -292,6 +318,13 @@ BOOL responseTest(Project *p){
     Expression uneasy=expressionAt(p,a,15,pose,cue);
     Expression swallow=expressionAt(p,a,24,pose,cue);
     Expression late=expressionAt(p,a,41,pose,cue+1);
+    // The visual recoil of the speaker has died away before the last
+    // vowel. It must not re-time the syllables in mid-reply.
+    Expression onset={0},end={0};
+    float wait=microAct(&onset,p,a,38,pose,cue+1,11);
+    if(wait<.24f||microAct(&end,p,a,68,pose,cue+1,11)!=wait)return FALSE;
+    Expression again=expressionAt(p,a,41,pose,cue+1);
+    if(again.jaw!=late.jaw||again.press!=late.press||again.lipLead!=late.lipLead)return FALSE;
     if(uneasy.avert<.5f||uneasy.gazeZ>=calm.gazeZ||swallow.swallow<.55f||
        uneasy.inhalation<=calm.inhalation||quick.jaw<=late.jaw)return FALSE;
     p->drama.roles[a].memory[0]=0;
