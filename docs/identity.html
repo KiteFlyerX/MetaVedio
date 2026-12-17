@@ -50,6 +50,9 @@ section+section,footer{border-top:1px solid var(--line)}
 #acting .frame,#blink .frame,#performance .frame{aspect-ratio:16/9}
 #gaze{grid-template-columns:repeat(4,minmax(0,1fr));margin-top:18px}
 #gaze .frame{aspect-ratio:2}
+#layers .frame{aspect-ratio:8/3}
+#layers{margin-top:16px}
+#layers figcaption{display:grid;grid-template-columns:repeat(4,1fr);text-align:center;gap:0}
 #gaze img{position:absolute;width:230%;height:auto;top:50%;left:50%;transform:translate(-50%,-36%)}
 .transport{margin-top:18px;display:flex;align-items:center;gap:12px;background:#1c2425;padding:8px 12px;border-radius:5px}
 .transport button,#motionSwitch{padding:4px 10px;border-color:#485455;font-size:14px}
@@ -240,7 +243,7 @@ footer{padding-top:18px;gap:5px}
     <div class="group"><small id="motionFilm"></small><button id="motionSwitch">切换到林舟</button></div>
   </div>
   <div class="group"><button id="smileClip" aria-pressed="true">微笑 · 12–24 帧</button><button id="speechClip" aria-pressed="false">张口 · 146–158 帧</button></div>
-  <p>两版视频同步循环。拖动滑块暂停，按左右方向键逐帧看眼神、嘴形和发束的变化。</p>
+  <p>两版成片与本版面部结构同步播放。拖动滑块暂停，按左右方向键逐帧查看。结构图固定头部方向，方便观察下颌和脸颊的运动。</p>
   <div class="transport" id="motionBar">
     <button id="motionPlay" aria-controls="performance">播放</button>
     <input id="motionPosition" type="range" min="12" max="24" step="1" value="12" aria-label="同步查看两版演剧画面" aria-controls="performance">
@@ -251,6 +254,11 @@ footer{padding-top:18px;gap:5px}
     <figure><figcaption><h3>上版演剧</h3></figcaption><a class="frame"><img id="oldMotion" alt="上版演剧画面"></a></figure>
     <figure><figcaption><h3>本版演剧</h3></figcaption><a class="frame"><img id="newMotion" alt="本版演剧画面"></a></figure>
   </div>
+  <figure id="layers">
+    <figcaption><h3>颅骨与牙弓</h3><h3>表情肌与眼球</h3><h3>颊脂垫</h3><h3>皮肤曲面</h3></figcaption>
+    <a class="frame"><img id="layerMotion" alt="同一帧的四层面部结构"></a>
+  </figure>
+  <p class="hint">骨点与脂肪厚度由演员参数和照片轮廓估算。打开对应试镜工程，按 F2，选择「面部」后点击「拆开 +」，可旋转、隐藏部件并播放完整动作。</p>
 </section>
 <section id="emotion">
   <div class="line cap"><h2 id="emotionTitle">林夏 · 表情试镜</h2><small>独立渲染静帧</small></div>
@@ -301,7 +309,7 @@ function picture(id, file, alt, height=100, top=0, center=50) {
   image.onerror = () => {
     missing.add(id)
     el('missing').hidden = false
-    if (id === 'oldMotion' || id === 'newMotion') playMotion(false)
+    if (id === 'oldMotion' || id === 'newMotion' || id === 'layerMotion') playMotion(false)
   }
   image.onload = () => {missing.delete(id); el('missing').hidden = !missing.size}
   image.src = prefix + file
@@ -344,6 +352,7 @@ function showMotion(frame) {
   el('motionFrame').textContent = label
   picture('oldMotion','Old-'+file,actor.name+'上版 '+film+'.avi '+label)
   picture('newMotion',file,actor.name+'本版 '+film+'.avi '+label)
+  picture('layerMotion',actor.key+'-layers-'+motionFrame+'.png',actor.name+'面部结构 '+label)
 }
 function playMotion(play) {
   if (motionTimer !== null) clearInterval(motionTimer)
@@ -351,7 +360,7 @@ function playMotion(play) {
   el('motionPlay').textContent = play ? '暂停' : '播放'
   if (play) {
     motionTimer = setInterval(() => {
-      if (document.hidden || el('oldMotion').complete === false || el('newMotion').complete === false) return
+      if (document.hidden || ['oldMotion','newMotion','layerMotion'].some(id => el(id).complete === false)) return
       showMotion(motionFrame === start+12 ? start : motionFrame+1)
     },1000/(slow ? 6 : 24))
   }
