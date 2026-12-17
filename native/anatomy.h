@@ -10,9 +10,13 @@ typedef struct {
     // Excursion from the resting supports, in millimetres.
     float diaphragmDrop,sternumLift,ribExpansion,larynxLift,clavicleLift;
     float cervicalTurn,shoulderTurn;
+    BOOL faceOnly;
+    int hair;
+    float opening;
 } Anatomy;
 Anatomy anatomyAt(const Expression *e,int frame,int fps,int appearance);
 void oralStudy(Rig *rig,const Anatomy *body);
+void studySurface(Rig *rig,const Anatomy *body,int layer);
 void assemble(Rig *rig,const Anatomy *body);
 View studyCamera(const Inspection *view,float height,float width,int w,int h);
 void skeleton(Rig *rig,const Anatomy *body);

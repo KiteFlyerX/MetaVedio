@@ -563,6 +563,8 @@ static BOOL studyAction(int id,int x,int y){
     if(id>=STUDY_BONES&&id<=STUDY_ALL){
         static const U32 masks[]={BONES_MASK,MUSCLE_MASK,ORGAN_MASK,ALL_PARTS};
         *v=(Inspection){masks[id-STUDY_BONES],-1,0,v->yaw,v->pitch,1};
+    }else if(id==STUDY_FACE){
+        *v=(Inspection){FACE_MASK,-1,0,0,0,1};
     }else if(id>=STUDY_HIDE&&id<STUDY_HIDE+PART_COUNT){
         U32 mask=v->visible^PART_BIT(id-STUDY_HIDE);
         if(!mask){tell(L"至少保留一个部件。");return TRUE;}
@@ -902,6 +904,12 @@ BOOL drawTest(const WCHAR *path){
     if(!app.body.yaw||!app.body.pitch||app.body.selected!=HEART)return FALSE;
     dispatch(STUDY_BACK,0,0);
     if(app.body.visible!=MUSCLE_MASK||app.body.explode)return FALSE;
+    dispatch(STUDY_FACE,0,0);
+    for(int n=0;n<4;n++)dispatch(STUDY_OPEN,0,0);
+    paint();GdiFlush();
+    if(app.body.visible!=FACE_MASK||!bitmap(L"FaceLayers.bmp",app.w,app.h,app.image))return FALSE;
+    dispatch(STUDY_CHOOSE+CHEEK_FAT,0,0);dispatch(STUDY_BACK,0,0);
+    if(app.body.visible!=FACE_MASK)return FALSE;
     SendMessageW(w,WM_KEYDOWN,VK_ESCAPE,0);
     if(app.studying||saved!=digest(&app.project,sizeof app.project))return FALSE;
     logLine(L"Inspector layers, orbit, explode, restore and project isolation PASS\r\n");

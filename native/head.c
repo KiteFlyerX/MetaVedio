@@ -1,4 +1,5 @@
 #include "oral.h"
+#include "anatomy.h"
 
 // Each section is an elliptical cross-section of a continuous swept mesh.
 // t is the distance along its axis; front is a shift in the sagittal plane.
@@ -370,12 +371,52 @@ static void facialRing(Rig *r,FacePoint *ring,int sides,float z,int longHair,flo
         ring[i].neutral=vec(rest.x*1000,rest.y*1000,z*1000);
     }
 }
-static void fittedMesh(Rig *r,int longHair,int detail,float opening){
+enum { CLOSE_SIDES=160 };
+// An identical neutral equator locates the iris pivots for both views.
+void placeGlobes(Rig *head,int longHair,float opening,int sides){
+    static FacePoint equator[CLOSE_SIDES+1];
+    Makeup *m=head->makeup;
+    if(!m||sides<1||sides>CLOSE_SIDES)return;
+    fitEyes(head,opening);
+    facialRing(head,equator,sides,head->features->eyeZ*.001f,longHair,opening,FALSE);
+    for(int i=1;i<=sides;i++)if(equator[i].neutral.y>29)
+        anchorEye(m,equator[i-1].neutral,equator[i].neutral);
+}
+// The outer and deep surfaces collapse onto a common perimeter where
+// thickness vanishes. No extra mesh is kept during a film render.
+typedef struct {Vertex outer,inner;float depth;} PadSample;
+static void showPad(Rig *r,FacePoint *ring,FacePoint *prev,FacePoint *next,int sides,BOOL connect){
+    static PadSample prior[CLOSE_SIDES+1];
+    PadSample left={0},corner={0};
+    for(int i=0;i<=sides;i++){
+        Vec q=ring[i].neutral;
+        float depth=fatDepth(r->face->side+(q.x>0),q);
+        float z=q.z-r->features->lipZ;
+        float lateral=eased((absF(q.x)-r->features->mouth+1)/8);
+        depth*=lateral+(1-lateral)*eased((absF(z)-2)/12);
+        Vec u=sub(ring[i<sides?i+1:1].posed,ring[i?i-1:sides-1].posed);
+        Vec v=sub(next[i].posed,prev[i].posed);
+        Vec normal=unit(cross(v,u));
+        Vec p=sub(ring[i].posed,mul(normal,.0016f));
+        Vec deep=sub(p,mul(normal,.001f*depth));
+        PadSample now={sample(r,p,normal,0,0),sample(r,deep,mul(normal,-1),0,0),depth};
+        PadSample above=prior[i];
+        float sum=now.depth+above.depth+corner.depth+left.depth;
+        if(connect&&i&&sum>.001f){
+            U32 tint=mixColor(0xb67030,0xffdf85,(int)clamp(sum*11,0,255));
+            emit(r,corner.outer,above.outer,now.outer,tint,SOLID);
+            emit(r,corner.outer,now.outer,left.outer,tint,SOLID);
+            emit(r,corner.inner,now.inner,above.inner,tint,SOLID);
+            emit(r,corner.inner,left.inner,now.inner,tint,SOLID);
+        }
+        corner=above;left=prior[i]=now;
+    }
+}
+static void fittedMesh(Rig *r,int longHair,int detail,float opening,int layer){
     const Features *f=r->features;
     Makeup *m=r->makeup;
     // prepareHead has fitted the shared cranial frame.
-    fitEyes(r,opening);
-    if(m->grain.pixels){
+    if(m&&m->grain.pixels&&layer<0){
         // Front UVs decrease along local X and Z. Keep both tangent
         // directions aligned with the actor through head tilt and nod.
         Vec tx=vec(m->grain.mirror?-1.f:1.f,0,0),tz=vec(0,0,1);
@@ -390,7 +431,6 @@ static void fittedMesh(Rig *r,int longHair,int detail,float opening){
     float cuts[]={-.003f,l,l,e-aperture,e+aperture,.232f};
     // Spend the extra tessellation only where a pixel can resolve it.
     // The same fitted field and neutral UVs drive every level.
-    enum { CLOSE_SIDES=160 };
     BOOL close=detail==2&&r->projectedHead>=210;
     int sides=close?CLOSE_SIDES:detail==2?112:detail?56:32;
     int divisions[]={close?35:detail==2?24:9,1,close?56:detail==2?38:16,
@@ -399,11 +439,7 @@ static void fittedMesh(Rig *r,int longHair,int detail,float opening){
     // samples, then compute normals from the corrected surface.
     static FacePoint raw[3][CLOSE_SIDES+1],rings[3][CLOSE_SIDES+1];
     static Vertex prior[CLOSE_SIDES+1];
-    // Both lids need their globe centre before the first inferior row.
-    // Sample the neutral equator once, independently of blink and gaze.
-    facialRing(r,rings[0],sides,e,longHair,opening,FALSE);
-    for(int i=1;i<=sides;i++)if(rings[0][i].neutral.y>29)
-        anchorEye(m,rings[0][i-1].neutral,rings[0][i].neutral);
+    if(m)placeGlobes(r,longHair,opening,sides);
     int seam=divisions[0]+1,row=0;
     int bottom=seam+divisions[2],top=bottom+divisions[3];
     int rows=0;
@@ -431,9 +467,13 @@ static void fittedMesh(Rig *r,int longHair,int detail,float opening){
             if(!k)continue;
             int n=k-1;
             FacePoint *ring=rings[n%3];
-            if(n==seam)oralCavity(r,rings[(n+2)%3],ring,sides,close);
+            if(n==seam&&layer<0)oralCavity(r,rings[(n+2)%3],ring,sides,close);
             FacePoint *prev=!n||n==seam?ring:rings[(n+2)%3];
             FacePoint *next=n==rows||n==seam-1?ring:rings[(n+1)%3];
+            if(layer==CHEEK_FAT){
+                showPad(r,ring,prev,next,sides,n&&n!=seam);
+                continue;
+            }
             Vertex left={0},corner={0};
             for(int i=0;i<=sides;i++){
                 Vec du=sub(ring[i==sides?1:i+1].posed,ring[i?i-1:sides-1].posed);
@@ -441,7 +481,7 @@ static void fittedMesh(Rig *r,int longHair,int detail,float opening){
                 Vec uv=ring[i].neutral;
                 Vec normal=cross(dv,du);
                 Vertex v=sample(r,ring[i].posed,normal,uv.x,uv.y);
-                if(uv.y>25&&v.light>0){
+                if(layer<0&&uv.y>25&&v.light>0){
                     // The dry cheek has a broader, dimmer reflection than
                     // the T-zone. Follow the deformed normal and the camera.
                     if(r->nodCos)normal=headRotation(r,normal);
@@ -464,19 +504,37 @@ static void fittedMesh(Rig *r,int longHair,int detail,float opening){
                         v.sheen+=wet*rim*eased(v.light*4)*(.28f/sq(1+4*slope)+.72f/sq(1+36*slope));
                     }
                 }
-                v.bounce=uv.z;
-                if(i&&close&&(n==top||n==bottom)&&uv.y>29)
+                if(layer<0)v.bounce=uv.z;
+                if(layer<0&&i&&close&&(n==top||n==bottom)&&uv.y>29)
                     lidLashes(r,ring[i-1].posed,ring[i].posed,n==top,i);
                 if(i&&n&&n!=seam){
                     int mat=n>bottom&&n<=top?CORNEA_MAP:FACE_MAP;
-                    emit(r,corner,prior[i],v,0,mat);
-                    emit(r,corner,v,left,0,mat);
+                    U32 tint=0;
+                    BOOL lid=FALSE;
+                    if(layer==FACE_SKIN){
+                        if(mat==CORNEA_MAP&&uv.y>29){
+                            float x=absF(.5f*(ring[i-1].neutral.x+uv.x));
+                            float centre=m?m->eyeCenter:31*ratio(r->shape->eyes);
+                            float t=(n-bottom-.5f)/(top-bottom);
+                            lid=sq((x-centre)/13.7f)+sq(2*t-1)<1;
+                        }
+                        mat=SOLID;tint=0xd49e80;
+                    }
+                    if(!lid){
+                        emit(r,corner,prior[i],v,tint,mat);
+                        emit(r,corner,v,left,tint,mat);
+                    }
                 }
                 if(n)corner=prior[i];
                 prior[i]=v;left=v;
             }
         }
     }
+}
+void studySurface(Rig *rig,const Anatomy *body,int layer){
+    rig->origin=world(rig,vec(0,0,1.553f));
+    rig->projectedHead=360;
+    fittedMesh(rig,body->hair,2,body->opening,layer);
 }
 // The eyelids meet along the same curved surface. Iris coordinates are in
 // metres relative to the pupil, so the upper lid can occlude it mid-blink.
@@ -1438,7 +1496,7 @@ void faceDetails(Rig *r,int longHair,int detail,U32 skin,U32 hair,float opening)
     if(r->makeup){
         FacialFrame frame;
         prepareHead(r,longHair,&frame);
-        fittedMesh(r,longHair,detail,opening);
+        fittedMesh(r,longHair,detail,opening,-1);
         r->face=NULL;
     }
     else headMesh(r,longHair,skin,detail);

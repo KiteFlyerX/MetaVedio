@@ -3,7 +3,7 @@
 // Local dimensions in millimetres, with a separate origin for each
 // selectable part. Only the final position is converted to metres.
 enum {
-    IVORY=0xeddcb7, JOINT=0xd8c69f, ENAMEL=0xfff5d9, CARTILAGE=0xaec5c5,
+    IVORY=0xeddcb7, JOINT=0xd8c69f, CARTILAGE=0xaec5c5,
     FASCIA=0xeab99e, RED=0xae493d, DARK_RED=0x80342f, LIGHT_RED=0xbe5944
 };
 typedef struct {Vec p;float w,d;} Ring;
@@ -19,7 +19,8 @@ static void pin(Rig *r,Vec a,Vec b,float w,float d,U32 c){
 // to the wall, even around its posterior angle. Normals also include
 // the longitudinal gradient of the elliptical section.
 static void sweep(Rig *r,const Ring *path,int n,Vec wide,int sides,U32 color,BOOL fibre){
-    Vertex prev[21];
+    Vertex prev[33];
+    if(sides<3||sides>=COUNT(prev))return;
     for(int j=0;j<n;j++){
         Ring a=path[maxI(0,j-1)],b=path[minI(n-1,j+1)],q=path[j];
         Vec chord=sub(b.p,a.p),axis=unit(chord);
@@ -183,34 +184,96 @@ static void basin(Rig *r){
         bulge(r,vec(s*92,1,923),22,28,29,JOINT);
     }
 }
-static void skull(Rig *r,float jaw){
-    Ring cap[]={ring(vec(0,-21,1594),37,43),ring(vec(0,-27,1615),55,61),
-        ring(vec(0,-32,1650),66,75),ring(vec(0,-32,1683),70,82),
-        ring(vec(0,-20,1703),72,92),ring(vec(0,-17,1744),74,88),
-        ring(vec(0,-21,1774),60,70),ring(vec(0,-24,1788),36,44),ring(vec(0,-27,1793),1,1)};
-    sweep(r,cap,COUNT(cap),vec(1,0,0),20,IVORY,FALSE);
-    bulge(r,vec(0,58,1625),34,22,22,IVORY);
-    for(int k=-1;k<=1;k+=2){
-        float s=(float)k;
-        Ring orbit[19];
-        for(int j=0;j<=18;j++){
-            float a=2*PI*j/18;
-            orbit[j]=ring(vec(s*(31+25*cosine(a)),65-12*cosine(a),1670+21*sine(a)),6,6);
+static Vec mandiblePoint(const Rig *r,Vec p){
+    return mul(jawPoint(&r->expression,metres(p)),1000);
+}
+static Vec condyle(const FacialFrame *face,int j){
+    Vec p=face->hinge;
+    p.x=face->side[j].temple.x;
+    return p;
+}
+static void skull(Rig *r){
+    const FacialFrame *face=r->face;
+    r->origin=world(r,vec(0,0,1.553f));
+    float brow=(float)(r->features->eyeZ+r->features->brow);
+    float w=.5f*(face->side[1].temple.x-face->side[0].temple.x)+8;
+    Ring cap[]={ring(vec(0,-21,41),28,36),ring(vec(0,-27,62),42,51),
+        ring(vec(0,-32,97),w-12,64),ring(vec(0,-30,brow-8),w-6,72),
+        ring(vec(0,-20,brow+8),w-3,83),ring(vec(0,-17,164),w,84),
+        ring(vec(0,-19,190),w-6,76),ring(vec(0,-18,209),w-21,57),
+        ring(vec(0,-20,220),29,36),ring(vec(0,-21,224),1,1)};
+    sweep(r,cap,COUNT(cap),vec(1,0,0),28,IVORY,FALSE);
+    Vec lip=face->lip,chin=face->chin;
+    float arch=clamp((float)r->features->mouth,21,26);
+    bulge(r,add(lip,vec(0,-25,14)),arch+4,13,13,IVORY);
+    for(int j=0;j<2;j++){
+        const FaceSide *s=face->side+j;
+        float k=j?1.f:-1.f;
+        Ring orbit[25];
+        float radius=clamp(k*s->orbit.x-8,17,23);
+        for(int i=0;i<COUNT(orbit);i++){
+            float a=2*PI*i/(COUNT(orbit)-1),u=cosine(a),v=sine(a);
+            Vec p=add(s->orbit,vec(k*radius*u,-5-11*u,18*v+1.7f*u));
+            orbit[i]=ring(p,5+v,4.3f+.7f*v);
         }
-        sweep(r,orbit,19,vec(0,1,0),8,IVORY,FALSE);
-        bulge(r,vec(s*45,48,1646),17,19,15,IVORY);
-        pin(r,vec(60*s,-8,1655),vec(54*s,48,1646),9,10,JOINT);
-        pin(r,vec(s*5,75,1686),vec(s*10,87,1652),6,5,IVORY);
-        pin(r,vec(s*11,86,1652),vec(s*18,72,1630),4,8,IVORY);
-        Ring mandible[]={ring(vec(s*54,4,1640),10,11),ring(vec(s*51,3,1605),8,17),
-            ring(vec(s*46,6,1582-8*jaw),11,17),ring(vec(s*29,53-5*jaw,1579-13*jaw),10,13),
-            ring(vec(0,70-6*jaw,1577-15*jaw),11,15)};
-        sweep(r,mandible,5,vec(1,0,0),10,IVORY,FALSE);
-        for(int j=0;j<7;j++){
-            float a=(j+.5f)*.2f;
-            float x=s*30*sine(a),y=45+34*cosine(a);
-            bulge(r,vec(x,y,1605),4.2f,5,7,ENAMEL);
-            bulge(r,vec(x*.94f,y-3-6*jaw,1593-15*jaw),4,5,7,ENAMEL);
+        sweep(r,orbit,COUNT(orbit),vec(0,1,0),9,IVORY,FALSE);
+        Vec cheek=add(s->malar,vec(-k,-10,0));
+        bulge(r,cheek,13,11,12,IVORY);
+        Vec join=condyle(face,j);
+        pin(r,add(join,vec(0,0,8)),cheek,6,8,JOINT);
+        pin(r,add(cheek,vec(-4*k,0,0)),add(lip,vec(k*arch,-25,11)),10,8,IVORY);
+        Vec bridge=add(face->nasal,vec(6*k,-8,0));
+        pin(r,add(s->orbit,vec(6*k-s->orbit.x,2,13)),bridge,5,4,IVORY);
+        pin(r,bridge,add(lip,vec(k*r->features->wing,-21,15)),3,7,IVORY);
+        Vec front=add(chin,vec(0,-4,0));
+        Vec side=vec(k*arch,lip.y-26,front.z+2);
+        Ring jaw[]={ring(join,7,9),ring(mixV(join,s->angle,.5f),6,14),
+            ring(s->angle,8,13),ring(mixV(s->angle,side,.62f),7,11),
+            ring(side,8,10),ring(add(mixV(side,front,.56f),vec(4*k,5,0)),8,9),ring(front,8,9)};
+        for(int i=0;i<COUNT(jaw);i++)jaw[i].p=mandiblePoint(r,jaw[i].p);
+        sweep(r,jaw,COUNT(jaw),vec(1,0,0),12,IVORY,FALSE);
+        bulge(r,jaw[0].p,9,7,6,JOINT);
+    }
+}
+// Show the same attachment lines used by the skin solver. A common
+// commissure moves under the combined pull of all three corner muscles.
+static void facialMuscles(Rig *r){
+    const FacialFrame *face=r->face;
+    r->origin=world(r,vec(0,0,1.553f));
+    for(int j=0;j<2;j++){
+        const FaceSide *s=face->side+j;
+        float k=j?1.f:-1.f;
+        Vec angle=mandiblePoint(r,s->angle);
+        Vec arch=add(s->malar,vec(k*7,-20,0));
+        Vec cheek=add(mixV(arch,angle,.5f),vec(k*8,4,0));
+        belly(r,arch,cheek,angle,10,6,RED);
+        for(int i=0;i<FACE_LINES;i++){
+            const FaceLine *line=s->line+i;
+            Vec origin=line->origin;
+            if(i==LOWER_LINE)origin=mandiblePoint(r,origin);
+            Vec v=add(line->insertion,musclePull(s,line->insertion));
+            v.y-=3;
+            float stretch=1-line->travel/line->length;
+            Vec middle=add(mixV(origin,v,.5f),vec(1.5f*k,3,0));
+            belly(r,origin,middle,v,4.4f/root(stretch),2.1f,i%2?RED:LIGHT_RED);
+        }
+        float squeeze=r->expression.muscle[j].orbital;
+        Ring band[29];
+        for(int i=0;i<COUNT(band);i++){
+            float a=2*PI*i/(COUNT(band)-1),x=cosine(a),z=sine(a);
+            Vec v=vec(k*(21-2*squeeze)*x,3-7*x,(13-2*squeeze)*z+x);
+            band[i]=ring(add(s->orbit,v),2,4.5f+.5f*squeeze);
+        }
+        sweep(r,band,COUNT(band),vec(0,1,0),8,RED,TRUE);
+        Vec brow=add(s->orbit,vec(0,-1,15+3*r->expression.muscle[j].frontalis));
+        belly(r,brow,add(brow,vec(-k*2,4,23)),add(brow,vec(-k*4,-9,51)),15,3,LIGHT_RED);
+        Vec corner=s->line[SMILE_LINE].insertion;
+        corner=add(corner,musclePull(s,corner));
+        for(int lower=0;lower<=1;lower++){
+            Vec p=add(face->lip,vec(0,-4,lower?-5.f:5.f));
+            if(lower)p=mandiblePoint(r,p);
+            Vec mid=add(mixV(p,corner,.5f),vec(0,1,lower?-3.f:3.f));
+            belly(r,p,mid,corner,4.5f,3,DARK_RED);
         }
     }
 }
@@ -300,10 +363,11 @@ static void muscles(Rig *r,float s,int group,const Anatomy *body){
 }
 void skeleton(Rig *rig,const Anatomy *body){
     Rig part;
+    if(organRig(&part,rig,body,FACE_MUSCLE))facialMuscles(&part);
     for(int id=SKULL;id<=LEG_MUSCLE;id++){
         if(!organRig(&part,rig,body,id))continue;
         switch(id){
-            case SKULL:skull(&part,body->jaw);break;
+            case SKULL:skull(&part);break;
             case SPINE:column(&part);break;
             case RIBS:cage(&part,body);break;
             case PELVIS:basin(&part);break;

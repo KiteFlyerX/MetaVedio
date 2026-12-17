@@ -196,10 +196,32 @@ void inspectBody(Surface *s,const Project *p,int actor,int frame,Inspection view
     body.explode=view.explode;body.selected=view.selected;
     Rig r={&moving,{0},{width,width,height},s->light,1,0,2,s->eye,TRUE,FALSE};
     r.expression=e;r.features=&p->faces[actor].features;r.shape=shape;
+    FacialFrame face;
+    Features features;
+    Makeup makeup;
+    body.faceOnly=(view.visible&~FACE_MASK)==0;
+    body.hair=obj->appearance;
+    if(view.visible&FACE_MASK){
+        if(bindMakeup(&makeup,p,actor,360))r.makeup=&makeup;
+        features=headFeatures(&r);r.features=&features;
+        prepareHead(&r,body.hair,&face);
+        U32 seed=r.makeup?(U32)r.makeup->frontId:(U32)obj->id;
+        body.opening=blinkAperture((float)frame/p->fps,seed,body.hair)*(1-e.lidDrop);
+    }
     for(int id=0;id<PART_COUNT;id++)if(view.visible&PART_BIT(id)){
         body.visible=PART_BIT(id);
         s->current=id+1;moving.count=0;
-        assemble(&r,&body);
+        Rig layer=r;
+        if(PART_BIT(id)&FACE_MASK){
+            layer.scale.x=shape->face?shape->face*.01f:(body.hair?.97f:1.012f);
+            layer.scale.y=shape->face?1:(body.hair?.96f:1);
+            if(layer.makeup&&id==GLOBES){
+                Rig head=layer;
+                head.origin=world(&layer,vec(0,0,1.553f));
+                placeGlobes(&head,body.hair,body.opening,160);
+            }
+        }
+        assemble(&layer,&body);
         castShadow(s,&moving,0);
         submit(s,&moving);
     }

@@ -93,6 +93,7 @@ typedef struct {
 } Rig;
 Features headFeatures(const Rig *r);
 void prepareHead(Rig *r,int longHair,FacialFrame *frame);
+void placeGlobes(Rig *head,int longHair,float opening,int sides);
 void lidLashes(Rig *r,Vec start,Vec end,int upper,int index);
 void fitEyes(Rig *r,float opening);
 void anchorEye(Makeup *m,Vec a,Vec b);

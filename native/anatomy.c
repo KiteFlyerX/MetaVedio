@@ -4,7 +4,8 @@ const WCHAR *const partNames[PART_COUNT]={
     L"颅骨与下颌",L"脊柱",L"肋骨与胸骨",L"骨盆",L"上肢骨",L"下肢骨",
     L"颈部肌群",L"躯干肌群",L"上肢肌群",L"下肢肌群",
     L"脑",L"咽喉与食管",L"双肺",L"心脏",L"膈肌",L"肝与胆囊",L"胃",
-    L"肠道",L"双肾与输尿管",L"胰与脾",L"膀胱",L"主要血管",L"眼球",L"牙弓与舌"
+    L"肠道",L"双肾与输尿管",L"胰与脾",L"膀胱",L"主要血管",L"眼球",L"牙弓与舌",
+    L"表情肌",L"颊脂垫",L"面部皮肤"
 };
 // Rest anchor and vertical framing diameter in metres for each study.
 // The offsets for disassembly are applied to the entire local frame.
@@ -21,17 +22,33 @@ static const Part parts[PART_COUNT]={
     {{-.048f,0,1.11f},.25f,{-.33f,.16f,.03f}},{{0,.018f,.996f},.35f,{-.35f,.08f,-.20f}},
     {{0,-.037f,1.02f},.39f,{.22f,-.27f,-.43f}},{{-.029f,-.011f,1.106f},.29f,{-.54f,0,-.13f}},
     {{0,.02f,.919f},.19f,{-.25f,.07f,-.42f}},{{0,0,1.27f},.98f,{0,-.46f,0}},
-    {{0,.068f,1.67f},.124f,{.22f,.09f,.29f}},{{0,.044f,1.592f},.115f,{.24f,.02f,.145f}}
+    {{0,.068f,1.67f},.124f,{.22f,.09f,.29f}},{{0,.044f,1.592f},.115f,{.24f,.02f,.145f}},
+    {{0,.044f,1.637f},.227f,{-.26f,.05f,.02f}},{{0,.054f,1.628f},.174f,{.46f,.07f,.29f}},
+    {{0,0,1.67f},.31f,{.53f,.03f,.01f}}
 };
+static Vec layerOffset(int id,BOOL faceOnly){
+    if(!faceOnly)return parts[id].offset;
+    float x=id==SKULL||id==DENTAL?3.f:id==FACE_MUSCLE||id==GLOBES?1.f:id==CHEEK_FAT?-1.f:-3.f;
+    return vec(x*.100f,0,0);
+}
 Anatomy anatomyAt(const Expression *e,int frame,int fps,int appearance){
     float t=(float)frame/maxI(1,fps);
-    float phase=1.64f*t+appearance;
-    float beat=1.22f*t+.12f*appearance;
+    // Bounded phase displacement, never t * current emotion. Seeking
+    // backwards or entering a reaction late cannot reset the heart.
+    float distress=clamp(.55f*e->inner-.42f*e->smile+.45f*e->avert,0,1);
+    float alert=clamp(.61f*e->inhalation+.40f*distress+.28f*e->swallow+
+        .26f*clamp(e->brow,0,1),0,1);
+    float ease=clamp(e->smile,0,1)*(1-alert);
+    float phase=1.64f*t+appearance+.17f*alert+.12f*ease;
+    float beat=1.22f*t+.12f*appearance+.061f*alert+.016f*sine(phase)-.018f*ease;
     float u=beat-(int)beat;
+    if(u<0)u++;
     Anatomy a={0};
     a.inhale=e->inhalation;
-    a.breath=clamp(.5f+.43f*sine(phase)+.39f*a.inhale,0,1);
-    a.pulse=u<.31f?sine(PI*u/.31f):0;
+    float rest=.5f+(.43f-.056f*distress)*sine(phase);
+    a.breath=clamp(rest+(1-rest)*.68f*a.inhale-rest*(.16f*e->swallow+.09f*ease),0,1);
+    float systole=u<.34f?sine(PI*u/.34f):0;
+    a.pulse=clamp(systole*systole*(.83f+.17f*alert-.08f*ease),0,1);
     a.swallow=e->swallow;a.jaw=e->jaw;
     a.diaphragmDrop=15*a.breath;
     a.ribExpansion=4*a.breath;
@@ -47,19 +64,22 @@ Anatomy anatomyAt(const Expression *e,int frame,int fps,int appearance){
 BOOL organRig(Rig *part,const Rig *rig,const Anatomy *body,int id){
     if(!(body->visible&PART_BIT(id)))return FALSE;
     *part=*rig;
-    part->origin=world(part,mul(parts[id].offset,body->explode));
+    part->origin=world(part,mul(layerOffset(id,body->faceOnly),body->explode));
     return TRUE;
 }
 static void eyeballs(Rig *r,const Anatomy *body){
     for(int k=-1;k<=1;k+=2){
-        Vec centre=vec(.031f*k,.067f,1.67f);
-        Vec direction=unit(vec(body->gazeX,10.9f,body->gazeZ));
+        const Iris *iris=r->makeup?r->makeup->iris+(k>0):NULL;
+        BOOL valid=iris&&iris->valid;
+        Vec pivot=valid?iris->center:r->face->side[k>0].orbit;
+        Vec centre=add(vec(0,0,1.553f),mul(pivot,.001f));
+        Vec direction=valid?iris->axis:unit(vec(body->gazeX,10.9f,body->gazeZ));
         Vec axis=add(centre,mul(direction,.0109f));
         Vec n=mul(direction,.001f);
         oval(r,centre,vec(.0121f,.0121f,.0121f),0xeadace,SOLID,40,28);
         rod(r,axis,add(axis,n),.0058f,.0055f,0x603b28,SOLID,32);
         rod(r,add(axis,n),add(axis,mul(n,1.43f)),.0024f,.0023f,0x160f0c,SOLID,28);
-        rod(r,centre,vec(.018f*k,.008f,1.667f),.0028f,.0021f,0xe9ba80,SOLID,14);
+        rod(r,centre,add(centre,vec(-.013f*k,-.052f,-.003f)),.0028f,.0021f,0xe9ba80,SOLID,14);
         for(int j=0;j<4;j++){
             Vec w=vec(cosine(j*PI*.5f),0,sine(j*PI*.5f));
             Vec attach=add(centre,mul(w,.0118f));
@@ -73,20 +93,27 @@ void assemble(Rig *rig,const Anatomy *a){
     if(a->visible&(PART_BIT(GLOBES)-PART_BIT(BRAIN)))viscera(rig,a);
     if(organRig(&part,rig,a,GLOBES))eyeballs(&part,a);
     if(organRig(&part,rig,a,DENTAL))oralStudy(&part,a);
+    for(int i=CHEEK_FAT;i<=FACE_SKIN;i++)if(organRig(&part,rig,a,i))studySurface(&part,a,i);
 }
 View studyCamera(const Inspection *v,float height,float width,int w,int h){
     BOOL single=v->selected>=0&&v->selected<PART_COUNT&&v->visible==PART_BIT(v->selected);
+    BOOL faceOnly=(v->visible&~FACE_MASK)==0;
     Vec centre=vec(0,0,.90f);
     float diameter=2.04f;
     if(single){
         const Part *p=parts+v->selected;
-        centre=add(p->centre,mul(p->offset,v->explode));diameter=p->span;
+        centre=add(p->centre,mul(layerOffset(v->selected,faceOnly),v->explode));diameter=p->span;
+    }else if(faceOnly){
+        centre.z=1.664f;
+        float spread=.86f*h/w;
+        diameter=.31f+v->explode*clamp(spread-.31f,.03f,.55f);
     }else if(!(v->visible&~ORGAN_MASK)){
         centre.z=1.30f;diameter=1.14f;
     }
-    if(!single){diameter+=.68f*v->explode;centre.z+=.10f*v->explode;}
+    if(!single&&!faceOnly){diameter+=.68f*v->explode;centre.z+=.10f*v->explode;}
     centre=vec(centre.x*width,centre.y*width,centre.z*height);
-    float range=diameter*2.07f*clamp((float)h/w,1,1.8f)*clamp(height,.94f,1.17f)/v->zoom;
+    float aspect=faceOnly&&!single?1:clamp((float)h/w,1,1.8f);
+    float range=diameter*2.07f*aspect*clamp(height,.94f,1.17f)/v->zoom;
     float pitch=v->pitch*DEG;
     Vec ray=turn(vec(0,cosine(pitch),sine(pitch)),v->yaw);
     // Keep the nearest geometry in front of the renderer's 75 mm near

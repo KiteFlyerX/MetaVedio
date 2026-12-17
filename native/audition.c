@@ -1,6 +1,7 @@
 #include "fit.h"
 #include "expression.h"
 #include "oral.h"
+#include "study.h"
 
 #define VERIFY(expr) do{if(!(expr)){logLine(L"FAILED audition " #expr L"\r\n");return 1;}}while(0)
 // Service fixtures, never active inside the editor. The optional --casting
@@ -354,6 +355,23 @@ static BOOL articulationTest(Surface *s,Project *p,int i,const WCHAR *stem){
     }
     if(gap<.5f)return FALSE;
     WCHAR file[64];
+    Inspection layers={FACE_MASK,-1,1,0,0,1};
+    inspectBody(s,p,i,peak,layers,1280,480);
+    wsprintfW(file,L"%s-layers.bmp",stem);
+    if(!bitmap(file,1280,480,s->pixels))return FALSE;
+    U32 visible=0;
+    for(int k=0;k<1280*480;k++)if(s->depth[k]&&s->ids[k])visible|=PART_BIT(s->ids[k]-1);
+    if(visible!=FACE_MASK)return FALSE;
+    for(int part=FACE_MUSCLE;part<=FACE_SKIN;part++){
+        layers=(Inspection){PART_BIT(part),part,0,24,0,1};
+        inspectBody(s,p,i,peak,layers,288,288);
+        U32 posed=digest(s->depth,288*288*4);
+        inspectBody(s,p,i,0,layers,288,288);
+        if(posed==digest(s->depth,288*288*4))return FALSE;
+        inspectBody(s,p,i,peak,layers,288,288);
+        if(posed!=digest(s->depth,288*288*4))return FALSE;
+    }
+    logLine(L"Fitted facial layers, cheek motion and reverse seek PASS\r\n");
     Camera *c=p->cam;
     float height=c->eye.z,fov=c->fov;
     c->eye.z-=.021f;c->fov=7.9f;

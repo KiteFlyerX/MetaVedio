@@ -41,6 +41,17 @@ static Vec column(const MouthFrame *f,float x){
     int j=minI((int)at,31);
     return mixV(f->slit[j],f->slit[j+1],at-j);
 }
+static float smoothStep(float x){
+    x=clamp(x,0,1);
+    return x*x*(3-2*x);
+}
+// Approximate the penumbra of the upper and lower lip under a broad
+// frontal fill. This component remains when the key misses the slit.
+static float softFill(const MouthFrame *f,Vec p){
+    Vec lip=column(f,p.x);
+    float width=.0011f+.29f*clamp(lip.y-p.y,0,.038f);
+    return smoothStep(.45f+(lip.z-p.z)/width)*smoothStep(.45f+(p.z-lip.x)/width);
+}
 // Trace to the lip in head space. A finite key gives a broader penumbra
 // at the tongue than at the incisors. Fill follows the visible solid angle.
 static float throughSlit(const MouthFrame *f,Vec p,float *fill){
@@ -102,6 +113,16 @@ static void lining(const MouthFrame *f,Vec low,Vec high,Vertex *v){
         v[j+3*d]=tissue(f,roof,vec(-x*.6f,0,-sign),.11f,0);
         Vec throat=add(lip,vec(-.30f*mid.x*open,-.038f*open,sign*.005f*vault));
         v[j+4*d]=tissue(f,throat,vec(-x,1,-sign),.08f,0);
+        // The wall at each commissure is nearby, unlike the deep
+        // pharynx visible in the centre. Return light from the folds
+        // of mucosa as the two lip edges approach contact.
+        float corner=1-smoothStep((high.z-low.z)*164);
+        float scatter=.05f+.235f*corner;
+        v[j].bounce+=.03f-.025f*corner;
+        v[j+d].bounce-=.085f+.03f*corner;
+        v[j+2*d].bounce+=scatter*.54f;
+        v[j+3*d].bounce+=scatter*.86f;
+        v[j+4*d].bounce+=scatter;
     }
 }
 // Elliptical dental arch. Upper teeth stay fixed to the maxilla. The
@@ -146,11 +167,22 @@ static void crown(const MouthFrame *f,float a,float b,int index,BOOL lower){
             Vec n=add(mul(axis,u*u*u),mul(front,v*v*v));
             n.z=sign*(j<2?-.48f:j>3?.27f:.05f);
             if(lower)n=sub(jawPoint(&r->expression,add(p,n)),jawPoint(&r->expression,p));
-            Vertex cur=tissue(f,hinge(f,p,lower),n,.48f*light,.16f);
-            cur.bounce-=.116f*u*u+(j<2?.066f:j>3?.088f:0);
-            cur.bounce+=.049f*v*(1-u*u)+.013f*sine(820*centre.x);
+            Vec posed=hinge(f,p,lower);
+            Vertex cur=tissue(f,posed,n,.44f*light,.19f);
+            // Curved enamel carries a wide reflection. Its incisal
+            // edge transmits more light and the narrow contacts less.
+            float fill=softFill(f,posed);
+            float face=clamp(v,0,1);
+            float contact=u*u*u*u;
+            float band=clamp(.53f+u*f->key.x*.37f,0,1);
+            float enamel=face*(1-.52f*contact)*(.079f+.091f*band);
+            float edgeLoss=j<2?.147f:j>3?.062f:0;
+            cur.bounce+=.013f*sine(820*centre.x)-.128f*contact-edgeLoss;
+            cur.bounce+=1.1f*enamel*fill-.264f*(1-fill)-.085f*elevation[j];
+            cur.bounce=clamp(cur.bounce,ORAL_FILL+.07f,ORAL_FILL+.96f);
             if(j&&k){
-                panel(r,corner,row[k],cur,prev,shade);
+                U32 enamelColor=j<3?mixColor(shade,0xe1d7d0,j==1?90:47):shade;
+                panel(r,corner,row[k],cur,prev,enamelColor);
             }
             if(j)corner=row[k];
             row[k]=prev=cur;
@@ -200,10 +232,20 @@ static void tongue(const MouthFrame *f){
             Vec dx=sub(tonguePoint(f,x+.04f,t),tonguePoint(f,x-.04f,t));
             Vec dt=sub(tonguePoint(f,x,t+.04f),tonguePoint(f,x,t-.04f));
             Vec n=cross(dt,dx);
-            Vertex cur=tissue(f,p,n,.39f,.23f);
-            cur.bounce+=.18f*(1-t)-.21f*t-.15f*x*x-.047f/(1+64*x*x);
+            Vertex cur=tissue(f,p,n,.36f,.31f);
+            // A moist convex tip falls off toward the sulcus and
+            // the two lateral margins. The lip shadows its underside.
+            float crest=smoothStep(14*t)*smoothStep(1.35f-3.1f*t);
+            float edge=1-smoothStep((x*x-.19f)*1.35f);
+            float fill=softFill(f,p);
+            float groove=1/(1+92*x*x);
+            float grain=sine(78*x+19*t)*sine(59*t-18*x);
+            float pad=crest*edge*(.19f+.055f*grain-.074f*f->key.x*x);
+            cur.bounce+=.112f-.31f*t-.24f*x*x-.114f*groove;
+            cur.bounce+=pad*(.52f+.48f*fill)-.09f*(1-fill);
+            cur.bounce=clamp(cur.bounce,ORAL_FILL+.08f,ORAL_FILL+.94f);
             if(j&&k){
-                panel(f->rig,corner,row[k],cur,prev,mixColor(0x49131e,0xcc585b,(int)(240*f->aperture)));
+                panel(f->rig,corner,row[k],cur,prev,mixColor(0x49131e,0xc55e63,(int)(240*f->aperture)));
             }
             if(j)corner=row[k];
             row[k]=prev=cur;
@@ -217,8 +259,8 @@ void oralCavity(Rig *r,const FacePoint *low,const FacePoint *high,int sides,BOOL
     MouthFrame f={r,mul(high[mid].neutral,.001f),clamp(.001f*r->features->mouth,.021f,.026f),
         clamp((gap-.00055f)/.0037f,0,1)};
     measureSlit(&f,low,high,sides);
-    static const U32 liningColor[]={0x7d3739,0x77333d,0x621e29,0x501521,0x43111c,
-        0x531623,0x621e29,0x793238,0x953f47};
+    static const U32 liningColor[]={0x8b4346,0x813b41,0x752730,0x6a212b,0x621b25,
+        0x6d222c,0x792d34,0x78333c,0x91434a};
     Vertex rail[2][10];
     BOOL last=FALSE;
     for(int i=1;i<=sides;i++){
@@ -244,8 +286,8 @@ void oralCavity(Rig *r,const FacePoint *low,const FacePoint *high,int sides,BOOL
 void oralStudy(Rig *rig,const Anatomy *body){
     // Same hinges, tooth spacing and tongue controls as the film mesh.
     rig->origin=world(rig,vec(0,0,1.553f));
-    float mouth=rig->features->mouth?.001f*rig->features->mouth:.023f;
-    MouthFrame f={rig,vec(0,.074f,.04f),mouth,1};
+    float mouth=clamp(.001f*rig->features->mouth,.021f,.026f);
+    MouthFrame f={rig,mul(rig->face->lip,.001f),mouth,1};
     f.extent=.036f;f.key=vec(0,1,0);
     for(int i=0;i<COUNT(f.slit);i++)f.slit[i]=vec(.010f-.01f*body->jaw,.076f,.08f);
     dentition(&f,FALSE);dentition(&f,TRUE);tongue(&f);

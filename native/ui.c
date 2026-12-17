@@ -335,6 +335,7 @@ static void studyPanel(void){
     button(416,10,72,34,L"骨架",STUDY_BONES,v.visible==BONES_MASK);
     button(496,10,72,34,L"肌群",STUDY_MUSCLE,v.visible==MUSCLE_MASK);
     button(576,10,72,34,L"器官",STUDY_ORGANS,v.visible==ORGAN_MASK);
+    button(656,10,72,34,L"面部",STUDY_FACE,v.visible==FACE_MASK);
     button(app.w-211,10,120,34,p->drama.roles[app.actor].name,STUDY_NEXT,1);
     button(app.w-84,10,70,34,L"换演员",STUDY_NEXT,0);
     displayFrame(12,top,width,h);
@@ -353,11 +354,11 @@ static void studyPanel(void){
     wsprintfW(info,L"显示部件     %02d / %02d",count,PART_COUNT);
     label(side+12,top+5,282,30,info,TEXT_MAIN,app.bold,0);
     label(side+12,top+31,282,22,L"点名称单独查看，点方块显示或隐藏",MUTED,app.small,0);
-    int row=(h-154)/12;
+    int rows=(PART_COUNT+1)/2,row=(h-154)/rows;
     for(int i=0;i<PART_COUNT;i++){
-        int x=side+10+(i/12)*144,y=top+58+(i%12)*row;
+        int x=side+10+(i/rows)*144,y=top+58+(i%rows)*row;
         BOOL on=(v.visible&PART_BIT(i))!=0;
-        U32 tint=i<NECK_MUSCLE?GOLD:i<BRAIN?0xf59079:GREEN;
+        U32 tint=i<NECK_MUSCLE||i==CHEEK_FAT?GOLD:PART_BIT(i)&ORGAN_MASK?GREEN:0xf59079;
         if(app.hover==STUDY_CHOOSE+i||v.selected==i)rect(x+22,y,116,row-2,LAYER);
         rect(x+3,y+row/2-6,11,11,on?tint:LINE);
         if(!on)rect(x+5,y+row/2-4,7,7,PANEL);
