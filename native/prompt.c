@@ -32,6 +32,7 @@ static const WCHAR instructions[]=
     L"{\"action\":\"wait\",\"target\":0,\"line\":\"你听见了吗？\",\"memory\":\"我听到了船笛。\"}。"
     L"常规 action 为 wait 原地、face 转向、approach 靠近、greet 抬手致意、sit 入座、stand 起身。"
     L"需要搬走台上的箱子时可用 haul，target 为 can_haul 为 true 的搬运箱 id，自动选择同向空台。若超重则尝试后放弃。"
+    L"can_haul 只表示可以尝试。请以事后 delivered 和 bench_id 判断结果，失败后可改换目标或求助。"
     L"只有导演明确要求负重试镜，且 can_lift 为 true 时才可用五秒的 lift_cup 拿空杯、lift_bottle 拿瓶装水、lift_crate 搬重箱。"
     L"这些动作自带临时道具桌，原地站立拿起再放回，target 必须为 0。"
     L"坐下前选 type 为座椅、occupied 为 false 的目标，若 can_sit 为 false 先 approach，只有 can_sit 为 true 才能 sit。"
@@ -85,6 +86,9 @@ BOOL makeRequest(const Project *p,const Observation *s,const WCHAR *model,WCHAR 
             append(&data,L",\"mass_kg\":");number(&data,(int)(p->obj[prop].base.pose+.5f));
             append(&data,L",\"can_haul\":");
             append(&data,canHaul(p,s->index,s->frame,t->id)?L"true":L"false");
+        }else if(prop>=0&&p->obj[prop].type==WORKBENCH){
+            append(&data,L",\"occupied\":");
+            append(&data,benchOccupied(p,t->position,s->frame)?L"true":L"false");
         }
         if(t->seat){
             append(&data,L",\"occupied\":");append(&data,t->occupant?L"true":L"false");
@@ -113,8 +117,7 @@ BOOL makeRequest(const Project *p,const Observation *s,const WCHAR *model,WCHAR 
         Vec listener=stagePose(p,&p->obj[s->index],b->last,NULL).position;
         Vec delta=sub(listener,b->to.position);
         BOOL heard=b->actor==me||dot(delta,delta)<=81;
-        Vec eye=add(listener,vec(0,0,1.55f)),subject=add(b->to.position,vec(0,0,1.55f));
-        BOOL seen=b->actor==me||(dot(delta,delta)<=196&&canObserve(p,b->last,eye,subject));
+        BOOL seen=sawAction(p,me,b,listener);
         if(!seen&&(!*b->line||!heard))continue;
         if(n++)put(&data,',');
         append(&data,L"{\"speaker\":");number(&data,b->actor);
@@ -124,10 +127,12 @@ BOOL makeRequest(const Project *p,const Observation *s,const WCHAR *model,WCHAR 
             append(&data,L",\"action\":");quoted(&data,((const WCHAR *[]){L"wait",L"face",L"approach",L"greet",L"sit",L"stand",
                 L"lift_cup",L"lift_bottle",L"lift_crate",L"haul"})[b->action]);
             if(b->action==HAUL){
-                append(&data,L",\"delivered\":");
-                append(&data,p->routes[i].carry.mass<=p->routes[i].carry.capacity?L"true":L"false");
+                const Route *route=p->routes+i;
+                BOOL delivered=route->carry.mass<=route->carry.capacity;
+                append(&data,L",\"delivered\":");append(&data,delivered?L"true":L"false");
+                append(&data,L",\"bench_id\":");number(&data,delivered?route->carry.drop:route->carry.pickup);
             }
-            if(b->actor==me){append(&data,L",\"target\":");number(&data,b->target);}
+            if(b->actor==me||b->action==HAUL){append(&data,L",\"target\":");number(&data,b->target);}
         }
         put(&data,'}');
     }

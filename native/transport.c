@@ -4,8 +4,16 @@
 enum { WIDTH=960, HEIGHT=540, BOX_INDEX=3 };
 
 static BOOL stage(Project *p,int mass){
-    if(!loadProject(L"..\\Zhou-acting.ehp",p)||p->count!=1||
-       p->obj[0].type!=ACTOR||!p->profiles[0].photo)return FALSE;
+    const WCHAR *actor=L"..\\Zhou-acting.ehp";
+    if(GetFileAttributesW(actor)==INVALID_FILE_ATTRIBUTES&&GetLastError()==ERROR_FILE_NOT_FOUND){
+        // The source tree contains no private portrait or model weights.
+        // Keep the same stage and a repeatable procedural performer.
+        setup(p,0);insertObject(p,ACTOR,vec(0,0,0));
+        p->obj[0].appearance=0;
+        lstrcpyW(p->drama.roles[0].name,L"林舟");
+        logLine(L"Zhou-acting.ehp absent, using procedural actor without photo\r\n");
+    }else if(!loadProject(actor,p)||p->count!=1||
+             p->obj[0].type!=ACTOR||!p->profiles[0].photo)return FALSE;
     clearBeats(p);
     p->frames=p->cut=p->night=p->fog=1;p->fps=24;
     p->obj[0].base=(Pose){vec(-1,0,0),0,0};

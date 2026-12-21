@@ -96,7 +96,7 @@ BOOL validHaul(const Project *p,int j){
         squared(b->from.position,b->to.position)<=10.241f&&r->carry.seconds>5;
 }
 static BOOL fail(WCHAR *error,const WCHAR *msg){if(error)lstrcpyW(error,msg);return FALSE;}
-static BOOL occupied(const Project *p,Vec bench,int frame){
+BOOL benchOccupied(const Project *p,Vec bench,int frame){
     for(int k=0;k<p->count;k++)if(p->obj[k].type==CARGO){
         Vec d=sub(placedCargo(p,p->obj+k,frame).position,bench);
         if(d.z>.55f&&d.z<1.1f&&d.x*d.x+d.y*d.y<.27f)return TRUE;
@@ -124,7 +124,7 @@ static BOOL prepare(const Project *p,int i,int frame,int cargoId,int benchId,WCH
         if(o->type!=WORKBENCH||o->base.position.z!=b.from.position.z)continue;
         if(matches(o,b.from)){r.carry.pickup=o->id;continue;}
         float d=squared(o->base.position,station(b.from,0));
-        if((!benchId||o->id==benchId)&&d<nearest&&d>.25f&&!occupied(p,o->base.position,frame)){
+        if((!benchId||o->id==benchId)&&d<nearest&&d>.25f&&!benchOccupied(p,o->base.position,frame)){
             nearest=d;r.carry.drop=o->id;
             b.to.position=sub(o->base.position,turn(vec(0,.55f,0),b.from.angle));
         }

@@ -3,6 +3,7 @@
 
 BOOL addCarrySet(Project *p,int actorIndex,int frame);
 BOOL canHaul(const Project *p,int actorIndex,int frame,int cargoId);
+BOOL benchOccupied(const Project *p,Vec bench,int frame);
 BOOL planHaul(Project *p,int actorIndex,int frame,int cargoId,int benchId,WCHAR *error);
 BOOL usesCargo(const Project *p,int id);
 BOOL validHaul(const Project *p,int j);

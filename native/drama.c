@@ -206,6 +206,14 @@ BOOL continueShot(const Project *src,Project *dest){
                 retain(carry,L"我的记忆",b->memory);
                 retain(carry,L"心情",src->reactions[j].mood);
             }
+            if(b->action==HAUL&&sawAction(src,o->id,b,listener)){
+                const Route *r=&src->routes[j];
+                WCHAR outcome[88];
+                if(r->carry.mass>r->carry.capacity)
+                    wsprintfW(outcome,L"试举 %d 号箱后松手，箱子仍在 %d 号工作台。",b->target,r->carry.pickup);
+                else wsprintfW(outcome,L"把 %d 号箱搬到 %d 号工作台。",b->target,r->carry.drop);
+                retain(carry,src->drama.roles[findObject(src,b->actor)].name,outcome);
+            }
         }
     }
     dest->night=last>=src->night?0:MAX_FRAMES;
@@ -274,6 +282,12 @@ static BOOL blocked(const Project *p,int frame,Vec a,Vec b,int ignore,float pad)
 }
 BOOL canObserve(const Project *p,int frame,Vec a,Vec b){
     return !blocked(p,frame,a,b,0,0);
+}
+BOOL sawAction(const Project *p,int observer,const Beat *b,Vec listener){
+    if(observer==b->actor)return TRUE;
+    Vec delta=sub(listener,b->to.position);
+    Vec eye=add(listener,vec(0,0,1.55f)),subject=add(b->to.position,vec(0,0,1.55f));
+    return dot(delta,delta)<=196&&canObserve(p,b->last,eye,subject);
 }
 static void see(const Project *p,Observation *s,int id,Vec point,const WCHAR *name,BOOL actor){
     Vec a=s->self.position,b=point;

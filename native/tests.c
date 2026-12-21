@@ -116,6 +116,8 @@ static int checkHaul(void){
     observeScene(&p,0,last,&seen);
     CHECK(makeRequest(&p,&seen,L"offline",request)&&contains(request,L"\\\"delivered\\\":true"));
     CHECK(continueShot(&p,&copy)&&nearPoint(copy.obj[3].base.position,vec(2,.55f,.8f),.0001f));
+    CHECK(contains(copy.prior[0].notes,L"搬到 3 号工作台"));
+    CHECK(benchOccupied(&copy,copy.obj[2].base.position,0)&&!benchOccupied(&copy,copy.obj[1].base.position,0));
     CHECK(planHaul(&p,0,last,4,2,NULL)&&validProject(&p));
     CHECK(nearPoint(stagePose(&p,p.obj+3,last,NULL).position,vec(2,.55f,.8f),.0001f));
     CHECK(nearPoint(stagePose(&p,p.obj+3,p.frames,NULL).position,p.obj[3].base.position,.0001f));
@@ -139,6 +141,17 @@ static int checkHaul(void){
     CHECK(planHaul(&p,0,0,4,3,NULL)&&p.drama.beats[0].last==last-1&&validProject(&p));
     door->keys[1].frame--;
     CHECK(!validProject(&p));
+    setup(&p,0);insertObject(&p,ACTOR,vec(0,0,0));CHECK(addCarrySet(&p,0,0));
+    int observer=insertObject(&p,ACTOR,vec(-3,0,0));
+    int hidden=insertObject(&p,ACTOR,vec(-5,0,0));
+    insertObject(&p,BOX,vec(-4,0,0));p.obj[p.count-1].size=vec(.3f,2,3);
+    p.obj[3].base.pose=34;
+    observeScene(&p,0,0,&seen);CHECK(planBeat(&p,&seen,&d));
+    observeScene(&p,observer,p.frames,&seen);
+    CHECK(makeRequest(&p,&seen,L"offline",request));
+    CHECK(contains(request,L"\\\"delivered\\\":false")&&contains(request,L"\\\"bench_id\\\":2"));
+    CHECK(continueShot(&p,&copy)&&contains(copy.prior[observer].notes,L"仍在 2 号工作台"));
+    CHECK(!contains(copy.prior[hidden].notes,L"工作台"));
     logLine(L"Scene cargo, planted steps, hand contact, force limits, return trip and AI action PASS\r\n");
     return 0;
 }
