@@ -47,6 +47,10 @@ BOOL canObserve(const Project *p,int frame,Vec a,Vec b);
 BOOL sawAction(const Project *p,int observer,const Beat *b,Vec listener);
 Pose beatEnd(const Project *p,const Beat *b);
 BOOL respondToDrop(Project *p,int index);
+// Replies expand to ordinary beats and are never saved as action IDs.
+enum { SPOT=ACTIONS, STAND_CLEAR };
+int availableSpotter(const Project *p,const Observation *s,int cargo);
+BOOL spotRequest(const Project *p,const Observation *s,const Target *actor);
 int teamInvitation(const Project *p,const Observation *s,int cargo);
 BOOL balanceSignal(const Project *p,const Observation *s,const Target *actor);
 void observeScene(const Project *p,int index,int frame,Observation *s);

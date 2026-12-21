@@ -1,3 +1,4 @@
+#include "skid.h"
 #include "fit.h"
 #include "cargo.h"
 #include "slip.h"
@@ -37,6 +38,9 @@ static const WCHAR instructions[]=
     L"剧情中自己站立不稳时，可用 unsteady 出声求扶，target 和 next 同填同一平地两米内可见的站立同伴 id，line 填求助台词。"
     L"只有上一轮被点名、正看向求助者时才能用 steady，target 填带有 asks_for_support 的人物 id。也可以 wait 留在原地回应。"
     L"stumble 是已发生的动作，steadied_by 为搀扶者 id，0 表示自己站稳。"
+    L"导演或剧情明确有滑倒风险时，台上箱子若有 spotter_id，可用 ask_spot 请求身后同伴接应，target 为箱子 id、next 为 spotter_id，line 说出请求。"
+    L"仅被点名者下一轮能用 spot 伸手或 stand_clear 留在原地，target 填带 asks_to_spot 的人物 id。两种选择都会开始搬运。改用 wait 可暂缓。"
+    L"foot_slip 表示搬运中实际打滑，steadied_by 为扶到人的同伴 id 或 0，bench_brace 表示用手撑台。扶住人时箱子仍有可能掉落。"
     L"需要搬走台上的箱子时可用 haul，target 为 can_haul 为 true 的搬运箱 id，自动选择同向空台。若超重则尝试后放弃。"
     L"can_haul 只表示可以尝试。请以事后 delivered 和 bench_id 判断结果，失败后可改换目标或求助。"
     L"grip_result 为 recovered 表示补握成功，dropped 表示失手落地，bench_id 为 0。看到他人失手可以按自身目标选择靠近对方、询问、求助或不介入。"
@@ -95,6 +99,8 @@ BOOL makeRequest(const Project *p,const Observation *s,const WCHAR *model,WCHAR 
             append(&data,L",\"mass_kg\":");number(&data,(int)(p->obj[prop].base.pose+.5f));
             append(&data,L",\"can_haul\":");
             append(&data,canHaul(p,s->index,s->frame,t->id)?L"true":L"false");
+            int spot=availableSpotter(p,s,t->id);
+            if(spot){append(&data,L",\"spotter_id\":");number(&data,spot);}
             append(&data,L",\"on_floor\":");append(&data,t->position.z==s->self.position.z?L"true":L"false");
             int peer=teamInvitation(p,s,t->id);
             if(peer){append(&data,L",\"invited_by\":");number(&data,peer);}
@@ -110,6 +116,7 @@ BOOL makeRequest(const Project *p,const Observation *s,const WCHAR *model,WCHAR 
         if(t->actor){
             int other=findObject(p,t->id);
             if(balanceSignal(p,s,t))append(&data,L",\"asks_for_support\":true");
+            if(spotRequest(p,s,t))append(&data,L",\"asks_to_spot\":true");
             append(&data,L",\"public\":");quoted(&data,p->profiles[other].publicFacts);
             append(&data,L",\"seat\":");number(&data,seatAt(p,t->id,s->frame));}
         append(&data,L",\"xy\":");coordinates(&data,t->position);
@@ -138,7 +145,7 @@ BOOL makeRequest(const Project *p,const Observation *s,const WCHAR *model,WCHAR 
         append(&data,L",\"line\":");quoted(&data,heard?b->line:L"");
         if(seen){
             append(&data,L",\"action\":");quoted(&data,((const WCHAR *[]){L"wait",L"face",L"approach",L"greet",L"sit",L"stand",
-                L"lift_cup",L"lift_bottle",L"lift_crate",L"haul",L"pair_lift",L"offer_lift",L"stumble",L"unsteady"})[b->action]);
+                L"lift_cup",L"lift_bottle",L"lift_crate",L"haul",L"pair_lift",L"offer_lift",L"stumble",L"unsteady",L"ask_spot"})[b->action]);
             if(b->action==STUMBLE){
                 append(&data,L",\"steadied_by\":");number(&data,p->routes[i].brace.assist?b->target:0);
                 append(&data,L",\"balanced\":true");
@@ -149,7 +156,7 @@ BOOL makeRequest(const Project *p,const Observation *s,const WCHAR *model,WCHAR 
                 append(&data,L",\"bench_id\":");number(&data,t->bench);
                 append(&data,L",\"delivered\":true");
             }
-            if(b->action==OFFER_LIFT){
+            if(b->action==OFFER_LIFT||b->action==OFFER_SPOT){
                 append(&data,L",\"invited_actor\":");number(&data,p->reactions[i].next);
             }
             if(b->action==HAUL){
@@ -159,8 +166,15 @@ BOOL makeRequest(const Project *p,const Observation *s,const WCHAR *model,WCHAR 
                 append(&data,L",\"bench_id\":");number(&data,dropped(route)?0:delivered?route->carry.drop:route->carry.pickup);
                 append(&data,L",\"grip_result\":");
                 quoted(&data,dropped(route)?L"dropped":route->cushion?L"recovered":delivered?L"held":L"overload");
+                if(skidding(route)){
+                    const Footing *support=&route->carry.skid;
+                    Skid end=skidAt(route,4);
+                    append(&data,L",\"foot_slip\":true,\"steadied_by\":");number(&data,end.arm.first?support->peer:0);
+                    append(&data,L",\"attempted_by\":");number(&data,support->assist?support->peer:0);
+                    append(&data,L",\"bench_brace\":");append(&data,end.release&&!end.arm.first?L"true":L"false");
+                }
             }
-            if(b->actor==me||b->action==HAUL||b->action==TEAM_LIFT||b->action==OFFER_LIFT||b->action==UNSTEADY){
+            if(b->actor==me||b->action==HAUL||b->action==TEAM_LIFT||b->action==OFFER_LIFT||b->action==OFFER_SPOT||b->action==UNSTEADY){
                 append(&data,L",\"target\":");number(&data,b->target);
             }
         }
@@ -302,6 +316,9 @@ static BOOL decision(Reader *r,Decision *d){
             else if(!lstrcmpW(kind,L"lift_bottle"))d->action=LIFT_BOTTLE;
             else if(!lstrcmpW(kind,L"lift_crate"))d->action=LIFT_CRATE;
             else if(!lstrcmpW(kind,L"haul"))d->action=HAUL;
+            else if(!lstrcmpW(kind,L"ask_spot"))d->action=OFFER_SPOT;
+            else if(!lstrcmpW(kind,L"spot"))d->action=SPOT;
+            else if(!lstrcmpW(kind,L"stand_clear"))d->action=STAND_CLEAR;
             else if(!lstrcmpW(kind,L"offer_lift"))d->action=OFFER_LIFT;
             else if(!lstrcmpW(kind,L"pair_lift"))d->action=TEAM_LIFT;
             else if(!lstrcmpW(kind,L"unsteady"))d->action=UNSTEADY;

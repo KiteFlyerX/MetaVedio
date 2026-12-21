@@ -159,6 +159,44 @@ static int checkSlip(int kg,int fps,float angle,BOOL drop){
     copy=p;copy.obj[3].appearance=0;CHECK(!validProject(&copy));
     return 0;
 }
+static int checkSpotRequest(void){
+    static Observation view;
+    static WCHAR request[REQUEST_CHARS];
+    setup(&p,0);insertObject(&p,ACTOR,vec(-1,0,0));p.obj[0].appearance=0;
+    CHECK(addCarrySet(&p,0,0));p.obj[3].base.pose=20;
+    insertObject(&p,ACTOR,vec(0,-.94f,0));
+    insertObject(&p,ACTOR,vec(2,-1.4f,0));
+    Decision ask,help,refuse,wait={0};
+    CHECK(readDecision(L"{\"choices\":[{\"message\":{\"content\":\"{\\\"action\\\":\\\"ask_spot\\\",\\\"target\\\":4,\\\"next\\\":5,\\\"line\\\":\\\"帮我看着点。\\\",\\\"memory\\\":\\\"不想承认我会怕\\\"}\"}}]}",&ask));
+    CHECK(readDecision(L"{\"choices\":[{\"message\":{\"content\":\"{\\\"action\\\":\\\"spot\\\",\\\"target\\\":1,\\\"line\\\":\\\"我在后面。\\\",\\\"memory\\\":\\\"别让他看出我紧张\\\"}\"}}]}",&help));
+    CHECK(readDecision(L"{\"choices\":[{\"message\":{\"content\":\"{\\\"action\\\":\\\"stand_clear\\\",\\\"target\\\":1,\\\"line\\\":\\\"我不碰你。\\\",\\\"memory\\\":\\\"不敢靠近\\\"}\"}}]}",&refuse));
+    observeScene(&p,4,0,&view);CHECK(!planBeat(&p,&view,&help));
+    observeScene(&p,0,0,&view);
+    CHECK(makeRequest(&p,&view,L"test",request)&&contains(request,L"\\\"spotter_id\\\":5"));
+    CHECK(planBeat(&p,&view,&ask)&&validProject(&p));
+    int frame=p.drama.beats[0].last+1;
+    observeScene(&p,5,frame,&view);CHECK(!planBeat(&p,&view,&help));
+    observeScene(&p,4,frame,&view);
+    CHECK(makeRequest(&p,&view,L"test",request)&&contains(request,L"\\\"asks_to_spot\\\":true")&&
+        !contains(request,L"不想承认我会怕"));
+    copy=p;CHECK(planBeat(&copy,&view,&wait));
+    observeScene(&copy,4,copy.drama.beats[1].last+1,&view);
+    CHECK(!planBeat(&copy,&view,&help)&&copy.drama.count==2);
+    copy=p;observeScene(&copy,4,frame,&view);
+    CHECK(planBeat(&copy,&view,&refuse)&&validProject(&copy)&&dropped(copy.routes+2));
+    observeScene(&copy,0,copy.frames,&view);
+    CHECK(makeRequest(&copy,&view,L"test",request)&&contains(request,L"\\\"bench_brace\\\":true")&&
+          contains(request,L"\\\"steadied_by\\\":0")&&!contains(request,L"不敢靠近"));
+    observeScene(&p,4,frame,&view);
+    CHECK(planBeat(&p,&view,&help)&&validProject(&p)&&p.drama.count==3&&!dropped(p.routes+2));
+    observeScene(&p,0,p.frames,&view);
+    CHECK(makeRequest(&p,&view,L"test",request)&&contains(request,L"\\\"steadied_by\\\":5")&&
+          contains(request,L"\\\"foot_slip\\\":true")&&!contains(request,L"别让他看出我紧张"));
+    CHECK(continueShot(&p,&copy)&&contains(copy.prior[4].notes,L"别让他看出我紧张")&&
+        !contains(copy.prior[0].notes,L"别让他看出我紧张")&&contains(copy.prior[0].notes,L"同伴接住上臂"));
+    logLine(L"Skid invitation, response, expiry, observed outcome and private memory PASS\r\n");
+    return 0;
+}
 static int checkBalanceSignal(void){
     static Observation view;
     static WCHAR request[REQUEST_CHARS];
@@ -1171,6 +1209,7 @@ int tests(void){
     CHECK(rigidTests());
     CHECK(flightTests());
     CHECK(skidTests());
+    CHECK(!checkSpotRequest());
     CHECK(!checkSkid(24,0,TRUE,FALSE,.94f,180,170));
     CHECK(!checkSkid(25,37,TRUE,TRUE,.94f,180,170));
     CHECK(!checkSkid(30,-90,FALSE,FALSE,.94f,180,170));

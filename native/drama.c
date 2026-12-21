@@ -23,7 +23,7 @@ static BOOL poseOK(Pose a){
 }
 const WCHAR *actionLabel(int action){
     static const WCHAR *const labels[]={L"停留",L"转向",L"靠近",L"致意",L"入座",L"起身",
-        L"拿空杯",L"拿瓶装水",L"搬重箱",L"搬运箱子",L"双人合抬",L"邀请合抬",L"失衡",L"求扶"};
+        L"拿空杯",L"拿瓶装水",L"搬重箱",L"搬运箱子",L"双人合抬",L"邀请合抬",L"失衡",L"求扶",L"请人接应"};
     _Static_assert(COUNT(labels)==ACTIONS,"missing action label");
     return (U32)action<ACTIONS?labels[action]:L"";
 }
@@ -152,7 +152,7 @@ BOOL validDrama(const Project *p){
             if(other<0||seats[i]||seats[other]||!validBrace(p,j))return FALSE;
         }else if(b->action==TEAM_LIFT){
             if(seats[i]||!validTeam(p,j)||seats[findObject(p,route->team.peer)])return FALSE;
-        }else if(b->action==OFFER_LIFT){
+        }else if(b->action==OFFER_LIFT||b->action==OFFER_SPOT){
             int other=findObject(p,p->reactions[j].next),box=findObject(p,b->target);
             if(seats[i]||route->count||box<0||p->obj[box].type!=CARGO||other<0||other==i||
                seats[other]||p->obj[other].type!=ACTOR||!*b->line)return FALSE;
@@ -242,7 +242,13 @@ BOOL continueShot(const Project *src,Project *dest){
             if(b->action==HAUL&&sawAction(src,o->id,b,listener)){
                 const Route *r=&src->routes[j];
                 WCHAR outcome[88];
-                if(dropped(r))
+                if(skidding(r)){
+                    const Footing *f=&r->carry.skid;
+                    Skid end=skidAt(r,4);
+                    const WCHAR *event=end.arm.first?L"同伴接住上臂":f->assist?L"同伴没够到":L"无人接应";
+                    wsprintfW(outcome,L"搬运 %d 号箱时脚滑，%s，%s。",b->target,event,
+                        !end.release?L"稳住后送上空台":end.arm.first?L"人站稳了，箱子落地":L"箱子落地后撑台站稳");
+                }else if(dropped(r))
                     wsprintfW(outcome,L"搬运 %d 号箱时失手，箱子落地，人已退开。",b->target);
                 else if(r->carry.mass>r->carry.capacity)
                     wsprintfW(outcome,L"试举 %d 号箱后松手，箱子仍在 %d 号工作台。",b->target,r->carry.pickup);
@@ -342,6 +348,16 @@ BOOL sawAction(const Project *p,int observer,const Beat *b,Vec listener){
     if(b->action==TEAM_LIFT&&p->routes[b-p->drama.beats].team.peer==observer)return TRUE;
     if(b->action==HAUL){
         const Route *r=p->routes+(b-p->drama.beats);
+        if(skidding(r)){
+            int k=findObject(p,observer);
+            if(k<0)return FALSE;
+            int frame=b->first+(int)((testStart(r)+.43f)*p->fps);
+            Pose who=stagePose(p,p->obj+k,frame,NULL);
+            Vec eye=add(who.position,vec(0,0,seatAt(p,observer,frame)?1.17f:1.55f));
+            Vec shoulder=add(carrierAt(b,r,(float)(frame-b->first)/(b->last-b->first)).position,vec(0,0,1.31f));
+            Vec ray=sub(shoulder,eye);
+            return dot(ray,ray)<=196&&turn(ray,-who.angle).y>0&&canObserve(p,frame,eye,shoulder);
+        }
         if(dropped(r)){
             // Sample the falling box while it is in view. Seeing the actor
             // later through a newly opened door does not reveal the event.
@@ -438,11 +454,49 @@ BOOL balanceSignal(const Project *p,const Observation *s,const Target *actor){
     return signal->action==UNSTEADY&&signal->actor==actor->id&&signal->last<s->frame&&
         signal->target==p->obj[s->index].id&&turn(sub(actor->position,s->self.position),-s->self.angle).y>0;
 }
+// An invitation names one visible partner. Evaluate the actual aisle,
+// load and timing before offering the model that choice.
+int availableSpotter(const Project *p,const Observation *s,int cargo){
+    if(s->seated||p->drama.count>BEATS-3)return 0;
+    int k=findObject(p,cargo);
+    if(k<0||p->obj[k].type!=CARGO)return 0;
+    Vec at=add(s->self.position,turn(vec(0,.55f,.8f),s->self.angle));
+    if(distanceTo(at,placedCargo(p,p->obj+k,s->frame).position)>.001f)return 0;
+    Project *trial=allocate(sizeof *trial);*trial=*p;
+    int peer=0;
+    if(planSkid(trial,s->index,s->frame+4*p->fps,cargo,0,TRUE,NULL)){
+        int id=trial->routes[p->drama.count].carry.skid.peer;
+        for(int i=0;i<s->count;i++)if(s->targets[i].actor&&s->targets[i].id==id)peer=id;
+    }
+    release(trial);
+    return peer;
+}
+BOOL spotRequest(const Project *p,const Observation *s,const Target *actor){
+    int j=p->drama.count-1;
+    if(j<0||!actor||!actor->actor||s->seated)return FALSE;
+    const Beat *b=p->drama.beats+j;
+    return b->action==OFFER_SPOT&&actor->id==b->actor&&s->frame>b->last&&
+        p->reactions[j].next==p->obj[s->index].id&&
+        turn(sub(actor->position,s->self.position),-s->self.angle).y>0;
+}
+// The answer and its private memory belong to the spotter. The subsequent
+// transfer belongs to the carrier. Neither is recorded if the aisle changed.
+static BOOL answerSpot(Project *p,const Observation *s,const Decision *d,const Target *target){
+    if(!spotRequest(p,s,target))return FALSE;
+    const Beat *ask=p->drama.beats+p->drama.count-1;
+    Decision answer=*d;answer.action=STAY;answer.target=0;
+    Project *trial=allocate(sizeof *trial);*trial=*p;
+    BOOL ok=planBeat(trial,s,&answer)&&planSkid(trial,findObject(p,ask->actor),
+        s->frame+2*p->fps,ask->target,p->obj[s->index].id,d->action==SPOT,NULL);
+    if(ok)*p=*trial;
+    release(trial);
+    return ok;
+}
 BOOL planBeat(Project *p,const Observation *s,const Decision *d){
     Drama *dr=&p->drama;
     int duration=(lifting(d->action)?5:2)*p->fps;
     if(dr->count>=BEATS||s->frame<0||s->frame+duration>60*p->fps||
-       (dr->count&&s->frame<=dr->beats[dr->count-1].last)||(U32)d->action>=ACTIONS||
+       (dr->count&&s->frame<=dr->beats[dr->count-1].last)||(U32)d->action>STAND_CLEAR||
        !TEXT_OK(d->line)||!TEXT_OK(d->memory)||!validReaction(&d->reaction))return FALSE;
     const Target *target=NULL;
     for(int j=0;j<s->count;j++)if(s->targets[j].id==d->target)target=&s->targets[j];
@@ -451,6 +505,9 @@ BOOL planBeat(Project *p,const Observation *s,const Decision *d){
         for(int j=0;j<s->count;j++)if(s->targets[j].actor&&s->targets[j].id==d->reaction.next)present=TRUE;
         if(!present)return FALSE;
     }
+    if(d->action==SPOT||d->action==STAND_CLEAR)return answerSpot(p,s,d,target);
+    if(d->action==OFFER_SPOT&&(!target||!*d->line||!d->reaction.next||
+       d->reaction.next!=availableSpotter(p,s,d->target)))return FALSE;
     if(d->target&&(!target||d->action==STAY||lifting(d->action)))return FALSE;
     if(d->action==UNSTEADY&&(!target||!target->actor||target->distance>2||!*d->line||
        s->seated||seatAt(p,target->id,s->frame)||d->reaction.next!=d->target||
@@ -502,7 +559,7 @@ BOOL planBeat(Project *p,const Observation *s,const Decision *d){
     }else{
         if(d->action==SIT_DOWN&&(!target||!target->seat||!target->canSit||
            seatOwner(p,target->id,s->frame)))return FALSE;
-        if(target&&d->action!=OFFER_LIFT&&!planRoute(p,s,target,&b,&route))return FALSE;
+        if(target&&d->action!=OFFER_LIFT&&d->action!=OFFER_SPOT&&!planRoute(p,s,target,&b,&route))return FALSE;
     }
     if(!poseOK(b.to))return FALSE;
     p->reactions[dr->count]=d->reaction;
