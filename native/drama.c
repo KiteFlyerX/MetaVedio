@@ -1,6 +1,7 @@
 #include "drama.h"
 #include "cargo.h"
 #include "slip.h"
+#include "team.h"
 
 static BOOL textOK(const WCHAR *s,int cap){
     for(int i=0;i<cap;i++){
@@ -140,7 +141,9 @@ BOOL validDrama(const Project *p){
         }else if(b->action==STAND_UP){
             if(!seats[i])return FALSE;
             seats[i]=0;
-        }else if(b->action==TEAM_LIFT||b->action==OFFER_LIFT)return FALSE;
+        }else if(b->action==TEAM_LIFT){
+            if(seats[i]||!validTeam(p,j)||seats[findObject(p,route->team.peer)])return FALSE;
+        }else if(b->action==OFFER_LIFT)return FALSE;
         else if(b->action==HAUL){
             if(seats[i]||!validHaul(p,j))return FALSE;
         }else if(lifting(b->action)){
@@ -209,6 +212,13 @@ BOOL continueShot(const Project *src,Project *dest){
                 retain(carry,L"我的记忆",b->memory);
                 retain(carry,L"心情",src->reactions[j].mood);
             }
+            if(b->action==TEAM_LIFT&&sawAction(src,o->id,b,listener)){
+                const TeamLift *t=&src->routes[j].team;
+                WCHAR line[112];
+                wsprintfW(line,L"和%s合力从地面抬起 %d 号箱，已放稳在 %d 号工作台。",
+                    src->drama.roles[findObject(src,t->peer)].name,b->target,t->bench);
+                retain(carry,src->drama.roles[findObject(src,b->actor)].name,line);
+            }
             if(b->action==HAUL&&sawAction(src,o->id,b,listener)){
                 const Route *r=&src->routes[j];
                 WCHAR outcome[88];
@@ -252,7 +262,9 @@ Pose stagePose(const Project *p,const Object *o,int frame,Object *body){
     if(body){body->walk=0;body->count=0;}
     for(int j=d->count-1;j>=0;j--){
         const Beat *b=&d->beats[j];
-        if(b->actor!=o->id||frame<b->first)continue;
+        if(frame<b->first)continue;
+        if(teamMember(b,p->routes+j,o->id))return teamActor(b,p->routes+j,o->id,beatPhase(b,frame));
+        if(b->actor!=o->id)continue;
         if(frame>=b->last)return beatEnd(p,b);
         return routePose(b,&p->routes[j],frame,body);
     }
@@ -297,6 +309,7 @@ Pose beatEnd(const Project *p,const Beat *b){
 }
 BOOL sawAction(const Project *p,int observer,const Beat *b,Vec listener){
     if(observer==b->actor)return TRUE;
+    if(b->action==TEAM_LIFT&&p->routes[b-p->drama.beats].team.peer==observer)return TRUE;
     if(b->action==HAUL){
         const Route *r=p->routes+(b-p->drama.beats);
         if(dropped(r)){

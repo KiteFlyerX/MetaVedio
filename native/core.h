@@ -11,7 +11,7 @@ typedef unsigned char U8;
 typedef unsigned long long U64;
 typedef struct { float x,y,z; } Vec;
 #define COUNT(a) ((int)(sizeof(a)/sizeof((a)[0])))
-#define RENDER_VERSION 0x2027010bu
+#define RENDER_VERSION 0x2027010cu
 #define PI 3.14159265f
 #define DEG (PI/180.f)
 static inline int minI(int a,int b){return a<b?a:b;}

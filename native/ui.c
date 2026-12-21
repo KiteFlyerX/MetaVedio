@@ -179,6 +179,7 @@ static void properties(int bottom){
                 const Beat *b=speakingAt(p,app.frame);
                 const WCHAR *state=seatAt(p,o->id,app.frame)?L"就座中":L"等待";
                 if(b&&b->actor==o->id)state=b->action==STAY&&*b->line?L"说话":actionLabel(b->action);
+                if(b&&teamMember(b,p->routes+(b-p->drama.beats),o->id))state=actionLabel(TEAM_LIFT);
                 button(x+136,y+206,74,27,state,AI_CAST,1);
             }else button(x+136,y+206,74,27,o->walk?L"行走中":L"静止",WALK,o->walk);
             field(x,y+237,L"摆臂 °",a.pose,JOINT);
@@ -311,8 +312,17 @@ static void timeline(int y){
     Object *o=selected();
     if(o&&o->type==ACTOR){
         int step=minI(146,(app.w-420-9)/5),left=app.w-9-5*step;
-        button(left,y+9,step-6,29,L"拿空杯 Ctrl+1",LOCAL_CUP,0);
-        button(left+step,y+9,step-6,29,L"拿瓶装水 Ctrl+2",LOCAL_BOTTLE,0);
+        BOOL floorBox=FALSE;
+        int at=p->drama.count?p->drama.beats[p->drama.count-1].last:app.frame;
+        float ground=stagePose(p,o,at,NULL).position.z;
+        for(int i=0;i<p->count;i++)if(p->obj[i].type==CARGO&&placedCargo(p,p->obj+i,at).position.z==ground)floorBox=TRUE;
+        if(floorBox){
+            button(left,y+9,step-6,29,L"双人合抬 Ctrl+7",LOCAL_TEAM,1);
+            button(left+step,y+9,step-6,29,L"中途松力 Ctrl+8",LOCAL_YIELD,1);
+        }else{
+            button(left,y+9,step-6,29,L"拿空杯 Ctrl+1",LOCAL_CUP,0);
+            button(left+step,y+9,step-6,29,L"拿瓶装水 Ctrl+2",LOCAL_BOTTLE,0);
+        }
         button(left+2*step,y+9,step-6,29,L"搬重箱 Ctrl+3",LOCAL_CRATE,0);
         button(left+3*step,y+9,step-6,29,L"摆台放箱 Ctrl+4",CARRY_SET,1);
         int last=p->drama.count-1;

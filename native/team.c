@@ -121,9 +121,37 @@ BOOL teamPossible(const TeamLift *t){
     return ok&&q.support>0&&q.angle==0&&q.bottom>.7999f&&q.bottom<.8001f;
 }
 TeamState teamSample(const TeamLift *t,float phase){
-    return solve(t,clamp(phase,0,1)*t->seconds,NULL);
+    // Cloth, limbs and cameras request the same substeps many times.
+    // Cache one short trajectory, keyed only by solver inputs. A worker
+    // contending with the preview can replay locally without waiting.
+    static TeamState trace[20*HZ+1];
+    static TeamLift key;
+    static LONG busy;
+    static int through;
+    float seconds=clamp(phase,0,1)*t->seconds;
+    if(seconds<=1)return (TeamState){.support=t->mass*gravity};
+    if(seconds>20||InterlockedCompareExchange(&busy,1,0))return solve(t,seconds,NULL);
+    if(!through||key.seconds!=t->seconds||key.challenge!=t->challenge||key.mass!=t->mass||
+       key.capacity[0]!=t->capacity[0]||key.capacity[1]!=t->capacity[1]||strides(&key)!=strides(t)){
+        key=*t;through=HZ;trace[HZ]=(TeamState){.support=t->mass*gravity};
+    }
+    float step=1.f/HZ;
+    int n=(int)(seconds/step);
+    while(n>HZ&&n*step>seconds)n--;
+    while((n+1)*step<=seconds)n++;
+    while(through<n){
+        trace[through+1]=trace[through];
+        integrate(t,&trace[through+1],through*step,step);
+        through++;
+    }
+    TeamState q=trace[n];
+    InterlockedExchange(&busy,0);
+    if(n*step<seconds)integrate(t,&q,n*step,clamp(seconds-n*step,0,step));
+    return q;
 }
 float teamProgress(const TeamLift *t,float phase){
+    if(phase<=0)return 0; // docking is planned before the bench is chosen
+    if(phase>=1)return 1;
     return window(phase*t->seconds,startWalk,t->seconds-endMargin);
 }
 Vec teamBase(const TeamLift *t,float phase){

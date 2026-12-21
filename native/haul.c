@@ -1,5 +1,7 @@
 #include "haul.h"
 #include "slip.h"
+#include "team.h"
+#include "cargo.h"
 
 // All planning is in metres in the actor's initial frame. Facing is fixed,
 // so translating each footprint along a segment is a continuous 2D test.
@@ -23,6 +25,7 @@ typedef struct {
     Hull hull[HULLS];
     Node node[NODES];
     int count,n;
+    int partner,footprint;
 } Plan;
 
 static float absolute(float x){return x<0?-x:x;}
@@ -39,8 +42,9 @@ static void obstacle(Plan *map,Vec center,float yaw,float x,float y,float top){
     Vec axis=turn(vec(1,0,0),yaw);
     float c=absolute(axis.x),s=absolute(axis.y);
     for(int cargo=0;cargo<=1;cargo++){
+        if(map->footprint&&cargo)continue;
         Vec pad=cargo?map->load:map->body;
-        if(top<=(cargo?.8005f:.04f)||center.z>pad.z)continue;
+        if(top<=((cargo||map->footprint==3)?.8005f:.04f)||center.z>pad.z)continue;
         Hull *h=&map->hull[map->count++];
         h->center=center;h->center.z=0;h->axis=axis;
         h->part=cargo?(top<.95f?LANDING:LOAD):BODY;
@@ -65,7 +69,7 @@ static BOOL clear(const Plan *map,Vec start,Vec end,BOOL loadOnly){
     if(map->halfQuay.x>0){
         Vec a=turn(sub(end,map->quay.position),-map->quay.angle);
         float c=absolute(cosine(map->quay.angle*DEG)),s=absolute(sine(map->quay.angle*DEG));
-        for(int j=loadOnly?1:0;j<=1;j++){
+        for(int j=loadOnly?1:0;j<=(map->footprint?0:1);j++){
             Vec pad=j?map->load:map->body;
             if(j)a=add(a,turn(vec(0,.37f,0),-map->quay.angle));
             if(absolute(a.x)+pad.x*c+pad.y*s>map->halfQuay.x||
@@ -109,10 +113,12 @@ static BOOL prepare(Plan *map,const Project *p,int actor,int cargoId,int frame,i
     int build=p->profiles[actor].shape.build;
     // Reserve 3 cm for rounding a bend, plus 3 cm for load lag.
     map->body=vec(.28f*self->size.x*(build?.0096f*build:1)+.03f,.25f*self->size.y+.03f,stature(p,actor));
+    if(map->footprint==1)map->body=vec(.282f,.282f,stature(p,actor));
+    if(map->footprint>=2)map->body=vec(.384f,.263f,1.34f);
     map->load=vec(.425f,.21f,1.31f);
     for(int i=0;i<p->count;i++){
         const Object *o=p->obj+i;
-        if(i==actor||o->id==cargoId)continue;
+        if(i==actor||o->id==cargoId||o->id==map->partner)continue;
         Pose pose=stagePose(p,o,frame,NULL);
         pose.position=local(map,pose.position);pose.angle-=map->origin.angle;
         Vec size=o->size;
@@ -157,6 +163,50 @@ static BOOL prepare(Plan *map,const Project *p,int actor,int cargoId,int frame,i
         obstacle(map,v,pose.angle,x,y,top);
     }
     return TRUE;
+}
+
+// Revalidate the two approach polylines and three distinct swept volumes.
+// During traversal a raised case clears a bench, while neither body can.
+static BOOL teamPassage(const Project *p,const Beat *b,const Route *r,int actor,int ignore,
+                    int partner,Pose start,Vec end,int footprint){
+    Plan *map=allocate(sizeof *map);
+    map->origin=start;map->partner=partner;map->footprint=footprint;
+    BOOL ok=prepare(map,p,actor,ignore,b->first,b->last);
+    Vec prev={0};
+    int count=r?r->count:0;
+    for(int i=0;ok&&i<=count;i++){
+        Vec next=local(map,i==count?end:r->via[i]);
+        ok=clear(map,prev,next,FALSE);prev=next;
+    }
+    release(map);
+    return ok;
+}
+BOOL teamClear(const Project *p,int j){
+    const Beat *b=p->drama.beats+j;
+    const Route *r=p->routes+j;
+    const TeamLift *t=&r->team;
+    int cargo=findObject(p,b->target);
+    if(j<2||cargo<0)return FALSE;
+    Pose box=placedCargo(p,p->obj+cargo,b->first-1);
+    Vec diff=sub(box.position,t->start);
+    if(dot(diff,diff)>.000001f||benchOccupied(p,t->end,b->first-1))return FALSE;
+    for(int k=0;k<2;k++){
+        const Beat *walk=b-2+k;
+        int id=k?t->peer:b->actor,peer=k?b->actor:t->peer;
+        int actor=findObject(p,id);
+        if(actor<0)return FALSE;
+        Pose before=walk==p->drama.beats?atFrame(p->obj+actor,walk->first):
+            stagePose(p,p->obj+actor,walk->first-1,NULL);
+        Vec shift=sub(before.position,walk->from.position);
+        if(dot(shift,shift)>.000001f||before.angle!=walk->from.angle)return FALSE;
+        Pose origin=walk->from;origin.angle=box.angle;
+        if(!teamPassage(p,walk,r-2+k,actor,0,0,origin,walk->to.position,1))return FALSE;
+        Pose start=teamActor(b,r,id,0),end=teamActor(b,r,id,1);
+        if(!teamPassage(p,b,NULL,actor,b->target,peer,start,end.position,1))return FALSE;
+    }
+    int actor=findObject(p,b->actor);
+    return teamPassage(p,b,NULL,actor,b->target,t->peer,box,t->start,2)&&
+           teamPassage(p,b,NULL,actor,b->target,t->peer,box,t->end,3);
 }
 
 // A convex prop expanded by another rectangle has at most eight corners.

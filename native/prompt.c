@@ -129,7 +129,13 @@ BOOL makeRequest(const Project *p,const Observation *s,const WCHAR *model,WCHAR 
         append(&data,L",\"line\":");quoted(&data,heard?b->line:L"");
         if(seen){
             append(&data,L",\"action\":");quoted(&data,((const WCHAR *[]){L"wait",L"face",L"approach",L"greet",L"sit",L"stand",
-                L"lift_cup",L"lift_bottle",L"lift_crate",L"haul"})[b->action]);
+                L"lift_cup",L"lift_bottle",L"lift_crate",L"haul",L"pair_lift",L"offer_lift"})[b->action]);
+            if(b->action==TEAM_LIFT){
+                const TeamLift *t=&p->routes[i].team;
+                append(&data,L",\"partner\":");number(&data,t->peer);
+                append(&data,L",\"bench_id\":");number(&data,t->bench);
+                append(&data,L",\"delivered\":true");
+            }
             if(b->action==HAUL){
                 const Route *route=p->routes+i;
                 BOOL delivered=!dropped(route)&&route->carry.mass<=route->carry.capacity;
@@ -138,7 +144,9 @@ BOOL makeRequest(const Project *p,const Observation *s,const WCHAR *model,WCHAR 
                 append(&data,L",\"grip_result\":");
                 quoted(&data,dropped(route)?L"dropped":route->cushion?L"recovered":delivered?L"held":L"overload");
             }
-            if(b->actor==me||b->action==HAUL){append(&data,L",\"target\":");number(&data,b->target);}
+            if(b->actor==me||b->action==HAUL||b->action==TEAM_LIFT||b->action==OFFER_LIFT){
+                append(&data,L",\"target\":");number(&data,b->target);
+            }
         }
         put(&data,'}');
     }

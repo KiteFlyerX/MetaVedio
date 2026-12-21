@@ -77,7 +77,7 @@ static void changed(void){
     }
     if(!validProject(&app.project)){
         app.project=before;
-        for(int j=0;j<before.drama.count;j++)if(before.drama.beats[j].action==HAUL){
+        for(int j=0;j<before.drama.count;j++)if(before.drama.beats[j].action==HAUL||before.drama.beats[j].action==TEAM_LIFT){
             tell(L"本次修改已撤回。请检查参数范围、搬运路线和演员体格，或选中演员按 A 清空排演。");
             invalidate();return;
         }
@@ -164,6 +164,7 @@ static void guide(void){
         L"6   点击「+ 座椅」增加可交互的道具。镜头菜单中选「接续排演」，新镜头将继承站位、座位与每人的记忆。\n\n"
         L"7   选中站立的演员，在已有排演之后定位到空帧。按 Ctrl+1 拿空杯、Ctrl+2 拿瓶装水、Ctrl+3 搬重箱。每次追加 5 秒本地排演，无需联网。排演期间由排演层控制演员，原关键帧保留。\n\n"
         L"8   选中站立演员按 Ctrl+4 摆台放箱。选中箱子可调质量（1–40 kg）和右把手干湿。选回演员按 Ctrl+5 搬运。湿滑时可能补握成功，也可能失手落地，请在路线中段和身后留出空地。撤销动作或选中演员按 A 清空排演后可以重新布置。\n\n"
+        L"9   落箱后选中另一位演员按 Ctrl+6 追加目击反应。选中领抬演员按 Ctrl+7，与同伴合抬地上的箱子。Ctrl+8 试演同伴短暂松力后的补救。需在箱子前后和空台两边留出走位空间。\n\n"
         L"快捷键    左右键逐帧，Home 回到开头，Ctrl+Z 撤销，Ctrl+Y 重做，Ctrl+S 保存，Esc 停止导出。\n"
         L"资产文件包含所选对象和动画。发布时会写入 Windows 用户名，请只分享你有权分发的内容。",
         L"使用指南   /   电子好莱坞",MB_OK);
@@ -508,6 +509,17 @@ static void edit(int id){
         case LOCAL_CUP:case LOCAL_BOTTLE:case LOCAL_CRATE:
             localLift(p,o,LIFT_CUP+id-LOCAL_CUP);break;
         case CARRY_SET:case LOCAL_HAUL:localHaul(p,o,id);break;
+        case LOCAL_TEAM:case LOCAL_YIELD:{
+            int first=app.frame;
+            if(p->drama.count)first=maxI(first,p->drama.beats[p->drama.count-1].last+1);
+            WCHAR msg[200]={0};
+            if(!planTeam(p,app.selected,0,0,first,id==LOCAL_YIELD,msg)){tell(msg);break;}
+            const Beat *b=&p->drama.beats[p->drama.count-1];
+            app.frame=first;
+            wsprintfW(app.notice,L"第 %d 帧开始走位，第 %d 帧合抬。%s  空格播放，Ctrl+Z 撤销整次动作。",
+                first,b->first,id==LOCAL_YIELD?L"同伴短暂松力，两人重新扶稳。":L"两人共同搬到空台。");
+            break;
+        }
         case LOCAL_WITNESS:
             if(respondToDrop(p,app.selected)){
                 const Beat *b=&p->drama.beats[p->drama.count-1];
@@ -543,7 +555,7 @@ static void edit(int id){
         case FOG:p->fog=p->fog==app.frame?MAX_FRAMES:app.frame;break;
         case SEASON:p->season=(p->season+1)%4;break;
         case FPS:
-            for(int j=0;j<p->drama.count;j++)if(p->drama.beats[j].action==HAUL){
+            for(int j=0;j<p->drama.count;j++)if(p->drama.beats[j].action==HAUL||p->drama.beats[j].action==TEAM_LIFT){
                 tell(L"搬运受力与帧率绑定。要更改帧率，请先选中演员按 A 清空排演。");return;
             }
             p->fps=p->fps==24?25:p->fps==25?30:24;changeDuration(p,p->frames);break;
@@ -767,6 +779,8 @@ static int shortcut(WPARAM key,BOOL control){
             case '4':return CARRY_SET;
             case '5':return LOCAL_HAUL;
             case '6':return LOCAL_WITNESS;
+            case '7':return LOCAL_TEAM;
+            case '8':return LOCAL_YIELD;
             case 'O':return OPEN;
             case 'N':return NEW_PROJECT;
             case 'S':return SAVE;
@@ -1075,6 +1089,14 @@ static BOOL localHaulTest(HWND w){
     if(!dropped(p->routes)||shortcut('6',TRUE)!=LOCAL_WITNESS)return FALSE;
     dispatch(CHOOSE+viewer,0,0);paint();
     if(!clickControl(w,LOCAL_WITNESS)||p->drama.count!=2||p->drama.beats[1].action!=APPROACH)return FALSE;
+    if(shortcut('7',TRUE)!=LOCAL_TEAM||shortcut('8',TRUE)!=LOCAL_YIELD)return FALSE;
+    dispatch(CHOOSE,0,0);paint();
+    if(!clickControl(w,LOCAL_TEAM)||p->drama.count!=5||!validProject(p)||p->routes[4].team.challenge)return FALSE;
+    dispatch(UNDO,0,0);paint();
+    if(p->drama.count!=2||!clickControl(w,LOCAL_YIELD)||p->drama.count!=5||!p->routes[4].team.challenge)return FALSE;
+    dispatch(UNDO,0,0);
+    if(p->drama.count!=2)return FALSE;
+    logLine(L"Team lift, partner load loss and atomic undo PASS\r\n");
     dispatch(UNDO,0,0);
     if(p->drama.count!=1||!validProject(p))return FALSE;
     logLine(L"Carry set, mass, haul, overload, locked props and undo/redo PASS\r\n");

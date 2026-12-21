@@ -153,6 +153,64 @@ static int checkSlip(int kg,int fps,float angle,BOOL drop){
     copy=p;copy.obj[3].appearance=0;CHECK(!validProject(&copy));
     return 0;
 }
+static int checkTeam(int fps,float angle,BOOL challenge){
+    static StudyPose study;
+    setup(&p,0);p.fps=fps;
+    insertObject(&p,ACTOR,turn(vec(-1,0,0),angle));
+    p.obj[0].appearance=0;p.obj[0].base.angle=angle;
+    CHECK(addCarrySet(&p,0,0));
+    p.obj[3].base.pose=20;p.obj[3].appearance=1;
+    int helper=insertObject(&p,ACTOR,turn(vec(2,-1,0),angle));
+    p.obj[helper].appearance=1;p.obj[helper].base.angle=65+angle;
+    CHECK(planHaul(&p,0,0,0,0,NULL)&&respondToDrop(&p,helper));
+    WCHAR error[220]={0};
+    int at=p.frames;
+    if(!planTeam(&p,0,0,0,at,challenge,error)){
+        logLine(error);logLine(L"\r\n");return 1;
+    }
+    CHECK(validProject(&p)&&p.drama.count==5);
+    const Beat *b=p.drama.beats+4;
+    const Route *r=p.routes+4;
+    CHECK(b->action==TEAM_LIFT&&r->team.peer==p.obj[helper].id);
+    Vec prev[2][2]={0};
+    BOOL planted[2][2]={0};
+    int contact=0;
+    for(int f=b->first;f<=b->last;f++){
+        Vec box=stagePose(&p,p.obj+3,f,NULL).position;
+        for(int k=0;k<2;k++){
+            int i=k?helper:0;
+            Pose a=stagePose(&p,p.obj+i,f,NULL);
+            Rig rig={0};rig.cs=1;rig.shape=&p.profiles[i].shape;rig.action=b;rig.route=r;
+            rig.expression=expressionAt(&p,i,f,a,b);
+            capturePose(&rig,p.obj+i,a,f,fps,&study);
+            const LoadPose *q=&study.motion.load;
+            CHECK(sharedGrip(q)&&q->partner==k&&nearPoint(box,add(a.position,turn(q->prop,a.angle)),.0002f));
+            for(int hand=0;hand<2;hand++){
+                Vec wrist=study.arm[hand].wrist;
+                Vec target=loadWrist(q,hand?1:-1);
+                if(q->reach>=.99999f&&!nearPoint(wrist,target,.0002f)){
+                    WCHAR msg[96];Vec diff=sub(wrist,target);
+                    wsprintfW(msg,L"Team wrist %d hand %d frame %d, miss %d um\r\n",k,hand,f-b->first,(int)(1e6f*root(dot(diff,diff))));
+                    logLine(msg);return 1;
+                }
+                if(q->force>1){CHECK(q->reach>.999f);contact++;}
+                const LegPose *leg=&study.motion.leg[hand];
+                Vec foot=add(a.position,turn(leg->sole,a.angle));
+                if(planted[k][hand]&&leg->flight==0)CHECK(nearPoint(foot,prev[k][hand],.0002f));
+                planted[k][hand]=leg->flight==0;prev[k][hand]=foot;
+            }
+            CHECK(planted[k][0]||planted[k][1]);
+        }
+    }
+    CHECK(contact>10*fps&&continueShot(&p,&copy));
+    CHECK(nearPoint(copy.obj[3].base.position,add(r->team.end,vec(0,0,.8f)),.0001f));
+    CHECK(contains(copy.prior[helper].notes,L"合力")&&contains(copy.prior[0].notes,L"合力"));
+    copy=p;copy.routes[4].team.peer=b->actor;CHECK(!validProject(&copy));
+    copy=p;copy.routes[4].team.mass=1;CHECK(!validProject(&copy));
+    copy=p;insertObject(&copy,BOX,b->to.position);CHECK(!validProject(&copy));
+    logLine(L"Team pickup, paired wrists, planted feet, load transfer and shot continuity PASS\r\n");
+    return 0;
+}
 static int checkWitness(void){
     static Observation seen;
     static WCHAR request[REQUEST_CHARS];
@@ -879,6 +937,9 @@ int tests(void){
     CHECK(checkSlip(20,25,37,TRUE)==0);
     CHECK(checkSlip(20,30,-90,TRUE)==0);
     CHECK(checkWitness()==0);
+    CHECK(checkTeam(24,0,TRUE)==0);
+    CHECK(checkTeam(25,37,FALSE)==0);
+    CHECK(checkTeam(30,-90,TRUE)==0);
     logLine(L"Wet grip, recovery, impact, planted retreat, final pose and continuity PASS\r\n");
     CHECK(checkHaul()==0);
     if(argument(L"--haul"))return haulFilm(&s)?0:1;

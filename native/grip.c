@@ -1,5 +1,6 @@
 #include "grip.h"
 #include "rigid.h"
+#include "team.h"
 
 // Local hand axes are dorsal, distal and radial. In this frame the
 // contact surface is always a cylinder, including the transverse grips
@@ -19,6 +20,10 @@ Vec loadWrist(const LoadPose *p,int side){
     Grip g=gripFor(p->kind,side);
     Vec d=restOffset(g,p->kind);
     Vec offset=p->kind==LIFT_CRATE?vec(0,d.y,d.x):vec(side*d.x,d.y,0);
+    if(sharedGrip(p)){
+        Vec rail=vec(side*RAIL_X,-RAIL_Y,RAIL_Z);
+        return add(p->prop,pitchPoint(add(rail,offset),p->pitch));
+    }
     Vec target=tip(add(g.center,offset),p->tilt);
     if(side>0)target.z+=.027f*p->slip;
     target.x+=side*.070f*p->recoil;
@@ -39,13 +44,18 @@ static Palm handFrame(const LoadPose *p,int side,Vec wrist,Vec elbow){
     if(p->haul){
         // A sideways acceleration produces a roll moment about the
         // handles, about 26 mm above the centre of mass of the crate.
-        share+=side*(p->reaction.x*.026f/.586f+p->gripBias);
+        float leverage=sharedGrip(p)?(RAIL_Z-.1225f)/(2*RAIL_X):.026f/.586f;
+        share+=side*(p->reaction.x*leverage+p->gripBias);
         share=root(share*share+.25f*(p->reaction.x*p->reaction.x+p->reaction.y*p->reaction.y));
     }
     h.pull=clamp(p->grip*(.13f+.87f*root(clamp(share/74,0,1))),0,1);
     if(p->tilt){
         float turnAngle=p->tilt*p->reach;
         h.back=tip(h.back,turnAngle);h.radial=tip(h.radial,turnAngle);
+    }
+    if(p->pitch){
+        h.back=pitchPoint(h.back,p->pitch*p->reach);
+        h.axis=pitchPoint(h.axis,p->pitch*p->reach);
     }
     return h;
 }
@@ -347,7 +357,24 @@ void sceneProp(Rig *r,int type){
     if(type==WORKBENCH){
         r->origin=world(r,vec(0,-.59f,0));
         worktable(r);
-    }else crate(r);
+    }else{
+        crate(r);
+        // Permanent front and rear rails for two facing actors. Each
+        // leather sleeve has the exact axis used by the digit solver.
+        for(int j=-1;j<=1;j+=2){
+            Vec rail=vec(0,j*RAIL_Y,RAIL_Z);
+            U32 metal=0x505957|METAL;
+            Vec span=vec(.202f,0,0);
+            rod(r,sub(rail,span),add(rail,span),.010f,.010f,metal,SOLID,12);
+            for(int k=-1;k<=1;k+=2){
+                Vec end=add(rail,mul(span,(float)k)),anchor=vec(end.x,.151f*j,end.z);
+                box(r,anchor,vec(.034f,.012f,.052f),metal,SOLID);
+                rod(r,anchor,end,.013f,.010f,metal,SOLID,10);
+                Vec g=add(rail,vec(RAIL_X*k,0,0)),dx=vec(.051f,0,0);
+                rod(r,sub(g,dx),add(g,dx),.014f,.014f,0x4c2e1d,LEATHER,14);
+            }
+        }
+    }
 }
 void loadProps(Rig *r){
     if(!r->load.kind)return;

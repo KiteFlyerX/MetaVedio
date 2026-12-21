@@ -1,6 +1,7 @@
 #include "motion.h"
 #include "cargo.h"
 #include "drama.h"
+#include "team.h"
 
 // Work in path distance, not elapsed wall time. At any frame both targets
 // can be recovered from the authored keys, even after a cut or reverse seek.
@@ -166,19 +167,27 @@ static void balance(BodyMotion *m,float width,float height){
     float body=kg*9.81f,total=body+p->force;
     float slope=p->lean/root(1+p->lean*p->lean);
     float hands=p->kind==LIFT_CRATE?.10f:.05f;
-    float front=.172f*slope+hands*p->prop.y*p->reach+.027f*p->squat;
+    float lever=sharedGrip(p)?p->prop.y-RAIL_Y:p->prop.y;
+    float front=.172f*slope+hands*lever*p->reach+.027f*p->squat;
     float lateral=p->kind==LIFT_CRATE?0:.012f*p->reach;
     float aimY=.088f*p->reach-.038f*p->lift;
     float aimX=-.009f+.026f*p->reach*(p->kind!=LIFT_CRATE);
     // A fraction of leg mass stays with the planted shins and feet.
     float movable=.84f-hands*p->reach;
     m->center.x=clamp((aimX*total-body*lateral-p->force*p->prop.x)/(body*movable),-.056f,.056f);
-    m->center.y=clamp((aimY*total-body*front-p->force*p->prop.y)/(body*movable),-.153f,.045f);
+    m->center.y=clamp((aimY*total-body*front-p->force*lever)/(body*movable),-.153f,.045f);
     m->center.z-=.183f*p->squat;
+    if(sharedGrip(p)){
+        // A floor grasp needs deep hip and knee flexion. Keep shoulder
+        // height relative to the physical rail, even on a tall performer.
+        float crouch=clamp(p->squat-.06f*p->effort-.06f*p->lift,0,1);
+        m->center.z=.994f-(.822f-.195f/height)*crouch-.049f*p->effort;
+        m->center.y=clamp(m->center.y,-.117f-.057f*crouch,.025f);
+    }
     m->lean=p->lean;m->twist=p->twist;
     m->bank=-.041f*p->effort*(p->kind!=LIFT_CRATE);
     m->pressure=vec(((m->center.x*movable+lateral)*body+p->force*p->prop.x)/total,
-        ((m->center.y*movable+front)*body+p->force*p->prop.y)/total,0);
+        ((m->center.y*movable+front)*body+p->force*lever)/total,0);
     m->rightSupport=.5f+m->pressure.x/(.210f*width);
 }
 static void carrySteps(BodyMotion *m){
@@ -205,7 +214,8 @@ BodyMotion bodyMotion(const Object *o,Pose pose,const Beat *beat,const Route *ro
     Path path={o};
     float seatZ=clamp(cushion/(height*o->size.z)+.115f,.42f,.88f);
     m.center=vec(-.009f,0,.994f+seated*(seatZ-.994f));
-    BOOL own=beat&&beat->actor==o->id&&beat->last>beat->first;
+    BOOL team=teamMember(beat,route,o->id);
+    BOOL own=beat&&(beat->actor==o->id||team)&&beat->last>beat->first;
     BOOL sit=own&&beat->action==SIT_DOWN,rise=own&&beat->action==STAND_UP;
     float lead=.30f;
     float time=own?clamp((float)(frame-beat->first)/(beat->last-beat->first),0,1):0;
@@ -235,8 +245,8 @@ BodyMotion bodyMotion(const Object *o,Pose pose,const Beat *beat,const Route *ro
         m.leg[j].sole=vec(.105f*k*width,.045f*k+lead*transfer,0);
     }
     float rotation=0;
-    if(own&&(lifting(beat->action)||beat->action==HAUL)){
-        m.load=actionLoad(beat,route,frame,fps);
+    if(own&&(lifting(beat->action)||beat->action==HAUL||team)){
+        m.load=team?teamLoad(beat,route,beat->actor!=o->id,time):actionLoad(beat,route,frame,fps);
         if(m.load.kind)balance(&m,width,height);
         if(m.load.haul)carrySteps(&m);
     }else if(own&&beat->action==FACE_ACTOR){

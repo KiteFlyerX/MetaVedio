@@ -1,6 +1,7 @@
 #include "anatomy.h"
 #include "cargo.h"
 #include "slip.h"
+#include "team.h"
 #include "motion.h"
 #include "grip.h"
 
@@ -221,14 +222,24 @@ static void actorCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int f
     const Beat *beat=speakingAt(p,frame);
     r->expression=expressionAt(p,i,frame,a,beat);
     r->speech=r->expression.jaw;
-    if(beat&&beat->actor==o->id){
+    const Route *route=beat?p->routes+(beat-p->drama.beats):NULL;
+    BOOL team=teamMember(beat,route,o->id);
+    if(beat&&(beat->actor==o->id||team)){
         r->action=beat;r->route=p->routes+(beat-p->drama.beats);
         r->greeting=reachAt(beat,(float)frame);
-        r->load=actionLoad(beat,r->route,frame,p->fps);
+        r->load=team?teamLoad(beat,route,beat->actor!=o->id,beatPhase(beat,frame)):
+            actionLoad(beat,r->route,frame,p->fps);
         if(r->load.kind){
             const LoadPose *load=&r->load;
             Expression *e=&r->expression;
             float watch=load->focus;
+            if(team){
+                // Compensate for the forward rotation of a squatting
+                // torso. Look up towards the partner as the lift levels.
+                e->yaw*=1-load->reach;e->gazeX*=1-load->reach;
+                e->pitch=.32f*watch+.09f*load->lift;
+                e->brow+=clamp(2*load->pitch,-.13f,.19f);
+            }
             e->pitch-=watch*(.50f-.115f*load->lift);
             e->brow+=.28f*load->recoil;
             e->pitch-=.17f*load->recoil;
@@ -412,6 +423,13 @@ static void drawScene(Surface *s,const Project *p,int frame,int which,int w,int 
             case CHAIR:buildChair(&r,o->color);break;
             case CARGO:{
                 float tilt=crateTilt(p,o->id,frame);
+                const Beat *b=speakingAt(p,frame);
+                if(b&&b->action==TEAM_LIFT&&b->target==o->id){
+                    const TeamLift *t=&p->routes[b-p->drama.beats].team;
+                    float pitch=teamSample(t,beatPhase(b,frame)).angle;
+                    if(b->from.angle!=a.angle)pitch=-pitch;
+                    r.nodCos=cosine(pitch);r.nodSin=sine(pitch);r.tiltCos=1;
+                }
                 if(tilt){
                     r.nodCos=1;r.tiltCos=cosine(tilt);r.tiltSin=sine(tilt);
                 }
