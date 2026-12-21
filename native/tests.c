@@ -6,6 +6,7 @@
 #include "soft.h"
 #include "haul.h"
 #include "cargo.h"
+#include "rigid.h"
 #include "anatomy.h"
 BOOL haulFilm(Surface *s);
 BOOL loadTests(void);
@@ -782,6 +783,7 @@ int tests(void){
     CHECK(gripTests());
     CHECK(softTests());
     CHECK(haulRouteTests());
+    CHECK(rigidTests());
     CHECK(checkHaul()==0);
     if(argument(L"--haul"))return haulFilm(&s)?0:1;
     logLine(L"Load transfer, contact IK, finger hinges, tissue and fabric PASS\r\n");
