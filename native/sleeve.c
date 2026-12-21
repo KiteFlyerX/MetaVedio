@@ -110,22 +110,44 @@ static Vec sleeveVertex(const Sleeve *s,const Ring *r,float c,float d,int folds)
         // Broader soft tissue displacement under the heel of the hand.
         // Cloth gathers into a pair of ridges outside the contact patch.
         float along=r->s-.096f;
-        float patch=bell(along,.093f)*bell(c,.91f);
+        float across=c-.5f*s->side;
+        float patch=bell(along,.093f)*bell(across,.86f);
         float rim=bell(along+.055f,.024f)+bell(along-.065f,.023f);
-        skin=sub(skin,mul(r->y,.67f*q->indent*patch));
-        gap+=q->indent*(.30f*rim*bell(c,.92f)-.33f*patch)/q->width;
+        Vec axis=add(mul(r->x,c),mul(r->y,d));
+        skin=sub(skin,mul(axis,.67f*q->indent*patch));
+        gap+=q->indent*(.30f*rim*bell(across,.92f)-.33f*patch)/q->width;
     }
     return add(skin,mul(add(mul(r->x,c),mul(r->y,d)),gap*q->width));
 }
-// The same ring and azimuth are emitted at every detail level during
-// a catch. The partner can recover this patch before either mesh is drawn.
+static Ring sleeveAt(const Sleeve *s,float at){
+    for(int i=1;i<COUNT(pattern);i++)if(at<=pattern[i].at){
+        Cut a=pattern[i-1],b=pattern[i];
+        float t=clamp((at-a.at)/(b.at-a.at),0,1);
+        return station(s,(Cut){at,a.across+(b.across-a.across)*t,a.deep+(b.deep-a.deep)*t});
+    }
+    return station(s,pattern[COUNT(pattern)-1]);
+}
+// The centre is on the outer front quadrant. Each finger then follows
+// its own arc on the compressed garment towards the shoulder cap.
 ContactPatch sleevePatch(Rig *r,Vec socket,Vec elbow,Vec wrist,float side,const Shoulder *q){
     Sleeve s=sleeveFrame(socket,elbow,wrist,side,q);
     Ring mid=station(&s,pattern[6]);
-    Vec point=sleeveVertex(&s,&mid,0,1,1);
+    float azimuth=side>0?PI/3:2*PI/3;
+    Vec point=sleeveVertex(&s,&mid,.5f*side,.8660254f,1);
+    Vec radial=add(mul(mid.x,.5f*side),mul(mid.y,.8660254f));
     Vec up=unit(sub(world(r,socket),world(r,elbow)));
-    Vec out=unit(sub(world(r,add(point,mid.y)),world(r,point)));
-    return (ContactPatch){world(r,point),out,up};
+    Vec out=unit(sub(world(r,add(point,radial)),world(r,point)));
+    ContactPatch contact={world(r,point),out,up};
+    static const float finger[]={.071f,.078f,.073f,.061f};
+    for(int i=0;i<4;i++)for(int j=0;j<3;j++){
+        float u=j==2?1:j==1?.54f:0;
+        Ring ring=sleeveAt(&s,.079f-finger[i]*u);
+        float angle=azimuth+side*(.027f-.018f*i)*(1+.23f*u)/(.060f*q->width);
+        float c=cosine(angle),d=sine(angle);
+        Vec outer=add(mul(ring.x,c),mul(ring.y,d));
+        contact.pads[i][j]=world(r,add(sleeveVertex(&s,&ring,c,d,1),mul(outer,j==2?.0076f:.0089f)));
+    }
+    return contact;
 }
 BOOL sleeveTestCases(void){
     Shoulder q=shoulderAt(vec(0,0,0),1,1,1.335f,1.76f,1.23f);
@@ -188,6 +210,11 @@ void dressArm(Rig *r,Vec socket,Vec elbow,Vec wrist,float side,const Shoulder *q
                     Vec along=sub(hi[p],lo[p]);
                     Vec around=sub(mid[(p+1)%sides],mid[(p+sides-1)%sides]);
                     Vertex next=sample(r,mid[p],cross(along,around),(float)j/sides,v*2);
+                    if(q->indent){
+                        float az=2*PI*p/sides;
+                        float shade=bell(v-.083f,.117f)*bell(cosine(az)-.5f*side,.91f)*clamp(sine(az)*3,0,1);
+                        next.bounce-=.28f*shade*clamp(q->indent/.005f,0,1);
+                    }
                     if(n&&j){
                         emit(r,corner,row[j],next,color,CLOTH);
                         emit(r,corner,next,prev,color,CLOTH);

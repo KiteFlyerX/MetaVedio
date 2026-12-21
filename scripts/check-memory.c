@@ -14,10 +14,11 @@ int main(int argc,char **argv){
     int reach=argc==2&&!strcmp(argv[1],"--reach");
     int loads=argc==2&&!strcmp(argv[1],"--loads");
     int slip=argc==2&&!strcmp(argv[1],"--slip");
+    int brace=argc==2&&!strcmp(argv[1],"--brace");
     int team=argc==2&&!strcmp(argv[1],"--team");
     int haul=argc==2&&!strcmp(argv[1],"--haul");
-    if(argc>1&&!movement&&!reach&&!loads&&!haul&&!slip&&!team){
-        fprintf(stderr,"Usage: check-memory.exe [--movement | --reach | --loads | --haul | --slip | --team]\n");
+    if(argc>1&&!movement&&!reach&&!loads&&!haul&&!slip&&!team&&!brace){
+        fprintf(stderr,"Usage: check-memory.exe [--movement | --reach | --loads | --haul | --slip | --team | --brace]\n");
         return 2;
     }
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits={0};
@@ -28,6 +29,7 @@ int main(int argc,char **argv){
     WCHAR shoulder[]=L"ElectronicHollywood.exe --reach";
     WCHAR lift[]=L"ElectronicHollywood.exe --loads";
     WCHAR drop[]=L"ElectronicHollywood.exe --slip";
+    WCHAR steady[]=L"ElectronicHollywood.exe --brace";
     WCHAR pair[]=L"ElectronicHollywood.exe --team";
     WCHAR moveBox[]=L"ElectronicHollywood.exe --haul";
     DWORD status=1;
@@ -43,7 +45,7 @@ int main(int argc,char **argv){
     startup.cb=sizeof startup;
     startup.dwFlags=STARTF_USESHOWWINDOW;
     startup.wShowWindow=SW_HIDE;
-    if(!CreateProcessW(L".\\ElectronicHollywood.exe",team?pair:slip?drop:haul?moveBox:loads?lift:reach?shoulder:movement?take:fit,NULL,NULL,TRUE,0,NULL,NULL,&startup,&child))
+    if(!CreateProcessW(L".\\ElectronicHollywood.exe",brace?steady:team?pair:slip?drop:haul?moveBox:loads?lift:reach?shoulder:movement?take:fit,NULL,NULL,TRUE,0,NULL,NULL,&startup,&child))
         return failed("CreateProcess");
     CloseHandle(child.hThread);
     if(WaitForSingleObject(child.hProcess,INFINITE)!=WAIT_OBJECT_0||
@@ -53,6 +55,6 @@ int main(int argc,char **argv){
         return failed("QueryInformationJobObject");
     CloseHandle(job);
     printf("%s exit %lu, per-process commit limit %zu bytes, largest process peak %zu bytes\n",
-        team?"team":slip?"slip":haul?"haul":loads?"loads":reach?"reach":movement?"movement":"fit",status,limits.ProcessMemoryLimit,limits.PeakProcessMemoryUsed);
+        brace?"brace":team?"team":slip?"slip":haul?"haul":loads?"loads":reach?"reach":movement?"movement":"fit",status,limits.ProcessMemoryLimit,limits.PeakProcessMemoryUsed);
     return status||!limits.PeakProcessMemoryUsed||limits.PeakProcessMemoryUsed>limits.ProcessMemoryLimit;
 }

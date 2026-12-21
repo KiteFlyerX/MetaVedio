@@ -19,8 +19,10 @@ static void advance(BraceState *q,const Brace *p,float t,float dt){
     float squeeze=q->travel-q->back-.158f;
     float closing=q->velocity-q->recoil;
     float spring=1470*squeeze+90*closing;
-    q->normal=q->reach==1&&squeeze>0?clamp(spring,0,3.65f*b):0;
-    if(q->normal>0&&!q->first)q->first=t;
+    BOOL touching=q->reach==1&&squeeze>0;
+    if(touching&&!q->first)q->first=t;
+    float settle=ramp(q->first,q->first+.054f,t);
+    q->normal=touching?settle*clamp(spring,0,3.65f*b):0;
     q->friction=clamp(770*q->drop+65*q->down,0,.55f*q->normal);
     q->indent=clamp(q->normal/15900,0,.011f);
     float restoring=braking*(25*(q->travel-.206f*(1-stand))+6.8f*q->velocity);

@@ -253,6 +253,8 @@ void actorCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int frame){
                 ContactPatch patch=pose->patch[1-k];
                 r->sleeves[k]=(ContactPatch){add(vec(0,BRACE_GAP,0),reverseFacing(patch.point)),
                     reverseFacing(patch.out),reverseFacing(patch.up)};
+                for(int iPad=0;iPad<4;iPad++)for(int j=0;j<3;j++)
+                    r->sleeves[k].pads[iPad][j]=add(vec(0,BRACE_GAP,0),reverseFacing(patch.pads[iPad][j]));
             }
             release(pose);
         }
@@ -346,7 +348,8 @@ void inspectBody(Surface *s,const Project *p,int actor,int frame,Inspection view
     for(int id=0;id<PART_COUNT;id++)if(view.visible&PART_BIT(id)){
         body.visible=PART_BIT(id);
         s->current=id+1;moving.count=0;
-        Rig layer=r;
+        static Rig layer;
+        layer=r;
         Vec offset=follow?posedLayer(&layer,follow,id,view.explode):vec(0,0,0);
         if(PART_BIT(id)&FACE_MASK){
             layer.scale.x=shape->face?shape->face*.01f:(body.hair?.97f:1.012f);

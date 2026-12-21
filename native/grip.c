@@ -202,6 +202,13 @@ static void fingerSkin(Rig *r,const Palm *h,const Digit *d,int i,U32 skin){
         }
     }
 }
+// Start the sweep inside the palm so a curved sleeve cannot open a
+// seam at the knuckle. Preserve the phalangeal folds and nail cap.
+void braceDigit(Rig *r,int finger,Vec axis,Vec radial,Vec inward,Vec rootJoint,Vec p,Vec q,Vec tip,U32 skin){
+    Palm h={.axis=axis,.radial=radial,.back=mul(inward,-1)};
+    Digit d={{rootJoint,p,q,tip},finger==0?.0114f:finger==4?.0084f:.0096f};
+    fingerSkin(r,&h,&d,finger,skin);
+}
 // Route the flexor and extensor over opposite sides of each hinge.
 // Both tendons share the movie's joint centres, including the thumb.
 static void fingerBones(Rig *r,const Palm *h,const Digit *d,Vec elbow,int i){

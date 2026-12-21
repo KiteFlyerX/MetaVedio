@@ -14,6 +14,7 @@
 BOOL haulFilm(Surface *s);
 BOOL slipFilm(Surface *s);
 BOOL teamFilm(Surface *s,BOOL stills);
+BOOL braceFilm(Surface *s,BOOL stills);
 BOOL loadTests(void);
 int loadMovies(Surface *s);
 int reachTest(void);
@@ -198,6 +199,11 @@ static int checkBrace(int fps,float yaw,int h0,int h1,BOOL assist){
                 Vec delta=sub(sleeve,palm);
                 float diff=root(dot(delta,delta));
                 if(diff>miss){miss=diff;worst=f;}
+                for(int i=0;i<4;i++)for(int j=0;j<3;j++){
+                    Vec pad=pose[0].patch[hand].pads[i][j],digit=pose[1].patch[1-hand].pads[i][j];
+                    CHECK(nearPoint(add(marks[0].position,turn(pad,marks[0].angle)),
+                        add(marks[1].position,turn(digit,marks[1].angle)),.0005f));
+                }
             }
         }
     }
@@ -1050,6 +1056,7 @@ int tests(void){
     if(argument(L"--haul"))return haulFilm(&s)?0:1;
     if(argument(L"--slip"))return slipFilm(&s)?0:1;
     if(argument(L"--team")||argument(L"--team-preview"))return teamFilm(&s,argument(L"--team-preview"))?0:1;
+    if(argument(L"--brace")||argument(L"--brace-preview"))return braceFilm(&s,argument(L"--brace-preview"))?0:1;
     logLine(L"Load transfer, contact IK, finger hinges, tissue and fabric PASS\r\n");
     if(argument(L"--loads"))return loadMovies(&s);
     logLine(L"Planted feet, shoe clearance, leg lengths, chair transfer, holds and pivot PASS\r\n");

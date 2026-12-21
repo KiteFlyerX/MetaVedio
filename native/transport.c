@@ -3,11 +3,12 @@
 #include "drama.h"
 #include "slip.h"
 #include "team.h"
+#include "brace.h"
 
 enum { WIDTH=960, HEIGHT=540, BOX_INDEX=3 };
 enum { PILLAR, DROP, CATCH_BOX, DRY };
 
-static BOOL witness(Project *p,int mode){
+static BOOL castLin(Project *p){
     static Project peer;
     const WCHAR *actor=L"..\\Lin-acting.ehp";
     int i=insertObject(p,ACTOR,vec(2,-1,0));
@@ -20,6 +21,11 @@ static BOOL witness(Project *p,int mode){
     }
     lstrcpyW(p->drama.roles[i].name,L"林夏");p->obj[i].base.angle=65;
     lstrcpyW(p->drama.roles[i].goal,L"留意搬运中的林舟，发现危险时决定如何回应。");
+    return TRUE;
+}
+static BOOL witness(Project *p,int mode){
+    int i=p->count;
+    if(!castLin(p))return FALSE;
     lstrcpyW(p->drama.direction,L"林舟把木箱搬到空台，林夏在旁边观察。");
     p->obj[BOX_INDEX].appearance=mode!=DRY;
     if(!planHaul(p,0,0,0,0,NULL))return FALSE;
@@ -45,7 +51,7 @@ static BOOL witness(Project *p,int mode){
     }
     return validProject(p);
 }
-static BOOL stage(Project *p,int mass,int mode){
+static BOOL castZhou(Project *p){
     const WCHAR *actor=L"..\\Zhou-acting.ehp";
     if(GetFileAttributesW(actor)==INVALID_FILE_ATTRIBUTES&&GetLastError()==ERROR_FILE_NOT_FOUND){
         // The source tree contains no private portrait or model weights.
@@ -60,6 +66,10 @@ static BOOL stage(Project *p,int mass,int mode){
     p->frames=p->cut=p->night=p->fog=1;p->fps=24;
     p->obj[0].base=(Pose){vec(-1,0,0),0,0};
     p->obj[0].count=p->obj[0].walk=0;
+    return TRUE;
+}
+static BOOL stage(Project *p,int mass,int mode){
+    if(!castZhou(p))return FALSE;
     if(!addCarrySet(p,0,0)||p->obj[BOX_INDEX].type!=CARGO)return FALSE;
     p->obj[BOX_INDEX].base.pose=(float)mass;
     // The same editable pillar obstructs the crate in both takes. Keep
@@ -327,15 +337,13 @@ static BOOL teamReadings(const Project *p,const WCHAR *path){
     if(ok)return finishFile(h,part,path,TRUE);
     CloseHandle(h);DeleteFileW(part);return FALSE;
 }
-static BOOL teamStills(Surface *s,const Project *p){
-    int start=p->drama.beats[2].first;
-    int shots[]={0,start/2,start+14,start+34,start+55,start+82,start+108,p->frames-45};
+static BOOL pairedStills(Surface *s,const Project *p,const WCHAR *name,const int *shots,int count){
     static U8 jpeg[WIDTH*HEIGHT*4];
-    for(int i=0;i<COUNT(shots);i++)for(int lens=0;lens<2;lens++){
+    for(int i=0;i<count;i++)for(int lens=0;lens<2;lens++){
         loadFilmFrame(s,p,shots[i],lens);
         int n=jpegEncode(s->pixels,WIDTH,HEIGHT,jpeg,sizeof jpeg);
         if(n<=0)return FALSE;
-        WCHAR path[40];wsprintfW(path,L"Team-%d-%d.jpg",i,lens);
+        WCHAR path[40];wsprintfW(path,L"%s-%d-%d.jpg",name,i,lens);
         HANDLE h=CreateFileW(path,GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
         if(h==INVALID_HANDLE_VALUE)return FALSE;
         BOOL ok=writeAll(h,jpeg,(U32)n);CloseHandle(h);
@@ -352,10 +360,71 @@ BOOL teamFilm(Surface *s,BOOL stills){
         wsprintfW(msg,L"Team: %d frames, pickup starts at %d, bench %d\r\n",p.frames,p.drama.beats[2].first,p.routes[2].team.bench);
         logLine(msg);
         if(!saveProject(file,&p)||!teamReadings(&p,k?L"Team-recover.csv":L"Team-steady.csv"))return FALSE;
-        if(stills)return teamStills(s,&p);
+        if(stills){
+            int start=p.drama.beats[2].first;
+            int shots[]={0,start/2,start+14,start+34,start+55,start+82,start+108,p.frames-45};
+            return pairedStills(s,&p,L"Team",shots,COUNT(shots));
+        }
         if(!film(s,&p,file,k?L"Team-recover.avi":L"Team-steady.avi",0))return FALSE;
         if(k&&!film(s,&p,file,L"Team-detail.avi",1))return FALSE;
         logLine(L"Team EHP, force traces, movie index and reverse seeks PASS\r\n");
+    }
+    return TRUE;
+}
+
+static BOOL braceScene(Project *p){
+    if(!castZhou(p)||!castLin(p))return FALSE;
+    p->obj[0].base=(Pose){vec(0,-.395f,0),0};
+    p->obj[1].base=(Pose){vec(0,1.07f,0),180};
+    panel(p,vec(0,0,-.1f),vec(16,12,.10f),0x968b7e);
+    panel(p,vec(0,-2.4f,0),vec(14,.10f,5),0x728486);
+    workshop(p);
+    p->lightAngle=-47;
+    lstrcpyW(p->drama.roles[1].goal,L"观察林舟的脚步，留意他是否需要帮助。");
+    lstrcpyW(p->drama.direction,L"两人在工坊碰面，林舟脚下一晃。");
+    p->cam[0]=(Camera){.eye={3.31f,.81f,1.24f},.yaw=102,.pitch=-5,.fov=36};
+    p->cam[1]=(Camera){.eye={1.53f,.75f,1.41f},.yaw=121,.pitch=-2,.fov=35};
+    return validProject(p);
+}
+static BOOL braceReadings(const Project *p,const WCHAR *path){
+    WCHAR part[64];wsprintfW(part,L"%s.part",path);
+    HANDLE h=CreateFileW(part,GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
+    if(h==INVALID_HANDLE_VALUE)return FALSE;
+    static const char header[]="frame,forward,drop,normal,upward,indent,recoil,state\r\n";
+    BOOL ok=writeAll(h,header,sizeof header-1);
+    const Beat *b=p->drama.beats+2;
+    for(int f=0;ok&&f<p->frames;f++){
+        BraceState q=braceAt(&p->routes[2].brace,(float)(f-b->first)/p->fps);
+        int state=f<b->first?0:q.time<0?1:q.time>=2.55f?7:q.normal>0?4:
+            q.first&&q.reach>0?5:q.time>=1.60f?6:q.reach>0?3:2;
+        WCHAR wide[112];char row[112];
+        int n=wsprintfW(wide,L"%d,%d,%d,%d,%d,%d,%d,%d\r\n",f,rounded(q.travel*1000),rounded(q.drop*1000),
+            rounded(q.normal),rounded(q.friction),rounded(q.indent*10000),rounded(q.back*1000),state);
+        for(int j=0;j<n;j++)row[j]=(char)wide[j];
+        ok=writeAll(h,row,(U32)n);
+    }
+    if(ok)return finishFile(h,part,path,TRUE);
+    CloseHandle(h);DeleteFileW(part);return FALSE;
+}
+BOOL braceFilm(Surface *s,BOOL stills){
+    static Project p;
+    for(int assist=1;assist>=0;assist--){
+        WCHAR msg[196]={0};
+        if(!braceScene(&p))return FALSE;
+        if(assist&&!saveProject(L"Brace-stage.ehp",&p))return FALSE;
+        if(!planBrace(&p,0,0,0,assist,msg)){logLine(msg);return FALSE;}
+        int start=p.drama.beats[2].first;
+        wsprintfW(msg,L"Brace %d frames, start at %d, assist %d\r\n",p.frames,start,assist);logLine(msg);
+        const WCHAR *file=assist?L"Brace-catch.ehp":L"Brace-solo.ehp";
+        if(!saveProject(file,&p)||!braceReadings(&p,assist?L"Brace-catch.csv":L"Brace-solo.csv"))return FALSE;
+        if(stills){
+            int shots[]={0,start,start+19,start+21,start+23,start+25,start+29,start+34,start+43,start+53,start+63,start+84};
+            if(!pairedStills(s,&p,assist?L"Catch":L"Solo",shots,assist?COUNT(shots):8))return FALSE;
+        }else{
+            if(!film(s,&p,file,assist?L"Brace-catch.avi":L"Brace-solo.avi",0))return FALSE;
+            if(assist&&!film(s,&p,file,L"Brace-detail.avi",1))return FALSE;
+            logLine(L"Brace EHP, film index and reverse seeks PASS\r\n");
+        }
     }
     return TRUE;
 }
