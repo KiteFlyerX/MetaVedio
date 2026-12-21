@@ -157,6 +157,7 @@ static void guide(void){
         L"5   选中演员按 A，编辑角色档案、载入定妆照或调整三维造型。每位演员可分别选择表演、设计和图像连接。开放排演后可离线回放。\n\n"
         L"6   点击「+ 座椅」增加可交互的道具。镜头菜单中选「接续排演」，新镜头将继承站位、座位与每人的记忆。\n\n"
         L"7   选中站立的演员，在已有排演之后定位到空帧。按 Ctrl+1 拿空杯、Ctrl+2 拿瓶装水、Ctrl+3 搬重箱。每次追加 5 秒本地排演，无需联网。排演期间由排演层控制演员，原关键帧保留。\n\n"
+        L"8   选中原始比例的站立演员按 Ctrl+4 摆台放箱。拖动道具可水平移动，选中箱子可调质量（1–40 kg）。保留正前方的箱子和工作台，另一张台可移到同高、同向的新位置。选回演员按 Ctrl+5 搬运，过重时演员会尝试后放弃。若要重新布置，撤销动作或选中演员按 A 清空排演。\n\n"
         L"快捷键    左右键逐帧，Home 回到开头，Ctrl+Z 撤销，Ctrl+Y 重做，Ctrl+S 保存，Esc 停止导出。\n"
         L"资产文件包含所选对象和动画。发布时会写入 Windows 用户名，请只分享你有权分发的内容。",
         L"使用指南   /   电子好莱坞",MB_OK);
@@ -329,6 +330,7 @@ static void adjust(int field,float step){
         case SCALE_X:if(o)o->size.x+=step;break;
         case SCALE_Y:if(o)o->size.y+=step;break;
         case SCALE_Z:if(o)o->size.z+=step;break;
+        case CARGO_MASS:if(o&&o->type==CARGO)o->base.pose=clamp(o->base.pose+step*10,1,40);break;
         case DURATION:changeDuration(&app.project,app.project.frames+(step>0?1:-1)*app.project.fps);break;
         default:autoKey(field,step);break;
     }
@@ -343,6 +345,9 @@ static void assetAction(int id){
         int choice=assetDialog(app.window,path,&a,TRUE);
         if(!choice)return;
         if(choice==2&&o&&o->source==a.id){
+            if((carryProp(o)&&usesCargo(&app.project,o->id))||haulActor(&app.project,o)){
+                tell(L"对象已参与搬运。请撤销动作或选中演员按 A 清空排演后再替换。");return;
+            }
             int instance=o->id;*o=a.object;o->id=instance;
             tell(L"所选实例已切换至指定版本，其他实例未变。");
         }else{
@@ -389,6 +394,25 @@ static void localLift(Project *p,const Object *o,int kind){
     const Beat *b=&dr->beats[dr->count-1];
     wsprintfW(app.notice,L"本地排演   ·   %s   第 %d–%d 帧。排演层接管演员动作，原关键帧保留。空格播放，Ctrl+Z 撤销。",
         actionLabel(kind),b->first,b->last);
+}
+static void localHaul(Project *p,const Object *o,int id){
+    if(!o||o->type!=ACTOR||seatAt(p,o->id,app.frame)){
+        tell(L"请先选中一位站立的演员。");return;
+    }
+    if(id==CARRY_SET){
+        tell(addCarrySet(p,app.selected,app.frame)?
+            L"已放置两张工作台和一个 14 kg 搬运箱。选中箱子可调整质量，选中演员按 Ctrl+5 搬运。":
+            L"请使用原始比例的演员，并为两张工作台和一个搬运箱留出空间与三个对象名额。");
+        return;
+    }
+    WCHAR error[240]=L"";
+    if(!planHaul(p,app.selected,app.frame,0,0,error)){tell(error);return;}
+    int i=p->drama.count-1;
+    const Beat *b=&p->drama.beats[i];
+    const Route *r=&p->routes[i];
+    wsprintfW(app.notice,L"第 %d–%d 帧   ·   %s   空格播放，Ctrl+Z 撤销。",
+        b->first,b->last,r->carry.mass>r->carry.capacity?
+        L"搬运箱过重，演员尝试后放弃，箱子留在原台。":L"演员将搬运箱移至空台。");
 }
 static void edit(int id){
     Project *p=&app.project;
@@ -477,6 +501,7 @@ static void edit(int id){
             }break;
         case LOCAL_CUP:case LOCAL_BOTTLE:case LOCAL_CRATE:
             localLift(p,o,LIFT_CUP+id-LOCAL_CUP);break;
+        case CARRY_SET:case LOCAL_HAUL:localHaul(p,o,id);break;
         case AI_CAST:
             if(!o||o->type!=ACTOR){tell(L"请先选中一位演员，再打开 AI 排演。");break;}
             if(castDialog(app.window,p,app.selected,&app.frame)){
@@ -628,7 +653,23 @@ void dispatch(int id,int x,int y){
     }
     if(!id)return;
     if(studyAction(id,x,y))return;
-    if(app.tab!=1&&selected()&&selected()->type==ACTOR&&app.project.drama.count&&
+    Object *o=selected();
+    int field=id>=LESS?id%100:-1;
+    BOOL scaling=field>=SCALE_X&&field<=SCALE_Z;
+    if(carryProp(o)){
+        if((app.tab!=1&&(id==KEY_ADD||id==KEY_DELETE||id==INTERPOLATION))||
+            id==WALK||field==JOINT||scaling){
+            tell(L"工作台和搬运箱尺寸固定，位置由布景和搬运动作控制，不支持关键帧。");invalidate();return;
+        }
+        if((id==REMOVE||id==DUPLICATE||(field>=POS_X&&field<=ANGLE)||field==CARGO_MASS)&&
+           usesCargo(&app.project,o->id)){
+            tell(L"道具已参与搬运。请撤销动作或选中演员按 A 清空排演后再调整。");invalidate();return;
+        }
+    }
+    if(scaling&&haulActor(&app.project,o)){
+        tell(L"演员已参与搬运。请撤销动作或按 A 清空排演后再缩放。");invalidate();return;
+    }
+    if(app.tab!=1&&o&&o->type==ACTOR&&app.project.drama.count&&
         app.frame>=app.project.drama.beats[0].first&&
         (id==KEY_ADD||id==KEY_DELETE||id==WALK||id==MOTION_LOAD||id==INTERPOLATION||
          (id>=LESS&&id%100<=JOINT))){
@@ -703,6 +744,8 @@ static int shortcut(WPARAM key,BOOL control){
             case '1':return LOCAL_CUP;
             case '2':return LOCAL_BOTTLE;
             case '3':return LOCAL_CRATE;
+            case '4':return CARRY_SET;
+            case '5':return LOCAL_HAUL;
             case 'O':return OPEN;
             case 'N':return NEW_PROJECT;
             case 'S':return SAVE;
@@ -725,18 +768,24 @@ static int shortcut(WPARAM key,BOOL control){
     }
     return 0;
 }
-// Drag against the plane through the selected point, using the original camera.
-static Vec dragRight,dragUp;
+// Keep the original camera while dragging, even when it tracks the selection.
+static Vec dragRight,dragUp,dragHit;
 static int dragX,dragY;
 static void beginDrag(int x,int y){
     Object *o=selected();Surface *s=&app.viewport;
     if(!o||o->type==STREET||o->type==GROUND||app.mode)return;
+    if(carryProp(o)&&usesCargo(&app.project,o->id))return;
     if(o->type==ACTOR&&app.project.drama.count&&app.frame>=app.project.drama.beats[0].first)return;
     int u=(x-app.area.left)*s->w/(app.area.right-app.area.left);
     int v=(y-app.area.top)*s->h/(app.area.bottom-app.area.top);
     if((U32)u>=(U32)s->w||(U32)v>=(U32)s->h||s->ids[v*s->w+u]!=o->id)return;
     float scale=(float)s->h/((float)(app.area.bottom-app.area.top)*s->focal*s->depth[v*s->w+u]);
     dragRight=mul(s->right,scale);dragUp=mul(s->up,scale);
+    if(carryProp(o)){
+        Vec ray=add(s->forward,add(mul(s->right,(u+.5f-s->w*.5f)/s->focal),
+            mul(s->up,(s->h*.5f-v-.5f)/s->focal)));
+        dragHit=mul(ray,1/s->depth[v*s->w+u]);
+    }
     dragX=x;dragY=y;before=app.project;app.drag=2;
     SetCapture(app.window);
 }
@@ -746,6 +795,15 @@ static void moveDrag(int x,int y){
     if(!o)return;
     Pose a=atFrame(&before.obj[app.selected],app.frame);
     Vec delta=add(mul(dragRight,(float)(x-dragX)),mul(dragUp,(float)(dragY-y)));
+    if(carryProp(o)){
+        // Intersect the cursor ray with the horizontal plane at the grab point.
+        Vec ray=add(dragHit,delta);
+        if(dragHit.z*dragHit.z>.0004f){
+            if(ray.z*dragHit.z<=.1f*dragHit.z*dragHit.z)return;
+            delta=sub(mul(ray,dragHit.z/ray.z),dragHit);
+        }
+        delta.z=0;
+    }
     a.position=add(a.position,delta);
     if(o->count){
         if(setKey(o->keys,&o->count,app.frame,a,app.hold)<0)tell(L"已达到关键帧上限。");
@@ -900,12 +958,12 @@ static BOOL localLiftTest(HWND w){
     p->fps=25;p->frames=p->night=p->fog=300;
     dispatch(CHOOSE,0,0);
     U32 initial=digest(p,sizeof *p);
-    dispatch(LOCAL_CUP,0,0);
+    dispatch(LOCAL_CUP,0,0);dispatch(CARRY_SET,0,0);dispatch(LOCAL_HAUL,0,0);
     if(app.history||initial!=digest(p,sizeof *p))return FALSE;
     dispatch(CHOOSE+1,0,0);
     p->prior[1].seat=SEAT_BASE;p->prior[1].cushion=.465f;
     U32 seated=digest(p,sizeof *p);
-    dispatch(LOCAL_BOTTLE,0,0);
+    dispatch(LOCAL_BOTTLE,0,0);dispatch(CARRY_SET,0,0);dispatch(LOCAL_HAUL,0,0);
     if(app.history||seated!=digest(p,sizeof *p))return FALSE;
     p->prior[1]=(Continuity){0};
     app.w=1040;app.h=675;paint();
@@ -933,6 +991,60 @@ static BOOL localLiftTest(HWND w){
     dispatch(LOCAL_CRATE,0,0);
     if(app.history!=3||saved!=digest(p,sizeof *p))return FALSE;
     logLine(L"Local lift controls, five-second beats, overlap, seating, trim and undo PASS\r\n");
+    return TRUE;
+}
+static BOOL localHaulTest(HWND w){
+    Project *p=&app.project;
+    setup(p,0);insertObject(p,ACTOR,vec(0,0,0));resetEditor();
+    app.w=1024;app.h=636;paint(); // Client area inside the minimum window frame.
+    U32 initial=digest(p,sizeof *p);
+    dispatch(LOCAL_HAUL,0,0);
+    if(app.history||initial!=digest(p,sizeof *p)||shortcut('4',FALSE)||shortcut('5',FALSE)||
+       shortcut('4',TRUE)!=CARRY_SET||shortcut('5',TRUE)!=LOCAL_HAUL||!clickControl(w,CARRY_SET))return FALSE;
+    if(p->count!=4||app.selected||p->drama.count||app.history!=1)return FALSE;
+    U32 placed=digest(p,sizeof *p);
+    dispatch(UNDO,0,0);
+    if(initial!=digest(p,sizeof *p))return FALSE;
+    dispatch(REDO,0,0);
+    if(placed!=digest(p,sizeof *p))return FALSE;
+    int box=-1;
+    for(int i=1;i<4;i++){
+        dispatch(CHOOSE+i,0,0);
+        if(!carryProp(selected()))return FALSE;
+        if(selected()->type==CARGO)box=i;
+        dispatch(KEY_ADD,0,0);dispatch(MORE+SCALE_X,0,0);
+        if(app.history!=1||placed!=digest(p,sizeof *p))return FALSE;
+        dispatch(MORE+POS_X,0,0);
+        if(app.history!=2)return FALSE;
+        dispatch(UNDO,0,0);
+    }
+    if(box<0||p->obj[box].base.pose!=14)return FALSE;
+    dispatch(CHOOSE+box,0,0);paint();
+    if(!clickControl(w,MORE+CARGO_MASS)||p->obj[box].base.pose<=14)return FALSE;
+    dispatch(UNDO,0,0);
+    if(placed!=digest(p,sizeof *p))return FALSE;
+    dispatch(CHOOSE,0,0);paint();
+    if(!clickControl(w,LOCAL_HAUL)||app.history!=2||p->drama.count!=1||
+       p->drama.beats[0].action!=HAUL||p->routes[0].carry.mass!=14||
+       p->routes[0].carry.capacity<14)return FALSE;
+    U32 recorded=digest(p,sizeof *p);
+    dispatch(LOCAL_HAUL,0,0);dispatch(MORE+SCALE_Z,0,0);
+    for(int i=1;i<4;i++){
+        dispatch(CHOOSE+i,0,0);
+        if(!usesCargo(p,selected()->id))return FALSE;
+        dispatch(MORE+POS_X,0,0);dispatch(LESS+ANGLE,0,0);
+        dispatch(MORE+CARGO_MASS,0,0);dispatch(REMOVE,0,0);
+    }
+    if(app.history!=2||recorded!=digest(p,sizeof *p))return FALSE;
+    dispatch(UNDO,0,0);
+    if(placed!=digest(p,sizeof *p))return FALSE;
+    dispatch(REDO,0,0);
+    if(recorded!=digest(p,sizeof *p))return FALSE;
+    dispatch(UNDO,0,0);dispatch(CHOOSE+box,0,0);
+    for(int i=0;i<3;i++)adjust(CARGO_MASS,1);
+    dispatch(CHOOSE,0,0);dispatch(LOCAL_HAUL,0,0);
+    if(p->drama.count!=1||p->routes[0].carry.mass!=40||p->routes[0].carry.capacity>=40)return FALSE;
+    logLine(L"Carry set, mass, haul, overload, locked props and undo/redo PASS\r\n");
     return TRUE;
 }
 BOOL drawTest(const WCHAR *path){
@@ -1059,6 +1171,6 @@ BOOL drawTest(const WCHAR *path){
     dispatch(UNDO,0,0);
     if(seatAt(&app.project,2,0)!=-4||app.project.obj[1].base.position.x!=seatX)return FALSE;
     dispatch(ADD+CHAIR,0,0);
-    if(!selected()||selected()->type!=CHAIR||!localLiftTest(w))return FALSE;
+    if(!selected()||selected()->type!=CHAIR||!localLiftTest(w)||!localHaulTest(w))return FALSE;
     DestroyWindow(w);disposeUI();return TRUE;
 }

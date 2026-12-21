@@ -1,4 +1,5 @@
 #include "drama.h"
+#include "cargo.h"
 
 static BOOL textOK(const WCHAR *s,int cap){
     for(int i=0;i<cap;i++){
@@ -18,7 +19,7 @@ static BOOL poseOK(Pose a){
 }
 const WCHAR *actionLabel(int action){
     static const WCHAR *const labels[]={L"停留",L"转向",L"靠近",L"致意",L"入座",L"起身",
-        L"拿空杯",L"拿瓶装水",L"搬重箱"};
+        L"拿空杯",L"拿瓶装水",L"搬重箱",L"搬运箱子"};
     return (U32)action<ACTIONS?labels[action]:L"";
 }
 static const Beat *posture(const Project *p,int actor,int frame,int *chair){
@@ -137,6 +138,8 @@ BOOL validDrama(const Project *p){
         }else if(b->action==STAND_UP){
             if(!seats[i])return FALSE;
             seats[i]=0;
+        }else if(b->action==HAUL){
+            if(seats[i]||!validHaul(p,j))return FALSE;
         }else if(lifting(b->action)){
             if(seats[i]||b->target||route->count||b->from.angle!=b->to.angle||
                dot(sub(b->to.position,b->from.position),sub(b->to.position,b->from.position))>0)return FALSE;
@@ -228,6 +231,7 @@ const Beat *speakingAt(const Project *p,int frame){
 }
 // AI performances overlay the original animation. Removing the take restores it.
 Pose stagePose(const Project *p,const Object *o,int frame,Object *body){
+    if(o->type==CARGO)return placedCargo(p,o,frame);
     if(o->type!=ACTOR)return atFrame(o,frame);
     if(body)*body=*o;
     const Drama *d=&p->drama;
@@ -259,8 +263,8 @@ static BOOL slab(float a,float b,float lo,float hi,float *first,float *last){
 static BOOL blocked(const Project *p,int frame,Vec a,Vec b,int ignore,float pad){
     for(int i=0;i<p->count;i++){
         const Object *o=&p->obj[i];
-        if((o->type!=BOX&&o->type!=COLUMN)||o->id==ignore)continue;
-        Pose pose=atFrame(o,frame);
+        if((o->type!=BOX&&o->type!=COLUMN&&o->type!=CARGO&&o->type!=WORKBENCH)||o->id==ignore)continue;
+        Pose pose=stagePose(p,o,frame,NULL);
         Vec u=local(o,pose,a),v=local(o,pose,b);
         float x=.5f+pad/o->size.x,y=.5f+pad/o->size.y,first=0,last=1;
         if(slab(u.x,v.x,-x,x,&first,&last)&&slab(u.y,v.y,-y,y,&first,&last)&&
@@ -335,6 +339,13 @@ BOOL planBeat(Project *p,const Observation *s,const Decision *d){
         if(!present)return FALSE;
     }
     if(d->target&&(!target||d->action==STAY||lifting(d->action)))return FALSE;
+    if(d->action==HAUL){
+        if(!target||s->seated||!planHaul(p,s->index,s->frame,d->target,0,NULL))return FALSE;
+        Beat *haul=&dr->beats[dr->count-1];
+        lstrcpyW(haul->line,d->line);lstrcpyW(haul->memory,d->memory);
+        p->reactions[dr->count-1]=d->reaction;
+        return TRUE;
+    }
     if(!target&&(d->action==APPROACH||d->action==FACE_ACTOR))return FALSE;
     Beat b={0};
     b.actor=p->obj[s->index].id;b.target=d->target;b.action=d->action;

@@ -320,6 +320,7 @@ static ArmPose carry(Rig *r,Rig *base,Anatomy *body,ArmPose rest,int side,float 
     Shoulder *q=body->shoulder+(side>0);
     Vec idle=toLocal(base,world(r,rest.wrist));
     Vec target=loadWrist(p,side);
+    if(p->haul)target.z/=base->scale.z;
     // Approach a handle from the outside, clearing the table and rim
     // before closing the fingers. Keep both endpoints fixed in flight.
     float arc=4*u*(1-u);
@@ -667,7 +668,7 @@ static void articulate(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyP
     r->scale.z*=height;
     r->load=motion.load;
     Rig stance=*r;
-    if(r->load.kind&&!study)loadProps(&stance);
+    if(r->load.kind&&!study&&!r->load.haul)loadProps(&stance);
     if(study){
         study->motion=motion;
         study->width=width;study->height=height;
@@ -713,6 +714,7 @@ static void articulate(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyP
         study->trunk.scale.x=study->trunk.scale.y=width;
     }else tailor(r,longHair,width,coat,trim,trousers,sides,
         organs.cervicalTurn-.73f*twist+.045f*sine(time*1.81f),&organs,&stance,&motion);
+    if(r->load.haul)stance.scale.z=1;
     for(int side=-1;side<=1;side+=2){
         float k=(float)side;
         ArmPose armPose=arms[side>0];

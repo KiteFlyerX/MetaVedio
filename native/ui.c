@@ -123,7 +123,9 @@ static void field(int x,int y,const WCHAR *name,float value,int id){
     int absV=v<0?-v:v;
     wsprintfW(text,L"%s%d.%02d",v<0?L"-":L"",absV/100,absV%100);
     label(x,y,78,26,name,MUTED,app.regular,0);
-    button(x+77,y,28,25,L"−",LESS+id,0);button(x+182,y,28,25,L"+",MORE+id,0);
+    if(id>=0){
+        button(x+77,y,28,25,L"−",LESS+id,0);button(x+182,y,28,25,L"+",MORE+id,0);
+    }else label(x+182,y,28,25,L"锁定",GOLD,app.small,1);
     label(x+106,y,75,26,text,TEXT_MAIN,app.mono,1);
 }
 static void keyTools(int x,int y){
@@ -141,10 +143,31 @@ static void properties(int bottom){
     if(!app.tab){
         if(!o){label(x,y,204,30,L"请从左侧选择对象",MUTED,app.regular,0);return;}
         Pose a=stagePose(p,o,app.frame,NULL);
-        field(x,y,L"位置 X",a.position.x,POS_X);field(x,y+29,L"位置 Y",a.position.y,POS_Y);
-        field(x,y+58,L"高度 Z",a.position.z,POS_Z);field(x,y+87,L"转向 °",a.angle,ANGLE);
-        field(x,y+116,L"宽度 ×",o->size.x,SCALE_X);field(x,y+145,L"深度 ×",o->size.y,SCALE_Y);
-        field(x,y+174,L"高度 ×",o->size.z,SCALE_Z);
+        BOOL locked=carryProp(o)&&usesCargo(p,o->id);
+        field(x,y,L"位置 X",a.position.x,locked?-1:POS_X);field(x,y+29,L"位置 Y",a.position.y,locked?-1:POS_Y);
+        field(x,y+58,L"高度 Z",a.position.z,locked?-1:POS_Z);field(x,y+87,L"转向 °",a.angle,locked?-1:ANGLE);
+        if(carryProp(o)){
+            if(o->type==CARGO){
+                field(x,y+116,L"质量 kg",o->base.pose,locked?-1:CARGO_MASS);
+                if(!locked)label(x,y+145,210,24,L"1–40 kg   ·   按住 Shift 每次调整 10 kg",MUTED,app.small,0);
+            }
+            rect(x,y+176,210,1,LINE);
+            if(locked){
+                label(x,y+187,210,27,L"已参与搬运，位置和质量已锁定",GOLD,app.bold,0);
+                label(x,y+217,210,24,L"撤销动作或选中演员按 A 清空排演。",MUTED,app.small,0);
+            }else{
+                label(x,y+187,210,27,L"选中演员按 Ctrl+5 搬运",GREEN,app.bold,0);
+                label(x,y+217,210,24,L"箱子放在演员正前方的工作台上。",MUTED,app.small,0);
+                label(x,y+241,210,24,L"可水平拖动空台，两台须同高同向。",MUTED,app.small,0);
+                button(x,y+305,100,27,L"复制对象",DUPLICATE,0);
+                button(x+110,y+305,100,27,L"删除对象",REMOVE,0);
+            }
+            button(x,y+270,100,27,L"配色",COLOR,0);
+            return;
+        }
+        BOOL fixed=haulActor(p,o);
+        field(x,y+116,L"宽度 ×",o->size.x,fixed?-1:SCALE_X);field(x,y+145,L"深度 ×",o->size.y,fixed?-1:SCALE_Y);
+        field(x,y+174,L"高度 ×",o->size.z,fixed?-1:SCALE_Z);
         button(x,y+206,o->type==ACTOR?60:100,27,L"配色",COLOR,0);
         if(o->type==ACTOR){
             button(x+65,y+206,66,27,o->appearance?L"长发":L"短发",APPEARANCE,0);
@@ -279,14 +302,18 @@ static void timeline(int y){
     button(15,y+9,32,29,L"|‹",REWIND,0);button(51,y+9,32,29,L"‹",PREV,0);
     button(87,y+9,68,29,app.playing?L"暂停":L"播放",PLAY,2);
     button(159,y+9,32,29,L"›",NEXT,0);button(195,y+9,32,29,L"›|",END_FRAME,0);
-    WCHAR t[128];wsprintfW(t,L"%04d / %04d   ·   %d fps",app.frame,p->frames-1,p->fps);
-    label(249,y+7,240,32,t,TEXT_MAIN,app.mono,0);
+    WCHAR t[128];wsprintfW(t,L"%04d / %04d  %d fps",app.frame,p->frames-1,p->fps);
+    label(243,y+7,172,32,t,TEXT_MAIN,app.mono,0);
     Object *o=selected();
     if(o&&o->type==ACTOR){
-        int left=app.w-455;
-        button(left,y+9,137,29,L"拿空杯   Ctrl+1",LOCAL_CUP,0);
-        button(left+145,y+9,150,29,L"拿瓶装水   Ctrl+2",LOCAL_BOTTLE,0);
-        button(left+303,y+9,137,29,L"搬重箱   Ctrl+3",LOCAL_CRATE,0);
+        int step=minI(146,(app.w-420-9)/5),left=app.w-9-5*step;
+        button(left,y+9,step-6,29,L"拿空杯 Ctrl+1",LOCAL_CUP,0);
+        button(left+step,y+9,step-6,29,L"拿瓶装水 Ctrl+2",LOCAL_BOTTLE,0);
+        button(left+2*step,y+9,step-6,29,L"搬重箱 Ctrl+3",LOCAL_CRATE,0);
+        button(left+3*step,y+9,step-6,29,L"摆台放箱 Ctrl+4",CARRY_SET,1);
+        button(left+4*step,y+9,step-6,29,L"搬到空台 Ctrl+5",LOCAL_HAUL,1);
+    }else if(carryProp(o)&&app.tab!=1){
+        label(app.w-455,y+7,440,32,L"选中演员     Ctrl+4  摆台放箱      Ctrl+5  搬到空台",MUTED,app.small,0);
     }else label(app.w-455,y+7,440,32,L"空格  播放      ← →  逐帧      K  关键帧      Ctrl + S  保存",MUTED,app.small,0);
     int x=110,w=app.w-x-27;
     int span=maxI(1,p->frames-1);

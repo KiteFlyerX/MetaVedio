@@ -11,7 +11,7 @@ typedef unsigned char U8;
 typedef unsigned long long U64;
 typedef struct { float x,y,z; } Vec;
 #define COUNT(a) ((int)(sizeof(a)/sizeof((a)[0])))
-#define RENDER_VERSION 0x20270106u
+#define RENDER_VERSION 0x20270107u
 #define PI 3.14159265f
 #define DEG (PI/180.f)
 static inline int minI(int a,int b){return a<b?a:b;}
@@ -41,7 +41,7 @@ int tests(void);
 int studio(void);
 BOOL drawTest(const WCHAR *path);
 
-enum { BOX, GROUND, COLUMN, ACTOR, STREET, CHAIR, TYPES };
+enum { BOX, GROUND, COLUMN, ACTOR, STREET, CHAIR, WORKBENCH, CARGO, TYPES };
 enum { FREE, LOOK, CHASE, OFFSET };
 enum { OBJECTS=96, KEYS=32, MAX_FRAMES=1800, MAX_W=1920, MAX_H=1080 };
 typedef struct {
@@ -72,7 +72,7 @@ typedef struct {
     Key keys[KEYS]; // position, yaw and pitch
 } Camera;
 enum { STAY, FACE_ACTOR, APPROACH, GREET, SIT_DOWN, STAND_UP,
-       LIFT_CUP, LIFT_BOTTLE, LIFT_CRATE, ACTIONS, BEATS=64 };
+       LIFT_CUP, LIFT_BOTTLE, LIFT_CRATE, HAUL, ACTIONS, BEATS=64 };
 static inline BOOL lifting(int action){return action>=LIFT_CUP&&action<=LIFT_CRATE;}
 typedef struct {
     int seat;
@@ -82,9 +82,19 @@ typedef struct {
 enum { VIA_POINTS=10, CAFE_TABLES=5, SEAT_BASE=-4, LAST_SEAT=SEAT_BASE-CAFE_TABLES*2+1 };
 typedef struct {
     int count;
-    Vec via[VIA_POINTS];
+    // A haul uses at most eight waypoints. Keep the last two slots for
+    // the support IDs and physical parameters of this recorded take.
+    union {
+        Vec via[VIA_POINTS];
+        struct {
+            Vec path[VIA_POINTS-2];
+            int pickup,drop;
+            float mass,capacity,height,seconds;
+        } carry;
+    };
     float cushion;
 } Route;
+_Static_assert(sizeof(Route)==128,"EHP route layout changed");
 static inline float cafeY(int table){return -1.8f+3.6f*table;}
 static inline Vec cafeChair(int seat){
     return vec(-2.60f,cafeY(seat/2)+(seat%2?.86f:-.86f),.093f);

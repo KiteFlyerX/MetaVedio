@@ -4,6 +4,9 @@
 #include "shoulder.h"
 #include "grip.h"
 #include "soft.h"
+#include "haul.h"
+#include "cargo.h"
+BOOL haulFilm(Surface *s);
 BOOL loadTests(void);
 int loadMovies(Surface *s);
 int reachTest(void);
@@ -653,6 +656,8 @@ int tests(void){
     CHECK(loadTests());
     CHECK(gripTests());
     CHECK(softTests());
+    CHECK(haulRouteTests());
+    if(argument(L"--haul"))return haulFilm(&s)?0:1;
     logLine(L"Load transfer, contact IK, finger hinges, tissue and fabric PASS\r\n");
     if(argument(L"--loads"))return loadMovies(&s);
     logLine(L"Planted feet, shoe clearance, leg lengths, chair transfer, holds and pivot PASS\r\n");

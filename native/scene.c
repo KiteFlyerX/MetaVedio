@@ -1,4 +1,5 @@
 #include "anatomy.h"
+#include "cargo.h"
 #include "motion.h"
 #include "grip.h"
 
@@ -222,7 +223,7 @@ static void actorCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int f
     if(beat&&beat->actor==o->id){
         r->action=beat;r->route=p->routes+(beat-p->drama.beats);
         r->greeting=reachAt(beat,(float)frame);
-        r->load=beatLoad(beat,frame,p->fps);
+        r->load=actionLoad(beat,r->route,frame,p->fps);
         if(r->load.kind){
             const LoadPose *load=&r->load;
             Expression *e=&r->expression;
@@ -306,10 +307,11 @@ void inspectBody(Surface *s,const Project *p,int actor,int frame,Inspection view
             poseLimbs(&moving,id,follow,offset);
             if(id==ARM_BONES&&r.load.kind){
                 Rig hands=r;
-                hands.scale=vec(1,1,height);hands.origin=offset;
+                float scale=r.load.haul?1:height;
+                hands.scale=vec(1,1,scale);hands.origin=offset;
                 for(int i=0;i<2;i++)if(liftingHand(&r.load,i?1:-1)){
                     Vec wrist=follow->arm[i].wrist,elbow=follow->arm[i].elbow;
-                    wrist.z/=height;elbow.z/=height;
+                    wrist.z/=scale;elbow.z/=scale;
                     loadHand(&hands,i?1:-1,wrist,elbow,1,0);
                 }
             }
@@ -404,6 +406,7 @@ static void drawScene(Surface *s,const Project *p,int frame,int which,int w,int 
                 break;
             }
             case CHAIR:buildChair(&r,o->color);break;
+            case WORKBENCH:case CARGO:sceneProp(&r,o->type);break;
             case BOX:box(&r,vec(0,0,.5f),vec(1,1,1),o->color,PLASTER);break;
             case GROUND:box(&r,vec(0,0,-.025f),vec(1,1,.05f),o->color,STONE);break;
             case COLUMN:rod(&r,vec(0,0,0),vec(0,0,1),.5f,.5f,o->color,PLASTER,32);break;

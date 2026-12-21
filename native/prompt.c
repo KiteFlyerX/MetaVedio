@@ -1,4 +1,5 @@
 #include "fit.h"
+#include "cargo.h"
 
 // Keep roles and dialogue in a quoted scene snapshot, separate from instructions.
 typedef struct {WCHAR *p;int used;BOOL overflow;} Writer;
@@ -30,6 +31,7 @@ static const WCHAR instructions[]=
     L"只回答一个 JSON 对象，必须包含四个字段，例如 "
     L"{\"action\":\"wait\",\"target\":0,\"line\":\"你听见了吗？\",\"memory\":\"我听到了船笛。\"}。"
     L"常规 action 为 wait 原地、face 转向、approach 靠近、greet 抬手致意、sit 入座、stand 起身。"
+    L"需要搬走台上的箱子时可用 haul，target 为 can_haul 为 true 的搬运箱 id，自动选择同向空台。若超重则尝试后放弃。"
     L"只有导演明确要求负重试镜，且 can_lift 为 true 时才可用五秒的 lift_cup 拿空杯、lift_bottle 拿瓶装水、lift_crate 搬重箱。"
     L"这些动作自带临时道具桌，原地站立拿起再放回，target 必须为 0。"
     L"坐下前选 type 为座椅、occupied 为 false 的目标，若 can_sit 为 false 先 approach，只有 can_sit 为 true 才能 sit。"
@@ -78,6 +80,12 @@ BOOL makeRequest(const Project *p,const Observation *s,const WCHAR *model,WCHAR 
         append(&data,L"{\"id\":");number(&data,t->id);
         append(&data,L",\"name\":");quoted(&data,t->name);
         append(&data,L",\"type\":");quoted(&data,t->actor?L"人物":t->seat?L"座椅":t->id<0?L"地标":L"道具");
+        int prop=findObject(p,t->id);
+        if(prop>=0&&p->obj[prop].type==CARGO){
+            append(&data,L",\"mass_kg\":");number(&data,(int)(p->obj[prop].base.pose+.5f));
+            append(&data,L",\"can_haul\":");
+            append(&data,canHaul(p,s->index,s->frame,t->id)?L"true":L"false");
+        }
         if(t->seat){
             append(&data,L",\"occupied\":");append(&data,t->occupant?L"true":L"false");
             append(&data,L",\"can_sit\":");append(&data,t->canSit?L"true":L"false");
@@ -114,7 +122,11 @@ BOOL makeRequest(const Project *p,const Observation *s,const WCHAR *model,WCHAR 
         append(&data,L",\"line\":");quoted(&data,heard?b->line:L"");
         if(seen){
             append(&data,L",\"action\":");quoted(&data,((const WCHAR *[]){L"wait",L"face",L"approach",L"greet",L"sit",L"stand",
-                L"lift_cup",L"lift_bottle",L"lift_crate"})[b->action]);
+                L"lift_cup",L"lift_bottle",L"lift_crate",L"haul"})[b->action]);
+            if(b->action==HAUL){
+                append(&data,L",\"delivered\":");
+                append(&data,p->routes[i].carry.mass<=p->routes[i].carry.capacity?L"true":L"false");
+            }
             if(b->actor==me){append(&data,L",\"target\":");number(&data,b->target);}
         }
         put(&data,'}');
@@ -254,6 +266,7 @@ static BOOL decision(Reader *r,Decision *d){
             else if(!lstrcmpW(kind,L"lift_cup"))d->action=LIFT_CUP;
             else if(!lstrcmpW(kind,L"lift_bottle"))d->action=LIFT_BOTTLE;
             else if(!lstrcmpW(kind,L"lift_crate"))d->action=LIFT_CRATE;
+            else if(!lstrcmpW(kind,L"haul"))d->action=HAUL;
             else return FALSE;
         }else if(!lstrcmpW(key,L"target")){
             bit=2;int sign=take(r,'-')?-1:1,value=0;

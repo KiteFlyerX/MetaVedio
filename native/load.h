@@ -8,6 +8,10 @@ typedef struct {
     float mass,phase,seconds,reach,grip,lift,effort,squat;
     Vec prop;
     float force,lean,twist,focus,compression;
+    // Scene hauls use world metres for the hands and cargo. Runtime only.
+    const Beat *haul;
+    const Route *track;
+    Vec reaction;
 } LoadPose;
 LoadPose sampleLoad(int kind,float phase,float seconds);
 LoadPose beatLoad(const Beat *b,int frame,int fps);

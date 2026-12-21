@@ -1,6 +1,7 @@
 #include "core.h"
+#include "cargo.h"
 
-const WCHAR *const typeName[TYPES]={L"方块",L"地面",L"圆柱",L"演员",L"海港街区",L"座椅"};
+const WCHAR *const typeName[TYPES]={L"方块",L"地面",L"圆柱",L"演员",L"海港街区",L"座椅",L"工作台",L"搬运箱"};
 float sine(float x){
     x-=((int)(x/(2*PI)))*(2*PI);
     if(x>PI)x-=2*PI;
@@ -26,7 +27,7 @@ int findObject(const Project *p,int id){
 }
 int insertObject(Project *p,int type,Vec at){
     if(p->count>=OBJECTS || p->nextId>=1000000 || type<0 || type>=TYPES)return -1;
-    static const U32 palette[]={0xe59059,0xbcbaa0,0x37a297,0xae5735,0xe9bc85,0x784634};
+    static const U32 palette[]={0xe59059,0xbcbaa0,0x37a297,0xae5735,0xe9bc85,0x784634,0xa97a51,0xb68552};
     Object *o=&p->obj[p->count];
     memset(o,0,sizeof *o);
     o->id=p->nextId++;
@@ -41,6 +42,11 @@ int insertObject(Project *p,int type,Vec at){
     o->type=type;
     o->color=palette[type];
     o->size=type==GROUND?vec(6,6,1):vec(1,1,1);
+    if(type==WORKBENCH)o->size=vec(.916f,.50f,.80f);
+    if(type==CARGO){
+        o->size=vec(.73f,.30f,.245f);
+        o->base.pose=14; // The cargo object's scalar control is its mass in kg.
+    }
     o->base.position=at;
     return p->count++;
 }
@@ -56,7 +62,7 @@ void copyLook(Project *dest,int to,const Project *src,int from){
 }
 void removeObject(Project *p,int index){
     if(index<0 || index>=p->count)return;
-    if(p->obj[index].type==ACTOR||usedSeat(p,&p->obj[index]))clearBeats(p);
+    if(p->obj[index].type==ACTOR||usesCargo(p,p->obj[index].id)||usedSeat(p,&p->obj[index]))clearBeats(p);
     for(int j=0;j<p->count;j++){
         Continuity *carry=&p->prior[j];
         if(carry->seat==p->obj[index].id||(carry->seat<0&&p->obj[index].type==STREET)){
@@ -200,6 +206,9 @@ static BOOL track(const Key *k,int n){
     return TRUE;
 }
 BOOL validObject(const Object *o){
+    if(o->type==CARGO&&(o->count||o->size.x!=.73f||o->size.y!=.30f||
+        o->size.z!=.245f||o->base.pose<1||o->base.pose>40))return FALSE;
+    if(o->type==WORKBENCH&&(o->count||o->size.x!=.916f||o->size.y!=.50f||o->size.z!=.80f))return FALSE;
     return (U32)o->type<TYPES && o->id>0 && o->id<1000000 &&
         validPose(o->base) && validVec(o->size,.05f,50) && (U32)o->walk<=1 && (U32)o->appearance<=1 &&
         !o->originalAuthor[63] && (U32)o->privateOnly<=1 && o->color<=0xffffff && track(o->keys,o->count) && (U32)o->revision<=1000000;

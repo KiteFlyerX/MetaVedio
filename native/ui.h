@@ -1,5 +1,6 @@
 #pragma once
 #include "study.h"
+#include "cargo.h"
 enum {
     INSPECT=520,STUDY_AREA,STUDY_OUT,STUDY_IN,STUDY_RESET,STUDY_BONES,
     STUDY_MUSCLE,STUDY_ORGANS,STUDY_ALL,STUDY_OPEN,STUDY_CLOSE,STUDY_NEXT,
@@ -13,11 +14,11 @@ enum {
     PLAY,PREV,NEXT,REWIND,END_FRAME,SEEK,
     COLOR,WALK,KEY_ADD,KEY_DELETE,INTERPOLATION,MODE,BIND,CUT,NIGHT,FOG,SEASON,FPS,
     STILL,VIDEO,SEQUENCE,STOP_JOB,VIEWPORT,PRESET_SAVE,PRESET_LOAD,SHOTS_MENU,SHOT_NEW,SHOT_COPY,EPISODE_NEW,SHOT_DELETE,SEGMENTS,SHARE,MOTION_SAVE,MOTION_LOAD,LIGHT_SAVE,LIGHT_LOAD,APPEARANCE,AI_CAST,SHOT_CONTINUE,
-    LOCAL_CUP,LOCAL_BOTTLE,LOCAL_CRATE,SHOT_SELECT=70,
+    LOCAL_CUP,LOCAL_BOTTLE,LOCAL_CRATE,CARRY_SET,LOCAL_HAUL,SHOT_SELECT=70,
     ADD=100,CHOOSE=200,LESS=300,MORE=400
 };
 enum { POS_X,POS_Y,POS_Z,ANGLE,JOINT,SCALE_X,SCALE_Y,SCALE_Z,
-    EYE_X,EYE_Y,EYE_Z,YAW,PITCH,FOV,OFF_X,OFF_Y,OFF_Z,SMOOTH,DURATION,LIGHT_YAW };
+    EYE_X,EYE_Y,EYE_Z,YAW,PITCH,FOV,OFF_X,OFF_Y,OFF_Z,SMOOTH,DURATION,LIGHT_YAW,CARGO_MASS };
 typedef struct {RECT rect;int id;} Hit;
 typedef struct {
     HWND window;
@@ -47,6 +48,16 @@ extern Editor app;
 static inline int activeCam(void){return app.cam<0?app.frame>=app.project.cut:app.cam;}
 static inline Object *selected(void){
     return app.selected<0||app.selected>=app.project.count?NULL:&app.project.obj[app.selected];
+}
+static inline BOOL carryProp(const Object *o){
+    return o&&(o->type==WORKBENCH||o->type==CARGO);
+}
+static inline BOOL haulActor(const Project *p,const Object *o){
+    if(o&&o->type==ACTOR)for(int i=0;i<p->drama.count;i++){
+        const Beat *b=&p->drama.beats[i];
+        if(b->actor==o->id&&b->action==HAUL)return TRUE;
+    }
+    return FALSE;
 }
 BOOL catalogTest(void);
 BOOL catalog(HWND owner,WCHAR *path);

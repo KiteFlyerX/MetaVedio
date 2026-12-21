@@ -1,4 +1,5 @@
 #include "drama.h"
+#include "cargo.h"
 
 // Local 8-connected A* search. It runs during a decision, never during playback.
 enum { SIDE=45, CELLS=SIDE*SIDE, CENTER=CELLS/2 };
@@ -225,6 +226,7 @@ float walkProgress(const Beat *b,int frame){
     return (u-.5f*ramp)/(1-ramp);
 }
 Pose routePose(const Beat *b,const Route *r,int frame,Object *body){
+    if(b->action==HAUL)return carrierAt(b,r,(float)(frame-b->first)/(b->last-b->first));
     return routeSample(b,r,walkProgress(b,frame),(float)(frame-b->first)/(b->last-b->first),body);
 }
 // Foot contact probes and the body use the same polyline and turn angles.

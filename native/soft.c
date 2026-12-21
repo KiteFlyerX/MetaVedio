@@ -1,4 +1,5 @@
 #include "soft.h"
+#include "cargo.h"
 
 // Recruitment is shared by the inspection bundles and the film envelope.
 // A grasp recruits the forearm even before the load leaves its support.
@@ -184,7 +185,8 @@ void solveFabric(Fabric *out,const LoadPose *p,int region,float side){
     // cached character, or render order is needed when seeking the film.
     LoadPose prior={0},last={0};
     for(int k=18;k>=0;k--){
-        LoadPose q=k?sampleLoad(p->kind,p->phase-k/(60*p->seconds),p->seconds):*p;
+        float t=p->phase-k/(60*p->seconds);
+        LoadPose q=!k?*p:p->haul?haulLoad(p->haul,p->track,t):sampleLoad(p->kind,t,p->seconds);
         if(k==18)last=prior=q;
         advance(panel,region,side,&q,&last,&prior,k==18);
         prior=last;last=q;

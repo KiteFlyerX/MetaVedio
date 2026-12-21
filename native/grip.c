@@ -323,6 +323,15 @@ static void worktable(Rig *r){
         }
     }
 }
+void sceneProp(Rig *r,int type){
+    // Object dimensions describe collision bounds. Both meshes are
+    // already authored in metres. The bench pivot is the footprint centre.
+    r->scale=vec(1,1,1);
+    if(type==WORKBENCH){
+        r->origin=world(r,vec(0,-.59f,0));
+        worktable(r);
+    }else crate(r);
+}
 void loadProps(Rig *r){
     if(!r->load.kind)return;
     BOOL saved=r->person;
