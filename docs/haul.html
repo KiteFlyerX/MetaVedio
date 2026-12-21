@@ -63,6 +63,12 @@ nav{margin:13px 0 10px}
 #marks button{border:none;background:none;color:var(--muted);padding:0 5px;min-height:28px}
 #marks button:hover{color:var(--mint);text-decoration:underline}
 footer{border-top:1px solid var(--line);margin-top:10px;padding-top:9px}
+.slip main{width:min(95%,1490px,max(880px,calc((100vh - 332px)*2.36)))}
+.slip #stage{grid-template-columns:calc(75% + 1px) 1fr}
+.slip .camera.hero{grid-area:1/1/4/2}
+.slip #marks{gap:6px}
+.slip #legend .row:first-child{flex-wrap:wrap}
+.slip #legend .peak{white-space:nowrap}
 @media(min-width:761px) and (max-height:830px){
  main{width:min(95%,1490px,max(900px,calc((100vh - 291px)*2.66)));padding:10px 0 5px}
  header{margin-bottom:8px}
@@ -70,6 +76,7 @@ footer{border-top:1px solid var(--line);margin-top:10px;padding-top:9px}
  footer{padding-top:5px;margin-top:5px}
  #legend{margin-top:4px}
  #plot{height:59px}
+ .slip main{width:min(95%,1490px,max(880px,calc((100vh - 291px)*2.36)))}
 }
 @media(max-width:1050px){
  #readout div{flex-wrap:wrap;gap:0 5px;padding-left:12px}
@@ -82,6 +89,14 @@ footer{border-top:1px solid var(--line);margin-top:10px;padding-top:9px}
  h1{font-size:19px}
  #stage{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
  .camera.hero{grid-area:1/1/2/3}
+ .slip #stage{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .slip .camera.hero{grid-area:1/1/2/4}
+ .slip .camera:not(.hero) span{top:1px;left:1px;padding:0 3px;gap:3px;font-size:10px}
+ .slip .camera:not(.hero) em{display:none}
+ .slip .camera:not(.hero) i{font-size:9px;bottom:1px;right:1px;padding:2px}
+ .slip #marks{flex-wrap:wrap;gap:1px}
+ .slip #legend .row:first-child{gap:5px 9px;width:100%;justify-content:space-between}
+ .slip #legend .peak{font-size:12px}
  .camera span{top:4px;left:4px;font-size:12px;padding:3px;gap:4px}
  .camera b,.camera em,.camera i{font-size:12px;line-height:16px}
  .camera i{right:4px;bottom:4px;padding:3px 5px}
@@ -176,38 +191,78 @@ const clamp=(x,lo,hi)=>Math.min(hi,Math.max(lo,x))
 const frameLabel=frame=>String(frame).padStart(3,'0')+' 帧'
 
 function start() {
-  const [haul,over]=JSON.parse(el('readings').textContent)
+  const [haul,over,dry]=JSON.parse(el('readings').textContent)
+  const slip=!!dry
   const images=all('script[type="application/octet-stream"]')
-  if (images.length!==2*haul.length+over.length) throw Error('Incomplete take')
-  const tracks=[haul,haul,over], offsets=[0,haul.length,haul.length*2]
-  const last=Math.max(haul.length,over.length)-1
+  const tracks=slip?[haul,haul,over,dry]:[haul,haul,over]
+  const offsets=[]
+  let count=0
+  for(const track of tracks) {offsets.push(count);count+=track.length}
+  if (images.length!==count) throw Error('Incomplete take')
+  if (slip) {
+    document.body.classList.add('slip')
+    document.title='握持与落箱 · 林舟与林夏'
+    document.querySelector('h1').textContent='握持与落箱'
+    document.querySelector('header small').firstChild.textContent='林舟 · 林夏'
+    el('stage').append(el('stage').firstElementChild.cloneNode(true))
+    el('stage').setAttribute('aria-label','三次搬运和落箱跟拍')
+    const titles=['湿滑','跟拍','补握','干燥']
+    all('.camera').forEach((camera,i)=>{
+      const letter='ABCD'[i]
+      camera.setAttribute('aria-keyshortcuts',letter)
+      camera.setAttribute('aria-label',titles[i]+' '+tracks[i][0][1]+' 千克')
+      camera.classList.toggle('over',i<2)
+      camera.querySelector('b').textContent=letter
+      camera.querySelector('b').nextSibling.textContent=titles[i]
+    })
+    el('height').previousElementSibling.textContent='最低点离地'
+    el('travel').previousElementSibling.textContent='倾转角'
+    el('travel').nextElementSibling.textContent='°'
+    el('grip').previousElementSibling.textContent='右手握合'
+    document.querySelector('#plot svg').setAttribute('aria-label','湿滑落箱与对照试镜的双手合力')
+    document.querySelector('footer .wide').textContent='空格播放或暂停　← → 逐帧　A / B / C / D 换机位'
+    document.querySelector('footer span:last-child').textContent='同帧号对照，曲线为双手合力模拟值。短片结束后定格。'
+  }
+  const last=Math.max(...tracks.map(track=>track.length))-1
   const index=(shot,frame)=>Math.min(tracks[shot].length-1,frame)
   const percent=frame=>frame/Math.max(1,last)
   const cameras=all('.camera'), canvases=all('canvas'), rates=all('[data-rate]'), zooms=all('[data-zoom]')
   const crops=cameras.map(()=>({zoom:1,x:480,y:270}))
-  const peak=rows=>rows.reduce((best,row)=>row[2]>best[2]?row:best)
-  const peaks=[peak(haul),peak(over)], maxForce=Math.max(1,peaks[0][2],peaks[1][2])
+  const peak=(rows,column=2)=>rows.reduce((best,row)=>row[column]>best[column]?row:best)
+  const maxForce=Math.max(1,...tracks.map(track=>peak(track)[2]))
   const lift=haul.findIndex(row=>row[3]>0)
   const mid=Math.floor(haul.length/2)
   const heightMax=Math.max(...haul.map(row=>row[3]))
   const hold=haul.findIndex(row=>row[3]===heightMax)
   const land=haul.findIndex(row=>row[0]>mid&&row[4]>0&&row[3]<=0)
-  let main=0, drag=null, shown=-1, target=hold, current=[], busy=false
+  const locate=(rows,state)=>rows.findIndex(row=>row[6]===state)
+  const release=locate(haul,5)
+  let main=0, drag=null, shown=-1, target=slip?Math.max(0,release+5):hold, current=[], busy=false
   let running=false, poster=target>0, rate=1, due=0, tick=0
   el('track').max=last
 
   // Both force traces share the same time and force scales. A short trace
   // ends at its last sample even when the corresponding view holds still.
-  for (const [i,rows] of [haul,over].entries()) {
-    const points=rows.map(row=>(1000*percent(row[0]))+','+(61-56*row[2]/maxForce))
-    el(i===0?'normal':'over').setAttribute('points',points.join(' '))
-    all('.peak')[i].textContent=(i===0?'━ ':'┄ ')+peaks[i][1]+' kg · '+peaks[i][2]+' N'
+  function plot() {
+    const lines=slip?[main===2?over:dry,haul]:[haul,over]
+    for (const [i,rows] of lines.entries()) {
+      const points=rows.map(row=>(1000*percent(row[0]))+','+(61-56*row[2]/maxForce))
+      el(i===0?'normal':'over').setAttribute('points',points.join(' '))
+      const top=peak(rows)
+      const legend=slip?(i===1?'湿滑 ':main===2?'补握 ':'干燥 '):''
+      all('.peak')[i].textContent=(i===0?'━ ':'┄ ')+legend+top[1]+' kg · '+top[2]+' N'
+    }
   }
-  for (const [title,frame,shot] of [['起箱',lift,0],['绕行',mid,1],['落台',land,0],['超重峰值',peaks[1][0],2]]) {
+  const cues=slip?[
+    ['打滑',locate(haul,3),1],['脱手',release,1],['触地',locate(haul,6),1],
+    ['退开',locate(haul,7),0],['询问',locate(haul,8)+20,0],
+    ['补握',peak(over,4)[0],2],['送达',dry.findIndex(row=>row[6]===9&&row[3]===dry[0][3]),3]
+  ]:[['起箱',lift,0],['绕行',mid,1],['落台',land,0],['超重峰值',peak(over)[0],2]]
+  for (const [title,frame,shot] of cues) {
     if (frame<0) continue
     const button=document.createElement('button')
     button.textContent=title
-    button.title='ABC'[shot]+' · '+frameLabel(frame)
+    button.title='ABCD'[shot]+' · '+frameLabel(frame)
     button.onclick=()=>{switchCamera(shot);inspect(frame)}
     el('marks').append(button)
   }
@@ -222,12 +277,13 @@ function start() {
       const frame=index(i,shown)
       cameras[i].querySelector('i').textContent=frame===shown?'':'定格 · '+frameLabel(frame)
     })
-    const [frame,mass,force,height,travel,grip]=tracks[main][index(main,shown)]
-    el('state').textContent='ABC'[main]+'　'+mass+' kg'+(frame<shown?' · 定格':'')
-    el('readout').classList.toggle('heavy',main===2)
+    const [frame,mass,force,height,travel,grip,state]=tracks[main][index(main,shown)]
+    const action=['准备','承重','提起','打滑','已补握','下落','碰撞','落稳','询问','落台']
+    el('state').textContent='ABCD'[main]+'　'+mass+' kg'+(frame<shown?' · 定格':slip?' · '+action[state]:'')
+    el('readout').classList.toggle('heavy',slip?main<2:main===2)
     el('force').textContent=force
     el('height').textContent=height
-    el('travel').textContent=travel
+    el('travel').textContent=slip?(travel/10).toFixed(1):travel
     el('grip').textContent=grip
     el('count').textContent='第 '+frameLabel(shown)
     el('time').textContent=(shown/24).toFixed(2)+' / '+((last+1)/24).toFixed(2)+' 秒'
@@ -257,6 +313,7 @@ function start() {
   }
   function switchCamera(i) {
     main=i
+    plot()
     magnify(crops[main].zoom)
   }
   zooms.forEach(button=>button.onclick=()=>magnify(Number(button.dataset.zoom)))
@@ -293,8 +350,8 @@ function start() {
       image.src='data:image/jpeg;base64,'+images[offsets[shot]+n].textContent
     })
   }
-  // Limit decoding to one triplet. While scrubbing, discard obsolete results
-  // so the force readout, timeline cursor and three views advance together.
+  // Decode one synchronized set at a time. Discard obsolete results when
+  // scrubbing so the forces, timeline and views always advance together.
   async function seek(frame) {
     target=clamp(frame,0,last)
     el('track').value=target
@@ -304,9 +361,9 @@ function start() {
     const wanted=target
     busy=true
     try {
-      const trio=await Promise.all(cameras.map((_,i)=>decode(i,wanted)))
+      const frames=await Promise.all(cameras.map((_,i)=>decode(i,wanted)))
       if (wanted!==target) return
-      current=trio
+      current=frames
       shown=wanted
       paint()
       if (!running||shown===last) play(false)
@@ -358,7 +415,7 @@ function start() {
   document.onkeydown=event=>{
     if (event.altKey||event.ctrlKey||event.metaKey) return
     if (event.key==='ArrowLeft'||event.key==='ArrowRight') inspect(target+(event.key==='ArrowLeft'?-1:1))
-    else if (/^Key[ABC]$/.test(event.code)) switchCamera('ABC'.indexOf(event.code[3]))
+    else if (/^Key[ABC]$/.test(event.code)||(slip&&event.code==='KeyD')) switchCamera('ABCD'.indexOf(event.code[3]))
     else if (event.key==='Home') inspect(0)
     else if (event.key==='End') inspect(last)
     else if (event.key===' ') {if (!event.repeat) play(!running)}
@@ -370,7 +427,7 @@ function start() {
   seek(target)
 }
 try {start()} catch {
-  el('error').textContent='请打开由导出脚本生成的 Haul.html。'
+  el('error').textContent='请打开由导出脚本生成的 Haul.html 或 Slip.html。'
   el('error').hidden=false
 }
 </script>

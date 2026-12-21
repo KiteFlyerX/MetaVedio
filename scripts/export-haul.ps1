@@ -1,40 +1,53 @@
 <#
 .SYNOPSIS
-    Export the two haul cameras, the overload take and their force traces for offline review.
+    Export the haul or wet-grip comparison takes and force traces for offline review.
 .EXAMPLE
     .\scripts\export-haul.ps1 -Current out\test-B -OutputFile out\Haul.html
+.EXAMPLE
+    .\scripts\export-haul.ps1 -Slip -Current out\test-C -OutputFile out\Slip.html
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Current,
-    [Parameter(Mandatory)][string]$OutputFile
+    [Parameter(Mandatory)][string]$OutputFile,
+    [switch]$Slip
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 # Never embed an unchecked CSV cell in the page. The row index must be the
 # original frame index so missing rows cannot silently shift the graphs.
-function Read-HaulData([string]$File) {
+function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States) {
     $csv = Get-Item -LiteralPath $File
     if ($csv.Length -gt 1MB) { throw "Unexpected telemetry size: $File" }
     $lines = [IO.File]::ReadAllLines($csv.FullName)
+    $header = if ($Slip) { 'frame,mass,force,gap,tilt,grip,state' } else { 'frame,mass,force,height,travel,grip' }
+    $format = if ($Slip) { '^-?[0-9]+(,-?[0-9]+){6}$' } else { '^-?[0-9]+(,-?[0-9]+){5}$' }
     if ($lines.Length -lt 2 -or $lines.Length -gt 1441 -or
-        $lines[0] -cne 'frame,mass,force,height,travel,grip') {
+        $lines[0] -cne $header) {
         throw "Expected 1 to 1440 rows with the studio telemetry header: $File"
     }
-    $mass = 0
+    $stage = 0
     for ($i = 1; $i -lt $lines.Length; $i++) {
-        if ($lines[$i] -notmatch '^-?[0-9]+(,-?[0-9]+){5}$') {
-            throw "Expected six integers in row $i of $File"
+        if ($lines[$i] -notmatch $format) {
+            throw "Invalid number or column count in row $i of $File"
         }
         $row = [int[]]($lines[$i] -split ',')
-        if ($i -eq 1) { $mass = $row[1] }
-        if ($row[0] -ne $i-1 -or $mass -le 0 -or $row[1] -ne $mass -or
-            $row[2] -lt 0 -or $row[5] -lt 0 -or $row[5] -gt 100) {
+        if ($row[0] -ne $i-1 -or $row[1] -ne $ExpectedMass -or
+            $row[2] -lt 0 -or $row[5] -lt 0 -or $row[5] -gt 100 -or
+            ($Slip -and ($row[3] -lt 0 -or $row[6] -lt 0 -or $row[6] -gt 9))) {
             throw "Invalid telemetry in row $i of $File"
+        }
+        # Reject a swapped or incomplete comparison before writing any frames.
+        if ($Slip -and ($stage -eq 0 -or $row[6] -ne $States[$stage-1])) {
+            if ($stage -ge $States.Length -or $row[6] -ne $States[$stage]) {
+                throw "Unexpected grip sequence in row $i of $File"
+            }
+            $stage++
         }
         '[' + ($row -join ',') + ']'
     }
+    if ($Slip -and $stage -ne $States.Length) { throw "Incomplete grip sequence in $File" }
 }
 
 # Stream the studio's single-track MJPEG file in native/media.c order.
@@ -83,8 +96,20 @@ $template = [IO.File]::ReadAllText("$PSScriptRoot\..\docs\haul.html") -split '@@
 if ($template.Length -ne 2) { throw 'Expected a single data slot in haul.html' }
 $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputFile)
 if (Test-Path -LiteralPath $path) { throw "Output already exists: $path" }
-$haul = @(Read-HaulData (Join-Path $Current 'Haul.csv'))
-$over = @(Read-HaulData (Join-Path $Current 'Overload.csv'))
+if ($Slip) {
+    $names = @('Zhou-drop','Zhou-drop-detail','Zhou-catch','Zhou-dry')
+    $haul = @(Read-HaulData (Join-Path $Current 'Zhou-drop.csv') 20 @(0,1,2,3,5,6,7,8))
+    $over = @(Read-HaulData (Join-Path $Current 'Zhou-catch.csv') 14 @(0,1,2,3,4,9))
+    $dry = @(Read-HaulData (Join-Path $Current 'Zhou-dry.csv') 20 @(0,1,2,9))
+    $tail = ',[' + ($dry -join ',') + ']'
+    $counts = @($haul.Count,$haul.Count,$over.Count,$dry.Count)
+} else {
+    $names = @('Zhou-haul','Zhou-haul-overhead','Zhou-overload')
+    $haul = @(Read-HaulData (Join-Path $Current 'Haul.csv') 14)
+    $over = @(Read-HaulData (Join-Path $Current 'Overload.csv') 34)
+    $tail = ''
+    $counts = @($haul.Count,$haul.Count,$over.Count)
+}
 [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
 $part = "$path.$([Guid]::NewGuid().ToString('N')).part"
 $stream = [IO.File]::Open($part,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
@@ -93,10 +118,10 @@ try {
     try {
         $writer.Write($template[0])
         $writer.WriteLine('<script type="application/json" id="readings">[[' +
-            ($haul -join ',') + '],[' + ($over -join ',') + ']]</script>')
-        Write-HaulVideo $writer (Join-Path $Current 'Zhou-haul.avi') $haul.Count
-        Write-HaulVideo $writer (Join-Path $Current 'Zhou-haul-overhead.avi') $haul.Count
-        Write-HaulVideo $writer (Join-Path $Current 'Zhou-overload.avi') $over.Count
+            ($haul -join ',') + '],[' + ($over -join ',') + ']' + $tail + ']</script>')
+        for ($i=0; $i -lt $names.Count; $i++) {
+            Write-HaulVideo $writer (Join-Path $Current ($names[$i]+'.avi')) $counts[$i]
+        }
         $writer.Write($template[1])
     } finally { $writer.Dispose() }
     [IO.File]::Move($part,$path)
