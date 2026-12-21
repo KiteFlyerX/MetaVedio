@@ -11,6 +11,8 @@
     .\scripts\export-haul.ps1 -Brace -Current out\test-E -OutputFile out\Brace.html
 .EXAMPLE
     .\scripts\export-haul.ps1 -Skid -Current out\test-F -OutputFile out\Skid.html
+.EXAMPLE
+    .\scripts\export-haul.ps1 -SkidReturn -Current out\test-F -OutputFile out\Skid-return.html
 #>
 [CmdletBinding()]
 param(
@@ -19,11 +21,12 @@ param(
     [switch]$Slip,
     [switch]$Team,
     [switch]$Brace,
-    [switch]$Skid
+    [switch]$Skid,
+    [switch]$SkidReturn
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-if (([int]$Team.IsPresent + [int]$Slip.IsPresent + [int]$Brace.IsPresent + [int]$Skid.IsPresent) -gt 1) { throw 'Select only one comparison.' }
+if (([int]$Team.IsPresent + [int]$Slip.IsPresent + [int]$Brace.IsPresent + [int]$Skid.IsPresent + [int]$SkidReturn.IsPresent) -gt 1) { throw 'Select only one comparison.' }
 
 # Never embed an unchecked CSV cell in the page. The row index must be the
 # original frame index so missing rows cannot silently shift the graphs.
@@ -31,7 +34,8 @@ function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States) {
     $csv = Get-Item -LiteralPath $File
     if ($csv.Length -gt 1MB) { throw "Unexpected telemetry size: $File" }
     $lines = [IO.File]::ReadAllLines($csv.FullName)
-    $header = if ($Skid) { 'frame,shoe,travel,normal,gripL,gripR,bottom,bench,state' }
+    $header = if ($SkidReturn) { 'frame,mass,zhou,lin,base,state' }
+        elseif ($Skid) { 'frame,shoe,travel,normal,gripL,gripR,bottom,bench,state' }
         elseif ($Brace) { 'frame,forward,drop,normal,upward,indent,recoil,state' }
         elseif ($Team) { 'frame,mass,lead,partner,bottom,pitch,support,state' }
         elseif ($Slip) { 'frame,mass,force,gap,tilt,grip,state' }
@@ -47,7 +51,13 @@ function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States) {
             throw "Invalid number or column count in row $i of $File"
         }
         $row = [int[]]($lines[$i] -split ',')
-        if ($Skid) {
+        if ($SkidReturn) {
+            if ($row[0] -ne $i-1 -or $row[1] -ne $ExpectedMass -or $row[2] -lt 0 -or
+                $row[2] -gt 350 -or $row[3] -lt 0 -or $row[3] -gt 350 -or
+                $row[4] -lt -5 -or $row[4] -gt 1300 -or ($row[5] -lt 6 -and $row[3])) {
+                throw "Invalid continuous take in row $i of $File"
+            }
+        } elseif ($Skid) {
             if ($row[0] -ne $i-1 -or $row[1] -lt 0 -or $row[1] -gt 500 -or
                 $row[2] -lt -50 -or $row[2] -gt 500 -or $row[3] -lt 0 -or $row[3] -gt 500 -or
                 $row[4] -lt 0 -or $row[4] -gt 350 -or $row[5] -lt 0 -or $row[5] -gt 350 -or
@@ -131,7 +141,13 @@ $template = [IO.File]::ReadAllText("$PSScriptRoot\..\docs\haul.html") -split '@@
 if ($template.Length -ne 2) { throw 'Expected a single data slot in haul.html' }
 $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputFile)
 if (Test-Path -LiteralPath $path) { throw "Output already exists: $path" }
-if ($Skid) {
+if ($SkidReturn) {
+    $names = @('Skid-return')
+    $haul = @(Read-HaulData (Join-Path $Current 'Skid-return.csv') 20 @(0,1,2,3,4,5,6,7,8,9))
+    $over = @()
+    $tail = ',null,"sequence"'
+    $counts = @($haul.Count)
+} elseif ($Skid) {
     $names = @('Skid-save','Skid-detail','Skid-solo','Skid-wet','Skid-late')
     $haul = @(Read-HaulData (Join-Path $Current 'Skid-save.csv') 0 @(0,1,2,3,2,8,9,10))
     $over = @(Read-HaulData (Join-Path $Current 'Skid-solo.csv') 0 @(0,1,2,4,5,7,6,7))
