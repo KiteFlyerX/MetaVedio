@@ -22,7 +22,7 @@ static BOOL poseOK(Pose a){
 }
 const WCHAR *actionLabel(int action){
     static const WCHAR *const labels[]={L"停留",L"转向",L"靠近",L"致意",L"入座",L"起身",
-        L"拿空杯",L"拿瓶装水",L"搬重箱",L"搬运箱子",L"双人合抬",L"邀请合抬",L"失衡"};
+        L"拿空杯",L"拿瓶装水",L"搬重箱",L"搬运箱子",L"双人合抬",L"邀请合抬",L"失衡",L"求扶"};
     _Static_assert(COUNT(labels)==ACTIONS,"missing action label");
     return (U32)action<ACTIONS?labels[action]:L"";
 }
@@ -142,6 +142,10 @@ BOOL validDrama(const Project *p){
         }else if(b->action==STAND_UP){
             if(!seats[i])return FALSE;
             seats[i]=0;
+        }else if(b->action==UNSTEADY){
+            int other=findObject(p,b->target);
+            if(other<0||other==i||p->obj[other].type!=ACTOR||p->reactions[j].next!=b->target||
+               seats[i]||seats[other]||route->count||!*b->line)return FALSE;
         }else if(b->action==STUMBLE){
             int other=findObject(p,b->target);
             if(other<0||seats[i]||seats[other]||!validBrace(p,j))return FALSE;
@@ -422,8 +426,17 @@ int teamInvitation(const Project *p,const Observation *s,int cargo){
     }
     return box&&partner?b->actor:0;
 }
+// The warning is public, but only its intended listener can commit to
+// the contact. Old dialogue and second-hand memories cannot trigger it.
+BOOL balanceSignal(const Project *p,const Observation *s,const Target *actor){
+    int j=p->drama.count-1;
+    if(j<0||!actor||!actor->actor||s->seated||actor->distance>2||
+       actor->position.z!=s->self.position.z||seatAt(p,actor->id,s->frame))return FALSE;
+    const Beat *signal=p->drama.beats+j;
+    return signal->action==UNSTEADY&&signal->actor==actor->id&&signal->last<s->frame&&
+        signal->target==p->obj[s->index].id&&turn(sub(actor->position,s->self.position),-s->self.angle).y>0;
+}
 BOOL planBeat(Project *p,const Observation *s,const Decision *d){
-    if(d->action==STUMBLE)return FALSE; // recorded only by the paired planner
     Drama *dr=&p->drama;
     int duration=(lifting(d->action)?5:2)*p->fps;
     if(dr->count>=BEATS||s->frame<0||s->frame+duration>60*p->fps||
@@ -437,6 +450,20 @@ BOOL planBeat(Project *p,const Observation *s,const Decision *d){
         if(!present)return FALSE;
     }
     if(d->target&&(!target||d->action==STAY||lifting(d->action)))return FALSE;
+    if(d->action==UNSTEADY&&(!target||!target->actor||target->distance>2||!*d->line||
+       s->seated||seatAt(p,target->id,s->frame)||d->reaction.next!=d->target||
+       target->position.z!=s->self.position.z))return FALSE;
+    if(d->action==STUMBLE){
+        int answer=dr->count+1;
+        if(!balanceSignal(p,s,target)||!planBrace(p,findObject(p,d->target),p->obj[s->index].id,
+                s->frame,TRUE,NULL))return FALSE;
+        // The second walk belongs to the person reaching out. The last
+        // beat is shared and names the person who lost balance.
+        lstrcpyW(dr->beats[answer].line,d->line);
+        lstrcpyW(dr->beats[answer].memory,d->memory);
+        p->reactions[answer]=d->reaction;
+        return TRUE;
+    }
     if(d->action==TEAM_LIFT){
         int peer=teamInvitation(p,s,d->target),first=dr->count;
         if(!peer||!planTeam(p,s->index,peer,d->target,s->frame,FALSE,NULL))return FALSE;

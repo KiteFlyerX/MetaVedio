@@ -34,6 +34,9 @@ static const WCHAR instructions[]=
     L"常规 action 为 wait 原地、face 转向、approach 靠近、greet 抬手致意、sit 入座、stand 起身。"
     L"地面搬运箱 on_floor 为 true 时，可用 offer_lift 提议合抬，target 填箱子 id、next 填六米内可见的另一位站立演员 id、line 填邀请。"
     L"只有刚收到邀请的角色可用 pair_lift 接受，target 填带有 invited_by 的箱子 id。也可用 wait 等其他行动拒绝。双方会各自绕行就位，再合力搬到同向空台。"
+    L"剧情中自己站立不稳时，可用 unsteady 出声求扶，target 和 next 同填同一平地两米内可见的站立同伴 id，line 填求助台词。"
+    L"只有上一轮被点名、正看向求助者时才能用 steady，target 填带有 asks_for_support 的人物 id。也可以 wait 留在原地回应。"
+    L"stumble 是已发生的动作，steadied_by 为搀扶者 id，0 表示自己站稳。"
     L"需要搬走台上的箱子时可用 haul，target 为 can_haul 为 true 的搬运箱 id，自动选择同向空台。若超重则尝试后放弃。"
     L"can_haul 只表示可以尝试。请以事后 delivered 和 bench_id 判断结果，失败后可改换目标或求助。"
     L"grip_result 为 recovered 表示补握成功，dropped 表示失手落地，bench_id 为 0。看到他人失手可以按自身目标选择靠近对方、询问、求助或不介入。"
@@ -106,6 +109,7 @@ BOOL makeRequest(const Project *p,const Observation *s,const WCHAR *model,WCHAR 
         }
         if(t->actor){
             int other=findObject(p,t->id);
+            if(balanceSignal(p,s,t))append(&data,L",\"asks_for_support\":true");
             append(&data,L",\"public\":");quoted(&data,p->profiles[other].publicFacts);
             append(&data,L",\"seat\":");number(&data,seatAt(p,t->id,s->frame));}
         append(&data,L",\"xy\":");coordinates(&data,t->position);
@@ -134,7 +138,7 @@ BOOL makeRequest(const Project *p,const Observation *s,const WCHAR *model,WCHAR 
         append(&data,L",\"line\":");quoted(&data,heard?b->line:L"");
         if(seen){
             append(&data,L",\"action\":");quoted(&data,((const WCHAR *[]){L"wait",L"face",L"approach",L"greet",L"sit",L"stand",
-                L"lift_cup",L"lift_bottle",L"lift_crate",L"haul",L"pair_lift",L"offer_lift",L"stumble"})[b->action]);
+                L"lift_cup",L"lift_bottle",L"lift_crate",L"haul",L"pair_lift",L"offer_lift",L"stumble",L"unsteady"})[b->action]);
             if(b->action==STUMBLE){
                 append(&data,L",\"steadied_by\":");number(&data,p->routes[i].brace.assist?b->target:0);
                 append(&data,L",\"balanced\":true");
@@ -156,7 +160,7 @@ BOOL makeRequest(const Project *p,const Observation *s,const WCHAR *model,WCHAR 
                 append(&data,L",\"grip_result\":");
                 quoted(&data,dropped(route)?L"dropped":route->cushion?L"recovered":delivered?L"held":L"overload");
             }
-            if(b->actor==me||b->action==HAUL||b->action==TEAM_LIFT||b->action==OFFER_LIFT){
+            if(b->actor==me||b->action==HAUL||b->action==TEAM_LIFT||b->action==OFFER_LIFT||b->action==UNSTEADY){
                 append(&data,L",\"target\":");number(&data,b->target);
             }
         }
@@ -300,6 +304,8 @@ static BOOL decision(Reader *r,Decision *d){
             else if(!lstrcmpW(kind,L"haul"))d->action=HAUL;
             else if(!lstrcmpW(kind,L"offer_lift"))d->action=OFFER_LIFT;
             else if(!lstrcmpW(kind,L"pair_lift"))d->action=TEAM_LIFT;
+            else if(!lstrcmpW(kind,L"unsteady"))d->action=UNSTEADY;
+            else if(!lstrcmpW(kind,L"steady"))d->action=STUMBLE;
             else return FALSE;
         }else if(!lstrcmpW(key,L"target")){
             bit=2;int sign=take(r,'-')?-1:1,value=0;

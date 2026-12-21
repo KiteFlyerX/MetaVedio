@@ -156,6 +156,48 @@ static int checkSlip(int kg,int fps,float angle,BOOL drop){
     copy=p;copy.obj[3].appearance=0;CHECK(!validProject(&copy));
     return 0;
 }
+static int checkBalanceSignal(void){
+    static Observation view;
+    static WCHAR request[REQUEST_CHARS];
+    setup(&p,0);
+    insertObject(&p,ACTOR,vec(0,0,0));
+    insertObject(&p,ACTOR,vec(0,1.4f,0));
+    insertObject(&p,ACTOR,vec(1,1.3f,0));
+    p.obj[0].base.angle=0;p.obj[1].base.angle=p.obj[2].base.angle=180;
+    Decision signal,help,decline={0};
+    CHECK(readDecision(L"{\"choices\":[{\"message\":{\"content\":\"{\\\"action\\\":\\\"unsteady\\\",\\\"target\\\":2,\\\"next\\\":2,\\\"line\\\":\\\"扶我一下。\\\",\\\"memory\\\":\\\"刚才有点害怕\\\"}\"}}]}",&signal));
+    CHECK(readDecision(L"{\"choices\":[{\"message\":{\"content\":\"{\\\"action\\\":\\\"steady\\\",\\\"target\\\":1,\\\"line\\\":\\\"慢点。\\\",\\\"memory\\\":\\\"担心他没休息好\\\"}\"}}]}",&help));
+    observeScene(&p,1,0,&view);
+    CHECK(!planBeat(&p,&view,&help));
+    observeScene(&p,0,0,&view);
+    CHECK(planBeat(&p,&view,&signal)&&validProject(&p));
+    int frame=p.drama.beats[0].last+1;
+    observeScene(&p,2,frame,&view);
+    CHECK(!planBeat(&p,&view,&help));
+    copy=p;copy.obj[1].base.angle=0;
+    observeScene(&copy,1,frame,&view);
+    CHECK(!planBeat(&copy,&view,&help));
+    insertObject(&copy,BOX,vec(0,.71f,0));
+    copy.obj[1].base.angle=180;copy.obj[3].size.z=3;
+    observeScene(&copy,1,frame,&view);
+    CHECK(!planBeat(&copy,&view,&help));
+    observeScene(&p,1,frame,&view);
+    CHECK(makeRequest(&p,&view,L"test",request)&&contains(request,L"\\\"asks_for_support\\\":true"));
+    CHECK(!contains(request,L"刚才有点害怕"));
+    copy=p;CHECK(planBeat(&copy,&view,&decline)&&copy.drama.count==2);
+    observeScene(&copy,1,copy.drama.beats[1].last+1,&view);
+    CHECK(!planBeat(&copy,&view,&help));
+    observeScene(&p,1,frame,&view);
+    CHECK(planBeat(&p,&view,&help)&&p.drama.count==4&&validProject(&p));
+    CHECK(p.drama.beats[2].actor==2&&p.drama.beats[3].actor==1&&p.drama.beats[3].target==2);
+    observeScene(&p,0,p.frames,&view);
+    CHECK(makeRequest(&p,&view,L"test",request)&&contains(request,L"\\\"steadied_by\\\":2")&&
+        !contains(request,L"担心他没休息好"));
+    CHECK(continueShot(&p,&copy)&&contains(copy.prior[1].notes,L"担心他没休息好")&&
+        !contains(copy.prior[0].notes,L"担心他没休息好"));
+    logLine(L"Brace request, visibility, refusal, contact and private memory PASS\r\n");
+    return 0;
+}
 static int checkBrace(int fps,float yaw,int h0,int h1,BOOL assist){
     static StudyPose pose[2];
     setup(&p,0);p.fps=fps;
@@ -1036,6 +1078,7 @@ int tests(void){
     CHECK(rigidTests());
     CHECK(slipTests());
     CHECK(braceDynamicsTests());
+    CHECK(checkBalanceSignal()==0);
     CHECK(checkBrace(24,0,180,170,TRUE)==0);
     CHECK(checkBrace(25,37,170,180,TRUE)==0);
     CHECK(checkBrace(30,-90,182,156,TRUE)==0);
