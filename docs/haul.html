@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>搬运试镜 · 林舟</title>
+<style>
+:root{color-scheme:dark;--ink:#f2f6f3;--muted:#a6b9b9;--line:#334142;--mint:#88e1ca;--amber:#ffbc78;--mono:Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:#101516;color:var(--ink);font:14px/1.45 "Microsoft YaHei UI","PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(95%,1490px,max(900px,calc((100vh - 332px)*2.66)));margin:auto;padding:16px 0 12px}
+header,nav,.row,button,.camera span,footer{display:flex;align-items:center;gap:10px}
+header,nav,footer{justify-content:space-between;flex-wrap:wrap}
+header{margin-bottom:13px}
+h1{margin:0;font-size:24px;letter-spacing:.05em;font-weight:650}
+small,footer,.hint{color:var(--muted);font-size:12px}
+.brand{font-weight:600;color:var(--mint);padding-right:14px;margin-right:4px;letter-spacing:.06em;border-right:1px solid var(--line)}
+button{justify-content:center;min-height:34px;padding:4px 11px;background:#1e2728;border:1px solid var(--line);color:inherit;border-radius:6px;cursor:pointer;font:inherit;font-size:13px;touch-action:manipulation}
+button[aria-pressed=true]{background:#213d37;color:var(--mint);border-color:#507e73}
+button:hover{border-color:var(--mint)}
+button:focus-visible,#plot:focus-within{outline:2px solid var(--amber);outline-offset:2px}
+button:disabled{opacity:.45;cursor:default}
+button svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.tools{gap:5px}
+.tools .hint{margin-right:6px}
+#stage{display:grid;grid-template-columns:calc((100% - 8px)*2/3 + 4.74px) 1fr;gap:8px}
+.camera{position:relative;display:block;overflow:hidden;min-width:0;min-height:0;border:0;padding:0;border-radius:5px;--accent:var(--mint)}
+.camera:not(.hero):hover{box-shadow:0 0 0 2px var(--accent)}
+.camera.over{--accent:var(--amber)}
+.camera.hero{grid-area:1/1/3/2;cursor:zoom-in}
+.camera.hero.pan{cursor:grab;touch-action:none}
+.camera.hero.pan:active{cursor:grabbing}
+.camera span{position:absolute;left:10px;top:10px;font-size:13px;gap:8px;padding:4px 9px 4px 5px;color:var(--ink);background:#0d1416da;border-radius:4px;pointer-events:none}
+.camera b{font:700 13px/20px var(--mono);color:#102324;background:var(--accent);border-radius:3px;width:22px}
+.camera em,.camera i{color:var(--accent);font:600 14px var(--mono)}
+.camera i{position:absolute;bottom:10px;right:10px;background:#0d1416df;border-radius:4px;padding:5px 9px}
+.camera i:empty{display:none}
+canvas{width:100%;height:auto;display:block;aspect-ratio:16/9;background:#1b2324;user-select:none}
+#readout{display:grid;grid-template-columns:1.2fr repeat(4,1fr);padding:11px 0 12px;align-items:center;border-bottom:1px solid var(--line);--tone:var(--mint)}
+#readout.heavy{--tone:var(--amber)}
+#readout div{padding-left:clamp(12px,1.6vw,26px);border-left:1px solid var(--line);display:flex;gap:8px;align-items:baseline;white-space:nowrap}
+#readout strong{font:600 clamp(17px,1.55vw,23px) var(--mono)}
+#state,#readout strong{color:var(--tone)}
+#state{font-weight:600;font-size:15px}
+#play{background:var(--mint);min-width:86px;color:#103027;font-weight:700}
+#play svg{fill:currentColor;stroke:none}
+#play[aria-pressed=false] .pause,#play[aria-pressed=true] .start{display:none}
+#count{color:var(--mint);font-size:17px}
+output{color:var(--muted);font:14px var(--mono)}
+nav{margin:13px 0 10px}
+#plot{position:relative;height:68px;background:repeating-linear-gradient(to right,#2b3738 0 1px,transparent 1px 10%),#182122;border-block:1px solid var(--line);overflow:hidden}
+#plot svg,#track{width:100%;height:100%;display:block}
+#plot polyline{fill:none;stroke:var(--mint);stroke-width:2;vector-effect:non-scaling-stroke}
+#plot #over{stroke:var(--amber);stroke-dasharray:5 3}
+#cursor{position:absolute;top:0;height:100%;width:2px;background:var(--ink);left:0}
+#cursor:before{content:"";position:absolute;left:-4px;border:5px solid transparent;border-top-color:var(--ink)}
+#track{margin:0;opacity:0;position:absolute;inset:0;cursor:ew-resize;touch-action:none}
+#legend{margin-top:8px;justify-content:space-between;flex-wrap:wrap}
+#legend .row{gap:14px}
+#legend .peak{color:var(--mint);font:600 14px var(--mono)}
+#legend .peak:last-child,#error{color:var(--amber)}
+#marks button{border:none;background:none;color:var(--muted);padding:0 5px;min-height:28px}
+#marks button:hover{color:var(--mint);text-decoration:underline}
+footer{border-top:1px solid var(--line);margin-top:10px;padding-top:9px}
+@media(min-width:761px) and (max-height:830px){
+ main{width:min(95%,1490px,max(900px,calc((100vh - 291px)*2.66)));padding:10px 0 5px}
+ header{margin-bottom:8px}
+ #readout{padding:8px 0}
+ footer{padding-top:5px;margin-top:5px}
+ #legend{margin-top:4px}
+ #plot{height:59px}
+}
+@media(max-width:1050px){
+ #readout div{flex-wrap:wrap;gap:0 5px;padding-left:12px}
+ #readout div small:first-child{width:100%}
+ .spec{display:none}
+}
+@media(max-width:760px){
+ main{padding-top:10px}
+ .brand,.wide{display:none}
+ h1{font-size:19px}
+ #stage{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+ .camera.hero{grid-area:1/1/2/3}
+ .camera span{top:4px;left:4px;font-size:12px;padding:3px;gap:4px}
+ .camera b,.camera em,.camera i{font-size:12px;line-height:16px}
+ .camera i{right:4px;bottom:4px;padding:3px 5px}
+ #readout{grid-template-columns:repeat(4,1fr);gap:5px;padding:8px 0}
+ #readout #state{grid-column:1/-1;font-size:13px}
+ #readout div{padding-left:5px}
+ #readout div:first-of-type{border-left:0;padding:0}
+ button{padding:4px 8px;min-height:31px}
+ nav{justify-content:space-between;gap:7px;margin:10px 0}
+ #play{min-width:69px;gap:5px}
+ output{order:-1;width:100%;justify-content:space-between}
+ #plot{height:50px}
+ #legend{gap:4px}
+ #legend .row{gap:9px}
+ #marks{width:100%;justify-content:space-around}
+ footer{margin-top:4px}
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="row"><span class="brand">电子好莱坞</span><h1>搬运试镜</h1><small>林舟<span class="spec">　/　960 × 540　·　24 帧/秒　·　无声</span></small></div>
+    <div class="row tools" role="group" aria-label="主画面缩放">
+      <span class="hint wide" id="zoomHint">点击小画面切换主视图</span>
+      <button data-zoom="1" aria-pressed="true">1×</button>
+      <button data-zoom="2" aria-pressed="false">2×</button>
+      <button data-zoom="3" aria-pressed="false">3×</button>
+    </div>
+  </header>
+  <section id="stage" aria-label="两次搬运尝试">
+    <button class="camera hero" aria-keyshortcuts="A" aria-label="主视角" aria-pressed="true">
+      <canvas width="960" height="540"></canvas>
+      <span><b>A</b>搬运<em></em></span><i></i>
+    </button>
+    <button class="camera" aria-keyshortcuts="B" aria-label="俯视路径" aria-pressed="false">
+      <canvas width="960" height="540"></canvas>
+      <span><b>B</b>俯视<em></em></span><i></i>
+    </button>
+    <button class="camera over" aria-keyshortcuts="C" aria-label="超重尝试" aria-pressed="false">
+      <canvas width="960" height="540"></canvas>
+      <span><b>C</b>超重<em></em></span><i></i>
+    </button>
+  </section>
+  <p id="error" role="alert" hidden></p>
+  <div id="readout" aria-label="主视图当前帧的模拟数据">
+    <span id="state"></span>
+    <div><small>双手合力</small><strong id="force"></strong><small>N</small></div>
+    <div><small>箱底高度</small><strong id="height"></strong><small>mm</small></div>
+    <div><small>水平位移</small><strong id="travel"></strong><small>mm</small></div>
+    <div><small>握持</small><strong id="grip"></strong><small>%</small></div>
+  </div>
+  <nav aria-label="同步播放">
+    <div class="row tools">
+      <button id="prev" aria-label="上一帧" title="上一帧"><svg viewBox="0 0 20 20"><path d="M4 4v12M16 4 7 10l9 6Z"/></svg></button>
+      <button id="play" aria-pressed="false">
+        <svg viewBox="0 0 20 20"><path class="start" d="M5 2 18 10 5 18Z"/><path class="pause" d="M4 3h4v14H4zM12 3h4v14h-4z"/></svg>
+        <span id="label">播放</span>
+      </button>
+      <button id="next" aria-label="下一帧" title="下一帧"><svg viewBox="0 0 20 20"><path d="M16 4v12M4 4l9 6-9 6Z"/></svg></button>
+    </div>
+    <output class="row" for="track"><span id="count"></span><span id="time"></span></output>
+    <div class="row tools" role="group" aria-label="播放速度">
+      <span class="hint wide">速度</span>
+      <button data-rate="0.25" aria-pressed="false">¼×</button>
+      <button data-rate="0.5" aria-pressed="false">½×</button>
+      <button data-rate="1" aria-pressed="true">1×</button>
+    </div>
+  </nav>
+  <div id="plot">
+    <svg viewBox="0 0 1000 66" preserveAspectRatio="none" role="img" aria-label="双手合力随时间的变化，实线为正常搬运，虚线为超重尝试">
+      <polyline id="normal"></polyline>
+      <polyline id="over"></polyline>
+    </svg>
+    <div id="cursor"></div>
+    <input id="track" type="range" min="0" max="1" value="0" aria-label="在合力曲线上定位帧号">
+  </div>
+  <div id="legend" class="row">
+    <div class="row"><small>合力峰值</small><span class="peak"></span><span class="peak"></span></div>
+    <div id="marks" class="row" role="group" aria-label="定位到关键动作"></div>
+  </div>
+  <footer><span class="wide">空格播放或暂停　← → 逐帧　A / B / C 切换主视图　拖动曲线定位</span><span>数据来自逐帧模拟，箱底高度相对起始台面。较短片段结束后定格。</span></footer>
+  <noscript>请允许浏览器执行本地脚本以播放此次试镜。</noscript>
+</main>
+@@TAKES@@
+<script>
+'use strict'
+const el=id=>document.getElementById(id)
+const all=selector=>Array.from(document.querySelectorAll(selector))
+const press=(button,on)=>button.setAttribute('aria-pressed',String(on))
+const clamp=(x,lo,hi)=>Math.min(hi,Math.max(lo,x))
+const frameLabel=frame=>String(frame).padStart(3,'0')+' 帧'
+
+function start() {
+  const [haul,over]=JSON.parse(el('readings').textContent)
+  const images=all('script[type="application/octet-stream"]')
+  if (images.length!==2*haul.length+over.length) throw Error('Incomplete take')
+  const tracks=[haul,haul,over], offsets=[0,haul.length,haul.length*2]
+  const last=Math.max(haul.length,over.length)-1
+  const index=(shot,frame)=>Math.min(tracks[shot].length-1,frame)
+  const percent=frame=>frame/Math.max(1,last)
+  const cameras=all('.camera'), canvases=all('canvas'), rates=all('[data-rate]'), zooms=all('[data-zoom]')
+  const crops=cameras.map(()=>({zoom:1,x:480,y:270}))
+  const peak=rows=>rows.reduce((best,row)=>row[2]>best[2]?row:best)
+  const peaks=[peak(haul),peak(over)], maxForce=Math.max(1,peaks[0][2],peaks[1][2])
+  const lift=haul.findIndex(row=>row[3]>0)
+  const mid=Math.floor(haul.length/2)
+  const heightMax=Math.max(...haul.map(row=>row[3]))
+  const hold=haul.findIndex(row=>row[3]===heightMax)
+  const land=haul.findIndex(row=>row[0]>mid&&row[4]>0&&row[3]<=0)
+  let main=0, drag=null, shown=-1, target=hold, current=[], busy=false
+  let running=false, poster=target>0, rate=1, due=0, tick=0
+  el('track').max=last
+
+  // Both force traces share the same time and force scales. A short trace
+  // ends at its last sample even when the corresponding view holds still.
+  for (const [i,rows] of [haul,over].entries()) {
+    const points=rows.map(row=>(1000*percent(row[0]))+','+(61-56*row[2]/maxForce))
+    el(i===0?'normal':'over').setAttribute('points',points.join(' '))
+    all('.peak')[i].textContent=(i===0?'━ ':'┄ ')+peaks[i][1]+' kg · '+peaks[i][2]+' N'
+  }
+  for (const [title,frame,shot] of [['起箱',lift,0],['绕行',mid,1],['落台',land,0],['超重峰值',peaks[1][0],2]]) {
+    if (frame<0) continue
+    const button=document.createElement('button')
+    button.textContent=title
+    button.title='ABC'[shot]+' · '+frameLabel(frame)
+    button.onclick=()=>{switchCamera(shot);inspect(frame)}
+    el('marks').append(button)
+  }
+
+  function paint() {
+    if (shown<0) return
+    canvases.forEach((canvas,i)=>{
+      const {zoom,x,y}=i===main?crops[i]:{zoom:1,x:480,y:270}
+      const w=960/zoom,h=540/zoom
+      if (canvas.width!==w) {canvas.width=w;canvas.height=h}
+      canvas.getContext('2d').drawImage(current[i],x-w/2,y-h/2,w,h,0,0,w,h)
+      const frame=index(i,shown)
+      cameras[i].querySelector('i').textContent=frame===shown?'':'定格 · '+frameLabel(frame)
+    })
+    const [frame,mass,force,height,travel,grip]=tracks[main][index(main,shown)]
+    el('state').textContent='ABC'[main]+'　'+mass+' kg'+(frame<shown?' · 定格':'')
+    el('readout').classList.toggle('heavy',main===2)
+    el('force').textContent=force
+    el('height').textContent=height
+    el('travel').textContent=travel
+    el('grip').textContent=grip
+    el('count').textContent='第 '+frameLabel(shown)
+    el('time').textContent=(shown/24).toFixed(2)+' / '+((last+1)/24).toFixed(2)+' 秒'
+    el('prev').disabled=shown===0
+    el('next').disabled=shown===last
+    el('cursor').style.left='calc((100% - 2px) * '+percent(shown)+')'
+    el('track').setAttribute('aria-valuetext',frameLabel(shown))
+  }
+
+  function center(x,y) {
+    const crop=crops[main],dx=480/crop.zoom,dy=270/crop.zoom
+    crop.x=clamp(Math.round(x),dx,960-dx)
+    crop.y=clamp(Math.round(y),dy,540-dy)
+    paint()
+  }
+  function magnify(zoom,x=crops[main].x,y=crops[main].y) {
+    drag=null
+    crops[main].zoom=zoom
+    cameras.forEach((button,i)=>{
+      button.classList.toggle('hero',i===main)
+      button.classList.toggle('pan',i===main&&zoom>1)
+      press(button,i===main)
+    })
+    zooms.forEach(button=>press(button,Number(button.dataset.zoom)===zoom))
+    el('zoomHint').textContent=zoom>1?'拖动主画面平移':'点击主画面放大，点击小画面换机位'
+    center(x,y)
+  }
+  function switchCamera(i) {
+    main=i
+    magnify(crops[main].zoom)
+  }
+  zooms.forEach(button=>button.onclick=()=>magnify(Number(button.dataset.zoom)))
+  cameras.forEach((button,i)=>{
+    button.querySelector('em').textContent=tracks[i][0][1]+' kg'
+    button.onclick=event=>{
+      if (main!==i) return switchCamera(i)
+      if (crops[i].zoom!==1) return
+      if (!event.detail) return magnify(2)
+      const b=button.getBoundingClientRect()
+      magnify(2,960*(event.clientX-b.left)/b.width,540*(event.clientY-b.top)/b.height)
+    }
+    button.onpointerdown=event=>{
+      if (main!==i||crops[i].zoom===1||event.button!==0||!event.isPrimary) return
+      button.setPointerCapture(event.pointerId)
+      drag={id:event.pointerId,x:event.clientX,y:event.clientY,crop:{...crops[i]},bounds:button.getBoundingClientRect()}
+    }
+    button.onpointermove=event=>{
+      if (!drag||drag.id!==event.pointerId) return
+      const {crop,bounds,x,y}=drag
+      center(crop.x-960*(event.clientX-x)/(bounds.width*crop.zoom),
+             crop.y-540*(event.clientY-y)/(bounds.height*crop.zoom))
+    }
+    button.onlostpointercapture=()=>{drag=null}
+  })
+
+  function decode(shot,frame) {
+    const n=index(shot,frame)
+    if (n===index(shot,shown)) return current[shot]
+    return new Promise((resolve,reject)=>{
+      const image=new Image()
+      image.onload=()=>image.naturalWidth===960&&image.naturalHeight===540?resolve(image):reject()
+      image.onerror=reject
+      image.src='data:image/jpeg;base64,'+images[offsets[shot]+n].textContent
+    })
+  }
+  // Limit decoding to one triplet. While scrubbing, discard obsolete results
+  // so the force readout, timeline cursor and three views advance together.
+  async function seek(frame) {
+    target=clamp(frame,0,last)
+    el('track').value=target
+    if (busy) return
+    el('error').hidden=true
+    if (target===shown) return
+    const wanted=target
+    busy=true
+    try {
+      const trio=await Promise.all(cameras.map((_,i)=>decode(i,wanted)))
+      if (wanted!==target) return
+      current=trio
+      shown=wanted
+      paint()
+      if (!running||shown===last) play(false)
+    } catch {
+      if (wanted!==target) return
+      play(false)
+      el('error').textContent='第 '+frameLabel(wanted)+' 未能完整解码，请检查导出的网页。'
+      el('error').hidden=false
+    } finally {
+      busy=false
+      if (wanted!==target) seek(target)
+    }
+  }
+  function interval(){return 1000/(24*rate)}
+  function play(on) {
+    cancelAnimationFrame(tick)
+    running=on
+    press(el('play'),on)
+    el('label').textContent=on?'暂停':shown===last?'重播':'播放'
+    if (!on) return
+    if (poster||target===last) seek(0)
+    poster=false
+    due=performance.now()+interval()
+    tick=requestAnimationFrame(update)
+  }
+  function update(now) {
+    if (!running) return
+    if (!busy&&now>=due) {
+      if (shown===last) return play(false)
+      seek(shown+1)
+      due=Math.max(now,due+interval())
+    }
+    tick=requestAnimationFrame(update)
+  }
+  function inspect(frame) {
+    poster=false
+    play(false)
+    seek(frame)
+  }
+  el('play').onclick=()=>play(!running)
+  el('prev').onclick=()=>inspect(target-1)
+  el('next').onclick=()=>inspect(target+1)
+  el('track').oninput=()=>inspect(Number(el('track').value))
+  rates.forEach(button=>button.onclick=()=>{
+    rate=Number(button.dataset.rate)
+    due=performance.now()+interval()
+    rates.forEach(item=>press(item,item===button))
+  })
+  document.onkeydown=event=>{
+    if (event.altKey||event.ctrlKey||event.metaKey) return
+    if (event.key==='ArrowLeft'||event.key==='ArrowRight') inspect(target+(event.key==='ArrowLeft'?-1:1))
+    else if (/^Key[ABC]$/.test(event.code)) switchCamera('ABC'.indexOf(event.code[3]))
+    else if (event.key==='Home') inspect(0)
+    else if (event.key==='End') inspect(last)
+    else if (event.key===' ') {if (!event.repeat) play(!running)}
+    else return
+    event.preventDefault()
+  }
+  document.onvisibilitychange=()=>{if(document.hidden)play(false)}
+  switchCamera(0)
+  seek(target)
+}
+try {start()} catch {
+  el('error').textContent='请打开由导出脚本生成的 Haul.html。'
+  el('error').hidden=false
+}
+</script>
+</body>
+</html>
