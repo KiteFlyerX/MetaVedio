@@ -130,6 +130,24 @@ footer{border-top:1px solid var(--line);margin-top:10px;padding-top:9px}
  #marks{width:100%;justify-content:space-around}
  footer{margin-top:4px}
 }
+.skid main{width:min(95%,1400px,max(870px,calc((100vh - 304px)*2.21)))}
+.skid #stage{grid-template-columns:calc(80% + 2px) 1fr}
+.skid .camera.hero{grid-area:1/1/5/2}
+.skid .camera:not(.hero) span{top:4px;left:4px;padding:2px 6px 2px 3px;gap:5px;font-size:12px}
+.skid .camera:not(.hero) em{display:none}
+.skid #readout{grid-template-columns:1.1fr repeat(6,1fr)}
+.skid #readout div{padding-left:clamp(6px,1vw,12px)}
+.skid #readout strong{font-size:clamp(15px,1.35vw,21px)}
+.skid #force{color:var(--mint)}
+.skid #height{color:var(--amber)}
+@media(max-width:760px){
+ .skid main{width:95%}
+ .skid #stage{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .skid .camera.hero{grid-area:1/1/2/3}
+ .skid #readout{grid-template-columns:repeat(3,1fr)}
+ .skid #readout div:nth-of-type(4){padding-left:0;border:0}
+ .skid .camera:not(.hero) i{right:3px;bottom:3px;font-size:10px}
+}
 </style>
 </head>
 <body>
@@ -207,15 +225,47 @@ const clamp=(x,lo,hi)=>Math.min(hi,Math.max(lo,x))
 const frameLabel=frame=>String(frame).padStart(3,'0')+' 帧'
 
 function start() {
-  const [haul,over,dry,mode]=JSON.parse(el('readings').textContent)
-  const slip=!!dry
+  const [haul,over,dry,mode,late]=JSON.parse(el('readings').textContent)
+  const skid=mode==='skid', slip=!!dry&&!skid
   const brace=mode==='brace', paired=haul[0].length===8, team=paired&&!brace
   const images=all('script[type="application/octet-stream"]')
-  const tracks=slip?[haul,haul,over,dry]:[haul,haul,over]
+  const tracks=skid?[haul,haul,over,dry,late]:slip?[haul,haul,over,dry]:[haul,haul,over]
   const offsets=[]
   let count=0
   for(const track of tracks) {offsets.push(count);count+=track.length}
   if (images.length!==count) throw Error('Incomplete take')
+  if(skid){
+    document.body.classList.add('team','skid')
+    document.title='搬运打滑 · 林舟与林夏'
+    document.querySelector('h1').textContent='搬运打滑'
+    document.querySelector('header small').firstChild.textContent='林舟 · 林夏　/　20 kg'
+    const stage=el('stage')
+    stage.setAttribute('aria-label','滑步后四种接应条件与上臂接触近景')
+    while(stage.children.length<tracks.length)stage.append(stage.lastElementChild.cloneNode(true))
+    const titles=['接应成功','扶臂近景','无人接应','把手湿滑','距离过远']
+    all('.camera').forEach((camera,i)=>{
+      const key='ABCDE'[i]
+      camera.setAttribute('aria-keyshortcuts',key)
+      camera.setAttribute('aria-label',titles[i])
+      camera.classList.toggle('over',i>1)
+      camera.querySelector('b').textContent=key
+      camera.querySelector('b').nextSibling.textContent=titles[i]
+    })
+    for(const id of ['support','desk']){
+      const item=el('grip').parentElement.cloneNode(true)
+      item.querySelector('strong').id=id
+      el('readout').append(item)
+    }
+    all('#readout div').forEach((cell,i)=>{
+      cell.firstElementChild.textContent=['左手承重','右手承重','滑距','后仰位移','同伴推力','撑台力'][i]
+      cell.lastElementChild.textContent=['N','N','mm','mm','N','N'][i]
+    })
+    document.querySelector('#legend small').textContent='单手承重峰值'
+    document.querySelector('#plot svg').setAttribute('aria-label','实线为左手承重，虚线为右手承重')
+    el('track').setAttribute('aria-label','拖动定位左右手承重变化')
+    document.querySelector('footer .wide').textContent='空格播放或暂停　← → 逐帧　A – E 切换画面'
+    document.querySelector('footer span:last-child').textContent='曲线跟随主画面。滑距为鞋底累计前滑量，力为模拟值。短片结束后定格。'
+  }
   if (slip||paired) {
     document.body.classList.add(paired?'team':'slip')
     const title=brace?'失衡与搀扶':team?'双人合抬':'握持与落箱'
@@ -263,36 +313,40 @@ function start() {
   const cameras=all('.camera'), canvases=all('canvas'), rates=all('[data-rate]'), zooms=all('[data-zoom]')
   const crops=cameras.map(()=>({zoom:1,x:480,y:270}))
   const peak=(rows,column=2)=>rows.reduce((best,row)=>row[column]>best[column]?row:best)
-  const maxForce=Math.max(1,...tracks.map(track=>brace?peak(track,1)[1]:Math.max(peak(track)[2],team?peak(track,3)[3]:0)))
+  const maxForce=Math.max(1,...tracks.map(track=>skid?Math.max(peak(track,4)[4],peak(track,5)[5]):brace?peak(track,1)[1]:Math.max(peak(track)[2],team?peak(track,3)[3]:0)))
   const lift=haul.findIndex(row=>row[3]>0)
   const mid=Math.floor(haul.length/2)
   const heightMax=Math.max(...haul.map(row=>row[3]))
   const hold=haul.findIndex(row=>row[3]===heightMax)
   const land=haul.findIndex(row=>row[0]>mid&&row[4]>0&&row[3]<=0)
-  const locate=(rows,state)=>rows.findIndex(row=>row[paired?7:6]===state)
+  const locate=(rows,state)=>rows.findIndex(row=>row[skid?8:paired?7:6]===state)
   const release=locate(haul,5)
   const eventRows=team?haul.filter(row=>row[7]===5):[]
   const leastForce=team?eventRows.reduce((a,b)=>b[3]<a[3]?b:a)[0]:0
   const tilt=team?eventRows.reduce((a,b)=>b[5]<a[5]?b:a)[0]:0
-  let main=brace?1:0, drag=null, shown=-1, target=brace?peak(haul,1)[0]:team?tilt:slip?Math.max(0,release+5):hold, current=[], busy=false
+  let main=skid||brace?1:0, drag=null, shown=-1, target=skid?peak(haul,3)[0]:brace?peak(haul,1)[0]:team?tilt:slip?Math.max(0,release+5):hold, current=[], busy=false
   let running=false, poster=target>0, rate=1, due=0, tick=0
   el('track').max=last
 
   // Both force traces share the same time and force scales. A short trace
   // ends at its last sample even when the corresponding view holds still.
   function plot() {
-    const lines=team?[tracks[main],tracks[main]]:slip?[main===2?over:dry,haul]:[haul,over]
+    const lines=skid||team?[tracks[main],tracks[main]]:slip?[main===2?over:dry,haul]:[haul,over]
     for (const [i,rows] of lines.entries()) {
-      const col=brace?1:team?3-i:2
+      const col=skid?4+i:brace?1:team?3-i:2
       const points=rows.map(row=>(1000*percent(row[0]))+','+(61-56*row[col]/maxForce))
       el(i===0?'normal':'over').setAttribute('points',points.join(' '))
       const top=peak(rows,col)
       const legend=team?(i?'林舟 ':'林夏 '):slip?(i===1?'湿滑 ':main===2?'补握 ':'干燥 '):''
-      const value=brace?(i?'自行站稳 ':'同伴搀扶 ')+top[1]+' mm':legend+(team?'':top[1]+' kg · ')+top[col]+' N'
+      const value=skid?(i?'右手 ':'左手 ')+top[col]+' N':brace?(i?'自行站稳 ':'同伴搀扶 ')+top[1]+' mm':legend+(team?'':top[1]+' kg · ')+top[col]+' N'
       all('.peak')[i].textContent=(i===0?'━ ':'┄ ')+value
     }
   }
-  const cues=brace?[
+  const cues=skid?[
+    ['滑步',locate(haul,2)+4,0],['扶臂',peak(haul,3)[0],1],['脱手',locate(dry,4),3],
+    ['落地',locate(dry,5),3],['撑台',peak(over,7)[0],2],['够不到',peak(late,2)[0],4],
+    ['稳住',locate(haul,8),0],['送达',haul.length-18,0]
+  ]:brace?[
     ['失衡',locate(haul,2),0],['伸手',locate(haul,3)+3,1],['接触',locate(haul,4),1],
     ['承力',hold,1],['撤步',peak(haul,6)[0],0],['松手',release,1],
     ['站稳',locate(haul,7),0],['对照',peak(over,1)[0],2]
@@ -311,7 +365,7 @@ function start() {
     if (frame<0) continue
     const button=document.createElement('button')
     button.textContent=title
-    button.title='ABCD'[shot]+' · '+frameLabel(frame)
+    button.title='ABCDE'[shot]+' · '+frameLabel(frame)
     button.onclick=()=>{switchCamera(shot);inspect(frame)}
     el('marks').append(button)
   }
@@ -330,14 +384,26 @@ function start() {
     const [frame,mass,force,height,travel,grip]=row
     const action=team?['走位','下蹲','握杆','起箱','调平',frame>leastForce?'补力':'松力','横移','下放','落台','松手']:
       ['准备','承重','提起','打滑','已补握','下落','碰撞','落稳','询问','落台']
-    el('state').textContent=brace?'ABC'[main]+' · '+['走位','就位','失衡','伸手','搀扶','松手','收步','站稳'][row[7]]:
-      'ABCD'[main]+'　'+mass+' kg'+(frame<shown?' · 定格':slip||team?' · '+action[row[team?7:6]]:'')
-    el('readout').classList.toggle('heavy',slip||team?main<2:main===2)
-    el('force').textContent=brace?row[3]:force
-    el('height').textContent=brace?row[4]:height
-    el('travel').textContent=brace?row[1]:slip?(travel/10).toFixed(1):travel
-    el('grip').textContent=paired?(grip/10).toFixed(1):grip
-    if(paired)el('support').textContent=brace?row[2]:row[6]
+    if(skid){
+      const states=['起箱','横移','失衡','扶臂','脱手','触地','撑台','落稳','站稳','继续搬运','放箱']
+      el('state').textContent='ABCDE'[main]+' · '+(shown>frame?'定格':states[row[8]])
+      el('readout').classList.toggle('heavy',main>1)
+      el('force').textContent=row[4]
+      el('height').textContent=row[5]
+      el('travel').textContent=row[1]
+      el('grip').textContent=row[2]
+      el('support').textContent=row[3]
+      el('desk').textContent=row[7]
+    }else{
+      el('state').textContent=brace?'ABC'[main]+' · '+['走位','就位','失衡','伸手','搀扶','松手','收步','站稳'][row[7]]:
+        'ABCD'[main]+'　'+mass+' kg'+(frame<shown?' · 定格':slip||team?' · '+action[row[team?7:6]]:'')
+      el('readout').classList.toggle('heavy',slip||team?main<2:main===2)
+      el('force').textContent=brace?row[3]:force
+      el('height').textContent=brace?row[4]:height
+      el('travel').textContent=brace?row[1]:slip?(travel/10).toFixed(1):travel
+      el('grip').textContent=paired?(grip/10).toFixed(1):grip
+      if(paired)el('support').textContent=brace?row[2]:row[6]
+    }
     el('count').textContent='第 '+frameLabel(shown)
     el('time').textContent=(shown/24).toFixed(2)+' / '+((last+1)/24).toFixed(2)+' 秒'
     el('prev').disabled=shown===0
@@ -371,7 +437,7 @@ function start() {
   }
   zooms.forEach(button=>button.onclick=()=>magnify(Number(button.dataset.zoom)))
   cameras.forEach((button,i)=>{
-    button.querySelector('em').textContent=brace?(i===1?'近景':'全景'):tracks[i][0][1]+' kg'
+    button.querySelector('em').textContent=skid?['0.94 m','0.94 m','0.94 m','0.94 m','1.62 m'][i]:brace?(i===1?'近景':'全景'):tracks[i][0][1]+' kg'
     button.onclick=event=>{
       if (main!==i) return switchCamera(i)
       if (crops[i].zoom!==1) return
@@ -468,7 +534,7 @@ function start() {
   document.onkeydown=event=>{
     if (event.altKey||event.ctrlKey||event.metaKey) return
     if (event.key==='ArrowLeft'||event.key==='ArrowRight') inspect(target+(event.key==='ArrowLeft'?-1:1))
-    else if (/^Key[ABC]$/.test(event.code)||(slip&&event.code==='KeyD')) switchCamera('ABCD'.indexOf(event.code[3]))
+    else if (/^Key[A-E]$/.test(event.code)&&'ABCDE'.indexOf(event.code[3])<cameras.length) switchCamera('ABCDE'.indexOf(event.code[3]))
     else if (event.key==='Home') inspect(0)
     else if (event.key==='End') inspect(last)
     else if (event.key===' ') {if (!event.repeat) play(!running)}
@@ -480,7 +546,7 @@ function start() {
   seek(target)
 }
 try {start()} catch {
-  el('error').textContent='请打开由导出脚本生成的 Haul.html、Slip.html、Team.html 或 Brace.html。'
+  el('error').textContent='请打开由导出脚本生成的 Haul.html、Slip.html、Team.html、Brace.html 或 Skid.html。'
   el('error').hidden=false
 }
 </script>

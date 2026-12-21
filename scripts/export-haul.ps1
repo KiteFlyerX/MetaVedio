@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Export a haul, wet-grip, team lift or balance comparison for offline review.
+    Export a haul, wet-grip, team lift, balance or foot slip comparison for offline review.
 .EXAMPLE
     .\scripts\export-haul.ps1 -Current out\test-B -OutputFile out\Haul.html
 .EXAMPLE
@@ -9,6 +9,8 @@
     .\scripts\export-haul.ps1 -Team -Current out\test-D -OutputFile out\Team.html
 .EXAMPLE
     .\scripts\export-haul.ps1 -Brace -Current out\test-E -OutputFile out\Brace.html
+.EXAMPLE
+    .\scripts\export-haul.ps1 -Skid -Current out\test-F -OutputFile out\Skid.html
 #>
 [CmdletBinding()]
 param(
@@ -16,11 +18,12 @@ param(
     [Parameter(Mandatory)][string]$OutputFile,
     [switch]$Slip,
     [switch]$Team,
-    [switch]$Brace
+    [switch]$Brace,
+    [switch]$Skid
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-if (($Team -and $Slip) -or ($Brace -and ($Team -or $Slip))) { throw 'Select only one comparison.' }
+if (([int]$Team.IsPresent + [int]$Slip.IsPresent + [int]$Brace.IsPresent + [int]$Skid.IsPresent) -gt 1) { throw 'Select only one comparison.' }
 
 # Never embed an unchecked CSV cell in the page. The row index must be the
 # original frame index so missing rows cannot silently shift the graphs.
@@ -28,7 +31,8 @@ function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States) {
     $csv = Get-Item -LiteralPath $File
     if ($csv.Length -gt 1MB) { throw "Unexpected telemetry size: $File" }
     $lines = [IO.File]::ReadAllLines($csv.FullName)
-    $header = if ($Brace) { 'frame,forward,drop,normal,upward,indent,recoil,state' }
+    $header = if ($Skid) { 'frame,shoe,travel,normal,gripL,gripR,bottom,bench,state' }
+        elseif ($Brace) { 'frame,forward,drop,normal,upward,indent,recoil,state' }
         elseif ($Team) { 'frame,mass,lead,partner,bottom,pitch,support,state' }
         elseif ($Slip) { 'frame,mass,force,gap,tilt,grip,state' }
         else { 'frame,mass,force,height,travel,grip' }
@@ -43,7 +47,16 @@ function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States) {
             throw "Invalid number or column count in row $i of $File"
         }
         $row = [int[]]($lines[$i] -split ',')
-        if ($Brace) {
+        if ($Skid) {
+            if ($row[0] -ne $i-1 -or $row[1] -lt 0 -or $row[1] -gt 500 -or
+                $row[2] -lt -50 -or $row[2] -gt 500 -or $row[3] -lt 0 -or $row[3] -gt 500 -or
+                $row[4] -lt 0 -or $row[4] -gt 350 -or $row[5] -lt 0 -or $row[5] -gt 350 -or
+                $row[6] -lt 0 -or $row[6] -gt 1300 -or $row[7] -lt 0 -or $row[7] -gt 112 -or
+                ($row[8] -in 4,5,6,7 -and ($row[4] -or $row[5])) -or
+                ($row[7] -and ($row[3] -or $row[8] -ne 6))) {
+                throw "Invalid skid reading in row $i of $File"
+            }
+        } elseif ($Brace) {
             if ($row[0] -ne $i-1 -or $row[1] -lt 0 -or $row[1] -gt 500 -or
                 $row[2] -lt 0 -or $row[2] -gt 300 -or $row[3] -lt 0 -or $row[3] -gt 500 -or
                 $row[4] -lt 0 -or $row[4] -gt 1+.55*$row[3] -or $row[5] -lt 0 -or $row[5] -gt 110 -or
@@ -118,7 +131,17 @@ $template = [IO.File]::ReadAllText("$PSScriptRoot\..\docs\haul.html") -split '@@
 if ($template.Length -ne 2) { throw 'Expected a single data slot in haul.html' }
 $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputFile)
 if (Test-Path -LiteralPath $path) { throw "Output already exists: $path" }
-if ($Brace) {
+if ($Skid) {
+    $names = @('Skid-save','Skid-detail','Skid-solo','Skid-wet','Skid-late')
+    $haul = @(Read-HaulData (Join-Path $Current 'Skid-save.csv') 0 @(0,1,2,3,2,8,9,10))
+    $over = @(Read-HaulData (Join-Path $Current 'Skid-solo.csv') 0 @(0,1,2,4,5,7,6,7))
+    $wet = @(Read-HaulData (Join-Path $Current 'Skid-wet.csv') 0 @(0,1,2,4,5,7))
+    $late = @(Read-HaulData (Join-Path $Current 'Skid-late.csv') 0 @(0,1,2,4,5,7,6,7))
+    if ($wet.Count -ne $over.Count -or ($late -join ',') -cne ($over -join ',') -or
+        $haul.Count -ne $over.Count+120) { throw 'Expected synchronized 24 fps slip comparisons.' }
+    $tail = ',[' + ($wet -join ',') + '],"skid",[' + ($late -join ',') + ']'
+    $counts = @($haul.Count,$haul.Count,$over.Count,$wet.Count,$late.Count)
+} elseif ($Brace) {
     $names = @('Brace-catch','Brace-detail','Brace-solo')
     $haul = @(Read-HaulData (Join-Path $Current 'Brace-catch.csv') 0 @(0,1,2,3,4,5,6,7))
     $over = @(Read-HaulData (Join-Path $Current 'Brace-solo.csv') 0 @(0,1,2,6,7))
