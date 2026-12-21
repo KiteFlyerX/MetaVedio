@@ -341,6 +341,9 @@ static ArmPose carry(Rig *r,Rig *base,Anatomy *body,ArmPose rest,int side,float 
     float d=clamp(root(dot(span,span)),a-b+.001f,a+b-.0001f);
     float along=(a*a-b*b+d*d)/(2*d);
     Vec pole=mixV(sub(rest.elbow,socket),vec(side*.145f,-.28f,-.30f),u);
+    // Swing the elbow outside the corresponding knee while squatting.
+    // Keep the wrist and the two bone lengths fixed during that change.
+    if(sharedGrip(p))pole.x+=side*(.59f+clamp(width-1,0,.2f))*p->squat*u;
     Vec out=unit(sub(pole,mul(n,dot(n,pole))));
     Vec elbow=add(socket,add(mul(n,along),mul(out,root(clamp(a*a-along*along,0,a*a)))));
     return (ArmPose){elbow,add(socket,mul(n,d)),angle};

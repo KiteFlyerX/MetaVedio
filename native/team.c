@@ -100,7 +100,7 @@ static TeamState solve(const TeamLift *t,float seconds,BOOL *valid){
     const float dt=1.f/HZ;
     for(int k=HZ;k*dt<seconds;k++){
         float s=k*dt;
-        integrate(t,&q,s,clamp(seconds-s,0,dt));
+        integrate(t,&q,s,(k+1)*dt<=seconds?dt:clamp(seconds-s,0,dt));
         if(valid){
             // Reserve 4 cm of clearance above the table for the traverse.
             float rim=q.bottom-halfY*root(sine(q.angle)*sine(q.angle));
@@ -201,7 +201,8 @@ LoadPose teamLoad(const Beat *b,const Route *r,int peer,float phase){
     p.effort=clamp(.12f*p.grip+.88f*p.force/(gravity*t->capacity[peer]),0,1);
     p.compression=clamp(p.force/8200,0,.026f);
     p.squat=held*(1-.94f*height)+.06f*p.effort;
-    p.lean=held*(1.49f-1.31f*height);
+    float tall=clamp((t->height[peer]-1)/.14f,0,1);
+    p.lean=held*(1.49f-1.31f*height)+.16f*tall*p.lift;
     p.focus=held*(1-.68f*height)+.32f*relax;
     Vec path=turn(sub(t->end,t->start),-b->from.angle);
     if(peer)path=mul(path,-1);
@@ -225,6 +226,11 @@ BOOL teamDynamicsTests(void){
     TeamState level=teamSample(&t,3.92f/t.seconds);
     if(loss.angle>=steady.angle-.025f||loss.force[1]>=.65f*steady.force[1]||
        catchUp.force[0]<=steady.force[0]*1.2f||level.angle*level.angle>.0001f)return FALSE;
+    for(int i=15;i>=0;i--){
+        float u=i/15.f;
+        TeamState direct=solve(&t,u*t.seconds,NULL),cached=teamSample(&t,u);
+        if(digest(&direct,sizeof direct)!=digest(&cached,sizeof cached))return FALSE;
+    }
     t.mass=40;
     return !teamPossible(&t);
 }

@@ -2,6 +2,7 @@
 #include "grip.h"
 #include "drama.h"
 #include "slip.h"
+#include "team.h"
 
 enum { WIDTH=960, HEIGHT=540, BOX_INDEX=3 };
 enum { PILLAR, DROP, CATCH_BOX, DRY };
@@ -126,6 +127,7 @@ static BOOL film(Surface *s,Project *p,const WCHAR *project,const WCHAR *path,in
     static Movie movie;
     if(!openMovie(&movie,path,p,WIDTH,HEIGHT))return FALSE;
     int last=p->frames-1;
+    int beats=p->drama.count,action=p->drama.beats[beats-1].action;
     int probe[]={last,last/2,last/4,3*last/4,0};
     U32 hashes[COUNT(probe)]={0};
     for(int f=0;f<=last;f++){
@@ -142,7 +144,7 @@ static BOOL film(Surface *s,Project *p,const WCHAR *project,const WCHAR *path,in
     if(!checkMovie(path,WIDTH,HEIGHT,p->fps,p->frames))return FALSE;
     clearTextureCache();
     if(!loadProject(project,p)||!validProject(p)||p->frames!=last+1||
-       p->drama.count!=(dropped(p->routes)?2:1)||p->drama.beats[0].action!=HAUL)return FALSE;
+       p->drama.count!=beats||p->drama.beats[beats-1].action!=action)return FALSE;
     for(int j=0;j<COUNT(probe);j++){
         loadFilmFrame(s,p,probe[j],lens);
         if(hashes[j]!=digest(s->pixels,WIDTH*HEIGHT*sizeof(U32)))return FALSE;
@@ -216,6 +218,144 @@ BOOL slipFilm(Surface *s){
         if(i==DROP&&!film(s,&project,file,L"Zhou-drop-detail.avi",1))return FALSE;
         wsprintfW(msg,L"%s %d frames x %d, reloaded film and sampled pixels PASS\r\n",
             file,project.frames,i==DROP?2:1);logLine(msg);
+    }
+    return TRUE;
+}
+
+static void panel(Project *p,Vec base,Vec size,U32 color){
+    int i=insertObject(p,BOX,base);
+    p->obj[i].size=size;p->obj[i].color=color;
+}
+// Side walls close the former frontal set when the camera crosses to
+// the right. Keep every shelf and mullion editable in the scene.
+static void workshop(Project *p){
+    U32 trim=0x4c5b5c,base=0x536e70,wall=0xb6b3a6;
+    panel(p,vec(0,4.8f,0),vec(14,.16f,5),wall);
+    panel(p,vec(0,4.69f,0),vec(14,.10f,1.08f),base);
+    panel(p,vec(0,4.61f,1.08f),vec(14,.08f,.052f),trim);
+    panel(p,vec(0,4.6f,0),vec(14,.10f,.10f),0x354444);
+    panel(p,vec(-4.4f,1,0),vec(.18f,9,5),wall);
+    panel(p,vec(-4.26f,1,0),vec(.10f,9,1.08f),base);
+    panel(p,vec(-4.18f,1,1.08f),vec(.07f,9,.052f),trim);
+    panel(p,vec(-4.17f,1,0),vec(.12f,9,.10f),0x354444);
+    for(int j=0;j<3;j++){
+        float x=-2.83f+3.04f*j;
+        panel(p,vec(x,4.66f,1.32f),vec(2.38f,.1f,1.82f),0xb8d5d7);
+        for(int k=-1;k<=1;k++)
+            panel(p,vec(x+1.17f*k,4.56f,1.32f),vec(.065f,.09f,1.84f),trim);
+        for(int k=0;k<3;k++)
+            panel(p,vec(x,4.56f,1.32f+.90f*k),vec(2.4f,.09f,.056f),trim);
+        panel(p,vec(x,4.51f,1.26f),vec(2.56f,.34f,.075f),0x85877e);
+    }
+    for(int j=0;j<3;j++){
+        float y=-.7f+2.24f*j;
+        panel(p,vec(-3.93f,y,0),vec(.49f,.066f,2.03f),trim);
+        for(int k=0;k<4;k++)panel(p,vec(-3.95f,y-.38f*k,0),vec(.48f,.06f,.071f),0x3a4849);
+    }
+    for(int j=0;j<4;j++)
+        panel(p,vec(-3.93f,1.53f,.17f+.57f*j),vec(.56f,4.55f,.059f),0x855a42);
+    for(int j=0;j<3;j++)for(int k=0;k<5;k++){
+        float y=-.39f+.9f*k;
+        if((k+2*j)%5==0)continue;
+        panel(p,vec(-3.92f,y,.229f+.57f*j),vec(.42f,.54f,.25f+.08f*((j+k)%3)),
+            (j+k)%3?0xad845c:0x77868a);
+        panel(p,vec(-3.704f,y,.347f+.57f*j),vec(.05f,.16f,.074f),0xe3d8b6);
+    }
+}
+static BOOL pairScene(Project *p,BOOL challenge){
+    static Project previous;
+    if(!stage(&previous,20,DROP)||!continueShot(&previous,p))return FALSE;
+    workshop(p);
+    p->lightAngle=-38;
+    p->frames=p->cut=p->night=p->fog=1;
+    WCHAR error[224]={0};
+    if(!planTeam(p,0,0,0,0,challenge,error)){
+        logLine(error);logLine(L"\r\n");return FALSE;
+    }
+    lstrcpyW(p->drama.direction,L"刚才林舟失手，林夏走来帮忙。两人绕到箱子两侧，一起抬到工作台。");
+    const Beat *b=p->drama.beats+2;
+    const TeamLift *t=&p->routes[2].team;
+    Camera *a=p->cam,*c=a+1;
+    *a=(Camera){.eye={1.08f,-2.17f,2.23f},.yaw=14,.pitch=-29,.fov=40};
+    *c=(Camera){.eye={2.2f,-.65f,1.55f},.yaw=66,.pitch=-26,.fov=26};
+    int start=b->first,stop=b->last;
+    // Open wide enough to see the walk around the table. Follow the
+    // shared grasp in B using the same editable camera keys as the UI.
+    const Key wide[]={
+        {0,0,{a->eye,a->yaw,a->pitch}},
+        {start/2,0,{{2.66f,-2.13f,2.18f},40,-22}},
+        {start+8,0,{add(t->start,vec(2.63f,-2.18f,1.64f)),50,-13}},
+        {start+36,0,{add(t->start,vec(2.63f,-2.18f,1.64f)),50,-18}},
+        {start+79,0,{add(t->start,vec(2.63f,-2.18f,1.64f)),50,-12}},
+        {start+95,0,{add(t->start,vec(2.63f,-2.18f,1.64f)),50,-12}},
+        {stop-68,0,{add(t->end,vec(2.63f,-2.18f,1.64f)),50,-12}}
+    };
+    const Key rail[]={
+        {0,0,{c->eye,c->yaw,c->pitch}},
+        {start-13,0,{c->eye,c->yaw,c->pitch}},
+        {start+21,0,{add(t->start,vec(1.56f,-.84f,.58f)),62,-11}},
+        {start+44,0,{add(t->start,vec(1.56f,-.84f,.58f)),62,-11}},
+        {start+75,0,{add(t->start,vec(1.56f,-.84f,1.42f)),62,-9}},
+        {start+95,0,{add(t->start,vec(1.56f,-.84f,1.42f)),62,-9}},
+        {stop-68,0,{add(t->end,vec(1.56f,-.84f,1.42f)),62,-9}},
+        {stop-42,0,{add(t->end,vec(1.56f,-.84f,1.33f)),62,-10}}
+    };
+    for(int k=0;k<COUNT(wide);k++)if(setKey(a->keys,&a->count,wide[k].frame,wide[k].pose,0)<0)return FALSE;
+    for(int k=0;k<COUNT(rail);k++)if(setKey(c->keys,&c->count,rail[k].frame,rail[k].pose,0)<0)return FALSE;
+    return validProject(p);
+}
+static BOOL teamReadings(const Project *p,const WCHAR *path){
+    WCHAR part[64];wsprintfW(part,L"%s.part",path);
+    HANDLE h=CreateFileW(part,GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
+    if(h==INVALID_HANDLE_VALUE)return FALSE;
+    static const char header[]="frame,mass,lead,partner,bottom,pitch,support,state\r\n";
+    BOOL ok=writeAll(h,header,sizeof header-1);
+    const Beat *b=p->drama.beats+2;
+    const TeamLift *t=&p->routes[2].team;
+    for(int f=0;ok&&f<p->frames;f++){
+        float u=beatPhase(b,f),time=u*t->seconds,left=t->seconds-time;
+        TeamState q=teamSample(t,u);
+        int state=f<b->first?0:time<1.22f?1:q.bottom<.001f?2:time<3.2f?3:
+            left<=1.23f?9:q.support>0?8:left<2.85f?7:teamProgress(t,u)>0?6:
+            t->challenge&&time>3.33f&&time<3.48f?5:4;
+        WCHAR wide[112];char row[112];
+        int n=wsprintfW(wide,L"%d,%d,%d,%d,%d,%d,%d,%d\r\n",f,rounded(t->mass),rounded(q.force[0]),
+            rounded(q.force[1]),rounded(q.bottom*1000),rounded(q.angle*10/DEG),rounded(q.support),state);
+        for(int i=0;i<n;i++)row[i]=(char)wide[i];
+        ok=writeAll(h,row,(U32)n);
+    }
+    if(ok)return finishFile(h,part,path,TRUE);
+    CloseHandle(h);DeleteFileW(part);return FALSE;
+}
+static BOOL teamStills(Surface *s,const Project *p){
+    int start=p->drama.beats[2].first;
+    int shots[]={0,start/2,start+14,start+34,start+55,start+82,start+108,p->frames-45};
+    static U8 jpeg[WIDTH*HEIGHT*4];
+    for(int i=0;i<COUNT(shots);i++)for(int lens=0;lens<2;lens++){
+        loadFilmFrame(s,p,shots[i],lens);
+        int n=jpegEncode(s->pixels,WIDTH,HEIGHT,jpeg,sizeof jpeg);
+        if(n<=0)return FALSE;
+        WCHAR path[40];wsprintfW(path,L"Team-%d-%d.jpg",i,lens);
+        HANDLE h=CreateFileW(path,GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
+        if(h==INVALID_HANDLE_VALUE)return FALSE;
+        BOOL ok=writeAll(h,jpeg,(U32)n);CloseHandle(h);
+        if(!ok)return FALSE;
+    }
+    return TRUE;
+}
+BOOL teamFilm(Surface *s,BOOL stills){
+    static Project p;
+    for(int k=1;k>=0;k--){
+        if(!pairScene(&p,k))return FALSE;
+        const WCHAR *file=k?L"Team-recover.ehp":L"Team-steady.ehp";
+        WCHAR msg[128];
+        wsprintfW(msg,L"Team: %d frames, pickup starts at %d, bench %d\r\n",p.frames,p.drama.beats[2].first,p.routes[2].team.bench);
+        logLine(msg);
+        if(!saveProject(file,&p)||!teamReadings(&p,k?L"Team-recover.csv":L"Team-steady.csv"))return FALSE;
+        if(stills)return teamStills(s,&p);
+        if(!film(s,&p,file,k?L"Team-recover.avi":L"Team-steady.avi",0))return FALSE;
+        if(k&&!film(s,&p,file,L"Team-detail.avi",1))return FALSE;
+        logLine(L"Team EHP, force traces, movie index and reverse seeks PASS\r\n");
     }
     return TRUE;
 }

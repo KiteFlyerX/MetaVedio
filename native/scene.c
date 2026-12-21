@@ -234,10 +234,15 @@ static void actorCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int f
             Expression *e=&r->expression;
             float watch=load->focus;
             if(team){
-                // Compensate for the forward rotation of a squatting
-                // torso. Look up towards the partner as the lift levels.
+                // The head has its own upright frame. Track the rail on
+                // pickup, glance at the partner and check the landing.
                 e->yaw*=1-load->reach;e->gazeX*=1-load->reach;
-                e->pitch=.32f*watch+.09f*load->lift;
+                float left=(1-load->phase)*load->seconds;
+                float lower=clamp((2.83f-left)*1.7f,0,1)*load->reach;
+                float tip=clamp(3*root(load->pitch*load->pitch),0,.46f);
+                watch=clamp(watch+tip+.45f*lower,0,1);
+                e->pitch=-.19f*watch+.096f*load->lift;
+                e->gazeZ=-2.9f*watch;
                 e->brow+=clamp(2*load->pitch,-.13f,.19f);
             }
             e->pitch-=watch*(.50f-.115f*load->lift);

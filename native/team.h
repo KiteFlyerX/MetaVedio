@@ -3,9 +3,9 @@
 
 // The facing performers take opposite rails. All dimensions in metres.
 #define RAIL_Y .218f
-#define RAIL_X .142f
+#define RAIL_X .158f
 #define RAIL_Z .173f
-#define TEAM_STAND .676f
+#define TEAM_STAND .716f
 typedef struct {
     float bottom,angle,force[2],support;
     float velocity,spin;

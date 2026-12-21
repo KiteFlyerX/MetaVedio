@@ -9,3 +9,4 @@ void sceneProp(Rig *r,int type);
 // Render and resolve a 960 x 540 load study with four samples per pixel.
 void loadFilmFrame(Surface *s,const Project *p,int frame,int lens);
 int gripTests(void);
+BOOL teamContact(const LoadPose *load,int side,Vec wrist,Vec elbow);

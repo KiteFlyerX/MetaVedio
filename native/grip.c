@@ -364,7 +364,7 @@ void sceneProp(Rig *r,int type){
         for(int j=-1;j<=1;j+=2){
             Vec rail=vec(0,j*RAIL_Y,RAIL_Z);
             U32 metal=0x505957|METAL;
-            Vec span=vec(.202f,0,0);
+            Vec span=vec(RAIL_X+.06f,0,0);
             rod(r,sub(rail,span),add(rail,span),.010f,.010f,metal,SOLID,12);
             for(int k=-1;k<=1;k+=2){
                 Vec end=add(rail,mul(span,(float)k)),anchor=vec(end.x,.151f*j,end.z);
@@ -389,12 +389,29 @@ void loadProps(Rig *r){
 // Closest point on the finite phalanx, measured perpendicular to the
 // actual vessel or handle axis rather than the animated palm axes.
 static float gapAt(const LoadPose *p,Grip g,Digit d,int j){
+    if(sharedGrip(p))g.center=pitchPoint(vec(g.center.x>0?RAIL_X:-RAIL_X,-RAIL_Y,RAIL_Z),p->pitch);
     Vec a=sub(d.joint[j],add(p->prop,g.center)),v=sub(d.joint[j+1],d.joint[j]);
     if(p->kind==LIFT_CRATE)a.x=v.x=0;
     else a.z=v.z=0;
     float t=clamp(-dot(a,v)/dot(v,v),0,1);
     Vec separation=add(a,mul(v,t));
     return root(dot(separation,separation))-g.radius-d.pad*padScale[j];
+}
+// Probe the actual IK result against the finite near or far rail, not
+// a reference hand. The five pads must close without crossing the core.
+BOOL teamContact(const LoadPose *p,int side,Vec wrist,Vec elbow){
+    Grip g=gripFor(p->kind,side);
+    Palm h=handFrame(p,side,wrist,elbow);
+    for(int i=0;i<5;i++){
+        Digit d=flexDigit(&h,p,g,i);
+        for(int j=0;j<3;j++){
+            float gap=gapAt(p,g,d,j);
+            if(gap<-.00005f||(j==2&&p->grip>.9999f&&gap>.0006f))return FALSE;
+            float along=d.joint[j+1].x-RAIL_X*side;
+            if(along<-.051f||along>.051f)return FALSE;
+        }
+    }
+    return TRUE;
 }
 int gripTests(void){
     float previousPull=0;

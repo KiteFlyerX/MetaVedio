@@ -12,6 +12,7 @@
 #include "anatomy.h"
 BOOL haulFilm(Surface *s);
 BOOL slipFilm(Surface *s);
+BOOL teamFilm(Surface *s,BOOL stills);
 BOOL loadTests(void);
 int loadMovies(Surface *s);
 int reachTest(void);
@@ -162,6 +163,10 @@ static int checkTeam(int fps,float angle,BOOL challenge){
     p.obj[3].base.pose=20;p.obj[3].appearance=1;
     int helper=insertObject(&p,ACTOR,turn(vec(2,-1,0),angle));
     p.obj[helper].appearance=1;p.obj[helper].base.angle=65+angle;
+    if(fps!=24){
+        p.profiles[helper].shape.height=fps==25?150:205;
+        p.profiles[helper].shape.build=fps==25?80:120;
+    }
     CHECK(planHaul(&p,0,0,0,0,NULL)&&respondToDrop(&p,helper));
     WCHAR error[220]={0};
     int at=p.frames;
@@ -175,6 +180,8 @@ static int checkTeam(int fps,float angle,BOOL challenge){
     Vec prev[2][2]={0};
     BOOL planted[2][2]={0};
     int contact=0;
+    float closest=1;
+    int nearFrame=0;
     for(int f=b->first;f<=b->last;f++){
         Vec box=stagePose(&p,p.obj+3,f,NULL).position;
         for(int k=0;k<2;k++){
@@ -194,7 +201,11 @@ static int checkTeam(int fps,float angle,BOOL challenge){
                     logLine(msg);return 1;
                 }
                 if(q->force>1){CHECK(q->reach>.999f);contact++;}
+                if(q->reach==1)CHECK(teamContact(q,hand?1:-1,wrist,study.arm[hand].elbow));
                 const LegPose *leg=&study.motion.leg[hand];
+                Vec elbow=study.arm[hand].elbow,forearm=sub(wrist,elbow),v=sub(leg->knee,elbow);
+                Vec gap=sub(v,mul(forearm,clamp(dot(v,forearm)/dot(forearm,forearm),0,1)));
+                if(dot(gap,gap)<closest){closest=dot(gap,gap);nearFrame=f-b->first;}
                 Vec foot=add(a.position,turn(leg->sole,a.angle));
                 if(planted[k][hand]&&leg->flight==0)CHECK(nearPoint(foot,prev[k][hand],.0002f));
                 planted[k][hand]=leg->flight==0;prev[k][hand]=foot;
@@ -202,6 +213,8 @@ static int checkTeam(int fps,float angle,BOOL challenge){
             CHECK(planted[k][0]||planted[k][1]);
         }
     }
+    WCHAR note[96];wsprintfW(note,L"Team kneecap to forearm minimum %d mm at %d\r\n",(int)(1000*root(closest)),nearFrame);logLine(note);
+    CHECK(closest>.11f*.11f);
     CHECK(contact>10*fps&&continueShot(&p,&copy));
     CHECK(nearPoint(copy.obj[3].base.position,add(r->team.end,vec(0,0,.8f)),.0001f));
     CHECK(contains(copy.prior[helper].notes,L"合力")&&contains(copy.prior[0].notes,L"合力"));
@@ -944,6 +957,7 @@ int tests(void){
     CHECK(checkHaul()==0);
     if(argument(L"--haul"))return haulFilm(&s)?0:1;
     if(argument(L"--slip"))return slipFilm(&s)?0:1;
+    if(argument(L"--team")||argument(L"--team-preview"))return teamFilm(&s,argument(L"--team-preview"))?0:1;
     logLine(L"Load transfer, contact IK, finger hinges, tissue and fabric PASS\r\n");
     if(argument(L"--loads"))return loadMovies(&s);
     logLine(L"Planted feet, shoe clearance, leg lengths, chair transfer, holds and pivot PASS\r\n");

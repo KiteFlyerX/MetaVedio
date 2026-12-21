@@ -182,7 +182,8 @@ static void balance(BodyMotion *m,float width,float height){
         // height relative to the physical rail, even on a tall performer.
         float crouch=clamp(p->squat-.06f*p->effort-.06f*p->lift,0,1);
         m->center.z=.994f-(.822f-.195f/height)*crouch-.049f*p->effort;
-        m->center.y=clamp(m->center.y,-.117f-.057f*crouch,.025f);
+        m->center.z-=.094f*clamp((height-1)/.14f,0,1)*p->lift;
+        m->center.y=clamp(m->center.y-.036f*crouch,-.13f-.068f*crouch,.025f);
     }
     m->lean=p->lean;m->twist=p->twist;
     m->bank=-.041f*p->effort*(p->kind!=LIFT_CRATE);
