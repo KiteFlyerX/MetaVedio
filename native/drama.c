@@ -295,6 +295,22 @@ Pose beatEnd(const Project *p,const Beat *b){
 }
 BOOL sawAction(const Project *p,int observer,const Beat *b,Vec listener){
     if(observer==b->actor)return TRUE;
+    if(b->action==HAUL){
+        const Route *r=p->routes+(b-p->drama.beats);
+        if(dropped(r)){
+            // Sample the falling box while it is in view. Seeing the actor
+            // later through a newly opened door does not reveal the event.
+            int k=findObject(p,observer),box=findObject(p,b->target);
+            if(k<0||box<0)return FALSE;
+            int frame=b->first+(int)((testStart(r)+r->cushion-1+.20f)*p->fps);
+            Pose who=stagePose(p,p->obj+k,frame,NULL);
+            Vec eye=add(who.position,vec(0,0,seatAt(p,observer,frame)?1.17f:1.55f));
+            Vec point=add(placedCargo(p,p->obj+box,frame).position,vec(0,0,.12f));
+            Vec ray=sub(point,eye);
+            return dot(ray,ray)<=196&&turn(ray,-who.angle).y>0&&
+                !blocked(p,frame,eye,point,b->target,0);
+        }
+    }
     Vec end=beatEnd(p,b).position,delta=sub(listener,end);
     Vec eye=add(listener,vec(0,0,1.55f)),subject=add(end,vec(0,0,1.55f));
     return dot(delta,delta)<=196&&canObserve(p,b->last,eye,subject);
@@ -302,7 +318,9 @@ BOOL sawAction(const Project *p,int observer,const Beat *b,Vec listener){
 static void see(const Project *p,Observation *s,int id,Vec point,const WCHAR *name,BOOL actor){
     Vec a=s->self.position,b=point;
     float distance=distanceTo(a,b);
-    a.z+=s->seated?1.17f:1.55f;b.z+=actor?(seatAt(p,id,s->frame)?1.17f:1.55f):.7f;
+    int obj=findObject(p,id);
+    float aim=obj>=0&&p->obj[obj].type==CARGO?.12f:.7f;
+    a.z+=s->seated?1.17f:1.55f;b.z+=actor?(seatAt(p,id,s->frame)?1.17f:1.55f):aim;
     if(distance>14||blocked(p,s->frame,a,b,id,0))return;
     s->targets[s->count++]=(Target){id,point,distance,name,actor};
 }
@@ -396,6 +414,47 @@ BOOL planBeat(Project *p,const Observation *s,const Decision *d){
     }
     p->frames=maxI(p->frames,b.last+1);
     return TRUE;
+}
+// Local response for offline rehearsals. The online model receives the
+// same observed event and is free to choose any valid action instead.
+BOOL respondToDrop(Project *p,int index){
+    int j=p->drama.count-1;
+    if(j<0||(U32)index>=(U32)p->count||p->obj[index].type!=ACTOR)return FALSE;
+    const Beat *b=p->drama.beats+j;
+    if(b->action!=HAUL||!dropped(p->routes+j)||b->actor==p->obj[index].id)return FALSE;
+    int frame=b->last+1;
+    if(frame+2*p->fps>60*p->fps)return FALSE;
+    Pose observer=stagePose(p,p->obj+index,b->last,NULL);
+    if(!sawAction(p,p->obj[index].id,b,observer.position))return FALSE;
+    Observation *s=allocate(sizeof *s);
+    observeScene(p,index,frame,s);
+    const Target *target=NULL;
+    for(int i=0;i<s->count;i++)if(s->targets[i].id==b->actor)target=s->targets+i;
+    BOOL ok=FALSE;
+    if(target&&target->distance<=6){
+        Decision d={0};
+        d.target=b->actor;d.reaction.next=b->actor;
+        d.action=s->seated?STAY:FACE_ACTOR;
+        if(s->seated)d.target=0;
+        if(!s->seated&&target->distance>1.32f&&target->distance<=3.5f){
+            Beat trial={0};Route path={0};
+            trial.from=trial.to=s->self;trial.action=APPROACH;
+            if(planRoute(p,s,target,&trial,&path)&&trial.action==APPROACH&&
+               distanceTo(trial.to.position,target->position)<1.32f)d.action=APPROACH;
+        }
+        lstrcpyW(d.line,d.action==APPROACH?L"没砸到脚吧？我来帮你。":L"你没事吧？先别急着搬。");
+        lstrcpyW(d.memory,L"我看到箱子掉了，得先确认他有没有受伤。");
+        lstrcpyW(d.reaction.mood,L"担心");
+        lstrcpyW(d.reaction.goal,L"确认对方安全，再决定是否一起搬。");
+        int old=p->frames;
+        ok=planBeat(p,s,&d);
+        if(ok&&p->frames>old){
+            if(p->cut==old)p->cut=p->frames;
+            if(p->night==old)p->night=p->frames;
+            if(p->fog==old)p->fog=p->frames;
+        }
+    }
+    release(s);return ok;
 }
 BOOL rehearse(Rehearsal *job,Completion complete){
     Project *p=&job->project;

@@ -508,6 +508,13 @@ static void edit(int id){
         case LOCAL_CUP:case LOCAL_BOTTLE:case LOCAL_CRATE:
             localLift(p,o,LIFT_CUP+id-LOCAL_CUP);break;
         case CARRY_SET:case LOCAL_HAUL:localHaul(p,o,id);break;
+        case LOCAL_WITNESS:
+            if(respondToDrop(p,app.selected)){
+                const Beat *b=&p->drama.beats[p->drama.count-1];
+                app.frame=b->first;
+                tell(b->action==APPROACH?L"目击者走近询问。空格播放。":L"目击者留在原处询问。空格播放。");
+            }else tell(L"请在落箱后选中看到这一幕的另一位演员。需留出两秒，距离不超过 6 米。");
+            break;
         case HANDLE_WET:
             if(o&&o->type==CARGO)o->appearance=!o->appearance;
             break;
@@ -759,6 +766,7 @@ static int shortcut(WPARAM key,BOOL control){
             case '3':return LOCAL_CRATE;
             case '4':return CARRY_SET;
             case '5':return LOCAL_HAUL;
+            case '6':return LOCAL_WITNESS;
             case 'O':return OPEN;
             case 'N':return NEW_PROJECT;
             case 'S':return SAVE;
@@ -1059,6 +1067,16 @@ static BOOL localHaulTest(HWND w){
     for(int i=0;i<3;i++)adjust(CARGO_MASS,1);
     dispatch(CHOOSE,0,0);dispatch(LOCAL_HAUL,0,0);
     if(p->drama.count!=1||p->routes[0].carry.mass!=40||p->routes[0].carry.capacity>=40)return FALSE;
+    setup(p,0);insertObject(p,ACTOR,vec(-1,0,0));p->obj[0].appearance=0;
+    if(!addCarrySet(p,0,0))return FALSE;
+    p->obj[3].base.pose=20;p->obj[3].appearance=1;
+    int viewer=insertObject(p,ACTOR,vec(2,-1,0));p->obj[viewer].base.angle=65;
+    resetEditor();dispatch(CHOOSE,0,0);dispatch(LOCAL_HAUL,0,0);
+    if(!dropped(p->routes)||shortcut('6',TRUE)!=LOCAL_WITNESS)return FALSE;
+    dispatch(CHOOSE+viewer,0,0);paint();
+    if(!clickControl(w,LOCAL_WITNESS)||p->drama.count!=2||p->drama.beats[1].action!=APPROACH)return FALSE;
+    dispatch(UNDO,0,0);
+    if(p->drama.count!=1||!validProject(p))return FALSE;
     logLine(L"Carry set, mass, haul, overload, locked props and undo/redo PASS\r\n");
     return TRUE;
 }

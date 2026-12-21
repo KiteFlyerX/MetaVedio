@@ -34,6 +34,7 @@ static const WCHAR instructions[]=
     L"常规 action 为 wait 原地、face 转向、approach 靠近、greet 抬手致意、sit 入座、stand 起身。"
     L"需要搬走台上的箱子时可用 haul，target 为 can_haul 为 true 的搬运箱 id，自动选择同向空台。若超重则尝试后放弃。"
     L"can_haul 只表示可以尝试。请以事后 delivered 和 bench_id 判断结果，失败后可改换目标或求助。"
+    L"grip_result 为 recovered 表示补握成功，dropped 表示失手落地，bench_id 为 0。看到他人失手可以按自身目标选择靠近对方、询问、求助或不介入。"
     L"只有导演明确要求负重试镜，且 can_lift 为 true 时才可用五秒的 lift_cup 拿空杯、lift_bottle 拿瓶装水、lift_crate 搬重箱。"
     L"这些动作自带临时道具桌，原地站立拿起再放回，target 必须为 0。"
     L"坐下前选 type 为座椅、occupied 为 false 的目标，若 can_sit 为 false 先 approach，只有 can_sit 为 true 才能 sit。"
@@ -84,6 +85,8 @@ BOOL makeRequest(const Project *p,const Observation *s,const WCHAR *model,WCHAR 
         append(&data,L",\"type\":");quoted(&data,t->actor?L"人物":t->seat?L"座椅":t->id<0?L"地标":L"道具");
         int prop=findObject(p,t->id);
         if(prop>=0&&p->obj[prop].type==CARGO){
+            append(&data,L",\"right_handle_wet\":");append(&data,p->obj[prop].appearance?L"true":L"false");
+            append(&data,L",\"bottom_cm\":");number(&data,(int)(t->position.z*100));
             append(&data,L",\"mass_kg\":");number(&data,(int)(p->obj[prop].base.pose+.5f));
             append(&data,L",\"can_haul\":");
             append(&data,canHaul(p,s->index,s->frame,t->id)?L"true":L"false");

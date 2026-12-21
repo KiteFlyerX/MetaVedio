@@ -230,8 +230,11 @@ static void actorCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int f
             Expression *e=&r->expression;
             float watch=load->focus;
             e->pitch-=watch*(.50f-.115f*load->lift);
+            e->brow+=.28f*load->recoil;
+            e->pitch-=.17f*load->recoil;
             e->gazeZ+=watch*(-1.75f-e->gazeZ);
             e->gazeX+=watch*((load->kind==LIFT_CRATE?0:1.4f)-e->gazeX);
+            e->gazeX+=1.48f*load->slip*load->reach;
             e->focusMeters+=watch*(.65f-e->focusMeters);
             e->inhalation+=.25f*load->effort;
             e->squint=clamp(e->squint+.24f*load->effort,0,1);

@@ -151,6 +151,32 @@ static int checkSlip(int kg,int fps,float angle,BOOL drop){
     copy=p;copy.obj[3].appearance=0;CHECK(!validProject(&copy));
     return 0;
 }
+static int checkWitness(void){
+    static Observation seen;
+    static WCHAR request[REQUEST_CHARS];
+    setup(&p,0);insertObject(&p,ACTOR,vec(-1,0,0));p.obj[0].appearance=0;
+    CHECK(addCarrySet(&p,0,0));
+    p.obj[3].base.pose=20;p.obj[3].appearance=1;
+    int i=insertObject(&p,ACTOR,vec(2,-1,0));p.obj[i].base.angle=65;
+    CHECK(planHaul(&p,0,0,0,0,NULL)&&validProject(&p));
+    CHECK(!respondToDrop(&p,0));
+    copy=p;copy.obj[i].base.angle=-90;
+    CHECK(!respondToDrop(&copy,i));
+    int j=insertObject(&copy,BOX,vec(1,-.31f,0));
+    copy.obj[i].base.angle=65;copy.obj[j].size=vec(.2f,1,2);
+    CHECK(!respondToDrop(&copy,i));
+    observeScene(&copy,i,copy.frames,&seen);CHECK(makeRequest(&copy,&seen,L"test",request));
+    CHECK(!contains(request,L"\\\"grip_result\\\":\\\"dropped\\\""));
+    observeScene(&p,i,p.frames,&seen);CHECK(makeRequest(&p,&seen,L"test",request));
+    CHECK(contains(request,L"\\\"grip_result\\\":\\\"dropped\\\"")&&contains(request,L"\\\"bench_id\\\":0"));
+    copy=p;copy.obj[i].base.position=vec(4,-1,0);
+    CHECK(respondToDrop(&copy,i)&&copy.drama.beats[1].action==FACE_ACTOR);
+    CHECK(respondToDrop(&p,i)&&p.drama.beats[1].action==APPROACH&&validProject(&p));
+    CHECK(!respondToDrop(&p,i)&&continueShot(&p,&copy));
+    CHECK(contains(copy.prior[i].notes,L"失手")&&contains(copy.prior[i].notes,L"我看到箱子掉了"));
+    logLine(L"Witness view, occlusion, offline offer, live context and shot memory PASS\r\n");
+    return 0;
+}
 static int checkHaul(void){
     static Observation seen;
     static WCHAR request[REQUEST_CHARS];
@@ -844,6 +870,7 @@ int tests(void){
     CHECK(checkSlip(20,24,0,TRUE)==0);
     CHECK(checkSlip(20,25,37,TRUE)==0);
     CHECK(checkSlip(20,30,-90,TRUE)==0);
+    CHECK(checkWitness()==0);
     logLine(L"Wet grip, recovery, impact, planted retreat, final pose and continuity PASS\r\n");
     CHECK(checkHaul()==0);
     if(argument(L"--haul"))return haulFilm(&s)?0:1;

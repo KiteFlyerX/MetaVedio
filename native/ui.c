@@ -315,7 +315,10 @@ static void timeline(int y){
         button(left+step,y+9,step-6,29,L"拿瓶装水 Ctrl+2",LOCAL_BOTTLE,0);
         button(left+2*step,y+9,step-6,29,L"搬重箱 Ctrl+3",LOCAL_CRATE,0);
         button(left+3*step,y+9,step-6,29,L"摆台放箱 Ctrl+4",CARRY_SET,1);
-        button(left+4*step,y+9,step-6,29,L"搬到空台 Ctrl+5",LOCAL_HAUL,1);
+        int last=p->drama.count-1;
+        if(last>=0&&p->drama.beats[last].action==HAUL&&p->routes[last].cushion>1&&p->drama.beats[last].actor!=o->id)
+            button(left+4*step,y+9,step-6,29,L"目击反应 Ctrl+6",LOCAL_WITNESS,1);
+        else button(left+4*step,y+9,step-6,29,L"搬到空台 Ctrl+5",LOCAL_HAUL,1);
     }else if(carryProp(o)&&app.tab!=1){
         label(app.w-455,y+7,440,32,L"选中演员     Ctrl+4  摆台放箱      Ctrl+5  搬到空台",MUTED,app.small,0);
     }else label(app.w-455,y+7,440,32,L"空格  播放      ← →  逐帧      K  关键帧      Ctrl + S  保存",MUTED,app.small,0);
