@@ -49,10 +49,12 @@ static int haulContacts(int height,int build,int fps,int kg){
     Rig rig={0};
     rig.cs=1;rig.shape=&p.profiles[0].shape;rig.action=b;rig.route=r;
     int raised=0,braked=0,steps[2]={0},peak=0;
+    float low=1000,high=0;
     Vec lastFoot[2]={{0}};BOOL held[2]={0};
     for(int f=0;f<=b->last;f++){
         Pose rootPose=stagePose(&p,p.obj,f,NULL);
         Vec pos=stagePose(&p,box,f,NULL).position;
+        rig.expression=expressionAt(&p,0,f,rootPose,b);
         capturePose(&rig,p.obj,rootPose,f,fps,&study);
         const LoadPose *load=&study.motion.load;
         CHECK(load->kind==LIFT_CRATE&&nearPoint(pos,add(rootPose.position,load->prop),.0001f));
@@ -61,6 +63,10 @@ static int haulContacts(int height,int build,int fps,int kg){
         CHECK(load->grip>.999f||(!load->force&&pos.z==.8f));
         if(pos.z>1)raised++;
         if(load->reaction.x>.1f*kg)braked++;
+        if(f>3*fps&&f<b->last-3*fps){
+            if(load->force>high)high=load->force;
+            if(load->force<low)low=load->force;
+        }
         peak=maxI(peak,(int)load->force);
         for(int j=0;j<2;j++){
             ArmJoints a=study.arm[j];
@@ -83,6 +89,8 @@ static int haulContacts(int height,int build,int fps,int kg){
     if(overload)CHECK(!raised&&!steps[0]&&!steps[1]&&peak<kg*9.81f);
     else{
         CHECK(raised&&braked);
+        CHECK(low<9.6f*kg&&high>10.f*kg);
+        CHECK(focusYaw(&p,0,b->last/2,stagePose(&p,p.obj,b->last/2,NULL))<-.12f);
         CHECK(steps[0]==haulSteps(b,r)&&steps[0]==steps[1]);
     }
     return 0;

@@ -1,4 +1,5 @@
 #include "cargo.h"
+#include "grip.h"
 
 enum { WIDTH=960, HEIGHT=540, BOX_INDEX=3 };
 
@@ -83,7 +84,7 @@ static BOOL film(Surface *s,Project *p,const WCHAR *project,const WCHAR *path,in
         int slot=-1;
         for(int j=0;j<COUNT(probe);j++)if(f==probe[j])slot=j;
         if(f<movie.next&&slot<0)continue;
-        render(s,p,f,lens,WIDTH,HEIGHT);
+        loadFilmFrame(s,p,f,lens);
         if(slot>=0)hashes[slot]=digest(s->pixels,WIDTH*HEIGHT*sizeof(U32));
         if(f>=movie.next&&!appendMovie(&movie,s->pixels)){pauseMovie(&movie);return FALSE;}
     }
@@ -93,7 +94,7 @@ static BOOL film(Surface *s,Project *p,const WCHAR *project,const WCHAR *path,in
     if(!loadProject(project,p)||!validProject(p)||p->frames!=last+1||
        p->drama.count!=1||p->drama.beats[0].action!=HAUL)return FALSE;
     for(int j=0;j<COUNT(probe);j++){
-        render(s,p,probe[j],lens,WIDTH,HEIGHT);
+        loadFilmFrame(s,p,probe[j],lens);
         if(hashes[j]!=digest(s->pixels,WIDTH*HEIGHT*sizeof(U32)))return FALSE;
     }
     return hashes[1]!=hashes[4];

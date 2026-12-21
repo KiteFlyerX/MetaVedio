@@ -1,6 +1,5 @@
 #include "motion.h"
 #include "cargo.h"
-#include "haul.h"
 #include "drama.h"
 
 // Work in path distance, not elapsed wall time. At any frame both targets
@@ -182,35 +181,19 @@ static void balance(BodyMotion *m,float width,float height){
         ((m->center.y*movable+front)*body+p->force*p->prop.y)/total,0);
     m->rightSupport=.5f+m->pressure.x/(.210f*width);
 }
-// Shift one foot at a time. Anchors are in world space, so an easing
-// change or a bend in the path cannot drag the shoe in contact.
-static void carrySteps(BodyMotion *m,Pose pose,float phase){
+static void carrySteps(BodyMotion *m){
     LoadPose *p=&m->load;
-    float u=haulProgress(p->track,phase);
-    if(u<=0||u>=1)return;
-    int n=haulSteps(p->haul,p->track);
-    float s=u*n;
-    int i=minI((int)s,n-1);
-    Vec a=haulPath(p->haul,p->track,(float)i/n).position;
-    Vec b=haulPath(p->haul,p->track,(float)(i+1)/n).position;
-    Vec delta=turn(sub(b,a),-pose.angle);
-    int lead=(absF(delta.x)>.018f?delta.x:delta.y)>0;
+    float transfer=p->stance;
     for(int j=0;j<2;j++){
         LegPose *leg=m->leg+j;
-        float t=clamp(2*(s-i)-(j!=lead),0,1);
-        Vec foot=mixV(a,b,smooth(t));
-        leg->sole=add(leg->sole,turn(sub(foot,pose.position),-pose.angle));
-        float arc=4*t*(1-t);
-        leg->flight=arc*arc;
+        leg->sole=add(leg->sole,p->footShift[j]);
+        leg->flight=clamp(j?-transfer:transfer,0,1);
         leg->sole.z+=.053f*leg->flight;
     }
-    float transfer=m->leg[0].flight-m->leg[1].flight;
-    float gait=transfer*transfer;
-    m->rightSupport=.5f+.5f*transfer;
+    m->rightSupport+=absF(transfer)*((transfer>0)-m->rightSupport);
     m->pressure=mixV(m->pressure,m->leg[transfer>0].sole,absF(transfer));
     m->center.x+=.049f*transfer-clamp(p->reaction.x*.00048f,-.024f,.024f);
     m->center.y+=.022f*transfer-clamp(p->reaction.y*.00048f,-.021f,.021f);
-    m->center.z-=.018f*gait;
     m->bank=-.032f*transfer+.00054f*p->reaction.x;
     m->twist=.023f*transfer;
     m->effort=p->effort;
@@ -254,7 +237,7 @@ BodyMotion bodyMotion(const Object *o,Pose pose,const Beat *beat,const Route *ro
     if(own&&(lifting(beat->action)||beat->action==HAUL)){
         m.load=actionLoad(beat,route,frame,fps);
         if(m.load.kind)balance(&m,width,height);
-        if(m.load.haul)carrySteps(&m,pose,time);
+        if(m.load.haul)carrySteps(&m);
     }else if(own&&beat->action==FACE_ACTOR){
         pivot(&m,beat,pose,width,clamp(time*2,0,1));
     }else if(path.length>.0001f&&path.progress>0&&path.progress<1){

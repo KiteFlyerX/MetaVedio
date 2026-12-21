@@ -1,5 +1,6 @@
 #include "mesh.h"
 #include "drama.h"
+#include "cargo.h"
 
 static float magnitude(float v){return v<0?-v:v;}
 static float ease(float t){
@@ -173,6 +174,20 @@ static void attend(Expression *e,const Project *p,int i,int frame,Pose pose,
     e->gazeX+=eyes*clamp(local.x/d*10.9f,-5.6f,5.6f);
     e->gazeZ+=eyes*clamp(local.z/d*10.9f,-1.72f,1.72f);
 }
+// Look into the next section of the detour before stepping. Start the
+// eye movement ahead of the neck, then return attention to the handles.
+static void lookAhead(Expression *e,const Beat *b,const Route *r,int frame,Pose pose){
+    float duration=r->carry.seconds;
+    float t=(float)(frame-b->first)*duration/(b->last-b->first);
+    Vec target=carrierAt(b,r,(t+.82f)/duration).position;
+    Vec ahead=turn(sub(target,pose.position),-pose.angle);
+    float drift=ahead.x/root(dot(ahead,ahead)+.011f);
+    float eyes=ease((t-2.06f)/.27f)*ease((duration-t-2.40f)/.33f);
+    float neck=ease((t-2.18f)/.45f)*ease((duration-t-2.26f)/.52f);
+    e->yaw-=.31f*neck*drift;
+    e->gazeX+=6.45f*eyes*drift;
+    e->focusMeters=eyes*1.26f;
+}
 static void fixation(Expression *e,const Project *p,int i,int frame,Pose pose){
     float eyeRemaining=1,neckRemaining=1;
     int role=p->obj[i].id;
@@ -182,7 +197,10 @@ static void fixation(Expression *e,const Project *p,int i,int frame,Pose pose){
         float past=(float)(frame-b->last)/p->fps;
         if(past>.72f)break;
         BOOL hearing=b->actor!=role;
-        if(hearing&&!*b->line&&b->action!=GREET&&b->action!=APPROACH&&b->action!=STAND_UP)continue;
+        if(!hearing&&b->action==HAUL&&frame<=b->last){
+            lookAhead(e,b,p->routes+j,frame,pose);break;
+        }
+        if(hearing&&!*b->line&&b->action!=GREET&&b->action!=APPROACH&&b->action!=STAND_UP&&b->action!=HAUL)continue;
         int target=hearing?b->actor:b->target>0?b->target:p->reactions[j].next;
         if(target<=0||target==role)continue;
         float dt=(float)(minI(frame,b->last)-b->first)/p->fps;

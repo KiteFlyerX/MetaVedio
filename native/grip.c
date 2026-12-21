@@ -31,6 +31,12 @@ static Palm handFrame(const LoadPose *p,int side,Vec wrist,Vec elbow){
     // Per-hand force controls pad compression and tendon definition even
     // when the fingers have already closed, e.g. during load transfer.
     float share=p->force*(p->kind==LIFT_CRATE?.5f:1);
+    if(p->haul){
+        // A sideways acceleration produces a roll moment about the
+        // handles, about 26 mm above the centre of mass of the crate.
+        share+=side*p->reaction.x*.026f/.586f;
+        share=root(share*share+.25f*(p->reaction.x*p->reaction.x+p->reaction.y*p->reaction.y));
+    }
     h.pull=clamp(p->grip*(.13f+.87f*root(clamp(share/74,0,1))),0,1);
     return h;
 }

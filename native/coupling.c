@@ -3,7 +3,7 @@
 
 static float step(float t,float a,float b){
     float u=clamp((t-a)/(b-a),0,1);
-    return u*u*u*(10+u*(6*u-15));
+    return clamp(u*u*u*(10+u*(6*u-15)),0,1);
 }
 int haulSteps(const Beat *b,const Route *r){
     return maxI(1,(int)(haulLength(b,r)/.255f+.9999f));
@@ -22,28 +22,36 @@ float haulProgress(const Route *r,float phase){
 Pose carrierAt(const Beat *b,const Route *r,float phase){
     return haulPath(b,r,haulProgress(r,phase));
 }
+// The centre of mass is lowest when both soles are down. Some of this
+// displacement travels through the elbows into the suspended box.
+static float dip(const Route *r,int pairs,float time){
+    if(time<=2.5f||time>=r->carry.seconds-2.5f)return 0;
+    float s=2*pairs*haulProgress(r,time/r->carry.seconds);
+    float u=s-(int)s;
+    float arc=4*u*(1-u);
+    return step(s,0,1)*step(2*pairs-s,0,1)*(1-arc*arc);
+}
 // A unilateral table contact supplies only the part of the weight the
 // arms have not taken. Integrate from pickup on every seek. The controller
 // can briefly exceed the sustained rating once a lift test succeeds.
-static float vertical(LoadPose *p,float rating){
+static float vertical(LoadPose *p,float rating,int pairs){
     const float g=9.81f,dt=1.f/120;
     float x=0,v=0,t=p->phase*p->seconds;
-    float limit=rating*g*(p->mass<=rating?1.16f:1);
+    BOOL overload=p->mass>rating;
+    float limit=rating*g*(overload?1:1.16f);
     for(int i=144;i*dt<t;i++){
         float time=i*dt,left=p->seconds-time,h=clamp(t-time,0,dt);
         float take=step(time,1.21f,1.55f)*step(left,1.23f,1.58f);
-        float target=.215f*step(time,1.55f,2.22f)*step(left,1.70f,2.42f);
+        float target=.215f*step(time,1.55f,2.22f)*step(left,1.70f,2.42f)
+            -.008f*dip(p->track,pairs,time);
+        // A stalled lift loses purchase as the character tires. Keep
+        // the downward support residual on the table until release.
+        if(overload)take*=1-step(time,1.67f,3.12f)*(.12f+.04f*sine(16*time));
         float drive=g+520*(target-x)-40*v;
         p->force=take*clamp(p->mass*drive,0,limit);
         v+=h*(p->force/p->mass-g);
         x+=h*v;
         if(x<=0){x=0;v=0;}
-        if(time>2.85f&&left>2.8f){
-            // Skip only the settled part of a long hold.
-            x=p->mass<=rating?.215f:0;v=0;
-            p->force=clamp(p->mass*g,0,limit);
-            i=maxI(i,(int)((p->seconds-2.8f)*120)-1);
-        }
     }
     return x;
 }
@@ -70,6 +78,26 @@ static Vec inertia(const Beat *b,const Route *r,LoadPose *p){
     float length=root(dot(lag,lag));
     return turn(mul(lag,length>.014f?.014f/length:1),-b->from.angle);
 }
+// Move the leading foot first, leaving the supporting shoe fixed in
+// world space. Both the leg solver and the tissue history use this phase.
+static void feet(LoadPose *p,int pairs){
+    const Beat *b=p->haul;const Route *r=p->track;
+    float u=haulProgress(r,p->phase),s=pairs*u;
+    if(s<=0||s>=pairs)return;
+    int i=(int)s;
+    Vec a=haulPath(b,r,(float)i/pairs).position;
+    Vec end=haulPath(b,r,(float)(i+1)/pairs).position;
+    Vec center=haulPath(b,r,u).position;
+    Vec v=turn(sub(end,a),-b->from.angle);
+    int lead=(v.x*v.x>.018f*.018f?v.x:v.y)>0;
+    for(int j=0;j<2;j++){
+        float t=clamp(2*(s-i)-(j!=lead),0,1);
+        Vec anchor=mixV(a,end,t*t*(3-2*t));
+        p->footShift[j]=turn(sub(anchor,center),-b->from.angle);
+        float arc=4*t*(1-t);
+        p->stance+=(j?-1:1)*arc*arc;
+    }
+}
 LoadPose haulLoad(const Beat *b,const Route *r,float phase){
     LoadPose p={0};
     p.haul=b;p.track=r;p.kind=LIFT_CRATE;p.mass=r->carry.mass;
@@ -78,8 +106,9 @@ LoadPose haulLoad(const Beat *b,const Route *r,float phase){
     float cap=r->carry.capacity;
     p.reach=step(t,.11f,1.01f)*step(left,.10f,1.02f);
     p.grip=step(t,1.01f,1.21f)*step(left,1.02f,1.22f);
-    float dz=vertical(&p,cap);
-    p.lift=clamp(dz/.215f,0,1);
+    int pairs=haulSteps(b,r);
+    float dz=vertical(&p,cap,pairs);
+    p.lift=step(dz,0,.201f);
     p.prop=add(vec(0,.55f-.18f*p.lift,.8f+dz),inertia(b,r,&p));
     p.reaction.z=-p.force;
     float strain=root(dot(p.reaction,p.reaction))/(cap*9.81f);
@@ -88,10 +117,11 @@ LoadPose haulLoad(const Beat *b,const Route *r,float phase){
     float bend=step(t,.03f,.93f)*step(left,.03f,.94f);
     float shake=p.mass>cap?.017f*sine(31*t)*p.effort:0;
     float tall=clamp((r->carry.height-.83f)/.31f,0,1);
-    p.squat=clamp((.47f+.41f*tall)*bend+.185f*p.effort+shake-
+    p.squat=clamp((.47f+.41f*tall)*bend+.185f*p.effort+shake+.098f*dip(r,pairs,t)-
                   (.42f+.32f*tall)*p.lift,0,1);
     p.lean=(.48f+.19f*tall)*bend-(.41f+.17f*tall)*p.lift+shake;
     p.focus=step(t,0,.57f)*step(left,0,.72f)*(1-.72f*p.lift);
+    feet(&p,pairs);
     return p;
 }
 LoadPose actionLoad(const Beat *b,const Route *r,int frame,int fps){

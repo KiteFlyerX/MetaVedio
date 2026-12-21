@@ -14,6 +14,10 @@ float recruitment(const LoadPose *p,int region,float side){
         case SOFT_TRAP:drive=.18f*p->reach*hand+.62f*p->effort;break;
         default:drive=.28f*p->reach*hand+.21f*p->squat+.56f*p->effort;
     }
+    if(p->haul){
+        if(region==SOFT_CALF||region==SOFT_THIGH)drive+=.22f*side*p->stance;
+        else drive+=side*clamp(.004f*p->reaction.x,-.09f,.09f);
+    }
     return clamp(drive,0,1);
 }
 // A contracting belly pulls material in from both ends. Its attachment

@@ -119,7 +119,7 @@ static BOOL stage(Project *p){
 }
 // Four samples per output pixel keep the thin tendons, cuffs and metal
 // rails from flickering. Resolve in place in the normal 1080p workspace.
-static void filmFrame(Surface *s,const Project *p,int frame,int lens){
+void loadFilmFrame(Surface *s,const Project *p,int frame,int lens){
     if(lens==2){
         Inspection view={BONES_MASK|MUSCLE_MASK,-1,0,-52,0,1,TRUE};
         inspectBody(s,p,0,frame,view,2*WIDTH,2*HEIGHT);
@@ -145,7 +145,7 @@ static BOOL film(Surface *s,Project *p,int which,int lens){
     if(!openMovie(&movie,clip,p,WIDTH,HEIGHT))return FALSE;
     U32 hash[FRAMES];
     for(int f=0;f<FRAMES;f++){
-        filmFrame(s,p,f,lens);
+        loadFilmFrame(s,p,f,lens);
         hash[f]=digest(s->pixels,WIDTH*HEIGHT*sizeof(U32));
         if(!appendMovie(&movie,s->pixels)){pauseMovie(&movie);return FALSE;}
     }
@@ -154,7 +154,7 @@ static BOOL film(Surface *s,Project *p,int which,int lens){
     if(!loadProject(project,p)||p->drama.count!=1||p->drama.beats[0].action!=LIFT_CUP+which)return FALSE;
     static const int order[]={119,64,40,90,30,0,52};
     for(int j=0;j<COUNT(order);j++){
-        int f=order[j];filmFrame(s,p,f,lens);
+        int f=order[j];loadFilmFrame(s,p,f,lens);
         if(hash[f]!=digest(s->pixels,WIDTH*HEIGHT*sizeof(U32)))return FALSE;
     }
     return hash[0]!=hash[64]&&hash[40]!=hash[64];
