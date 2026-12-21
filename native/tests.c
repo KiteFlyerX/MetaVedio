@@ -252,6 +252,31 @@ static int checkWitness(void){
     CHECK(onlooker.pitch<-.25f);
     CHECK(!respondToDrop(&p,i)&&continueShot(&p,&copy));
     CHECK(contains(copy.prior[i].notes,L"失手")&&contains(copy.prior[i].notes,L"我看到箱子掉了"));
+    // The helper can invite but cannot script a second actor's response.
+    Decision offer,accept;
+    CHECK(readDecision(L"{\"choices\":[{\"message\":{\"content\":\"{\\\"action\\\":\\\"offer_lift\\\",\\\"target\\\":4,\\\"next\\\":1,\\\"line\\\":\\\"一起抬吗？\\\",\\\"memory\\\":\\\"我想帮忙\\\"}\"}}]}",&offer));
+    CHECK(readDecision(L"{\"choices\":[{\"message\":{\"content\":\"{\\\"action\\\":\\\"pair_lift\\\",\\\"target\\\":4,\\\"line\\\":\\\"好，一起。\\\",\\\"memory\\\":\\\"接受帮助\\\"}\"}}]}",&accept));
+    observeScene(&copy,0,0,&seen);
+    CHECK(!planBeat(&copy,&seen,&accept));
+    observeScene(&copy,i,0,&seen);
+    CHECK(planBeat(&copy,&seen,&offer)&&validProject(&copy));
+    int reply=copy.drama.beats[0].last+1;
+    observeScene(&copy,i,reply,&seen);
+    CHECK(!teamInvitation(&copy,&seen,4)&&!planBeat(&copy,&seen,&accept));
+    observeScene(&copy,0,reply,&seen);
+    CHECK(makeRequest(&copy,&seen,L"test",request)&&contains(request,L"\\\"invited_by\\\":5"));
+    p=copy;
+    Decision decline={0};
+    CHECK(planBeat(&p,&seen,&decline)&&p.drama.count==2);
+    observeScene(&p,0,p.drama.beats[1].last+1,&seen);
+    CHECK(!planBeat(&p,&seen,&accept)&&p.drama.count==2);
+    observeScene(&copy,0,reply,&seen);
+    CHECK(planBeat(&copy,&seen,&accept)&&copy.drama.count==4&&validProject(&copy));
+    observeScene(&copy,i,copy.frames,&seen);
+    CHECK(makeRequest(&copy,&seen,L"test",request)&&contains(request,L"\\\"partner\\\":5")&&
+          contains(request,L"\\\"delivered\\\":true"));
+    CHECK(!contains(request,L"接受帮助")&&!teamInvitation(&copy,&seen,4));
+    logLine(L"Team invitation, acceptance, refusal, private memory and delivery context PASS\r\n");
     logLine(L"Witness view, occlusion, offline offer, live context and shot memory PASS\r\n");
     return 0;
 }

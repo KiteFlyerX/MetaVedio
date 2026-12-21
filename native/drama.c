@@ -143,8 +143,11 @@ BOOL validDrama(const Project *p){
             seats[i]=0;
         }else if(b->action==TEAM_LIFT){
             if(seats[i]||!validTeam(p,j)||seats[findObject(p,route->team.peer)])return FALSE;
-        }else if(b->action==OFFER_LIFT)return FALSE;
-        else if(b->action==HAUL){
+        }else if(b->action==OFFER_LIFT){
+            int other=findObject(p,p->reactions[j].next),box=findObject(p,b->target);
+            if(seats[i]||route->count||box<0||p->obj[box].type!=CARGO||other<0||other==i||
+               seats[other]||p->obj[other].type!=ACTOR||!*b->line)return FALSE;
+        }else if(b->action==HAUL){
             if(seats[i]||!validHaul(p,j))return FALSE;
         }else if(lifting(b->action)){
             if(seats[i]||b->target||route->count||b->from.angle!=b->to.angle||
@@ -382,6 +385,22 @@ void observeScene(const Project *p,int index,int frame,Observation *s){
         }
     }
 }
+// An invitation expires on the next decision. Neither an unrelated
+// speaker nor an old memory can commit another performer to a lift.
+int teamInvitation(const Project *p,const Observation *s,int cargo){
+    int last=p->drama.count-1;
+    if(last<0||s->seated)return 0;
+    const Beat *b=p->drama.beats+last;
+    if(b->action!=OFFER_LIFT||b->target!=cargo||b->last>=s->frame||
+       p->reactions[last].next!=p->obj[s->index].id)return 0;
+    BOOL box=FALSE,partner=FALSE;
+    for(int k=0;k<s->count;k++){
+        const Target *t=&s->targets[k];
+        if(t->id==cargo&&t->distance<=4&&t->position.z==s->self.position.z)box=TRUE;
+        if(t->actor&&t->id==b->actor&&t->distance<=6)partner=TRUE;
+    }
+    return box&&partner?b->actor:0;
+}
 BOOL planBeat(Project *p,const Observation *s,const Decision *d){
     Drama *dr=&p->drama;
     int duration=(lifting(d->action)?5:2)*p->fps;
@@ -396,6 +415,22 @@ BOOL planBeat(Project *p,const Observation *s,const Decision *d){
         if(!present)return FALSE;
     }
     if(d->target&&(!target||d->action==STAY||lifting(d->action)))return FALSE;
+    if(d->action==TEAM_LIFT){
+        int peer=teamInvitation(p,s,d->target),first=dr->count;
+        if(!peer||!planTeam(p,s->index,peer,d->target,s->frame,FALSE,NULL))return FALSE;
+        // Speak the answer while taking position, before hands meet rails.
+        lstrcpyW(dr->beats[first].line,d->line);lstrcpyW(dr->beats[first].memory,d->memory);
+        p->reactions[first]=d->reaction;
+        return TRUE;
+    }
+    if(d->action==OFFER_LIFT){
+        int box=findObject(p,d->target),peer=findObject(p,d->reaction.next);
+        if(!target||box<0||p->obj[box].type!=CARGO||!d->reaction.next||!*d->line||
+           peer<0||peer==s->index||s->seated||seatAt(p,d->reaction.next,s->frame)||
+           target->position.z!=s->self.position.z||target->distance>5)return FALSE;
+        for(int k=0;k<s->count;k++)if(s->targets[k].id==d->reaction.next)target=s->targets+k;
+        if(!target->actor||target->distance>6)return FALSE;
+    }
     if(d->action==HAUL){
         if(!target||s->seated||!planHaul(p,s->index,s->frame,d->target,0,NULL))return FALSE;
         Beat *haul=&dr->beats[dr->count-1];
@@ -416,7 +451,7 @@ BOOL planBeat(Project *p,const Observation *s,const Decision *d){
     }else{
         if(d->action==SIT_DOWN&&(!target||!target->seat||!target->canSit||
            seatOwner(p,target->id,s->frame)))return FALSE;
-        if(target&&!planRoute(p,s,target,&b,&route))return FALSE;
+        if(target&&d->action!=OFFER_LIFT&&!planRoute(p,s,target,&b,&route))return FALSE;
     }
     if(!poseOK(b.to))return FALSE;
     p->reactions[dr->count]=d->reaction;

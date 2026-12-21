@@ -46,6 +46,7 @@ BOOL canObserve(const Project *p,int frame,Vec a,Vec b);
 BOOL sawAction(const Project *p,int observer,const Beat *b,Vec listener);
 Pose beatEnd(const Project *p,const Beat *b);
 BOOL respondToDrop(Project *p,int index);
+int teamInvitation(const Project *p,const Observation *s,int cargo);
 void observeScene(const Project *p,int index,int frame,Observation *s);
 BOOL planBeat(Project *p,const Observation *s,const Decision *d);
 BOOL makeRequest(const Project *p,const Observation *s,const WCHAR *model,WCHAR *result);

@@ -32,6 +32,8 @@ static const WCHAR instructions[]=
     L"只回答一个 JSON 对象，必须包含四个字段，例如 "
     L"{\"action\":\"wait\",\"target\":0,\"line\":\"你听见了吗？\",\"memory\":\"我听到了船笛。\"}。"
     L"常规 action 为 wait 原地、face 转向、approach 靠近、greet 抬手致意、sit 入座、stand 起身。"
+    L"地面搬运箱 on_floor 为 true 时，可用 offer_lift 提议合抬，target 填箱子 id、next 填六米内可见的另一位站立演员 id、line 填邀请。"
+    L"只有刚收到邀请的角色可用 pair_lift 接受，target 填带有 invited_by 的箱子 id。也可用 wait 等其他行动拒绝。双方会各自绕行就位，再合力搬到同向空台。"
     L"需要搬走台上的箱子时可用 haul，target 为 can_haul 为 true 的搬运箱 id，自动选择同向空台。若超重则尝试后放弃。"
     L"can_haul 只表示可以尝试。请以事后 delivered 和 bench_id 判断结果，失败后可改换目标或求助。"
     L"grip_result 为 recovered 表示补握成功，dropped 表示失手落地，bench_id 为 0。看到他人失手可以按自身目标选择靠近对方、询问、求助或不介入。"
@@ -90,6 +92,9 @@ BOOL makeRequest(const Project *p,const Observation *s,const WCHAR *model,WCHAR 
             append(&data,L",\"mass_kg\":");number(&data,(int)(p->obj[prop].base.pose+.5f));
             append(&data,L",\"can_haul\":");
             append(&data,canHaul(p,s->index,s->frame,t->id)?L"true":L"false");
+            append(&data,L",\"on_floor\":");append(&data,t->position.z==s->self.position.z?L"true":L"false");
+            int peer=teamInvitation(p,s,t->id);
+            if(peer){append(&data,L",\"invited_by\":");number(&data,peer);}
         }else if(prop>=0&&p->obj[prop].type==WORKBENCH){
             append(&data,L",\"occupied\":");
             append(&data,benchOccupied(p,t->position,s->frame)?L"true":L"false");
@@ -135,6 +140,9 @@ BOOL makeRequest(const Project *p,const Observation *s,const WCHAR *model,WCHAR 
                 append(&data,L",\"partner\":");number(&data,t->peer);
                 append(&data,L",\"bench_id\":");number(&data,t->bench);
                 append(&data,L",\"delivered\":true");
+            }
+            if(b->action==OFFER_LIFT){
+                append(&data,L",\"invited_actor\":");number(&data,p->reactions[i].next);
             }
             if(b->action==HAUL){
                 const Route *route=p->routes+i;
@@ -286,6 +294,8 @@ static BOOL decision(Reader *r,Decision *d){
             else if(!lstrcmpW(kind,L"lift_bottle"))d->action=LIFT_BOTTLE;
             else if(!lstrcmpW(kind,L"lift_crate"))d->action=LIFT_CRATE;
             else if(!lstrcmpW(kind,L"haul"))d->action=HAUL;
+            else if(!lstrcmpW(kind,L"offer_lift"))d->action=OFFER_LIFT;
+            else if(!lstrcmpW(kind,L"pair_lift"))d->action=TEAM_LIFT;
             else return FALSE;
         }else if(!lstrcmpW(key,L"target")){
             bit=2;int sign=take(r,'-')?-1:1,value=0;
