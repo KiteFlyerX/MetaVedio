@@ -415,6 +415,17 @@ static void localHaul(Project *p,const Object *o,int id){
         return;
     }
     WCHAR error[240]=L"";
+    if(id==LOCAL_SKID||id==LOCAL_ALONE){
+        if(!planSkid(p,app.selected,app.frame,0,0,id==LOCAL_SKID,error)){tell(error);return;}
+        int n=p->drama.count-1;
+        const Route *track=p->routes+n;
+        Skid end=skidAt(track,4);
+        wsprintfW(app.notice,L"第 %d 帧滑步   ·   %s   %s   空格播放，Ctrl+Z 撤销。",
+            app.frame+(int)((testStart(track)-.18f)*p->fps+.5f),
+            end.arm.first?L"同伴扶住上臂。":track->carry.skid.assist?L"同伴距离过远。":L"无人接应。",
+            end.release?(end.arm.first?L"箱子已落地。":L"箱子落地，左手撑台。"):L"稳住后送到空台。");
+        return;
+    }
     if(!planHaul(p,app.selected,app.frame,0,0,error)){tell(error);return;}
     int i=p->drama.count-1;
     const Beat *b=&p->drama.beats[i];
@@ -510,6 +521,7 @@ static void edit(int id){
             }break;
         case LOCAL_CUP:case LOCAL_BOTTLE:case LOCAL_CRATE:
             localLift(p,o,LIFT_CUP+id-LOCAL_CUP);break;
+        case LOCAL_SKID:case LOCAL_ALONE:
         case CARRY_SET:case LOCAL_HAUL:localHaul(p,o,id);break;
         case LOCAL_BRACE:case LOCAL_RECOVER:{
             int n=p->drama.count;
@@ -796,6 +808,8 @@ static int shortcut(WPARAM key,BOOL control){
             case '8':return LOCAL_YIELD;
             case '9':return LOCAL_BRACE;
             case '0':return LOCAL_RECOVER;
+            case 'G':return LOCAL_SKID;
+            case 'J':return LOCAL_ALONE;
             case 'O':return OPEN;
             case 'N':return NEW_PROJECT;
             case 'S':return SAVE;
@@ -1125,6 +1139,20 @@ static BOOL localHaulTest(HWND w){
     dispatch(UNDO,0,0);dispatch(REDO,0,0);
     if(p->drama.count!=3||!validProject(p))return FALSE;
     logLine(L"Brace comparison controls and atomic undo/redo PASS\r\n");
+    setup(p,0);insertObject(p,ACTOR,vec(-1,0,0));p->obj[0].appearance=0;
+    if(!addCarrySet(p,0,0))return FALSE;
+    p->obj[3].base.pose=20;
+    insertObject(p,ACTOR,vec(0,-.94f,0));
+    resetEditor();dispatch(CHOOSE,0,0);paint();start=digest(p,sizeof *p);
+    if(shortcut('G',TRUE)!=LOCAL_SKID||shortcut('J',TRUE)!=LOCAL_ALONE)return FALSE;
+    if(!clickControl(w,LOCAL_SKID)||p->drama.count!=1||p->routes[0].cushion!=SKID_HELD||
+       !haulActor(p,p->obj+4))return FALSE;
+    dispatch(UNDO,0,0);paint();
+    if(digest(p,sizeof *p)!=start||!clickControl(w,LOCAL_ALONE)||p->drama.count!=1||
+       p->routes[0].cushion!=SKID_LOST)return FALSE;
+    dispatch(UNDO,0,0);dispatch(REDO,0,0);
+    if(p->drama.count!=1||!validProject(p))return FALSE;
+    logLine(L"Skid spotter and solo controls, undo and redo PASS\r\n");
     return TRUE;
 }
 BOOL drawTest(const WCHAR *path){

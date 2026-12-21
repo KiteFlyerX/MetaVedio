@@ -1,3 +1,4 @@
+#include "skid.h"
 #include "haul.h"
 #include "slip.h"
 #include "team.h"
@@ -117,6 +118,7 @@ static BOOL prepare(Plan *map,const Project *p,int actor,int cargoId,int frame,i
     if(map->footprint==1)map->body=vec(.282f,.282f,stature(p,actor));
     if(map->footprint>=2)map->body=vec(.384f,.263f,1.34f);
     if(map->footprint==4)map->body=vec(.57f,.22f,stature(p,actor));
+    if(map->footprint==5)map->body=vec(.47f,.295f,1.34f);
     map->load=vec(.425f,.21f,1.31f);
     for(int i=0;i<p->count;i++){
         const Object *o=p->obj+i;
@@ -317,6 +319,37 @@ BOOL haulRoute(const Project *p,int actorIndex,int cargoId,int frame,Beat *b,Rou
     release(map);
     return ok;
 }
+static BOOL skidClear(const Project *p,int actor,const Beat *b,const Route *r){
+    const Footing *f=&r->carry.skid;
+    Pose start=b==p->drama.beats?atFrame(p->obj+actor,b->first):stagePose(p,p->obj+actor,b->first-1,NULL);
+    if(distance(start.position,b->from.position)>.001f||start.angle!=b->from.angle)return FALSE;
+    Pose mid=haulPath(b,r,.5f);
+    if(f->peer){
+        int k=findObject(p,f->peer);
+        if(k<0)return FALSE;
+        Pose a=stagePose(p,p->obj+k,b->first,NULL);
+        if(distance(a.position,add(mid.position,turn(f->offset,mid.angle)))>.001f||a.angle!=mid.angle)return FALSE;
+        Vec end=add(a.position,turn(vec(0,skidAt(r,1).stride,0),a.angle));
+        if(!teamPassage(p,b,NULL,k,b->target,b->actor,a,end,1))return FALSE;
+    }
+    Vec back=add(mid.position,turn(vec(0,-.30f,0),mid.angle));
+    if(!teamPassage(p,b,NULL,actor,b->target,f->peer,mid,back,1))return FALSE;
+    if(!dropped(r))return TRUE;
+    // Reserve the footprint down to the floor even below bench height.
+    // Clamp the envelope to the actual free-flight path, including bounce.
+    float low=.37f,high=.37f;
+    for(int j=(int)(f->release*240);j<=960;j++){
+        Skid s=skidAt(r,j/240.f);
+        if(!s.release)continue;
+        if(absolute(s.box.center.x)>.09f)return FALSE;
+        if(s.box.center.y<low)low=s.box.center.y;
+        if(s.box.center.y>high)high=s.box.center.y;
+        if(s.box.rest)break;
+    }
+    Pose a=mid;a.position=add(a.position,turn(vec(0,low,0),a.angle));
+    Vec end=add(mid.position,turn(vec(0,high,0),mid.angle));
+    return teamPassage(p,b,NULL,actor,b->target,0,a,end,5);
+}
 BOOL haulClear(const Project *p,int actorIndex,const Beat *b,const Route *route){
     if(!p||!b||!route||(U32)p->count>OBJECTS||(U32)actorIndex>=(U32)p->count||
        p->obj[actorIndex].type!=ACTOR||p->obj[actorIndex].id!=b->actor||b->last<=b->first||
@@ -324,7 +357,8 @@ BOOL haulClear(const Project *p,int actorIndex,const Beat *b,const Route *route)
     Plan *map=allocate(sizeof *map);
     map->origin=b->from;map->goal=local(map,b->to.position);
     BOOL ok=prepare(map,p,actorIndex,b->target,b->first,b->last)&&endpoints(map);
-    if(ok&&dropped(route)){
+    if(ok&&skidding(route))ok=skidClear(p,actorIndex,b,route);
+    else if(ok&&dropped(route)){
         // Reserve empty floor under the full handle span, plus the
         // recoil step. A dropped box may no longer pass above a table.
         Vec mid=local(map,haulPath(b,route,.5f).position);

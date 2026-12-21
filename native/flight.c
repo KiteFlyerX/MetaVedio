@@ -11,6 +11,14 @@ static const Vec corners[]={
 Vec flightPoint(const Flight *q,Vec v){
     return add(mul(q->x,v.x),add(mul(q->y,v.y),mul(q->z,v.z)));
 }
+float flightRear(const Flight *q){
+    float low=1;
+    for(int i=0;i<COUNT(corners);i++){
+        float y=flightPoint(q,corners[i]).y;
+        if(y<low)low=y;
+    }
+    return q->center.y+low;
+}
 float flightGap(const Flight *q){
     float low=1;
     for(int i=0;i<COUNT(corners);i++){

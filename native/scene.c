@@ -1,3 +1,4 @@
+#include "skid.h"
 #include "anatomy.h"
 #include "cargo.h"
 #include "slip.h"
@@ -224,10 +225,12 @@ void actorCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int frame){
     r->expression=expressionAt(p,i,frame,a,beat);
     r->speech=r->expression.jaw;
     const Route *route=beat?p->routes+(beat-p->drama.beats):NULL;
-    if(braceMember(beat,o->id)){
+    BOOL rear=skidPeer(beat,route,o->id);
+    if(braceMember(beat,o->id)||rear){
         r->action=beat;r->route=route;
-        r->brace=braceAt(&route->brace,(float)(frame-beat->first)/p->fps);
-        r->helping=o->id==beat->target;
+        r->brace=rear?skidAt(route,skidTime(route,beatPhase(beat,frame))).arm:
+            braceAt(&route->brace,(float)(frame-beat->first)/p->fps);
+        r->helping=rear||o->id==beat->target;
         const BraceState *q=&r->brace;
         Expression *e=&r->expression;
         float alert=r->helping?clamp((q->time-.112f)*8,0,1)*clamp((2.16f-q->time)*1.5f,0,1):
@@ -250,6 +253,14 @@ void actorCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int frame){
             StudyPose *pose=allocate(sizeof *pose);
             capturePose(&source,&body,mark,frame,p->fps,pose);
             for(int k=0;k<2;k++){
+                if(rear){
+                    Vec origin=turn(sub(mark.position,a.position),-a.angle);
+                    ContactPatch *c=&r->sleeves[k];*c=pose->patch[k];
+                    c->point=add(origin,c->point);
+                    for(int digit=0;digit<4;digit++)for(int j=0;j<3;j++)
+                        c->pads[digit][j]=add(origin,c->pads[digit][j]);
+                    continue;
+                }
                 ContactPatch patch=pose->patch[1-k];
                 r->sleeves[k]=(ContactPatch){add(vec(0,BRACE_GAP,0),reverseFacing(patch.point)),
                     reverseFacing(patch.out),reverseFacing(patch.up)};
@@ -266,6 +277,23 @@ void actorCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int frame){
         r->greeting=reachAt(beat,(float)frame);
         r->load=team?teamLoad(beat,route,beat->actor!=o->id,beatPhase(beat,frame)):
             actionLoad(beat,r->route,frame,p->fps);
+        if(beat->action==HAUL&&skidding(route)){
+            Skid s=skidAt(route,skidTime(route,beatPhase(beat,frame)));
+            r->brace=s.arm;
+            // The freed left hand presses the inside edge of the source bench.
+            r->brace.reach=s.plant;
+            if(s.plant){
+                r->brace.normal=s.benchForce;
+                ContactPatch *top=r->sleeves;
+                *top=(ContactPatch){{-.608f,.390f,.80f},{0,0,1},{0,1,0}};
+                static const float finger[]={.071f,.078f,.073f,.061f};
+                for(int d=0;d<4;d++)for(int j=0;j<3;j++){
+                    float u=j==2?1:j==1?.54f:0;
+                    top->pads[d][j]=add(top->point,vec((.027f-.018f*d)*(1+.23f*u),
+                        .017f+finger[d]*u,j==2?.0076f:.0089f));
+                }
+            }
+        }
         if(r->load.kind){
             const LoadPose *load=&r->load;
             Expression *e=&r->expression;
@@ -467,6 +495,16 @@ static void drawScene(Surface *s,const Project *p,int frame,int which,int w,int 
             case CARGO:{
                 float tilt=crateTilt(p,o->id,frame);
                 const Beat *b=speakingAt(p,frame);
+                if(b&&b->action==HAUL&&b->target==o->id){
+                    const Route *path=p->routes+(b-p->drama.beats);
+                    if(skidding(path)&&looseAge(path,beatPhase(b,frame))>=0){
+                        Flight q=skidAt(path,skidTime(path,beatPhase(b,frame))).box;
+                        // Yaw already belongs to the persistent world pose.
+                        float c=clamp(root(q.x.x*q.x.x+q.x.y*q.x.y),.00001f,1);
+                        r.tiltSin=-q.x.z;r.tiltCos=c;
+                        r.nodSin=q.y.z/c;r.nodCos=q.z.z/c;
+                    }
+                }
                 if(b&&b->action==TEAM_LIFT&&b->target==o->id){
                     const TeamLift *t=&p->routes[b-p->drama.beats].team;
                     float pitch=teamSample(t,beatPhase(b,frame)).angle;

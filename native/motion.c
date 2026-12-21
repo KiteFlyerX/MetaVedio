@@ -1,3 +1,4 @@
+#include "skid.h"
 #include "motion.h"
 #include "cargo.h"
 #include "drama.h"
@@ -247,13 +248,20 @@ BodyMotion bodyMotion(const Object *o,Pose pose,const Beat *beat,const Route *ro
         m.leg[j].sole=vec(.105f*k*width,.045f*k+lead*transfer,0);
     }
     float rotation=0;
-    if(braceMember(beat,o->id)){
+    if(skidPeer(beat,route,o->id)){
+        Skid s=skidAt(route,skidTime(route,beatPhase(beat,frame)));
+        skidBody(&m,route,&s,TRUE);
+    }else if(braceMember(beat,o->id)){
         BraceState q=braceAt(&route->brace,(float)(frame-beat->first)/fps);
         bracePosture(&m,&q,&route->brace,beat->target==o->id);
     }else if(own&&(lifting(beat->action)||beat->action==HAUL||team)){
         m.load=team?teamLoad(beat,route,beat->actor!=o->id,time):actionLoad(beat,route,frame,fps);
         if(m.load.kind)balance(&m,width,height);
         if(m.load.haul)carrySteps(&m);
+        if(beat->action==HAUL&&skidding(route)){
+            Skid s=skidAt(route,skidTime(route,time));
+            skidBody(&m,route,&s,FALSE);
+        }
     }else if(own&&beat->action==FACE_ACTOR){
         pivot(&m,beat,pose,width,clamp(time*2,0,1));
     }else if(path.length>.0001f&&path.progress>0&&path.progress<1){

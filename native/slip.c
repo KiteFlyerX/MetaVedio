@@ -1,3 +1,4 @@
+#include "skid.h"
 #include "slip.h"
 #include "haul.h"
 
@@ -86,6 +87,7 @@ float crateTilt(const Project *p,int id,int frame){
     const Route *r=p->routes+(b-p->drama.beats);
     if(!r->cushion)return 0;
     float phase=(float)(frame-b->first)/(b->last-b->first);
+    if(skidding(r))return looseAge(r,phase)>=0?0:skidAt(r,skidTime(r,phase)).tilt;
     float freeTime=looseAge(r,phase);
     return freeTime>=0?tumble(r,freeTime).tilt:testHold(r,slipAge(r,phase)).tilt;
 }

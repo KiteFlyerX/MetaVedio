@@ -1,3 +1,4 @@
+#include "skid.h"
 #include "cargo.h"
 #include "grip.h"
 #include "drama.h"
@@ -368,6 +369,79 @@ BOOL teamFilm(Surface *s,BOOL stills){
         if(!film(s,&p,file,k?L"Team-recover.avi":L"Team-steady.avi",0))return FALSE;
         if(k&&!film(s,&p,file,L"Team-detail.avi",1))return FALSE;
         logLine(L"Team EHP, force traces, movie index and reverse seeks PASS\r\n");
+    }
+    return TRUE;
+}
+
+
+static BOOL skidReadings(const Project *p,const WCHAR *path){
+    WCHAR part[64];wsprintfW(part,L"%s.part",path);
+    HANDLE h=CreateFileW(part,GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
+    if(h==INVALID_HANDLE_VALUE)return FALSE;
+    static const char header[]="frame,shoe,travel,normal,gripL,gripR,bottom,bench,state\r\n";
+    BOOL ok=writeAll(h,header,sizeof header-1);
+    const Beat *b=p->drama.beats;
+    const Route *r=p->routes;
+    for(int f=0;ok&&f<p->frames;f++){
+        float phase=beatPhase(b,f),t=skidTime(r,phase);
+        Skid q=skidAt(r,t);
+        LoadPose a=haulLoad(b,r,phase);
+        float height=q.release?flightGap(&q.box):a.prop.z;
+        int state=t<0?(phase*r->carry.seconds<2.5f?0:1):q.benchForce?6:
+            q.release?(q.box.rest?7:q.box.hit?5:4):q.arm.normal?3:
+            t<1.66f?2:t<4?8:(1-phase)*r->carry.seconds<2.5f?10:9;
+        WCHAR wide[144];char row[144];
+        int n=wsprintfW(wide,L"%d,%d,%d,%d,%d,%d,%d,%d,%d\r\n",f,rounded(q.shoe*1000),
+            rounded(q.arm.travel*1000),rounded(q.arm.normal),rounded(.5f*a.force-a.gripBias),
+            rounded(.5f*a.force+a.gripBias),rounded(height*1000),rounded(q.benchForce),state);
+        for(int j=0;j<n;j++)row[j]=(char)wide[j];
+        ok=writeAll(h,row,(U32)n);
+    }
+    if(ok)return finishFile(h,part,path,TRUE);
+    CloseHandle(h);DeleteFileW(part);return FALSE;
+}
+static BOOL skidScene(Project *p,int k){
+    if(!castZhou(p)||!addCarrySet(p,0,0)||!castLin(p))return FALSE;
+    p->obj[4].base=(Pose){vec(0,k==3?-1.62f:-.94f,0),0};
+    p->obj[BOX_INDEX].base.pose=20;
+    p->obj[BOX_INDEX].appearance=k==2;
+    panel(p,vec(0,0,-.1f),vec(16,12,.10f),0x968b7e);
+    panel(p,vec(0,-2.6f,0),vec(14,.10f,5),0x728486);
+    panel(p,vec(0,-2.53f,0),vec(14,.05f,.11f),0x424f52);
+    workshop(p);
+    p->lightAngle=-33;
+    lstrcpyW(p->drama.direction,L"林舟正在搬箱，脚下突然打滑。林夏在他身后。");
+    lstrcpyW(p->drama.roles[0].goal,L"把箱子送上另一张工作台，失衡时先稳住身体。");
+    p->cam[0]=(Camera){.eye={3.11f,3.77f,1.95f},.yaw=142,.pitch=-12,.fov=31};
+    p->cam[1]=(Camera){.eye={2.46f,.82f,1.57f},.yaw=115,.pitch=-8,.fov=30};
+    return validProject(p);
+}
+
+BOOL skidFilm(Surface *s,BOOL stills){
+    static Project p;
+    static const WCHAR *names[]={L"Skid-save",L"Skid-solo",L"Skid-wet",L"Skid-late"};
+    for(int k=0;k<COUNT(names);k++){
+        WCHAR msg[224]={0},file[48],csv[48],avi[48];
+        if(!skidScene(&p,k))return FALSE;
+        if(!k&&!saveProject(L"Skid-stage.ehp",&p))return FALSE;
+        if(!planSkid(&p,0,0,0,0,k!=1,msg)){logLine(msg);return FALSE;}
+        Route *r=p.routes;
+        int start=rounded((testStart(r)-.18f)*p.fps);
+        Skid q=skidAt(r,4);
+        wsprintfW(msg,L"%s %d frames, start %d, capacity %d g, contact %d ms, release %d ms\r\n",
+            names[k],p.frames,start,rounded(r->carry.capacity*1000),rounded(q.arm.first*1000),rounded(q.release*1000));
+        logLine(msg);
+        wsprintfW(file,L"%s.ehp",names[k]);wsprintfW(csv,L"%s.csv",names[k]);wsprintfW(avi,L"%s.avi",names[k]);
+        if(!saveProject(file,&p)||!skidReadings(&p,csv))return FALSE;
+        if(stills){
+            int shots[]={0,start,start+14,start+21,start+26,start+31,start+42,start+54,p.frames-1};
+            if(!pairedStills(s,&p,names[k],shots,COUNT(shots)))return FALSE;
+        }else{
+            if(dropped(r)!=(k!=0)||(q.arm.first!=0)!=(k==0||k==2))return FALSE;
+            if(!film(s,&p,file,avi,0))return FALSE;
+            if(!k&&!film(s,&p,file,L"Skid-detail.avi",1))return FALSE;
+            logLine(L"Skid project, force traces, AVI index and reverse seeks PASS\r\n");
+        }
     }
     return TRUE;
 }

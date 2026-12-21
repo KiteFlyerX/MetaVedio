@@ -1,3 +1,4 @@
+#include "skid.h"
 #include "ui.h"
 #include "drama.h"
 #include "motion.h"
@@ -16,6 +17,7 @@ BOOL haulFilm(Surface *s);
 BOOL slipFilm(Surface *s);
 BOOL teamFilm(Surface *s,BOOL stills);
 BOOL braceFilm(Surface *s,BOOL stills);
+BOOL skidFilm(Surface *s,BOOL stills);
 BOOL loadTests(void);
 int loadMovies(Surface *s);
 int reachTest(void);
@@ -197,6 +199,96 @@ static int checkBalanceSignal(void){
     CHECK(continueShot(&p,&copy)&&contains(copy.prior[1].notes,L"担心他没休息好")&&
         !contains(copy.prior[0].notes,L"担心他没休息好"));
     logLine(L"Brace request, visibility, refusal, contact and private memory PASS\r\n");
+    return 0;
+}
+static int checkSkid(int fps,float yaw,BOOL assist,BOOL wet,float range,int h0,int h1){
+    static StudyPose pose[2];
+    setup(&p,0);p.fps=fps;
+    insertObject(&p,ACTOR,turn(vec(-1,0,0),yaw));
+    p.obj[0].appearance=0;p.obj[0].base.angle=yaw;p.profiles[0].shape.height=h0;
+    CHECK(addCarrySet(&p,0,0));
+    Object *box=p.obj+3;box->base.pose=(float)(int)(20*h0/180.f+.5f);box->appearance=wet;
+    int k=insertObject(&p,ACTOR,turn(vec(0,-range,0),yaw));
+    p.obj[k].base.angle=yaw;p.obj[k].appearance=1;p.profiles[k].shape.height=h1;
+    WCHAR msg[224]={0};
+    if(!planSkid(&p,0,0,box->id,0,assist,msg)){logLine(msg);return 1;}
+    Beat *b=p.drama.beats;Route *r=p.routes;
+    BOOL caught=assist&&range<=1.11f;
+    CHECK(validProject(&p)&&skidding(r)&&skidPeer(b,r,p.obj[k].id));
+    CHECK(dropped(r)==(!caught||wet));
+    int contact=0,bench=0,skate=0;
+    float miss=0,top=0,grip=0;
+    for(int f=b->first;f<=b->last;f++){
+        float phase=beatPhase(b,f),t=skidTime(r,phase);
+        Skid q=skidAt(r,t);
+        Pose a=stagePose(&p,box,f,NULL);
+        if(t<-.05f||t>3.85f)continue;
+        Pose marks[2];
+        for(int n=0;n<2;n++){
+            int id=n?k:0;
+            Object body;
+            marks[n]=stagePose(&p,p.obj+id,f,&body);
+            Rig rig={.cs=1,.shape=&p.profiles[id].shape};
+            actorCues(&rig,&p,id,&body,marks[n],f);
+            capturePose(&rig,&body,marks[n],f,fps,pose+n);
+            const LegPose *leg=pose[n].motion.leg;
+            CHECK(leg->flight==0||leg[1].flight==0);
+        }
+        const LoadPose *load=&pose[0].motion.load;
+        if(q.slide>0)skate++;
+        if(!q.release){
+            CHECK(nearPoint(a.position,add(marks[0].position,turn(load->prop,yaw)),.0001f));
+            for(int h=0;h<2;h++){
+                Vec err=sub(pose[0].arm[h].wrist,loadWrist(load,h?1:-1));
+                float d=root(dot(err,err));if(d>grip)grip=d;
+            }
+        }else{
+            CHECK(!load->force&&flightGap(&q.box)>=-.00002f);
+            if(flightGap(&q.box)<.10f){
+                float rear=flightRear(&q.box);
+                if(rear<=pose[0].motion.leg[1].sole.y+.201f){
+                    wsprintfW(msg,L"Skid clearance at %d: rear %d mm shoe %d mm\r\n",f,(int)(1000*rear),
+                        (int)(1000*(pose[0].motion.leg[1].sole.y+.201f)));logLine(msg);
+                }
+                CHECK(rear>pose[0].motion.leg[1].sole.y+.201f);
+            }
+            CHECK(nearPoint(a.position,turn(sub(q.box.center,mul(q.box.z,.1225f)),yaw),.0001f));
+        }
+        if(q.arm.normal){
+            contact++;
+            for(int h=0;h<2;h++){
+                ContactPatch *x=pose[0].patch+h,*y=pose[1].patch+h;
+                Vec shift=turn(sub(marks[0].position,marks[1].position),-yaw);
+                Vec err=sub(add(shift,x->point),y->point);
+                float d=root(dot(err,err));if(d>miss)miss=d;
+                for(int i=0;i<4;i++)for(int j=0;j<3;j++){
+                    err=sub(add(shift,x->pads[i][j]),y->pads[i][j]);
+                    d=root(dot(err,err));if(d>miss)miss=d;
+                }
+            }
+        }
+        if(q.benchForce){
+            bench++;
+            Vec err=sub(pose[0].patch[0].point,vec(-.608f,.39f,.8f));
+            float d=root(dot(err,err));if(d>top)top=d;
+        }
+    }
+    wsprintfW(msg,L"Skid %d/%d %d fps, catch %d, bench %d, misses in um: palms %d bench %d grips %d\r\n",
+        h0,h1,fps,contact,bench,(int)(miss*1e6f),(int)(top*1e6f),(int)(grip*1e6f));
+    logLine(msg);
+    CHECK(skate>3&&(contact>0)==caught&&(bench>0)==!caught);
+    CHECK(miss<.0005f&&top<.0005f&&grip<.0005f);
+    Pose end=placedCargo(&p,box,b->last);
+    CHECK(nearPoint(end.position,placedCargo(&p,box,b->last+1).position,.00001f));
+    CHECK(dropped(r)?end.position.z<.001f:end.position.z==.80f);
+    copy=p;copy.routes[0].carry.skid.release+=.05f;CHECK(!validProject(&copy));
+    copy=p;copy.obj[k].base.position.x+=.15f;CHECK(!validProject(&copy));
+    copy=p;copy.routes[0].carry.skid.peer=b->actor;CHECK(!validProject(&copy));
+    copy=p;copy.routes[0].cushion=dropped(r)?3.f:4.f;CHECK(!validProject(&copy));
+    copy=p;clearBeats(&copy);
+    copy.obj[insertObject(&copy,BOX,turn(vec(0,.52f,0),yaw))].size=vec(.10f,.10f,.23f);
+    U32 before=digest(&copy,sizeof copy);
+    CHECK(!planSkid(&copy,0,0,0,0,FALSE,NULL)&&before==digest(&copy,sizeof copy));
     return 0;
 }
 static int checkBrace(int fps,float yaw,int h0,int h1,BOOL assist){
@@ -1078,6 +1170,13 @@ int tests(void){
     CHECK(haulRouteTests());
     CHECK(rigidTests());
     CHECK(flightTests());
+    CHECK(skidTests());
+    CHECK(!checkSkid(24,0,TRUE,FALSE,.94f,180,170));
+    CHECK(!checkSkid(25,37,TRUE,TRUE,.94f,180,170));
+    CHECK(!checkSkid(30,-90,FALSE,FALSE,.94f,180,170));
+    CHECK(!checkSkid(24,0,TRUE,FALSE,1.7f,180,170));
+    CHECK(!checkSkid(30,90,TRUE,FALSE,1.05f,190,169));
+    CHECK(!checkSkid(25,175,TRUE,FALSE,.92f,161,185));
     logLine(L"Free box rotation, swept floor contact, friction and rest PASS\r\n");
     CHECK(slipTests());
     CHECK(braceDynamicsTests());
@@ -1103,6 +1202,7 @@ int tests(void){
     if(argument(L"--slip"))return slipFilm(&s)?0:1;
     if(argument(L"--team")||argument(L"--team-preview"))return teamFilm(&s,argument(L"--team-preview"))?0:1;
     if(argument(L"--brace")||argument(L"--brace-preview"))return braceFilm(&s,argument(L"--brace-preview"))?0:1;
+    if(argument(L"--skid")||argument(L"--skid-preview"))return skidFilm(&s,argument(L"--skid-preview"))?0:1;
     logLine(L"Load transfer, contact IK, finger hinges, tissue and fabric PASS\r\n");
     if(argument(L"--loads"))return loadMovies(&s);
     logLine(L"Planted feet, shoe clearance, leg lengths, chair transfer, holds and pivot PASS\r\n");

@@ -1,3 +1,4 @@
+#include "skid.h"
 #include "drama.h"
 #include "cargo.h"
 #include "slip.h"
@@ -157,6 +158,7 @@ BOOL validDrama(const Project *p){
                seats[other]||p->obj[other].type!=ACTOR||!*b->line)return FALSE;
         }else if(b->action==HAUL){
             if(seats[i]||!validHaul(p,j))return FALSE;
+            if(skidding(route)&&route->carry.skid.peer&&seats[findObject(p,route->carry.skid.peer)])return FALSE;
         }else if(lifting(b->action)){
             if(seats[i]||b->target||route->count||b->from.angle!=b->to.angle||
                dot(sub(b->to.position,b->from.position),sub(b->to.position,b->from.position))>0)return FALSE;
@@ -345,7 +347,7 @@ BOOL sawAction(const Project *p,int observer,const Beat *b,Vec listener){
             // later through a newly opened door does not reveal the event.
             int k=findObject(p,observer),box=findObject(p,b->target);
             if(k<0||box<0)return FALSE;
-            int frame=b->first+(int)((testStart(r)+r->cushion-1+.20f)*p->fps);
+            int frame=b->first+(int)((testStart(r)+releaseDelay(r)+.20f)*p->fps);
             Pose who=stagePose(p,p->obj+k,frame,NULL);
             Vec eye=add(who.position,vec(0,0,seatAt(p,observer,frame)?1.17f:1.55f));
             Vec point=add(placedCargo(p,p->obj+box,frame).position,vec(0,0,.12f));

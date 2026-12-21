@@ -7,6 +7,7 @@ typedef struct {
     Vec socket;
     float activation,rotation,protraction,flexion,compression,lag,width;
     float indent;
+    BOOL rear;
 } Shoulder;
 Shoulder shoulderAt(Vec base,float width,float side,float arm,float bend,float velocity);
 Vec scapulaPoint(const Shoulder *joint,float side,Vec rest);

@@ -11,7 +11,7 @@ typedef unsigned char U8;
 typedef unsigned long long U64;
 typedef struct { float x,y,z; } Vec;
 #define COUNT(a) ((int)(sizeof(a)/sizeof((a)[0])))
-#define RENDER_VERSION 0x2027010du
+#define RENDER_VERSION 0x2027010eu
 #define PI 3.14159265f
 #define DEG (PI/180.f)
 static inline int minI(int a,int b){return a<b?a:b;}
@@ -92,6 +92,11 @@ typedef struct {
     int assist;
 } Brace;
 typedef struct {
+    int peer,assist,wet;
+    Vec offset;
+    float width,height,release;
+} Footing;
+typedef struct {
     int count;
     // A haul uses at most eight waypoints. Keep the last two slots for
     // the support IDs and physical parameters of this recorded take.
@@ -100,7 +105,9 @@ typedef struct {
         TeamLift team;
         Brace brace;
         struct {
-            Vec path[VIA_POINTS-2];
+            // A slippery crossing is straight. Its unused waypoint space
+            // records the spotter and grip, keeping the EHP5 record size.
+            union { Vec path[VIA_POINTS-2]; Footing skid; };
             int pickup,drop;
             float mass,capacity,height,seconds;
         } carry;

@@ -1,3 +1,4 @@
+#include "skid.h"
 #include "cargo.h"
 #include "haul.h"
 #include "slip.h"
@@ -23,7 +24,10 @@ static void parameters(const Project *p,int i,Route *r){
 static int intervals(const Beat *b,const Route *r,int fps){
     float walk=haulSteps(b,r)*(.57f+.19f*r->carry.mass/r->carry.capacity);
     float seconds=r->carry.mass>r->carry.capacity?4.5f:
-        dropped(r)?2.5f+.5f*walk+3.6f:5.f+walk+pauseLength(r);
+        dropped(r)&&!skidding(r)?2.5f+.5f*walk+3.6f:5.f+walk+pauseLength(r);
+    // A lost load ends at the midpoint. Omit the final five seconds
+    // of walking and setting down without moving the slip in time.
+    if(r->cushion==SKID_LOST)seconds-=5;
     return (int)(seconds*fps+.9999f);
 }
 BOOL usesCargo(const Project *p,int id){
@@ -68,7 +72,12 @@ Pose placedCargo(const Project *p,const Object *o,int frame){
         if(b->action!=HAUL)continue;
         float u=clamp((float)(frame-b->first)/(b->last-b->first),0,1);
         float freeTime=looseAge(r,u);
-        if(freeTime>=0){
+        if(skidding(r)&&freeTime>=0){
+            Flight q=skidAt(r,skidTime(r,u)).box;
+            Vec base=sub(q.center,mul(q.z,.1225f));
+            a.position=add(haulPath(b,r,.5f).position,turn(base,b->from.angle));
+            a.angle+=flightYaw(&q);
+        }else if(freeTime>=0){
             BodyState box=tumble(r,freeTime);
             Vec mid=haulPath(b,r,.5f).position;
             a.position=add(mid,turn(crateBase(&box),b->from.angle));
@@ -85,6 +94,7 @@ static BOOL matches(const Object *table,Pose a){
     return table->type==WORKBENCH&&table->base.angle==a.angle&&
         squared(table->base.position,station(a,0))<.000001f;
 }
+static BOOL validSkid(const Project *p,const Beat *b,const Route *r,int box);
 BOOL validHaul(const Project *p,int j){
     const Beat *b=p->drama.beats+j;
     const Route *r=p->routes+j;
@@ -98,7 +108,7 @@ BOOL validHaul(const Project *p,int j){
     Route expected={0};
     parameters(p,findObject(p,b->actor),&expected);
     if(r->carry.capacity!=expected.carry.capacity||r->carry.height!=expected.carry.height||
-       r->cushion!=gripResult(r,p->obj[box].appearance)||
+       (skidding(r)?!validSkid(p,b,r,box):r->cushion!=gripResult(r,p->obj[box].appearance))||
        r->carry.seconds!=(float)(b->last-b->first)/p->fps||intervals(b,r,p->fps)!=b->last-b->first)return FALSE;
     // Prior beats have been validated, later beats may still contain invalid data.
     Pose old=p->obj[box].base;
@@ -128,7 +138,7 @@ BOOL benchOccupied(const Project *p,Vec bench,int frame){
     }
     return FALSE;
 }
-static BOOL prepare(const Project *p,int i,int frame,int cargoId,int benchId,WCHAR *error,Beat *beat,Route *route){
+static BOOL prepare(const Project *p,int i,int frame,int cargoId,int benchId,BOOL skid,WCHAR *error,Beat *beat,Route *route){
     int j=p->drama.count;
     if(!actorReady(p,i)||seatAt(p,p->obj[i].id,frame))
         return fail(error,L"请使用原始缩放比例的站立演员。身高与体格可在角色设定中调整。");
@@ -145,7 +155,7 @@ static BOOL prepare(const Project *p,int i,int frame,int cargoId,int benchId,WCH
         if(o->type==CARGO&&(!cargoId||o->id==cargoId)&&
            squared(placedCargo(p,o,frame).position,station(b.from,.80f))<.000001f){
             b.target=o->id;r.carry.mass=o->base.pose;
-            r.cushion=gripResult(&r,o->appearance);
+            r.cushion=skid?SKID_HELD:gripResult(&r,o->appearance);
         }
         if(o->type!=WORKBENCH||o->base.position.z!=b.from.position.z)continue;
         if(matches(o,b.from)){r.carry.pickup=o->id;continue;}
@@ -171,17 +181,18 @@ static BOOL prepare(const Project *p,int i,int frame,int cargoId,int benchId,WCH
     }while(end>b.last);
     b.last=end;
     r.carry.seconds=(float)(b.last-b.first)/p->fps;
-    if(dropped(&r)&&!haulClear(p,i,&b,&r))
+    if(!skid&&dropped(&r)&&!haulClear(p,i,&b,&r))
         return fail(error,L"失手时没有足够的落箱或后退空间，请移开附近障碍。");
     *beat=b;*route=r;return TRUE;
 }
 BOOL canHaul(const Project *p,int i,int frame,int cargoId){
     Beat b;Route r;
-    return prepare(p,i,frame,cargoId,0,NULL,&b,&r);
+    return prepare(p,i,frame,cargoId,0,FALSE,NULL,&b,&r);
 }
-BOOL planHaul(Project *p,int i,int frame,int cargoId,int benchId,WCHAR *error){
-    Beat b;Route r;
-    if(!prepare(p,i,frame,cargoId,benchId,error,&b,&r))return FALSE;
+static BOOL recordHaul(Project *p,Beat b,Route r){
+    b.last=b.first+intervals(&b,&r,p->fps);
+    if(b.last>=60*p->fps)return FALSE;
+    r.carry.seconds=(float)(b.last-b.first)/p->fps;
     int j=p->drama.count;
     p->drama.beats[j]=b;p->routes[j]=r;p->reactions[j]=(Reaction){0};p->drama.count++;
     if(p->frames<=b.last){
@@ -191,6 +202,11 @@ BOOL planHaul(Project *p,int i,int frame,int cargoId,int benchId,WCHAR *error){
         p->frames=b.last+1;
     }
     return TRUE;
+}
+
+BOOL planHaul(Project *p,int i,int frame,int cargoId,int benchId,WCHAR *error){
+    Beat b;Route r;
+    return prepare(p,i,frame,cargoId,benchId,FALSE,error,&b,&r)&&recordHaul(p,b,r);
 }
 
 static BOOL closePose(Pose a,Pose b){
@@ -207,6 +223,54 @@ static Brace braceProfiles(const Project *p,int i,int j,int assist){
         a.width[k]=s->build?.0096f*s->build:(slim?.91f:1);
     }
     return a;
+}
+static BOOL eligibleSpot(const Footing *f,const Route *r){
+    float diff=f->height-r->carry.height;
+    return f->offset.x>=-.075f&&f->offset.x<=.075f&&f->offset.y>=-2&&f->offset.y<=-.82f&&
+        f->offset.z==0&&diff>=-.14f&&diff<=.14f;
+}
+static BOOL validSkid(const Project *p,const Beat *b,const Route *r,int box){
+    const Footing *f=&r->carry.skid;
+    Vec d=turn(sub(b->to.position,b->from.position),-b->from.angle);
+    if(r->count||squared(d,vec(2,0,0))>.000001f||r->carry.mass>r->carry.capacity||
+       f->wet!=p->obj[box].appearance||(U32)f->assist>1)return FALSE;
+    if(f->peer){
+        int k=findObject(p,f->peer);
+        if(!actorReady(p,k)||f->peer==b->actor||!eligibleSpot(f,r))return FALSE;
+        Brace a=braceProfiles(p,findObject(p,b->actor),k,f->assist);
+        if(f->width!=a.width[1]||f->height!=a.height[1])return FALSE;
+    }else if(f->assist||f->width!=1||f->height!=1||dot(f->offset,f->offset)!=0)return FALSE;
+    Skid s=skidAt(r,4);
+    return f->release==s.release&&(dropped(r)?s.release>0&&s.box.rest:!s.release);
+}
+BOOL planSkid(Project *p,int i,int frame,int cargoId,int peerId,BOOL assist,WCHAR *error){
+    Beat b;Route r;
+    if(!prepare(p,i,frame,cargoId,0,TRUE,error,&b,&r))return FALSE;
+    Vec d=turn(sub(b.to.position,b.from.position),-b.from.angle);
+    if(r.count||squared(d,vec(2,0,0))>.000001f||r.carry.mass>r.carry.capacity)
+        return fail(error,L"打滑排演需要能提起的箱子、右侧两米的空工作台和笔直通道。用 Ctrl+4 布置。");
+    Vec mid=haulPath(&b,&r,.5f).position;
+    Footing f={.height=1,.width=1,.wet=p->obj[findObject(p,b.target)].appearance};
+    for(int k=0;k<p->count;k++){
+        int id=p->obj[k].id;
+        if(i==k||!actorReady(p,k)||(peerId&&id!=peerId)||seatAt(p,id,frame))continue;
+        Pose a=stagePose(p,p->obj+k,frame,NULL);
+        if(a.angle!=b.from.angle)continue;
+        Brace pair=braceProfiles(p,i,k,assist);
+        Footing test={.peer=id,.assist=assist,.wet=f.wet,.width=pair.width[1],.height=pair.height[1],
+            .offset=turn(sub(a.position,mid),-b.from.angle)};
+        if(eligibleSpot(&test,&r)&&(!f.peer||test.offset.y>f.offset.y))f=test;
+    }
+    if((peerId||assist)&&!f.peer)
+        return fail(error,L"请在通道中点正后方 0.82 至 2 米处安排同向站立的同伴，身高差不超过 25 厘米。");
+    r.carry.skid=f;
+    r.carry.skid.release=skidAt(&r,4).release;
+    r.cushion=(float)(r.carry.skid.release?SKID_LOST:SKID_HELD);
+    Project *trial=allocate(sizeof *trial);*trial=*p;
+    BOOL ok=recordHaul(trial,b,r)&&validProject(trial);
+    if(ok)*p=*trial;
+    release(trial);
+    return ok||fail(error,L"请检查落箱、撤步和同伴跨步的空间，以及镜头剩余时长。");
 }
 static Pose bracePartner(Pose pose){
     pose.position=add(pose.position,turn(vec(0,BRACE_GAP,0),pose.angle));

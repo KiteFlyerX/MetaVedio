@@ -1,3 +1,4 @@
+#include "skid.h"
 #include "cargo.h"
 #include "haul.h"
 #include "slip.h"
@@ -25,12 +26,12 @@ float haulProgress(const Route *r,float phase){
     if(!r->cushion)return travel(t-2.5f,r->carry.seconds-5);
     float stop=testStart(r),walk=stop-2.5f;
     if(t<=stop)return .5f*travel(t-2.5f,walk);
-    if(dropped(r))return .5f;
+    if(dropped(r)&&!skidding(r))return .5f;
     return .5f+.5f*travel(t-stop-pauseLength(r),walk);
 }
 Pose carrierAt(const Beat *b,const Route *r,float phase){
     Pose a=haulPath(b,r,haulProgress(r,phase));
-    if(dropped(r)){
+    if(dropped(r)&&!skidding(r)){
         float t=clamp((looseAge(r,phase)-.075f)/.76f,0,1);
         a.position=add(a.position,turn(vec(0,-.38f*t*t*(3-2*t),0),a.angle));
     }
@@ -137,7 +138,8 @@ LoadPose haulLoad(const Beat *b,const Route *r,float phase){
     p.lean=(.48f+.19f*tall)*bend-(.41f+.17f*tall)*p.lift+shake;
     p.focus=step(t,0,.57f)*step(left,0,.72f)*(1-.72f*p.lift);
     feet(&p,pairs);
-    if(r->cushion)stumble(&p);
+    if(skidding(r))skidLoad(&p);
+    else if(r->cushion)stumble(&p);
     return p;
 }
 LoadPose actionLoad(const Beat *b,const Route *r,int frame,int fps){

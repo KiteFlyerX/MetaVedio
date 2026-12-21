@@ -10,6 +10,7 @@ typedef struct {
 } Flight;
 Vec flightPoint(const Flight *q,Vec offset);
 float flightGap(const Flight *q);
+float flightRear(const Flight *q);
 float flightYaw(const Flight *q);
 void advanceFlight(Flight *q,float mass,float dt);
 BOOL flightTests(void);

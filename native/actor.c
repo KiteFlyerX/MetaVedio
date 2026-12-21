@@ -1,3 +1,4 @@
+#include "skid.h"
 #include "anatomy.h"
 #include "motion.h"
 #include "soft.h"
@@ -110,7 +111,7 @@ static void hand(Rig *r,Vec wrist,float k,float pendulum,float effort,U32 skin,A
     Vec base=add(wrist,add(mul(down,.021f),mul(side,.020f)));
     Vec joint=add(base,add(mul(down,.027f),mul(side,.022f+.010f*wave+.009f*open)));
     Vec thumb=add(joint,add(mul(down,.026f),mul(inward,.017f*(1-wave)+.006f*open)));
-    if(!arm&&r->helping)
+    if(!arm&&patch)
         braceDigit(r,0,down,side,inward,base,mixV(base,joint,.74f),mixV(joint,thumb,.42f),thumb,skin);
     else if(!arm){line(r,base,joint,.013f,skin);line(r,joint,thumb,.010f,skin);}
     static const float length[]={.071f,.078f,.073f,.061f};
@@ -133,7 +134,7 @@ static void hand(Rig *r,Vec wrist,float k,float pendulum,float effort,U32 skin,A
         }
         if(arm){
             probe->pads[i][0]=world(r,p);probe->pads[i][1]=world(r,q);probe->pads[i][2]=world(r,tip);
-        }else if(r->helping){
+        }else if(patch){
             Vec rootJoint=add(wrist,add(mul(down,.051f),mul(side,.82f*gap)));
             braceDigit(r,i+1,down,side,inward,rootJoint,p,q,tip,skin);
         }else{
@@ -384,7 +385,10 @@ static ArmPose carry(Rig *r,Rig *base,Anatomy *body,ArmPose rest,int side,float 
 static ArmPose braceArm(Rig *r,Rig *stance,Anatomy *body,ArmPose rest,int side,float width,ContactPatch *target){
     const BraceState *q=&r->brace;
     Shoulder *joint=body->shoulder+(side>0);
-    if(!r->helping){
+    BOOL rear=r->action->action==HAUL;
+    BOOL table=rear&&!r->helping&&side<0&&q->reach>0;
+    if(!r->helping&&!table){
+        joint->rear=rear;
         joint->indent=q->indent;
         return rest;
     }
@@ -408,7 +412,7 @@ static ArmPose braceArm(Rig *r,Rig *stance,Anatomy *body,ArmPose rest,int side,f
     *target=(ContactPatch){hit,out,up};
     for(int i=0;i<4;i++)for(int j=0;j<3;j++)
         target->pads[i][j]=toLocal(r,world(&base,p.pads[i][j]));
-    float gap=clamp(.158f-q->travel+q->back,0,.14f);
+    float gap=table?0:clamp((rear?.137f:.158f)-q->travel+q->back,0,.14f);
     Vec wrist=add(hit,sub(mul(out,.017f+gap),mul(up,.049f)));
     Vec goal=mixV(rest.wrist,wrist,u);
     goal.x+=side*.056f*(4*u*(1-u));
@@ -779,7 +783,9 @@ static void articulate(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyP
     }
     ArmPose arms[2];
     ContactPatch contacts[2]={0};
-    BOOL brace=braceMember(r->action,o->id);
+    BOOL skid=r->action&&r->action->action==HAUL&&skidding(r->route);
+    BOOL table=skid&&!r->helping&&r->brace.reach>0;
+    BOOL brace=braceMember(r->action,o->id)||skid;
     for(int i=0;i<2;i++){
         float side=i?1.f:-1.f;
         arms[i]=solveArm(r,&organs,&motion,side,width,pose.pose*DEG,side*velocity,time,fps,frame);
@@ -801,16 +807,16 @@ static void articulate(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyP
         Vec elbow=armPose.elbow,wrist=armPose.wrist;
         const Shoulder *joint=organs.shoulder+(side>0);
         Vec shoulder=add(vec(k*.174f*width,-.002f,1.394f),joint->socket);
-        ContactPatch *patch=r->helping&&r->brace.reach>0?contacts+(side>0):NULL;
+        ContactPatch *patch=((table&&side<0)||r->helping)&&r->brace.reach>0?contacts+(side>0):NULL;
         if(study){
             ArmJoints *a=&study->arm[side>0];
             a->shoulder=world(r,shoulder);a->elbow=world(r,elbow);a->wrist=world(r,wrist);
-            if(brace&&!r->helping)study->patch[side>0]=sleevePatch(r,shoulder,elbow,wrist,k,joint);
+            if(brace&&!r->helping&&!patch)study->patch[side>0]=sleevePatch(r,shoulder,elbow,wrist,k,joint);
             hand(r,wrist,k,arm,motion.effort,skin,a,patch,study->patch+(side>0));
             continue;
         }
         dressArm(r,shoulder,elbow,wrist,k,joint,coat,trim);
-        if(liftingHand(&r->load,side))
+        if(!patch&&liftingHand(&r->load,side))
             loadHand(&stance,side,toLocal(&stance,world(r,wrist)),toLocal(&stance,world(r,elbow)),0,skin);
         else hand(r,wrist,k,arm,motion.effort,skin,NULL,patch,NULL);
     }

@@ -180,6 +180,8 @@ static void properties(int bottom){
                 const WCHAR *state=seatAt(p,o->id,app.frame)?L"就座中":L"等待";
                 if(b&&b->actor==o->id)state=b->action==STAY&&*b->line?L"说话":actionLabel(b->action);
                 if(b&&teamMember(b,p->routes+(b-p->drama.beats),o->id))state=actionLabel(TEAM_LIFT);
+                if(b&&skidPeer(b,p->routes+(b-p->drama.beats),o->id))
+                    state=p->routes[b-p->drama.beats].carry.skid.assist?L"接应":L"观察";
                 if(braceMember(b,o->id)&&o->id==b->target)
                     state=p->routes[b-p->drama.beats].brace.assist?L"搀扶":L"观察";
                 button(x+136,y+206,74,27,state,AI_CAST,1);
@@ -318,13 +320,20 @@ static void timeline(int y){
         int slots=partner?7:5;
         int step=minI(146,(app.w-420-9)/slots),left=app.w-9-slots*step;
         BOOL compact=step<120;
-        BOOL floorBox=FALSE;
+        BOOL floorBox=FALSE,tableBox=FALSE;
         int at=p->drama.count?p->drama.beats[p->drama.count-1].last:app.frame;
         float ground=stagePose(p,o,at,NULL).position.z;
-        for(int i=0;i<p->count;i++)if(p->obj[i].type==CARGO&&placedCargo(p,p->obj+i,at).position.z==ground)floorBox=TRUE;
+        for(int i=0;i<p->count;i++)if(p->obj[i].type==CARGO){
+            float h=placedCargo(p,p->obj+i,at).position.z-ground;
+            if(h==0)floorBox=TRUE;
+            if(h>.799f&&h<.801f)tableBox=TRUE;
+        }
         if(floorBox){
             button(left,y+9,step-6,29,compact?L"双人合抬":L"双人合抬 Ctrl+7",LOCAL_TEAM,1);
             button(left+step,y+9,step-6,29,compact?L"中途松力":L"中途松力 Ctrl+8",LOCAL_YIELD,1);
+        }else if(tableBox){
+            button(left,y+9,step-6,29,compact?L"打滑接应":L"打滑接应 Ctrl+G",LOCAL_SKID,1);
+            button(left+step,y+9,step-6,29,compact?L"独自打滑":L"独自打滑 Ctrl+J",LOCAL_ALONE,0);
         }else{
             button(left,y+9,step-6,29,compact?L"拿空杯":L"拿空杯 Ctrl+1",LOCAL_CUP,0);
             button(left+step,y+9,step-6,29,compact?L"拿瓶装水":L"拿瓶装水 Ctrl+2",LOCAL_BOTTLE,0);
@@ -332,7 +341,7 @@ static void timeline(int y){
         button(left+2*step,y+9,step-6,29,compact?L"搬重箱":L"搬重箱 Ctrl+3",LOCAL_CRATE,0);
         button(left+3*step,y+9,step-6,29,compact?L"摆台放箱":L"摆台放箱 Ctrl+4",CARRY_SET,1);
         int last=p->drama.count-1;
-        if(last>=0&&p->drama.beats[last].action==HAUL&&p->routes[last].cushion>1&&p->drama.beats[last].actor!=o->id)
+        if(last>=0&&p->drama.beats[last].action==HAUL&&dropped(p->routes+last)&&p->drama.beats[last].actor!=o->id)
             button(left+4*step,y+9,step-6,29,compact?L"目击反应":L"目击反应 Ctrl+6",LOCAL_WITNESS,1);
         else button(left+4*step,y+9,step-6,29,compact?L"搬到空台":L"搬到空台 Ctrl+5",LOCAL_HAUL,1);
         if(partner){
