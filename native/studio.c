@@ -75,7 +75,12 @@ static void changed(void){
         app.project=before;tell(L"已录制的座位与动作绑定。请先选中演员按 A 清空本镜头排演。");invalidate();return;
     }
     if(!validProject(&app.project)){
-        app.project=before;tell(L"已到参数范围或场景上限，原工程已保留。");return;
+        app.project=before;
+        for(int j=0;j<before.drama.count;j++)if(before.drama.beats[j].action==HAUL){
+            tell(L"本次修改已撤回。请检查参数范围、搬运路线和演员体格，或选中演员按 A 清空排演。");
+            invalidate();return;
+        }
+        tell(L"已到参数范围或场景上限，原工程已保留。");return;
     }
     remember(history,&app.history,&before);app.future=0;app.dirty=1;pendingRecovery=TRUE;
 }
@@ -526,7 +531,11 @@ static void edit(int id){
         case NIGHT:p->night=p->night==app.frame?MAX_FRAMES:app.frame;break;
         case FOG:p->fog=p->fog==app.frame?MAX_FRAMES:app.frame;break;
         case SEASON:p->season=(p->season+1)%4;break;
-        case FPS:p->fps=p->fps==24?25:p->fps==25?30:24;changeDuration(p,p->frames);break;
+        case FPS:
+            for(int j=0;j<p->drama.count;j++)if(p->drama.beats[j].action==HAUL){
+                tell(L"搬运受力与帧率绑定。要更改帧率，请先选中演员按 A 清空排演。");return;
+            }
+            p->fps=p->fps==24?25:p->fps==25?30:24;changeDuration(p,p->frames);break;
     }
 }
 
@@ -1028,7 +1037,7 @@ static BOOL localHaulTest(HWND w){
        p->drama.beats[0].action!=HAUL||p->routes[0].carry.mass!=14||
        p->routes[0].carry.capacity<14)return FALSE;
     U32 recorded=digest(p,sizeof *p);
-    dispatch(LOCAL_HAUL,0,0);dispatch(MORE+SCALE_Z,0,0);
+    dispatch(LOCAL_HAUL,0,0);dispatch(MORE+SCALE_Z,0,0);dispatch(FPS,0,0);
     for(int i=1;i<4;i++){
         dispatch(CHOOSE+i,0,0);
         if(!usesCargo(p,selected()->id))return FALSE;

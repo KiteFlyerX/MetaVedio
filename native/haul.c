@@ -144,10 +144,13 @@ static BOOL prepare(Plan *map,const Project *p,int actor,int cargoId,int frame,i
                 if(q.z>high.z)high.z=q.z;
                 if(f>=last)break;
             }
-            v=mixV(low,high,.5f);v.z=low.z;top=high.z+height;
-            float c=absolute(cosine(pose.angle*DEG)),s=absolute(sine(pose.angle*DEG));
-            float reach=root(x*x+y*y),w=rotates?reach:x*c+y*s,d=rotates?reach:x*s+y*c;
-            x=w+.5f*(high.x-low.x);y=d+.5f*(high.y-low.y);pose.angle=0;
+            // Future keys must not inflate a stationary rotated obstacle.
+            if(rotates||distance(low,high)>0){
+                v=mixV(low,high,.5f);v.z=low.z;top=high.z+height;
+                float c=absolute(cosine(pose.angle*DEG)),s=absolute(sine(pose.angle*DEG));
+                float reach=root(x*x+y*y),w=rotates?reach:x*c+y*s,d=rotates?reach:x*s+y*c;
+                x=w+.5f*(high.x-low.x);y=d+.5f*(high.y-low.y);pose.angle=0;
+            }
         }
         if(o->type==GROUND)v.z-=.05f*size.z;
         obstacle(map,v,pose.angle,x,y,top);
@@ -182,13 +185,17 @@ static void corners(Plan *map,const Hull *h){
         }
     }
 }
+static BOOL endpoints(const Plan *map){
+    Vec start=vec(0,0,0),goal=map->goal;
+    Vec reach=vec(0,.18f,0); // Slide from carrying position to table centre.
+    return clear(map,start,add(start,reach),TRUE)&&clear(map,goal,add(goal,reach),TRUE)&&
+        clear(map,start,start,FALSE)&&clear(map,goal,goal,FALSE);
+}
 // A* on the visibility graph. Reject blocked destinations instead of
 // stopping at the closest reachable cell and dropping a box in the air.
 static BOOL search(Plan *map,Route *route){
     Vec start=vec(0,0,0),goal=map->goal;
-    Vec reach=vec(0,.18f,0); // Slide from carrying position to table centre.
-    if(!clear(map,start,add(start,reach),TRUE)||!clear(map,goal,add(goal,reach),TRUE)||
-       !clear(map,start,start,FALSE)||!clear(map,goal,goal,FALSE))return FALSE;
+    if(!endpoints(map))return FALSE;
     if(clear(map,start,goal,FALSE)){route->count=0;return TRUE;}
     map->node[0]=(Node){start,0,distance(start,goal),-1,0};map->n=1;
     for(int i=0;i<map->count;i++)corners(map,map->hull+i);
@@ -236,6 +243,23 @@ BOOL haulRoute(const Project *p,int actorIndex,int cargoId,int frame,Beat *b,Rou
     map->origin=b->from;map->goal=local(map,b->to.position);
     int last=b->last>frame?b->last:MAX_FRAMES-1;
     BOOL ok=prepare(map,p,actorIndex,cargoId,frame,last)&&search(map,route);
+    release(map);
+    return ok;
+}
+BOOL haulClear(const Project *p,int actorIndex,const Beat *b,const Route *route){
+    if(!p||!b||!route||(U32)p->count>OBJECTS||(U32)actorIndex>=(U32)p->count||
+       p->obj[actorIndex].type!=ACTOR||p->obj[actorIndex].id!=b->actor||b->last<=b->first||
+       (U32)route->count>COUNT(route->carry.path))return FALSE;
+    Plan *map=allocate(sizeof *map);
+    map->origin=b->from;map->goal=local(map,b->to.position);
+    BOOL ok=prepare(map,p,actorIndex,b->target,b->first,b->last)&&endpoints(map);
+    // Preserve the take. A newly available detour cannot clear the recorded leg.
+    Vec a=vec(0,0,0);
+    for(int i=0;ok&&i<=route->count;i++){
+        Vec v=i<route->count?local(map,route->carry.path[i]):map->goal;
+        ok=clear(map,a,v,FALSE);
+        a=v;
+    }
     release(map);
     return ok;
 }
@@ -299,6 +323,7 @@ static BOOL passage(Project *p,float angle){
     }
     int id=p->obj[box].id;
     Beat b={0};
+    b.actor=p->obj[0].id;b.action=HAUL;b.target=id;
     b.from=b.to=p->obj[0].base;b.last=150;
     b.to.position=add(origin,turn(vec(2,0,0),angle));
     Route r={0};
@@ -306,7 +331,7 @@ static BOOL passage(Project *p,float angle){
     prop->size=vec(.26f,.26f,.03f);
     if(!haulRoute(p,0,id,0,&b,&r)||r.count||absolute(haulLength(&b,&r)-2)>.001f)return FALSE;
     prop->size.z=2;
-    if(!haulRoute(p,0,id,0,&b,&r)||!r.count||r.count>8)return FALSE;
+    if(!haulRoute(p,0,id,0,&b,&r)||!r.count||r.count>8||!haulClear(p,0,&b,&r))return FALSE;
     float length=haulLength(&b,&r);
     if(length<=2||length>5)return FALSE;
     Vec last=origin;
@@ -331,7 +356,7 @@ static BOOL passage(Project *p,float angle){
     if(!haulRoute(p,0,id,0,&b,&r)||r.count)return FALSE;
     // This obstacle only touches the load when reaching onto the far bench.
     prop->base.position=add(origin,turn(vec(2,.69f,.91f),angle));
-    if(haulRoute(p,0,id,0,&b,&r))return FALSE;
+    if(haulRoute(p,0,id,0,&b,&r)||haulClear(p,0,&b,&r))return FALSE;
     // Do not let a moving wall cross the path between two clear keyframes.
     prop->size=vec(.05f,7,2);prop->base.angle=angle;
     Pose a=prop->base;
@@ -376,9 +401,43 @@ static BOOL quayTests(Project *p){
     b.to.position.x=1.3f;b.to.position.z=.1f;
     return !haulRoute(p,0,id,0,&b,&r);
 }
+static BOOL recorded(Project *p){
+    setup(p,0);
+    insertObject(p,ACTOR,vec(0,0,0));
+    int box=insertObject(p,CARGO,vec(0,.55f,.8f));
+    insertObject(p,WORKBENCH,vec(0,.55f,0));
+    insertObject(p,WORKBENCH,vec(2,.55f,0));
+    Beat *b=p->drama.beats;
+    Route *r=p->routes;
+    b->actor=p->obj[0].id;b->action=HAUL;b->target=p->obj[box].id;
+    b->first=24;b->last=264;b->to.position=vec(2,0,0);
+    r->carry.pickup=3;r->carry.drop=4;r->carry.mass=14;r->carry.capacity=24;
+    r->carry.height=1;r->carry.seconds=10;
+    p->frames=300;
+    if(!haulRoute(p,0,b->target,b->first,b,r)||r->count)return FALSE;
+    p->drama.count=1;
+    if(!haulClear(p,0,b,r))return FALSE;
+    Object *prop=p->obj+insertObject(p,COLUMN,vec(1,0,0));
+    prop->size=vec(.25f,.25f,2);
+    if(haulClear(p,0,b,r))return FALSE;
+    Route detour=*r;
+    if(!haulRoute(p,0,b->target,b->first,b,&detour)||!detour.count||
+       !haulClear(p,0,b,&detour)||haulClear(p,0,b,r))return FALSE;
+    // The pillar crosses the detour while leaving the straight line clear.
+    prop->base.position=haulPath(b,&detour,.5f).position;
+    if(!haulClear(p,0,b,r)||haulClear(p,0,b,&detour))return FALSE;
+    // Keep the pillar clear during the take, then move it back one frame earlier.
+    Pose blocked={vec(1,0,0),0,0},away={vec(1,-2,0),0,0};
+    setKey(prop->keys,&prop->count,0,blocked,1);
+    setKey(prop->keys,&prop->count,b->first,away,1);
+    setKey(prop->keys,&prop->count,b->last+1,blocked,0);
+    if(!haulClear(p,0,b,r))return FALSE;
+    setKey(prop->keys,&prop->count,b->last,blocked,0);
+    return !haulClear(p,0,b,r);
+}
 int haulRouteTests(void){
     Project *p=allocate(sizeof *p);
-    BOOL ok=passage(p,0)&&passage(p,37)&&passage(p,-90)&&doorway(p)&&quayTests(p);
+    BOOL ok=passage(p,0)&&passage(p,37)&&passage(p,-90)&&doorway(p)&&quayTests(p)&&recorded(p);
     release(p);
     return ok;
 }

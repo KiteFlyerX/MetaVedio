@@ -6,6 +6,7 @@
 #include "soft.h"
 #include "haul.h"
 #include "cargo.h"
+#include "anatomy.h"
 BOOL haulFilm(Surface *s);
 BOOL loadTests(void);
 int loadMovies(Surface *s);
@@ -29,6 +30,109 @@ static BOOL contains(const WCHAR *str,const WCHAR *part){
         if(!part[i])return TRUE;
     }
     return FALSE;
+}
+static BOOL nearPoint(Vec a,Vec b,float radius){
+    Vec d=sub(a,b);return dot(d,d)<=radius*radius;
+}
+static int haulContacts(int height,int build,int fps,int kg){
+    static StudyPose study;
+    setup(&p,0);
+    p.fps=fps;insertObject(&p,ACTOR,vec(-1,0,0));
+    p.profiles[0].shape.height=height;p.profiles[0].shape.build=build;
+    CHECK(addCarrySet(&p,0,0));
+    Object *box=&p.obj[3];box->base.pose=(float)kg;
+    p.obj[insertObject(&p,COLUMN,vec(0,.28f,0))].size=vec(.32f,.32f,1.18f);
+    CHECK(planHaul(&p,0,0,box->id,0,NULL)&&validProject(&p));
+    Beat *b=p.drama.beats;Route *r=p.routes;
+    BOOL overload=kg>r->carry.capacity;
+    CHECK(overload?!r->count:r->count>0);
+    Rig rig={0};
+    rig.cs=1;rig.shape=&p.profiles[0].shape;rig.action=b;rig.route=r;
+    int raised=0,braked=0,steps[2]={0},peak=0;
+    Vec lastFoot[2]={{0}};BOOL held[2]={0};
+    for(int f=0;f<=b->last;f++){
+        Pose rootPose=stagePose(&p,p.obj,f,NULL);
+        Vec pos=stagePose(&p,box,f,NULL).position;
+        capturePose(&rig,p.obj,rootPose,f,fps,&study);
+        const LoadPose *load=&study.motion.load;
+        CHECK(load->kind==LIFT_CRATE&&nearPoint(pos,add(rootPose.position,load->prop),.0001f));
+        CHECK(pos.z>=.8f&&pos.z<=1.02f);
+        CHECK(!overload||nearPoint(pos,box->base.position,.00001f));
+        CHECK(load->grip>.999f||(!load->force&&pos.z==.8f));
+        if(pos.z>1)raised++;
+        if(load->reaction.x>.1f*kg)braked++;
+        peak=maxI(peak,(int)load->force);
+        for(int j=0;j<2;j++){
+            ArmJoints a=study.arm[j];
+            Vec target=loadWrist(load,j?1:-1);
+            if(load->reach>=.99999f&&!nearPoint(a.wrist,target,.0002f)){
+                WCHAR msg[144];Vec delta=sub(a.wrist,target);
+                wsprintfW(msg,L"Haul wrist: height %d build %d mass %d frame %d side %d error %d um\r\n",
+                    height,build,kg,f,j,(int)(1000000*root(dot(delta,delta))));
+                logLine(msg);return 1;
+            }
+            LegPose leg=study.motion.leg[j];
+            Vec foot=add(rootPose.position,leg.sole);
+            if(leg.flight==0&&held[j])CHECK(nearPoint(foot,lastFoot[j],.0002f));
+            if(held[j]&&leg.flight>0)steps[j]++;
+            held[j]=leg.flight==0;lastFoot[j]=foot;
+        }
+        CHECK(held[0]||held[1]);
+    }
+    CHECK(peak>0);
+    if(overload)CHECK(!raised&&!steps[0]&&!steps[1]&&peak<kg*9.81f);
+    else{
+        CHECK(raised&&braked);
+        CHECK(steps[0]==haulSteps(b,r)&&steps[0]==steps[1]);
+    }
+    return 0;
+}
+static int checkHaul(void){
+    static Observation seen;
+    static WCHAR request[REQUEST_CHARS];
+    CHECK(haulContacts(180,100,24,14)==0);
+    CHECK(haulContacts(150,80,30,14)==0);
+    CHECK(haulContacts(205,80,25,14)==0);
+    CHECK(haulContacts(205,120,24,34)==0);
+    CHECK(haulContacts(150,120,24,34)==0);
+    CHECK(haulContacts(180,100,24,1)==0);
+    setup(&p,0);insertObject(&p,ACTOR,vec(0,0,0));
+    CHECK(addCarrySet(&p,0,0)&&!addCarrySet(&p,0,0));
+    observeScene(&p,0,0,&seen);
+    CHECK(makeRequest(&p,&seen,L"offline",request));
+    CHECK(contains(request,L"\\\"mass_kg\\\":14")&&contains(request,L"\\\"can_haul\\\":true"));
+    Decision d={0};
+    CHECK(readDecision(L"{\"choices\":[{\"message\":{\"content\":\"{\\\"action\\\":\\\"haul\\\",\\\"target\\\":4,\\\"line\\\":\\\"好。\\\",\\\"memory\\\":\\\"搬箱子\\\"}\"}}]}",&d));
+    CHECK(d.action==HAUL&&planBeat(&p,&seen,&d)&&validProject(&p));
+    int last=p.frames;
+    observeScene(&p,0,last,&seen);
+    CHECK(makeRequest(&p,&seen,L"offline",request)&&contains(request,L"\\\"delivered\\\":true"));
+    CHECK(continueShot(&p,&copy)&&nearPoint(copy.obj[3].base.position,vec(2,.55f,.8f),.0001f));
+    CHECK(planHaul(&p,0,last,4,2,NULL)&&validProject(&p));
+    CHECK(nearPoint(stagePose(&p,p.obj+3,last,NULL).position,vec(2,.55f,.8f),.0001f));
+    CHECK(nearPoint(stagePose(&p,p.obj+3,p.frames,NULL).position,p.obj[3].base.position,.0001f));
+    copy=p;copy.routes[1].carry.pickup=2;CHECK(!validProject(&copy));
+    copy=p;copy.routes[0].count=9;CHECK(!validProject(&copy));
+    copy=p;copy.routes[0].carry.seconds=0;CHECK(!validProject(&copy));
+    copy=p;copy.fps=30;CHECK(!validProject(&copy));
+    copy=p;copy.profiles[0].shape.height=150;CHECK(!validProject(&copy));
+    copy=p;insertObject(&copy,COLUMN,vec(1,0,0));CHECK(!validProject(&copy));
+    copy=p;removeObject(&copy,1);CHECK(!copy.drama.count&&validProject(&copy));
+    U32 before=digest(&p,sizeof p);
+    CHECK(!planHaul(&p,0,last,0,0,NULL)&&before==digest(&p,sizeof p));
+    clearBeats(&p);
+    int wall=insertObject(&p,BOX,vec(1,0,0));p.obj[wall].size=vec(.35f,12,3);
+    before=digest(&p,sizeof p);
+    CHECK(!planHaul(&p,0,0,4,3,NULL)&&before==digest(&p,sizeof p));
+    Object *door=p.obj+wall;
+    Pose parked=door->base;parked.position.x=6;
+    setKey(door->keys,&door->count,0,parked,1);
+    setKey(door->keys,&door->count,last,door->base,1);
+    CHECK(planHaul(&p,0,0,4,3,NULL)&&p.drama.beats[0].last==last-1&&validProject(&p));
+    door->keys[1].frame--;
+    CHECK(!validProject(&p));
+    logLine(L"Scene cargo, planted steps, hand contact, force limits, return trip and AI action PASS\r\n");
+    return 0;
 }
 static BOOL scripted(Rehearsal *job,const WCHAR *request,WCHAR *response){
     int i=job->completed;
@@ -657,6 +761,7 @@ int tests(void){
     CHECK(gripTests());
     CHECK(softTests());
     CHECK(haulRouteTests());
+    CHECK(checkHaul()==0);
     if(argument(L"--haul"))return haulFilm(&s)?0:1;
     logLine(L"Load transfer, contact IK, finger hinges, tissue and fabric PASS\r\n");
     if(argument(L"--loads"))return loadMovies(&s);

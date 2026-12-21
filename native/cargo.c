@@ -8,6 +8,19 @@ static BOOL actorReady(const Project *p,int i){
     Vec v=p->obj[i].size;
     return v.x==1&&v.y==1&&v.z==1;
 }
+static void parameters(const Project *p,int i,Route *r){
+    const Shape *s=&p->profiles[i].shape;
+    int slim=p->obj[i].appearance;
+    float width=s->build?.0096f*s->build:(slim?.91f:1);
+    r->carry.height=s->height?s->height/180.f:(slim?.949f:1);
+    // An acting parameter, in equivalent kg of sustained hand force.
+    r->carry.capacity=clamp(25*width*width*r->carry.height,17,30);
+}
+static int intervals(const Beat *b,const Route *r,int fps){
+    float seconds=r->carry.mass>r->carry.capacity?4.5f:
+        5.f+haulSteps(b,r)*(.57f+.19f*r->carry.mass/r->carry.capacity);
+    return (int)(seconds*fps+.9999f);
+}
 BOOL usesCargo(const Project *p,int id){
     for(int j=0;j<p->drama.count;j++){
         const Beat *b=p->drama.beats+j;
@@ -66,6 +79,10 @@ BOOL validHaul(const Project *p,int j){
          r->carry.seconds>=4&&r->carry.seconds<=60)||(U32)r->count>COUNT(r->carry.path)||
        b->from.angle!=b->to.angle||b->from.position.z!=b->to.position.z||
        !matches(p->obj+source,b->from)||p->obj[dest].type!=WORKBENCH)return FALSE;
+    Route expected={0};
+    parameters(p,findObject(p,b->actor),&expected);
+    if(r->carry.capacity!=expected.carry.capacity||r->carry.height!=expected.carry.height||
+       r->carry.seconds!=(float)(b->last-b->first)/p->fps||intervals(b,r,p->fps)!=b->last-b->first)return FALSE;
     // Prior beats have been validated, later beats may still contain invalid data.
     Pose old=p->obj[box].base;
     for(int k=0;k<j;k++){
@@ -95,12 +112,7 @@ static BOOL prepare(const Project *p,int i,int frame,int cargoId,int benchId,WCH
     Beat b={0};Route r={0};
     b.actor=p->obj[i].id;b.action=HAUL;b.first=frame;
     b.from=b.to=stagePose(p,p->obj+i,frame,NULL);
-    const Shape *s=&p->profiles[i].shape;
-    int slim=p->obj[i].appearance;
-    float width=s->build?.0096f*s->build:(slim?.91f:1);
-    r.carry.height=s->height?s->height/180.f:(slim?.949f:1);
-    // An acting parameter, calibrated in equivalent kg of maximum hand force.
-    r.carry.capacity=clamp(25*width*width*r.carry.height,17,30);
+    parameters(p,i,&r);
     float nearest=10.2401f;
     for(int k=0;k<p->count;k++){
         const Object *o=p->obj+k;
@@ -121,10 +133,17 @@ static BOOL prepare(const Project *p,int i,int frame,int cargoId,int benchId,WCH
     if(!r.carry.drop)return fail(error,L"附近没有同向、同高的空工作台。");
     BOOL heavy=r.carry.mass>r.carry.capacity;
     if(heavy)b.to=b.from;
-    if(!haulRoute(p,i,b.target,frame,&b,&r))return fail(error,L"无法安全搬运。请检查工作台周围和沿途障碍，留出箱子及手臂的空间。");
-    float seconds=heavy?4.5f:5.f+haulSteps(&b,&r)*(.57f+.19f*r.carry.mass/r.carry.capacity);
-    b.last=frame+(int)(seconds*p->fps+.9999f);
-    if(b.last>=60*p->fps||haulLength(&b,&r)>5.001f)return fail(error,L"本镜剩余时间不足或绕行超过 5 米。请缩短路线或新建镜头。");
+    // Start with the direct trip. If a detour adds steps, sweep scenery
+    // over the longer time window before accepting the path.
+    int end=frame+intervals(&b,&r,p->fps);
+    do{
+        b.last=end;
+        if(end>=60*p->fps)return fail(error,L"本镜剩余时间不足。请缩短路线或新建镜头。");
+        if(!haulRoute(p,i,b.target,frame,&b,&r)||haulLength(&b,&r)>5.001f)
+            return fail(error,L"无法安全搬运。请检查工作台周围和沿途障碍，确保绕行全长不超过 5 米。");
+        end=frame+intervals(&b,&r,p->fps);
+    }while(end>b.last);
+    b.last=end;
     r.carry.seconds=(float)(b.last-b.first)/p->fps;
     *beat=b;*route=r;return TRUE;
 }
