@@ -1,0 +1,202 @@
+#include "team.h"
+
+// The two long faces share one centre of mass and one angular momentum.
+// Vertical forces are applied at the actual rail arms. Only compressive
+// floor/bench impulses are allowed. Rebuild at fixed substeps on any seek.
+static const float gravity=9.81f,halfZ=.1225f,halfY=.152f;
+static const float inverseRadius2=78.0f; // 1 / (Ixx / mass) for the wooden case
+static const float startWalk=3.95f,endMargin=2.86f;
+static float smooth(float x){
+    x=clamp(x,0,1);
+    return x*x*x*(10+x*(6*x-15));
+}
+static float window(float s,float a,float b){return smooth((s-a)/(b-a));}
+static float distance(Vec d){return root(dot(d,d));}
+static int strides(const TeamLift *t){
+    return maxI(2,(int)(distance(sub(t->end,t->start))/.224f+.999f));
+}
+float teamDuration(const TeamLift *t,int fps){
+    float ratio=t->mass/(t->capacity[0]+t->capacity[1]);
+    float duration=startWalk+endMargin+strides(t)*(.53f+.23f*ratio);
+    return (float)(int)(duration*fps+.9999f)/fps;
+}
+// The helper's unloading pulse is independent of wetness of the short
+// solo handle. Fingers stay hooked as the grip yields, then take up load.
+static float yieldAt(const TeamLift *t,float s){
+    if(!t->challenge)return 0;
+    float age=s-3.30f;
+    return window(age,0,.056f)*(1-window(age,.082f,.178f));
+}
+static float drive(const TeamLift *t,int i,float time,float z,float speed,float angle,float omega){
+    float left=t->seconds-time;
+    float lag=i?.146f+.054f*clamp(1-t->capacity[1]/t->capacity[0],0,1):0;
+    float take=window(time,1.28f+lag,1.64f+lag)*window(left,1.24f,1.61f);
+    if(!take)return 0;
+    // The late lifter catches up as both carriers match the lift speed.
+    float follow=lag*(1-.90f*window(time,1.80f,2.52f));
+    float goal=.93f*window(time-follow,1.64f,3.08f)-.136f*(1-window(left,1.63f,2.63f));
+    float walk=clamp((time-startWalk)/(t->seconds-endMargin-startWalk),0,1);
+    float stride=2*PI*strides(t)*smooth(walk);
+    goal-=.004f*(1-cosine(2*stride));
+    float side=i?1.f:-1.f;
+    float h=RAIL_Z-halfZ;
+    float arm=side*RAIL_Y*cosine(angle)-h*sine(angle);
+    float railZ=z+side*RAIL_Y*sine(angle)+h*cosine(angle);
+    float v=speed+omega*arm;
+    float accel=gravity+172*(goal+RAIL_Z-railZ)-17*v;
+    // Reduce the lead's upward pull when a height difference is sensed.
+    // A short partner release transfers load before the partner regains it.
+    float lower=clamp(-angle*4,0,1);
+    float response=i?1+.18f*lower:1-.23f*lower;
+    float limit=t->capacity[i]*gravity*1.16f;
+    if(i)limit+=(.195f*t->mass*gravity-limit)*yieldAt(t,time);
+    float catchUp=i?0:.13f*t->mass*gravity*yieldAt(t,time-.045f);
+    return take*clamp(.5f*t->mass*accel*response+catchUp,0,limit);
+}
+static void integrate(const TeamLift *t,TeamState *q,float s,float dt){
+    float a=q->angle,c=cosine(a),sn=sine(a);
+    float z=q->bottom+halfZ*c;
+    float torque=0,force=0;
+    for(int i=0;i<2;i++){
+        float f=drive(t,i,s,z,q->velocity,a,q->spin);
+        q->force[i]=f;force+=f;
+        torque+=f*((i?RAIL_Y:-RAIL_Y)*c-(RAIL_Z-halfZ)*sn);
+    }
+    q->spin+=dt*(torque*inverseRadius2/t->mass-1.8f*q->spin);
+    q->velocity+=dt*(force/t->mass-gravity);
+    z+=dt*q->velocity;
+    a+=dt*q->spin;
+    sn=sine(a);c=cosine(a);
+    float surface=s<t->seconds-endMargin?0:.8f;
+    float edge=halfY*(sn<0?-sn:sn);
+    float gap=z-halfZ*c-edge-surface;
+    q->support=0;
+    if(gap<=0){
+        z-=gap;
+        if(edge<.00015f&&q->spin*q->spin<.0225f){
+            // Both rims are supported. Stop chatter only if the centre
+            // of pressure can stay between the two contact lines.
+            float residual=-q->velocity*t->mass/dt;
+            if(residual>0&&residual*halfY>=root(torque*torque)){
+                q->support=residual;q->velocity=q->spin=a=0;
+                z=surface+halfZ;c=1;
+            }
+        }
+        if(!q->support){
+            float arm=(sn>0?-halfY:halfY)*c+halfZ*sn;
+            float approach=q->velocity+arm*q->spin;
+            if(approach<0){
+                float impulse=-approach/(1+arm*arm*inverseRadius2);
+                q->support=impulse*t->mass/dt;
+                q->velocity+=impulse;q->spin+=impulse*arm*inverseRadius2;
+            }
+        }
+    }
+    q->angle=a;q->bottom=z-halfZ*c;
+}
+enum { HZ=240 };
+static TeamState solve(const TeamLift *t,float seconds,BOOL *valid){
+    TeamState q={0};q.support=t->mass*gravity;
+    const float dt=1.f/HZ;
+    for(int k=HZ;k*dt<seconds;k++){
+        float s=k*dt;
+        integrate(t,&q,s,clamp(seconds-s,0,dt));
+        if(valid){
+            // Reserve 4 cm of clearance above the table for the traverse.
+            float rim=q.bottom-halfY*root(sine(q.angle)*sine(q.angle));
+            if(!(q.angle>=-.32f&&q.angle<=.32f&&rim>-.0001f)||
+               (s>=startWalk&&s<=t->seconds-endMargin&&rim<.84f)){
+
+                *valid=FALSE;break;
+            }
+        }
+    }
+    return q;
+}
+BOOL teamPossible(const TeamLift *t){
+    if(t->mass>2*t->capacity[0]||t->mass>2*t->capacity[1])return FALSE;
+    BOOL ok=TRUE;
+    TeamState q=solve(t,t->seconds,&ok);
+
+    return ok&&q.support>0&&q.angle==0&&q.bottom>.7999f&&q.bottom<.8001f;
+}
+TeamState teamSample(const TeamLift *t,float phase){
+    return solve(t,clamp(phase,0,1)*t->seconds,NULL);
+}
+float teamProgress(const TeamLift *t,float phase){
+    return window(phase*t->seconds,startWalk,t->seconds-endMargin);
+}
+Vec teamBase(const TeamLift *t,float phase){
+    Vec p=mixV(t->start,t->end,teamProgress(t,phase));
+    p.z+=teamSample(t,phase).bottom;
+    return p;
+}
+Pose teamActor(const Beat *b,const Route *r,int id,float phase){
+    const TeamLift *t=&r->team;
+    int peer=id==t->peer;
+    Pose a=b->from;
+    a.position=mixV(t->start,t->end,teamProgress(t,phase));
+    if(peer)a.angle+=a.angle>180?-180.f:180.f;
+    a.position=add(a.position,turn(vec(0,-TEAM_STAND,0),a.angle));
+    return a;
+}
+static void footwork(const TeamLift *t,LoadPose *p,Vec path){
+    int n=strides(t);
+    float progress=teamProgress(t,p->phase),s=n*progress;
+    if(s<=0||s>=n)return;
+    int k=(int)s;
+    int lead=path.x>0;
+    for(int j=0;j<2;j++){
+        float u=clamp(2*(s-k)-(j!=lead),0,1);
+        float arc=4*u*(1-u);
+        p->stance+=(j?-1:1)*arc*arc;
+        p->footShift[j]=mul(path,(k+u*u*(3-2*u))/n-progress);
+    }
+}
+LoadPose teamLoad(const Beat *b,const Route *r,int peer,float phase){
+    const TeamLift *t=&r->team;
+    LoadPose p={0};
+    p.haul=b;p.track=r;p.partner=peer;p.kind=LIFT_CRATE;
+    p.phase=clamp(phase,0,1);p.seconds=t->seconds;p.mass=t->mass;
+    float s=p.phase*p.seconds,left=p.seconds-s;
+    TeamState q=teamSample(t,p.phase);
+    p.pitch=peer?-q.angle:q.angle;
+    p.prop=vec(0,TEAM_STAND,q.bottom);
+    float lag=peer?.09f:0;
+    p.reach=window(s,.18f+lag,1.13f+lag)*window(left,.14f,1.01f);
+    float relax=peer?yieldAt(t,s):0;
+    p.grip=window(s,1.13f+lag,1.28f+lag)*window(left,1.02f,1.23f)*(1-.53f*relax);
+    p.force=q.force[peer];
+    float held=window(s,.05f,1.02f)*window(left,.07f,.98f);
+    float height=clamp((q.bottom-RAIL_Y*sine(p.pitch))/.93f,0,1);
+    p.lift=height*held;
+    p.effort=clamp(.12f*p.grip+.88f*p.force/(gravity*t->capacity[peer]),0,1);
+    p.compression=clamp(p.force/8200,0,.026f);
+    p.squat=held*(1-.94f*height)+.06f*p.effort;
+    p.lean=held*(1.49f-1.31f*height);
+    p.focus=held*(1-.68f*height)+.32f*relax;
+    Vec path=turn(sub(t->end,t->start),-b->from.angle);
+    if(peer)path=mul(path,-1);
+    float duration=t->seconds-endMargin-startWalk;
+    float u=clamp((s-startWalk)/duration,0,1);
+    float acceleration=60*u*(1-u)*(1-2*u)/(duration*duration);
+    p.reaction=mul(path,-.5f*t->mass*acceleration);
+    p.reaction.z=-p.force;
+    footwork(t,&p,path);
+    return p;
+}
+BOOL teamDynamicsTests(void){
+    TeamLift t={.start={0,0,0},.end={1,.18f,0},.mass=20,.capacity={25,19},.height={1,.95f}};
+    t.seconds=teamDuration(&t,24);
+    if(!teamPossible(&t))return FALSE;
+    TeamState steady=teamSample(&t,3.38f/t.seconds);
+    t.challenge=1;
+    if(!teamPossible(&t))return FALSE;
+    TeamState loss=teamSample(&t,3.38f/t.seconds);
+    TeamState catchUp=teamSample(&t,3.48f/t.seconds);
+    TeamState level=teamSample(&t,3.92f/t.seconds);
+    if(loss.angle>=steady.angle-.025f||loss.force[1]>=.65f*steady.force[1]||
+       catchUp.force[0]<=steady.force[0]*1.2f||level.angle*level.angle>.0001f)return FALSE;
+    t.mass=40;
+    return !teamPossible(&t);
+}

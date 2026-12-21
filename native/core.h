@@ -72,7 +72,7 @@ typedef struct {
     Key keys[KEYS]; // position, yaw and pitch
 } Camera;
 enum { STAY, FACE_ACTOR, APPROACH, GREET, SIT_DOWN, STAND_UP,
-       LIFT_CUP, LIFT_BOTTLE, LIFT_CRATE, HAUL, ACTIONS, BEATS=64 };
+       LIFT_CUP, LIFT_BOTTLE, LIFT_CRATE, HAUL, TEAM_LIFT, OFFER_LIFT, ACTIONS, BEATS=64 };
 static inline BOOL lifting(int action){return action>=LIFT_CUP&&action<=LIFT_CRATE;}
 typedef struct {
     int seat;
@@ -80,12 +80,20 @@ typedef struct {
     WCHAR notes[384];
 } Continuity;
 enum { VIA_POINTS=10, CAFE_TABLES=5, SEAT_BASE=-4, LAST_SEAT=SEAT_BASE-CAFE_TABLES*2+1 };
+// A shared take occupies one ordinary route record. All contact samples
+// are reconstructed from these inputs, never stored in the project.
+typedef struct {
+    int peer,bench,challenge,approaches;
+    Vec start,end;
+    float mass,capacity[2],height[2],seconds;
+} TeamLift;
 typedef struct {
     int count;
     // A haul uses at most eight waypoints. Keep the last two slots for
     // the support IDs and physical parameters of this recorded take.
     union {
         Vec via[VIA_POINTS];
+        TeamLift team;
         struct {
             Vec path[VIA_POINTS-2];
             int pickup,drop;

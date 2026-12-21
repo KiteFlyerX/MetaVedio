@@ -1,5 +1,6 @@
 #include "drama.h"
 #include "cargo.h"
+#include "team.h"
 
 // Local 8-connected A* search. It runs during a decision, never during playback.
 enum { SIDE=45, CELLS=SIDE*SIDE, CENTER=CELLS/2 };
@@ -135,10 +136,10 @@ static Vec heightAt(const Search *map,Vec v){
     }
     return v;
 }
-static BOOL traceRoute(Search *map,const Target *target,Beat *beat,Route *route){
+static BOOL traceRoute(Search *map,const Target *target,Beat *beat,Route *route,BOOL exact){
     BOOL sit=beat->action==SIT_DOWN;
     Vec start=map->origin,goal=target->position;
-    if(!sit){
+    if(!sit&&!exact){
         float gap=target->actor?1.18f:target->seat?.69f:.08f;
         float length=dist(start,goal);
         if(length<=gap){beat->action=FACE_ACTOR;return TRUE;}
@@ -147,11 +148,11 @@ static BOOL traceRoute(Search *map,const Target *target,Beat *beat,Route *route)
     goal.z=start.z;map->goal=goal;
     int cur=clear(map,start,goal)?CENTER:findPath(map);
     BOOL arrived=clear(map,point(map,cur),goal);
-    if(sit&&!arrived)return FALSE;
+    if((sit||exact)&&!arrived)return FALSE;
     int n=0;
     for(int i=cur;i!=CENTER;i=map->nodes[i].parent)map->trace[n++]=i;
     Vec prev=start;
-    float left=sit?1.86f:2.4f;
+    float left=exact?5.8f:sit?1.86f:2.4f;
     for(;;){
         Vec next=goal;
         if(!arrived||!clear(map,prev,goal)){
@@ -163,7 +164,7 @@ static BOOL traceRoute(Search *map,const Target *target,Beat *beat,Route *route)
         }else n=0;
         float length=dist(prev,next);
         if(length>left){
-            if(sit)return FALSE;
+            if(sit||exact)return FALSE;
             next=mixV(prev,next,left/length);length=left;
         }
         Vec end=heightAt(map,next);
@@ -175,6 +176,7 @@ static BOOL traceRoute(Search *map,const Target *target,Beat *beat,Route *route)
         route->via[route->count++]=end;
         prev=next;
     }
+    if(exact)return dist(beat->to.position,goal)<.002f;
     if(sit){
         if(dist(beat->to.position,goal)>.002f)return FALSE;
         beat->to.position=target->position;
@@ -188,8 +190,33 @@ BOOL planRoute(const Project *p,const Observation *s,const Target *target,Beat *
     if(beat->action!=APPROACH&&beat->action!=SIT_DOWN)return TRUE;
     Search *map=allocate(sizeof *map);
     prepare(map,p,s,beat->action==SIT_DOWN?target->id:0);
-    BOOL ok=traceRoute(map,target,beat,route);
+    BOOL ok=traceRoute(map,target,beat,route,FALSE);
     release(map);return ok;
+}
+// Walk all the way to the assigned side. A partially reachable point is
+// insufficient: both performers must arrive before either closes a hand.
+BOOL teamWalk(const Project *p,int i,Pose goal,int frame,Beat *b,Route *r){
+    Observation *s=allocate(sizeof *s);
+    s->index=i;s->frame=frame;s->self=stagePose(p,p->obj+i,frame,NULL);
+    *b=(Beat){.from=s->self,.to=s->self,.action=APPROACH,.actor=p->obj[i].id,.first=frame};
+    *r=(Route){0};
+    Search *map=allocate(sizeof *map);
+    prepare(map,p,s,0);
+    release(s);
+    Target target={.position=goal.position};
+    BOOL ok=traceRoute(map,&target,b,r,TRUE);
+    release(map);
+    if(!ok)return FALSE;
+    Vec prev=b->from.position;
+    float length=0;
+    for(int k=0;k<=r->count;k++){
+        Vec next=k<r->count?r->via[k]:goal.position;
+        length+=dist(prev,next);prev=next;
+    }
+    b->to=goal;
+    if(length<.002f)b->action=FACE_ACTOR;
+    b->last=frame+(int)((.58f+length/1.03f)*p->fps);
+    return b->last<60*p->fps;
 }
 BOOL planStand(const Project *p,const Observation *s,Beat *b){
     Search *map=allocate(sizeof *map);

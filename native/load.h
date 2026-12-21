@@ -15,7 +15,10 @@ typedef struct {
     float stance; // signed foot transfer, positive when supported on the right
     Vec footShift[2];
     float tilt,slip,gripBias,recoil;
+    float pitch; // rotation about the local transverse rail
+    int partner;
 } LoadPose;
+static inline BOOL sharedGrip(const LoadPose *p){return p->haul&&p->haul->action==TEAM_LIFT;}
 LoadPose sampleLoad(int kind,float phase,float seconds);
 LoadPose beatLoad(const Beat *b,int frame,int fps);
 static inline BOOL liftingHand(const LoadPose *p,int side){

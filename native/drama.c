@@ -20,7 +20,8 @@ static BOOL poseOK(Pose a){
 }
 const WCHAR *actionLabel(int action){
     static const WCHAR *const labels[]={L"停留",L"转向",L"靠近",L"致意",L"入座",L"起身",
-        L"拿空杯",L"拿瓶装水",L"搬重箱",L"搬运箱子"};
+        L"拿空杯",L"拿瓶装水",L"搬重箱",L"搬运箱子",L"双人合抬",L"邀请合抬"};
+    _Static_assert(COUNT(labels)==ACTIONS,"missing action label");
     return (U32)action<ACTIONS?labels[action]:L"";
 }
 static const Beat *posture(const Project *p,int actor,int frame,int *chair){
@@ -139,7 +140,8 @@ BOOL validDrama(const Project *p){
         }else if(b->action==STAND_UP){
             if(!seats[i])return FALSE;
             seats[i]=0;
-        }else if(b->action==HAUL){
+        }else if(b->action==TEAM_LIFT||b->action==OFFER_LIFT)return FALSE;
+        else if(b->action==HAUL){
             if(seats[i]||!validHaul(p,j))return FALSE;
         }else if(lifting(b->action)){
             if(seats[i]||b->target||route->count||b->from.angle!=b->to.angle||
