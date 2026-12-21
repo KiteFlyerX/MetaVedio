@@ -111,6 +111,8 @@ footer{border-top:1px solid var(--line);margin-top:10px;padding-top:9px}
  .team #readout div small{font-size:11px}
  .team #readout strong,.team #legend .peak{font-size:13px}
  .team #marks button{padding:0 2px;font-size:12px}
+ .team .camera:not(.hero) span{top:2px;left:2px;gap:3px;padding:1px 3px;font-size:10px}
+ .team .camera:not(.hero) em{display:none}
  .camera span{top:4px;left:4px;font-size:12px;padding:3px;gap:4px}
  .camera b,.camera em,.camera i{font-size:12px;line-height:16px}
  .camera i{right:4px;bottom:4px;padding:3px 5px}
@@ -205,36 +207,36 @@ const clamp=(x,lo,hi)=>Math.min(hi,Math.max(lo,x))
 const frameLabel=frame=>String(frame).padStart(3,'0')+' 帧'
 
 function start() {
-  const [haul,over,dry]=JSON.parse(el('readings').textContent)
+  const [haul,over,dry,mode]=JSON.parse(el('readings').textContent)
   const slip=!!dry
-  const team=haul[0].length===8
+  const brace=mode==='brace', paired=haul[0].length===8, team=paired&&!brace
   const images=all('script[type="application/octet-stream"]')
   const tracks=slip?[haul,haul,over,dry]:[haul,haul,over]
   const offsets=[]
   let count=0
   for(const track of tracks) {offsets.push(count);count+=track.length}
   if (images.length!==count) throw Error('Incomplete take')
-  if (slip||team) {
-    document.body.classList.add(team?'team':'slip')
-    const title=team?'双人合抬':'握持与落箱'
+  if (slip||paired) {
+    document.body.classList.add(paired?'team':'slip')
+    const title=brace?'失衡与搀扶':team?'双人合抬':'握持与落箱'
     document.title=title+' · 林舟与林夏'
     document.querySelector('h1').textContent=title
     document.querySelector('header small').firstChild.textContent='林舟 · 林夏'
     if(slip)el('stage').append(el('stage').firstElementChild.cloneNode(true))
-    el('stage').setAttribute('aria-label',team?'同伴短暂松力及正常合抬对照':'三次搬运和落箱跟拍')
-    const titles=team?['松力后扶稳','握杆特写','正常合抬']:['湿滑','跟拍','补握','干燥']
+    el('stage').setAttribute('aria-label',brace?'同伴搀扶、双手接触与自行站稳对照':team?'同伴短暂松力及正常合抬对照':'三次搬运和落箱跟拍')
+    const titles=brace?['同伴搀扶','掌心与衣袖','自己站稳']:team?['松力后扶稳','握杆特写','正常合抬']:['湿滑','跟拍','补握','干燥']
     all('.camera').forEach((camera,i)=>{
       const letter='ABCD'[i]
       camera.setAttribute('aria-keyshortcuts',letter)
-      camera.setAttribute('aria-label',titles[i]+' '+tracks[i][0][1]+' 千克')
+      camera.setAttribute('aria-label',brace?titles[i]:titles[i]+' '+tracks[i][0][1]+' 千克')
       camera.classList.toggle('over',i<2)
       camera.querySelector('b').textContent=letter
       camera.querySelector('b').nextSibling.textContent=titles[i]
     })
   }
-  if(team){
-    const labels=['林舟','林夏','箱底中点','倾角','地面或台面']
-    const units=['N','N','mm','°','N']
+  if(paired){
+    const labels=brace?['水平阻力','向上托力','林舟前移','袖面压入','身体下沉']:['林舟','林夏','箱底中点','倾角','地面或台面']
+    const units=brace?['N','N','mm','mm','mm']:['N','N','mm','°','N']
     const support=el('grip').parentElement.cloneNode(true)
     support.querySelector('strong').id='support'
     el('readout').append(support)
@@ -242,10 +244,10 @@ function start() {
       cell.firstElementChild.textContent=labels[i]
       cell.lastElementChild.textContent=units[i]
     })
-    document.querySelector('#legend small').textContent='支撑力峰值'
-    document.querySelector('#plot svg').setAttribute('aria-label','林夏实线与林舟虚线，分别表示两人对箱子的向上支撑力')
-    el('track').setAttribute('aria-label','在两人的支撑力曲线上定位')
-    document.querySelector('footer span:last-child').textContent='曲线跟随主画面。负角表示林夏一侧较低。数据为模拟值。'
+    document.querySelector('#legend small').textContent=brace?'前移峰值':'支撑力峰值'
+    document.querySelector('#plot svg').setAttribute('aria-label',brace?'林舟前移量，实线为同伴搀扶，虚线为自己站稳':'林夏实线与林舟虚线，分别表示两人对箱子的向上支撑力')
+    el('track').setAttribute('aria-label',brace?'在两组前移曲线上定位':'在两人的支撑力曲线上定位')
+    document.querySelector('footer span:last-child').textContent=brace?'曲线对比林舟前移量。阻力和托力为林夏双手合计的模拟值。':'曲线跟随主画面。负角表示林夏一侧较低。数据为模拟值。'
   }else if(slip){
     el('height').previousElementSibling.textContent='最低点离地'
     el('travel').previousElementSibling.textContent='倾转角'
@@ -261,18 +263,18 @@ function start() {
   const cameras=all('.camera'), canvases=all('canvas'), rates=all('[data-rate]'), zooms=all('[data-zoom]')
   const crops=cameras.map(()=>({zoom:1,x:480,y:270}))
   const peak=(rows,column=2)=>rows.reduce((best,row)=>row[column]>best[column]?row:best)
-  const maxForce=Math.max(1,...tracks.map(track=>Math.max(peak(track)[2],team?peak(track,3)[3]:0)))
+  const maxForce=Math.max(1,...tracks.map(track=>brace?peak(track,1)[1]:Math.max(peak(track)[2],team?peak(track,3)[3]:0)))
   const lift=haul.findIndex(row=>row[3]>0)
   const mid=Math.floor(haul.length/2)
   const heightMax=Math.max(...haul.map(row=>row[3]))
   const hold=haul.findIndex(row=>row[3]===heightMax)
   const land=haul.findIndex(row=>row[0]>mid&&row[4]>0&&row[3]<=0)
-  const locate=(rows,state)=>rows.findIndex(row=>row[team?7:6]===state)
+  const locate=(rows,state)=>rows.findIndex(row=>row[paired?7:6]===state)
   const release=locate(haul,5)
   const eventRows=team?haul.filter(row=>row[7]===5):[]
   const leastForce=team?eventRows.reduce((a,b)=>b[3]<a[3]?b:a)[0]:0
   const tilt=team?eventRows.reduce((a,b)=>b[5]<a[5]?b:a)[0]:0
-  let main=0, drag=null, shown=-1, target=team?tilt:slip?Math.max(0,release+5):hold, current=[], busy=false
+  let main=brace?1:0, drag=null, shown=-1, target=brace?peak(haul,1)[0]:team?tilt:slip?Math.max(0,release+5):hold, current=[], busy=false
   let running=false, poster=target>0, rate=1, due=0, tick=0
   el('track').max=last
 
@@ -281,15 +283,20 @@ function start() {
   function plot() {
     const lines=team?[tracks[main],tracks[main]]:slip?[main===2?over:dry,haul]:[haul,over]
     for (const [i,rows] of lines.entries()) {
-      const col=team?3-i:2
+      const col=brace?1:team?3-i:2
       const points=rows.map(row=>(1000*percent(row[0]))+','+(61-56*row[col]/maxForce))
       el(i===0?'normal':'over').setAttribute('points',points.join(' '))
       const top=peak(rows,col)
       const legend=team?(i?'林舟 ':'林夏 '):slip?(i===1?'湿滑 ':main===2?'补握 ':'干燥 '):''
-      all('.peak')[i].textContent=(i===0?'━ ':'┄ ')+legend+(team?'':top[1]+' kg · ')+top[col]+' N'
+      const value=brace?(i?'自行站稳 ':'同伴搀扶 ')+top[1]+' mm':legend+(team?'':top[1]+' kg · ')+top[col]+' N'
+      all('.peak')[i].textContent=(i===0?'━ ':'┄ ')+value
     }
   }
-  const cues=team?[
+  const cues=brace?[
+    ['失衡',locate(haul,2),0],['伸手',locate(haul,3)+3,1],['接触',locate(haul,4),1],
+    ['承力',hold,1],['撤步',peak(haul,6)[0],0],['松手',release,1],
+    ['站稳',locate(haul,7),0],['对照',peak(over,1)[0],2]
+  ]:team?[
     ['握杆',locate(haul,2)+4,1],['起箱',locate(haul,3)+16,0],
     ['松力',leastForce,1],['倾斜',tilt,0],
     ['扶正',haul.findIndex(row=>row[0]>tilt&&row[5]===0),0],
@@ -323,13 +330,14 @@ function start() {
     const [frame,mass,force,height,travel,grip]=row
     const action=team?['走位','下蹲','握杆','起箱','调平',frame>leastForce?'补力':'松力','横移','下放','落台','松手']:
       ['准备','承重','提起','打滑','已补握','下落','碰撞','落稳','询问','落台']
-    el('state').textContent='ABCD'[main]+'　'+mass+' kg'+(frame<shown?' · 定格':slip||team?' · '+action[row[team?7:6]]:'')
+    el('state').textContent=brace?'ABC'[main]+' · '+['走位','就位','失衡','伸手','搀扶','松手','收步','站稳'][row[7]]:
+      'ABCD'[main]+'　'+mass+' kg'+(frame<shown?' · 定格':slip||team?' · '+action[row[team?7:6]]:'')
     el('readout').classList.toggle('heavy',slip||team?main<2:main===2)
-    el('force').textContent=force
-    el('height').textContent=height
-    el('travel').textContent=slip?(travel/10).toFixed(1):travel
-    el('grip').textContent=team?(grip/10).toFixed(1):grip
-    if(team)el('support').textContent=row[6]
+    el('force').textContent=brace?row[3]:force
+    el('height').textContent=brace?row[4]:height
+    el('travel').textContent=brace?row[1]:slip?(travel/10).toFixed(1):travel
+    el('grip').textContent=paired?(grip/10).toFixed(1):grip
+    if(paired)el('support').textContent=brace?row[2]:row[6]
     el('count').textContent='第 '+frameLabel(shown)
     el('time').textContent=(shown/24).toFixed(2)+' / '+((last+1)/24).toFixed(2)+' 秒'
     el('prev').disabled=shown===0
@@ -363,7 +371,7 @@ function start() {
   }
   zooms.forEach(button=>button.onclick=()=>magnify(Number(button.dataset.zoom)))
   cameras.forEach((button,i)=>{
-    button.querySelector('em').textContent=tracks[i][0][1]+' kg'
+    button.querySelector('em').textContent=brace?(i===1?'近景':'全景'):tracks[i][0][1]+' kg'
     button.onclick=event=>{
       if (main!==i) return switchCamera(i)
       if (crops[i].zoom!==1) return
@@ -468,11 +476,11 @@ function start() {
     event.preventDefault()
   }
   document.onvisibilitychange=()=>{if(document.hidden)play(false)}
-  switchCamera(0)
+  switchCamera(main)
   seek(target)
 }
 try {start()} catch {
-  el('error').textContent='请打开由导出脚本生成的 Haul.html、Slip.html 或 Team.html。'
+  el('error').textContent='请打开由导出脚本生成的 Haul.html、Slip.html、Team.html 或 Brace.html。'
   el('error').hidden=false
 }
 </script>

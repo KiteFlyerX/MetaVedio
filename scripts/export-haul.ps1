@@ -1,23 +1,26 @@
 <#
 .SYNOPSIS
-    Export the haul, wet-grip or team comparison and force traces for offline review.
+    Export a haul, wet-grip, team lift or balance comparison for offline review.
 .EXAMPLE
     .\scripts\export-haul.ps1 -Current out\test-B -OutputFile out\Haul.html
 .EXAMPLE
     .\scripts\export-haul.ps1 -Slip -Current out\test-C -OutputFile out\Slip.html
 .EXAMPLE
     .\scripts\export-haul.ps1 -Team -Current out\test-D -OutputFile out\Team.html
+.EXAMPLE
+    .\scripts\export-haul.ps1 -Brace -Current out\test-E -OutputFile out\Brace.html
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Current,
     [Parameter(Mandatory)][string]$OutputFile,
     [switch]$Slip,
-    [switch]$Team
+    [switch]$Team,
+    [switch]$Brace
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-if ($Team -and $Slip) { throw 'Select either -Slip or -Team.' }
+if (($Team -and $Slip) -or ($Brace -and ($Team -or $Slip))) { throw 'Select only one comparison.' }
 
 # Never embed an unchecked CSV cell in the page. The row index must be the
 # original frame index so missing rows cannot silently shift the graphs.
@@ -25,7 +28,8 @@ function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States) {
     $csv = Get-Item -LiteralPath $File
     if ($csv.Length -gt 1MB) { throw "Unexpected telemetry size: $File" }
     $lines = [IO.File]::ReadAllLines($csv.FullName)
-    $header = if ($Team) { 'frame,mass,lead,partner,bottom,pitch,support,state' }
+    $header = if ($Brace) { 'frame,forward,drop,normal,upward,indent,recoil,state' }
+        elseif ($Team) { 'frame,mass,lead,partner,bottom,pitch,support,state' }
         elseif ($Slip) { 'frame,mass,force,gap,tilt,grip,state' }
         else { 'frame,mass,force,height,travel,grip' }
     $format = '^-?[0-9]+(,-?[0-9]+){' + ($header.Split(',').Length-1) + '}$'
@@ -39,7 +43,16 @@ function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States) {
             throw "Invalid number or column count in row $i of $File"
         }
         $row = [int[]]($lines[$i] -split ',')
-        if ($row[0] -ne $i-1 -or $row[1] -ne $ExpectedMass -or
+        if ($Brace) {
+            if ($row[0] -ne $i-1 -or $row[1] -lt 0 -or $row[1] -gt 500 -or
+                $row[2] -lt 0 -or $row[2] -gt 300 -or $row[3] -lt 0 -or $row[3] -gt 500 -or
+                $row[4] -lt 0 -or $row[4] -gt 1+.55*$row[3] -or $row[5] -lt 0 -or $row[5] -gt 110 -or
+                $row[6] -lt -30 -or $row[6] -gt 200 -or
+                ($row[7] -ne 4 -and ($row[3] -or $row[4] -or $row[5])) -or
+                ($States -notcontains 4 -and $row[6])) {
+                throw "Invalid contact data in row $i of $File"
+            }
+        } elseif ($row[0] -ne $i-1 -or $row[1] -ne $ExpectedMass -or
             $row[2] -lt 0 -or
             (!$Team -and ($row[5] -lt 0 -or $row[5] -gt 100)) -or
             ($Slip -and $row[3] -lt 0) -or
@@ -48,7 +61,7 @@ function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States) {
             throw "Invalid telemetry in row $i of $File"
         }
         # Reject a swapped or incomplete comparison before writing any frames.
-        if (($Slip -or $Team) -and ($stage -eq 0 -or $row[-1] -ne $States[$stage-1])) {
+        if ($States -and ($stage -eq 0 -or $row[-1] -ne $States[$stage-1])) {
             if ($stage -ge $States.Length -or $row[-1] -ne $States[$stage]) {
                 throw "Unexpected grip sequence in row $i of $File"
             }
@@ -56,7 +69,7 @@ function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States) {
         }
         '[' + ($row -join ',') + ']'
     }
-    if (($Slip -or $Team) -and $stage -ne $States.Length) { throw "Incomplete grip sequence in $File" }
+    if ($States -and $stage -ne $States.Length) { throw "Incomplete grip sequence in $File" }
 }
 
 # Stream the studio's single-track MJPEG file in native/media.c order.
@@ -105,7 +118,14 @@ $template = [IO.File]::ReadAllText("$PSScriptRoot\..\docs\haul.html") -split '@@
 if ($template.Length -ne 2) { throw 'Expected a single data slot in haul.html' }
 $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputFile)
 if (Test-Path -LiteralPath $path) { throw "Output already exists: $path" }
-if ($Team) {
+if ($Brace) {
+    $names = @('Brace-catch','Brace-detail','Brace-solo')
+    $haul = @(Read-HaulData (Join-Path $Current 'Brace-catch.csv') 0 @(0,1,2,3,4,5,6,7))
+    $over = @(Read-HaulData (Join-Path $Current 'Brace-solo.csv') 0 @(0,1,2,6,7))
+    if ($haul.Count -ne $over.Count) { throw 'Expected synchronized balance takes.' }
+    $tail = ',null,"brace"'
+    $counts = @($haul.Count,$haul.Count,$over.Count)
+} elseif ($Team) {
     $names = @('Team-recover','Team-detail','Team-steady')
     $haul = @(Read-HaulData (Join-Path $Current 'Team-recover.csv') 20 @(0,1,2,3,4,5,4,6,7,8,9))
     $over = @(Read-HaulData (Join-Path $Current 'Team-steady.csv') 20 @(0,1,2,3,4,6,7,8,9))
