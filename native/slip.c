@@ -21,7 +21,8 @@ GripTest testHold(const Route *r,float seconds){
         // Parallel-axis inertia about the supported handle. Positive
         // rotation lowers the box on the side with insufficient grip.
         float torque=(need-limit)*.586f*cosine(q.tilt);
-        q.spin+=h*(torque/(m*.112f)-7*q.spin);
+        q.alpha=torque/(m*.112f)-7*q.spin;
+        q.spin+=h*q.alpha;
         q.tilt+=h*q.spin;
         if(q.tilt>q.peak)q.peak=q.tilt;
         if(q.tilt<=0){q.tilt=0;q.spin=0;q.right=need;}
@@ -101,6 +102,12 @@ void stumble(LoadPose *p){
     p->slip=clamp(q.tilt/.152f,0,1);
     Vec v=vec(.293f,0,-.148f);
     p->prop=add(handlePivot(),tip(v,q.tilt));
+    // Tangential and centripetal acceleration of the mass centre around
+    // the remaining grip change the reaction before the fingers let go.
+    Vec arm=tip(vec(.293f,0,-.0255f),q.tilt);
+    p->force=p->mass*clamp(gravity-q.alpha*arm.x-q.spin*q.spin*arm.z,0,2*gravity);
+    p->reaction=vec(p->mass*(q.spin*q.spin*arm.x-q.alpha*arm.z),0,-p->force);
+    p->compression=clamp(p->force/8200,0,.026f);
     p->gripBias=q.right-.5f*p->force;
     p->effort=clamp(p->effort+.16f*q.press,0,1);
     p->squat+=.18f*p->slip;
@@ -118,7 +125,7 @@ void stumble(LoadPose *p){
     p->twist*=1-back;
     p->squat=p->squat*(1-back)+.17f*shock;
     p->lean=p->lean*(1-back)-.25f*shock;
-    p->focus=.80f*(1-ease((off-1.22f)/.82f));
+    p->focus=.92f;
     p->recoil=shock;
     p->stance=0;
     for(int j=0;j<2;j++){

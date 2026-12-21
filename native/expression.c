@@ -1,6 +1,7 @@
 #include "mesh.h"
 #include "drama.h"
 #include "cargo.h"
+#include "slip.h"
 
 static float magnitude(float v){return v<0?-v:v;}
 static float ease(float t){
@@ -200,6 +201,16 @@ static void fixation(Expression *e,const Project *p,int i,int frame,Pose pose){
         if(!hearing&&b->action==HAUL&&frame<=b->last){
             lookAhead(e,b,p->routes+j,frame,pose);break;
         }
+        if(hearing&&b->action==HAUL&&dropped(p->routes+j)&&past<=0){
+            const Route *r=p->routes+j;
+            float age=looseAge(r,(float)(frame-b->first)/(b->last-b->first));
+            float track=ease((age-.065f)/.29f)*ease((2.24f-age)/.71f);
+            if(track>0&&sawAction(p,role,b,pose.position)){
+                e->pitch-=.40f*track;
+                e->gazeZ-=4.9f*track;
+                e->brow+=.23f*track;
+            }
+        }
         if(hearing&&!*b->line&&b->action!=GREET&&b->action!=APPROACH&&b->action!=STAND_UP&&b->action!=HAUL)continue;
         int target=hearing?b->actor:b->target>0?b->target:p->reactions[j].next;
         if(target<=0||target==role)continue;
@@ -207,7 +218,18 @@ static void fixation(Expression *e,const Project *p,int i,int frame,Pose pose){
         float eyes=ease((dt-(hearing?.063f:.022f))/(hearing?.183f:.159f));
         float head=ease((dt-(hearing?.159f:.105f))/.34f);
         float release=ease((.72f-past)/.48f);
-        attend(e,p,i,frame,pose,target,eyes*eyeRemaining*release,head*neckRemaining*release,hearing);
+        if(hearing&&j>0&&b->target==role&&p->drama.beats[j-1].actor==role&&
+           p->drama.beats[j-1].action==HAUL&&dropped(p->routes+j-1)){
+            // A voice from the side draws the startled carrier's eyes
+            // up from the fallen box before the head catches up.
+            int speaker=findObject(p,target);
+            Vec toward=turn(sub(stagePose(p,p->obj+speaker,frame,NULL).position,pose.position),-pose.angle);
+            float direction=toward.x/root(dot(toward,toward)+.01f);
+            e->pitch-=.46f*(1-head)*release;
+            e->gazeZ-=5.2f*(1-eyes)*release;
+            e->yaw-=.64f*direction*head*release;
+            e->gazeX+=9.7f*direction*eyes*release;
+        }else attend(e,p,i,frame,pose,target,eyes*eyeRemaining*release,head*neckRemaining*release,hearing);
         eyeRemaining*=1-eyes;neckRemaining*=1-head;
         if(eyeRemaining+neckRemaining<=0)break;
     }

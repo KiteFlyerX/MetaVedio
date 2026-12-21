@@ -17,7 +17,7 @@ static inline float looseAge(const Route *r,float phase){
     return dropped(r)?slipAge(r,phase)-(r->cushion-1):-1;
 }
 typedef struct {
-    float tilt,spin,press,right,release,peak;
+    float tilt,spin,press,right,release,peak,alpha;
 } GripTest;
 GripTest testHold(const Route *r,float seconds);
 float gripResult(const Route *r,BOOL wet);

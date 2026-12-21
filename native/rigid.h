@@ -12,6 +12,7 @@ typedef struct {
     Vec center,velocity;
     float tilt,spin,normalImpulse;
     int sleeping;
+    int contactMade;
 } BodyState;
 
 static inline Vec tip(Vec v,float angle){

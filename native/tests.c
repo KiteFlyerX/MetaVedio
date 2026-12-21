@@ -10,6 +10,7 @@
 #include "slip.h"
 #include "anatomy.h"
 BOOL haulFilm(Surface *s);
+BOOL slipFilm(Surface *s);
 BOOL loadTests(void);
 int loadMovies(Surface *s);
 int reachTest(void);
@@ -172,6 +173,11 @@ static int checkWitness(void){
     copy=p;copy.obj[i].base.position=vec(4,-1,0);
     CHECK(respondToDrop(&copy,i)&&copy.drama.beats[1].action==FACE_ACTOR);
     CHECK(respondToDrop(&p,i)&&p.drama.beats[1].action==APPROACH&&validProject(&p));
+    int when=p.drama.beats[1].first+p.fps;
+    CHECK(focusYaw(&p,0,when,stagePose(&p,p.obj,when,NULL))<-.35f);
+    int impact=(int)((testStart(p.routes)+p.routes[0].cushion-1+.51f)*p.fps);
+    Expression onlooker=expressionAt(&p,i,impact,p.obj[i].base,p.drama.beats);
+    CHECK(onlooker.pitch<-.25f);
     CHECK(!respondToDrop(&p,i)&&continueShot(&p,&copy));
     CHECK(contains(copy.prior[i].notes,L"失手")&&contains(copy.prior[i].notes,L"我看到箱子掉了"));
     logLine(L"Witness view, occlusion, offline offer, live context and shot memory PASS\r\n");
@@ -874,6 +880,7 @@ int tests(void){
     logLine(L"Wet grip, recovery, impact, planted retreat, final pose and continuity PASS\r\n");
     CHECK(checkHaul()==0);
     if(argument(L"--haul"))return haulFilm(&s)?0:1;
+    if(argument(L"--slip"))return slipFilm(&s)?0:1;
     logLine(L"Load transfer, contact IK, finger hinges, tissue and fabric PASS\r\n");
     if(argument(L"--loads"))return loadMovies(&s);
     logLine(L"Planted feet, shoe clearance, leg lengths, chair transfer, holds and pivot PASS\r\n");

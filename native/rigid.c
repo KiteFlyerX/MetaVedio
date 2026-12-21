@@ -40,6 +40,7 @@ void advanceSolid(BodyState *b,const Solid *s,float floorZ,float dt){
     float bottom=lowest(s,b->tilt,&deep);
     float depth=floorZ-b->center.z-bottom;
     if(depth<0)return;
+    b->contactMade=TRUE;
     b->center.z=floorZ-bottom;
     Vec corner=tip(s->rim[deep],b->tilt);
     float approach=corner.x*b->spin-b->velocity.z;
