@@ -6,6 +6,7 @@
 #define RAIL_X .158f
 #define RAIL_Z .173f
 #define TEAM_STAND .716f
+#define TEAM_ALIGNMENT 6.f
 typedef struct {
     float bottom,angle,force[2],support;
     float velocity,spin;
@@ -24,6 +25,7 @@ float teamDuration(const TeamLift *t,int fps);
 TeamState teamSample(const TeamLift *t,float phase);
 float teamProgress(const TeamLift *t,float phase);
 Pose teamActor(const Beat *b,const Route *r,int id,float phase);
+Vec teamCenter(const TeamLift *t,float progress);
 Vec teamBase(const TeamLift *t,float phase);
 LoadPose teamLoad(const Beat *b,const Route *r,int partner,float phase);
 BOOL teamPossible(const TeamLift *t);

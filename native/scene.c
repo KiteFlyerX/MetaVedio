@@ -508,7 +508,7 @@ static void drawScene(Surface *s,const Project *p,int frame,int which,int w,int 
                 if(b&&b->action==TEAM_LIFT&&b->target==o->id){
                     const TeamLift *t=&p->routes[b-p->drama.beats].team;
                     float pitch=teamSample(t,beatPhase(b,frame)).angle;
-                    if(b->from.angle!=a.angle)pitch=-pitch;
+                    if(cosine((b->from.angle-a.angle)*DEG)<0)pitch=-pitch;
                     r.nodCos=cosine(pitch);r.nodSin=sine(pitch);r.tiltCos=1;
                 }
                 if(tilt){

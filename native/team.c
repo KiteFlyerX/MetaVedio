@@ -13,7 +13,8 @@ static float smooth(float x){
 static float window(float s,float a,float b){return smooth((s-a)/(b-a));}
 static float distance(Vec d){return root(dot(d,d));}
 static int strides(const TeamLift *t){
-    return maxI(2,(int)(distance(sub(t->end,t->start))/.224f+.999f));
+    float arc=distance(t->bow)+TEAM_STAND*DEG*root(t->alignment*t->alignment);
+    return maxI(2,(int)((distance(sub(t->end,t->start))+arc)/.224f+.999f));
 }
 float teamDuration(const TeamLift *t,int fps){
     float ratio=t->mass/(t->capacity[0]+t->capacity[1]);
@@ -154,8 +155,11 @@ float teamProgress(const TeamLift *t,float phase){
     if(phase>=1)return 1;
     return window(phase*t->seconds,startWalk,t->seconds-endMargin);
 }
+Vec teamCenter(const TeamLift *t,float u){
+    return add(mixV(t->start,t->end,u),mul(t->bow,4*u*(1-u)));
+}
 Vec teamBase(const TeamLift *t,float phase){
-    Vec p=mixV(t->start,t->end,teamProgress(t,phase));
+    Vec p=teamCenter(t,teamProgress(t,phase));
     p.z+=teamSample(t,phase).bottom;
     return p;
 }
@@ -163,12 +167,13 @@ Pose teamActor(const Beat *b,const Route *r,int id,float phase){
     const TeamLift *t=&r->team;
     int peer=id==t->peer;
     Pose a=b->from;
-    a.position=mixV(t->start,t->end,teamProgress(t,phase));
+    a.position=teamCenter(t,teamProgress(t,phase));
     if(peer)a.angle+=a.angle>180?-180.f:180.f;
+    a.angle+=t->alignment*teamProgress(t,phase);
     a.position=add(a.position,turn(vec(0,-TEAM_STAND,0),a.angle));
     return a;
 }
-static void footwork(const TeamLift *t,LoadPose *p,Vec path){
+static void footwork(const TeamLift *t,LoadPose *p,Vec path,Vec bow){
     int n=strides(t);
     float progress=teamProgress(t,p->phase),s=n*progress;
     if(s<=0||s>=n)return;
@@ -178,7 +183,16 @@ static void footwork(const TeamLift *t,LoadPose *p,Vec path){
         float u=clamp(2*(s-k)-(j!=lead),0,1);
         float arc=4*u*(1-u);
         p->stance+=(j?-1:1)*arc*arc;
-        p->footShift[j]=mul(path,(k+u*u*(3-2*u))/n-progress);
+        // Hold each sole at its own world heading until the next step.
+        // Rotating around the case also displaces the actor's root.
+        float delta=(k+u*u*(3-2*u))/n-progress;
+        p->footShift[j]=mul(path,delta);
+        if(t->alignment){
+            Vec stand=vec(0,-TEAM_STAND,0);
+            p->footShift[j]=add(p->footShift[j],mul(bow,4*delta*(1-2*progress-delta)));
+            p->footTurn[j]=delta*t->alignment;
+            p->footShift[j]=add(p->footShift[j],sub(turn(stand,p->footTurn[j]),stand));
+        }
     }
 }
 LoadPose teamLoad(const Beat *b,const Route *r,int peer,float phase){
@@ -204,14 +218,20 @@ LoadPose teamLoad(const Beat *b,const Route *r,int peer,float phase){
     float tall=clamp((t->height[peer]-1)/.14f,0,1);
     p.lean=held*(1.49f-1.31f*height)+.16f*tall*p.lift;
     p.focus=held*(1-.68f*height)+.32f*relax;
-    Vec path=turn(sub(t->end,t->start),-b->from.angle);
-    if(peer)path=mul(path,-1);
+    float yaw=b->from.angle+t->alignment*teamProgress(t,phase);
+    Vec path=turn(sub(t->end,t->start),-yaw),bow=turn(t->bow,-yaw);
+    if(peer){path=mul(path,-1);bow=mul(bow,-1);}
     float duration=t->seconds-endMargin-startWalk;
     float u=clamp((s-startWalk)/duration,0,1);
     float acceleration=60*u*(1-u)*(1-2*u)/(duration*duration);
     p.reaction=mul(path,-.5f*t->mass*acceleration);
+    if(t->alignment){
+        float speed=30*u*u*(1-u)*(1-u)/duration;
+        float curve=(4-8*smooth(u))*acceleration-8*speed*speed;
+        p.reaction=add(p.reaction,mul(bow,-.5f*t->mass*curve));
+    }
     p.reaction.z=-p.force;
-    footwork(t,&p,path);
+    footwork(t,&p,path,bow);
     return p;
 }
 BOOL teamDynamicsTests(void){

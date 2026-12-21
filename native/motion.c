@@ -198,6 +198,10 @@ static void carrySteps(BodyMotion *m){
     float transfer=p->stance;
     for(int j=0;j<2;j++){
         LegPose *leg=m->leg+j;
+        if(p->footTurn[j]){
+            leg->yaw+=p->footTurn[j];
+            leg->sole=turn(leg->sole,p->footTurn[j]);
+        }
         leg->sole=add(leg->sole,p->footShift[j]);
         leg->flight=clamp(j?-transfer:transfer,0,1);
         leg->sole.z+=.053f*leg->flight;

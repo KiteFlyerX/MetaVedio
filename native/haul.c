@@ -46,7 +46,7 @@ static void obstacle(Plan *map,Vec center,float yaw,float x,float y,float top){
     for(int cargo=0;cargo<=1;cargo++){
         if(map->footprint&&cargo)continue;
         Vec pad=cargo?map->load:map->body;
-        if(top<=((cargo||map->footprint==3)?.8005f:.04f)||center.z>pad.z)continue;
+        if(top<=((cargo||map->footprint==3||map->footprint==6)?.8005f:.04f)||center.z>pad.z)continue;
         Hull *h=&map->hull[map->count++];
         h->center=center;h->center.z=0;h->axis=axis;
         h->part=cargo?(top<.95f?LANDING:LOAD):BODY;
@@ -119,6 +119,10 @@ static BOOL prepare(Plan *map,const Project *p,int actor,int cargoId,int frame,i
     if(map->footprint>=2)map->body=vec(.384f,.263f,1.34f);
     if(map->footprint==4)map->body=vec(.57f,.22f,stature(p,actor));
     if(map->footprint==5)map->body=vec(.47f,.295f,1.34f);
+    // Bound the rotating rectangle and the small bow in each actor's
+    // path while correcting a case yaw of at most six degrees.
+    if(map->footprint==6)map->body=vec(.411f,.302f,1.34f);
+    if(map->footprint==7)map->body=vec(.314f,.314f,stature(p,actor));
     map->load=vec(.425f,.21f,1.31f);
     for(int i=0;i<p->count;i++){
         const Object *o=p->obj+i;
@@ -177,9 +181,18 @@ static BOOL teamPassage(const Project *p,const Beat *b,const Route *r,int actor,
     map->origin=start;map->partner=partner;map->footprint=footprint;
     BOOL ok=prepare(map,p,actor,ignore,b->first,b->last);
     Vec prev={0};
-    int count=r?r->count:0;
+    BOOL turning=footprint==6||footprint==7;
+    int count=turning?7:r?r->count:0;
     for(int i=0;ok&&i<=count;i++){
-        Vec next=local(map,i==count?end:r->via[i]);
+        Vec point=end;
+        if(i<count){
+            if(turning){
+                float u=(i+1)*.125f;
+                point=teamCenter(&r->team,u);
+                if(footprint==7)point=add(point,turn(vec(0,-TEAM_STAND,0),start.angle+r->team.alignment*u));
+            }else point=r->via[i];
+        }
+        Vec next=local(map,point);
         ok=clear(map,prev,next,FALSE);prev=next;
     }
     release(map);
@@ -210,6 +223,8 @@ BOOL teamClear(const Project *p,int j){
     int cargo=findObject(p,b->target);
     if(j<2||cargo<0)return FALSE;
     Pose box=placedCargo(p,p->obj+cargo,b->first-1);
+    int table=findObject(p,t->bench);
+    if(table<0||p->obj[table].base.angle-box.angle!=t->alignment)return FALSE;
     Vec diff=sub(box.position,t->start);
     if(dot(diff,diff)>.000001f||benchOccupied(p,t->end,b->first-1))return FALSE;
     for(int k=0;k<2;k++){
@@ -224,11 +239,11 @@ BOOL teamClear(const Project *p,int j){
         Pose origin=walk->from;origin.angle=box.angle;
         if(!teamPassage(p,walk,r-2+k,actor,0,0,origin,walk->to.position,1))return FALSE;
         Pose start=teamActor(b,r,id,0),end=teamActor(b,r,id,1);
-        if(!teamPassage(p,b,NULL,actor,b->target,peer,start,end.position,1))return FALSE;
+        if(!teamPassage(p,b,t->alignment?r:NULL,actor,b->target,peer,start,end.position,t->alignment?7:1))return FALSE;
     }
     int actor=findObject(p,b->actor);
     return teamPassage(p,b,NULL,actor,b->target,t->peer,box,t->start,2)&&
-           teamPassage(p,b,NULL,actor,b->target,t->peer,box,t->end,3);
+           teamPassage(p,b,t->alignment?r:NULL,actor,b->target,t->peer,box,t->end,t->alignment?6:3);
 }
 
 // A convex prop expanded by another rectangle has at most eight corners.

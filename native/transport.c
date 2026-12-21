@@ -417,6 +417,41 @@ static BOOL skidScene(Project *p,int k){
     return validProject(p);
 }
 
+// In the continuous take the support model changes at the pickup.
+// Report each person's total vertical load on the cargo in both acts.
+static BOOL sequenceReadings(const Project *p){
+    static const WCHAR path[]=L"Skid-return.csv",part[]=L"Skid-return.csv.part";
+    HANDLE h=CreateFileW(part,GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
+    if(h==INVALID_HANDLE_VALUE)return FALSE;
+    static const char header[]="frame,mass,zhou,lin,base,state\r\n";
+    BOOL ok=writeAll(h,header,sizeof header-1);
+    const Beat *b=p->drama.beats,*both=b+3;
+    const Route *r=p->routes;
+    const TeamLift *team=&r[3].team;
+    for(int f=0;ok&&f<p->frames;f++){
+        float lead=0,other=0;
+        int state=5;
+        if(f<=b->last){
+            float phase=beatPhase(b,f),t=skidTime(r,phase);
+            Skid s=skidAt(r,t);
+            lead=haulLoad(b,r,phase).force;
+            state=t<0?(phase*r->carry.seconds<2.5f?0:1):s.release?(s.box.hit?4:3):2;
+        }else if(f>=both->first){
+            float phase=beatPhase(both,f);
+            TeamState q=teamSample(team,phase);
+            lead=q.force[0];other=q.force[1];
+            state=q.bottom<.001f?6:q.bottom>.4f&&q.support>0?9:teamProgress(team,phase)>0?8:7;
+        }
+        float z=placedCargo(p,p->obj+BOX_INDEX,f).position.z;
+        WCHAR wide[96];char row[96];
+        int n=wsprintfW(wide,L"%d,%d,%d,%d,%d,%d\r\n",f,rounded(team->mass),
+            rounded(lead),rounded(other),rounded(z*1000),state);
+        for(int j=0;j<n;j++)row[j]=(char)wide[j];
+        ok=writeAll(h,row,(U32)n);
+    }
+    if(ok)return finishFile(h,part,path,TRUE);
+    CloseHandle(h);DeleteFileW(part);return FALSE;
+}
 BOOL skidFilm(Surface *s,BOOL stills){
     static Project p;
     static const WCHAR *names[]={L"Skid-save",L"Skid-solo",L"Skid-wet",L"Skid-late"};
@@ -441,6 +476,31 @@ BOOL skidFilm(Surface *s,BOOL stills){
             if(!film(s,&p,file,avi,0))return FALSE;
             if(!k&&!film(s,&p,file,L"Skid-detail.avi",1))return FALSE;
             logLine(L"Skid project, force traces, AVI index and reverse seeks PASS\r\n");
+        }
+        if(k==2){
+            // Continue the wet-handle take without teleporting or squaring
+            // the fallen box. Both actors must walk to its actual rails.
+            if(!planTeam(&p,0,p.obj[4].id,p.obj[BOX_INDEX].id,p.frames,FALSE,msg)){logLine(msg);return FALSE;}
+            int first=p.drama.beats[3].first;
+            wsprintfW(msg,L"Skid-return %d frames, shared pickup starts at %d\r\n",p.frames,first);
+            logLine(msg);
+            Camera *c=p.cam;
+            const TeamLift *team=&p.routes[3].team;
+            const Key follow[]={
+                {p.drama.beats[0].last,0,{c->eye,c->yaw,c->pitch}},
+                {first-54,0,{{3.99f,3.35f,2.70f},125,-20}},
+                {first,0,{add(team->start,vec(3.90f,1.97f,2.15f)),117,-16}},
+                {first+32,0,{add(team->start,vec(2.40f,2.20f,2.60f)),132,-32}},
+                {first+45,0,{add(team->start,vec(2.40f,2.20f,2.60f)),132,-32}},
+                {first+83,0,{add(team->start,vec(3.90f,1.8f,1.96f)),115,-13}},
+                {p.frames-68,0,{add(team->end,vec(3.90f,1.8f,1.96f)),115,-13}}
+            };
+            for(int a=0;a<COUNT(follow);a++)if(setKey(c->keys,&c->count,follow[a].frame,follow[a].pose,0)<0)return FALSE;
+            if(!saveProject(L"Skid-return.ehp",&p)||!sequenceReadings(&p))return FALSE;
+            if(stills){
+                int shots[]={first-24,first+34,first+75,first+126,p.frames-40};
+                if(!pairedStills(s,&p,L"Skid-return",shots,COUNT(shots)))return FALSE;
+            }else if(!film(s,&p,L"Skid-return.ehp",L"Skid-return.avi",0))return FALSE;
         }
     }
     return TRUE;

@@ -14,6 +14,7 @@ typedef struct {
     Vec reaction;
     float stance; // signed foot transfer, positive when supported on the right
     Vec footShift[2];
+    float footTurn[2];
     float tilt,slip,gripBias,recoil;
     float pitch; // rotation about the local transverse rail
     int partner;

@@ -67,6 +67,8 @@ Pose placedCargo(const Project *p,const Object *o,int frame){
         const Route *r=p->routes+j;
         if(b->action==TEAM_LIFT){
             a.position=teamBase(&r->team,beatPhase(b,frame));
+            float left=1-teamProgress(&r->team,beatPhase(b,frame));
+            a.angle=p->obj[findObject(p,r->team.bench)].base.angle-r->team.alignment*left;
             break;
         }
         if(b->action!=HAUL)continue;
@@ -116,6 +118,7 @@ BOOL validHaul(const Project *p,int j){
         const Beat *prev=p->drama.beats+k;
         if(prev->action==TEAM_LIFT&&prev->target==b->target){
             old.position=add(p->routes[k].team.end,vec(0,0,.80f));
+            old.angle=p->obj[findObject(p,p->routes[k].team.bench)].base.angle;
             break;
         }
         if(prev->action==HAUL&&prev->target==b->target){
@@ -347,6 +350,13 @@ BOOL planBrace(Project *p,int subject,int partnerId,int frame,BOOL assist,WCHAR 
 }
 // Validate all numeric inputs before sampling any motion, even for an
 // untrusted project. Positions are checked again after all tracks validate.
+static Vec cornerOffset(const TeamLift *t,float heading){
+    // Finish most of the fore/aft change before the near actor reaches
+    // the bench corner. The other carrier follows the very same curve.
+    if(!t->alignment)return vec(0,0,0);
+    Vec axis=turn(vec(0,1,0),heading);
+    return mul(axis,clamp(.65f*dot(axis,sub(t->end,t->start)),-.16f,.16f));
+}
 BOOL validTeam(const Project *p,int j){
     const Beat *b=p->drama.beats+j;
     const Route *r=p->routes+j;
@@ -358,8 +368,11 @@ BOOL validTeam(const Project *p,int j){
        !(t->mass>=1&&t->mass<=40)||t->start.z!=t->end.z||
        !(squared(t->start,t->end)<=10.24f&&squared(t->start,t->end)>.25f)||
        !(squared(t->end,p->obj[table].base.position)<.000001f)||
-       p->obj[table].base.angle!=p->obj[cargo].base.angle||
-       (b->from.angle!=p->obj[cargo].base.angle&&b->from.angle!=opposite(p->obj[cargo].base.angle)))return FALSE;
+       !(t->alignment>=-TEAM_ALIGNMENT&&t->alignment<=TEAM_ALIGNMENT))return FALSE;
+    if(squared(t->bow,cornerOffset(t,p->obj[table].base.angle))!=0)return FALSE;
+    float start=p->obj[table].base.angle-t->alignment;
+    float a=b->from.angle-start,d=b->from.angle-opposite(start);
+    if(!(a*a<.000001f||d*d<.000001f))return FALSE;
     for(int k=0;k<2;k++){
         int id=k?t->peer:b->actor,index=findObject(p,id);
         if(!actorReady(p,index))return FALSE;
@@ -426,10 +439,13 @@ static BOOL scheduleTeam(Project *p,int lead,int peerId,int cargoId,int frame,BO
     Beat final={0};
     for(int i=0;i<p->count;i++){
         const Object *o=p->obj+i;
-        if(o->type!=WORKBENCH||o->base.angle!=box.angle||o->base.position.z!=box.position.z)continue;
+        if(o->type!=WORKBENCH||o->base.position.z!=box.position.z)continue;
+        float angle=o->base.angle-box.angle;
+        if(angle< -TEAM_ALIGNMENT||angle>TEAM_ALIGNMENT)continue;
         float gap=squared(box.position,o->base.position);
         if(gap>=best||gap<=.25f||benchOccupied(p,o->base.position,frame-1))continue;
-        t->bench=o->id;t->end=o->base.position;
+        t->bench=o->id;t->end=o->base.position;t->alignment=angle;
+        t->bow=cornerOffset(t,o->base.angle);
         t->seconds=teamDuration(t,p->fps);
         b.last=frame+(int)(t->seconds*p->fps+.5f);
         b.to=teamActor(&b,&r,b.actor,1);
@@ -438,7 +454,7 @@ static BOOL scheduleTeam(Project *p,int lead,int peerId,int cargoId,int frame,BO
         p->drama.beats[j]=b;p->routes[j]=r;p->reactions[j]=(Reaction){0};
         if(teamClear(p,j)){best=gap;chosen=r;final=b;}
     }
-    if(!chosen.team.bench)return fail(error,L"需要 3.2 米内同向空台、两侧可通行的直线路径和足够的镜头时间。");
+    if(!chosen.team.bench)return fail(error,L"需要 3.2 米内朝向相差不超过 6 度的空台、两侧可通行的直线路径和足够的镜头时间。");
     p->drama.beats[j]=final;p->routes[j]=chosen;p->drama.count++;
     if(final.last+1>p->frames){
         if(p->night==p->frames)p->night=final.last+1;

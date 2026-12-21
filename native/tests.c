@@ -319,6 +319,38 @@ static int checkSkid(int fps,float yaw,BOOL assist,BOOL wet,float range,int h0,i
     Pose end=placedCargo(&p,box,b->last);
     CHECK(nearPoint(end.position,placedCargo(&p,box,b->last+1).position,.00001f));
     CHECK(dropped(r)?end.position.z<.001f:end.position.z==.80f);
+    if(dropped(r)){
+        copy=p;
+        wsprintfW(msg,L"Skid landed yaw change %d millidegrees, y %d mm\r\n",
+            (int)((end.angle-yaw)*1000),(int)(turn(end.position,-yaw).y*1000));logLine(msg);
+        CHECK(planTeam(&copy,0,p.obj[k].id,box->id,b->last+1,FALSE,msg)&&validProject(&copy));
+        const Beat *pair=copy.drama.beats+3;
+        TeamLift *team=&copy.routes[3].team;
+        CHECK(pair->action==TEAM_LIFT&&team->alignment>2&&team->alignment<5);
+        Vec planted[2][2]={0};BOOL fixed[2][2]={0};
+        for(int f=pair->first;f<=pair->last;f++){
+            Pose now=stagePose(&copy,copy.obj+3,f,NULL);
+            if(f==pair->first)CHECK(nearPoint(now.position,end.position,.00001f)&&now.angle==end.angle);
+            if(f==pair->last)CHECK(now.angle==yaw&&now.position.z==.80f);
+            for(int a=0;a<2;a++){
+                int index=a?k:0;Object body;
+                Pose mark=stagePose(&copy,copy.obj+index,f,&body);
+                Rig rig={.cs=1,.shape=&copy.profiles[index].shape};
+                actorCues(&rig,&copy,index,&body,mark,f);
+                capturePose(&rig,&body,mark,f,fps,pose+a);
+                const BodyMotion *m=&pose[a].motion;
+                CHECK(nearPoint(add(mark.position,turn(m->load.prop,mark.angle)),now.position,.0002f));
+                for(int h=0;h<2;h++){
+                    if(m->load.reach==1)CHECK(nearPoint(pose[a].arm[h].wrist,loadWrist(&m->load,h?1:-1),.0005f));
+                    Vec sole=add(mark.position,turn(m->leg[h].sole,mark.angle));
+                    if(fixed[a][h]&&!m->leg[h].flight)CHECK(nearPoint(sole,planted[a][h],.0002f));
+                    planted[a][h]=sole;fixed[a][h]=!m->leg[h].flight;
+                }
+            }
+        }
+        team->alignment+=1;
+        CHECK(!validProject(&copy));
+    }
     copy=p;copy.routes[0].carry.skid.release+=.05f;CHECK(!validProject(&copy));
     copy=p;copy.obj[k].base.position.x+=.15f;CHECK(!validProject(&copy));
     copy=p;copy.routes[0].carry.skid.peer=b->actor;CHECK(!validProject(&copy));

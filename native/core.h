@@ -11,7 +11,7 @@ typedef unsigned char U8;
 typedef unsigned long long U64;
 typedef struct { float x,y,z; } Vec;
 #define COUNT(a) ((int)(sizeof(a)/sizeof((a)[0])))
-#define RENDER_VERSION 0x2027010eu
+#define RENDER_VERSION 0x2027010fu
 #define PI 3.14159265f
 #define DEG (PI/180.f)
 static inline int minI(int a,int b){return a<b?a:b;}
@@ -86,6 +86,8 @@ typedef struct {
     int peer,bench,challenge,approaches;
     Vec start,end;
     float mass,capacity[2],height[2],seconds;
+    float alignment; // Small heading correction during a shared carry, in degrees.
+    Vec bow; // Midpoint offset for clearing the table corners while turning.
 } TeamLift;
 typedef struct {
     float height[2],width[2];
