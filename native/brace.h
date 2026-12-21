@@ -10,5 +10,11 @@ typedef struct {
 #define BRACE_GAP .79f
 #define BRACE_SECONDS 4
 BraceState braceAt(const Brace *pair,float seconds);
-void bracePosture(BodyMotion *body,const BraceState *s,int helper);
+void bracePosture(BodyMotion *body,const BraceState *s,const Brace *p,int helper);
 BOOL braceDynamicsTests(void);
+BOOL planBrace(Project *p,int subject,int partnerId,int frame,BOOL assist,WCHAR *error);
+BOOL validBrace(const Project *p,int j);
+BOOL braceClear(const Project *p,int j);
+static inline BOOL braceMember(const Beat *b,int id){
+    return b&&b->action==STUMBLE&&(b->actor==id||b->target==id);
+}

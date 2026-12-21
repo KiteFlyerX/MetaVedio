@@ -8,6 +8,7 @@ typedef struct { Vec shoulder,elbow,wrist,palm; } ArmJoints;
 typedef struct {
     BodyMotion motion;
     ArmJoints arm[2];
+    ContactPatch patch[2];
     float width,height;
     Rig trunk,head;
     Shoulder shoulder[2];
@@ -15,6 +16,8 @@ typedef struct {
 void poseLimbs(Mesh *mesh,int id,const StudyPose *pose,Vec offset);
 Vec bundlePoint(const StudyPose *pose,int part,float side,BOOL leg,Vec point,float t);
 void dressArm(Rig *r,Vec socket,Vec elbow,Vec wrist,float side,const Shoulder *q,U32 coat,U32 trim);
+ContactPatch sleevePatch(Rig *r,Vec socket,Vec elbow,Vec wrist,float side,const Shoulder *q);
+void actorCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int frame);
 void capturePose(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyPose *study);
 static inline void studyHead(Rig *r){
     r->origin=world(r,vec(0,0,1.553f));

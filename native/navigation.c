@@ -118,7 +118,7 @@ static int findPath(Search *map){
     }
     return best;
 }
-static float heading(Vec a,Vec b,float fallback){
+float stageHeading(Vec a,Vec b,float fallback){
     Vec d=sub(b,a);
     if(dist(a,b)<.001f)return fallback;
     // Monotonic angle search on one half-circle, also used by camera re-seeks.
@@ -186,7 +186,7 @@ static BOOL traceRoute(Search *map,const Target *target,Beat *beat,Route *route,
     return TRUE;
 }
 BOOL planRoute(const Project *p,const Observation *s,const Target *target,Beat *beat,Route *route){
-    beat->to.angle=heading(beat->from.position,target->position,beat->from.angle);
+    beat->to.angle=stageHeading(beat->from.position,target->position,beat->from.angle);
     if(beat->action!=APPROACH&&beat->action!=SIT_DOWN)return TRUE;
     Search *map=allocate(sizeof *map);
     prepare(map,p,s,beat->action==SIT_DOWN?target->id:0);
@@ -229,7 +229,7 @@ BOOL planStand(const Project *p,const Observation *s,Beat *b){
         Vec point=add(b->from.position,offset);
         if(clear(map,map->origin,point)){
             b->to.position=heightAt(map,point);
-            b->to.angle=heading(map->origin,point,b->from.angle);
+            b->to.angle=stageHeading(map->origin,point,b->from.angle);
             ok=TRUE;
         }
     }
@@ -274,8 +274,8 @@ Pose routeSample(const Beat *b,const Route *r,float walk,float time,Object *body
     float segment=accum[k+1]-accum[k];
     a.position=mixV(points[k],points[k+1],segment>.00001f?(along-accum[k])/segment:1);
     if(total>.02f){
-        float yaw=heading(points[k],points[k+1],b->from.angle);
-        float previous=k?heading(points[k-1],points[k],yaw):b->from.angle;
+        float yaw=stageHeading(points[k],points[k+1],b->from.angle);
+        float previous=k?stageHeading(points[k-1],points[k],yaw):b->from.angle;
         a.angle=blendAngle(previous,yaw,clamp((along-accum[k])/.23f,0,1));
         a.angle=blendAngle(a.angle,b->to.angle,clamp((walk-.76f)/.24f,0,1));
         if(body&&walk<1&&(walk>0||b->action!=STAND_UP)){

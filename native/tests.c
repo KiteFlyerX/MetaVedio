@@ -155,6 +155,65 @@ static int checkSlip(int kg,int fps,float angle,BOOL drop){
     copy=p;copy.obj[3].appearance=0;CHECK(!validProject(&copy));
     return 0;
 }
+static int checkBrace(int fps,float yaw,int h0,int h1,BOOL assist){
+    static StudyPose pose[2];
+    setup(&p,0);p.fps=fps;
+    insertObject(&p,ACTOR,vec(0,0,0));
+    insertObject(&p,ACTOR,turn(vec(0,1.4f,0),yaw));
+    for(int k=0;k<2;k++){
+        p.obj[k].base.angle=yaw+180*k;
+        p.obj[k].appearance=k;p.profiles[k].shape.height=k?h1:h0;
+    }
+    WCHAR msg[192]={0};
+    if(!planBrace(&p,0,0,0,assist,msg)){logLine(msg);return 1;}
+    CHECK(p.drama.count==3&&validProject(&p));
+    Beat *b=p.drama.beats+2;
+    Vec prev[2][2]={0};BOOL planted[2][2]={0};
+    float peak=0,miss=0,retreat=0;
+    int count=0,worst=0;
+    for(int f=b->first;f<=b->last;f++){
+        Pose marks[2];
+        BraceState q=braceAt(&p.routes[2].brace,(float)(f-b->first)/fps);
+        for(int k=0;k<2;k++){
+            Object body;
+            marks[k]=stagePose(&p,p.obj+k,f,&body);
+            Rig rig={.cs=1,.shape=&p.profiles[k].shape};
+            actorCues(&rig,&p,k,&body,marks[k],f);
+            capturePose(&rig,&body,marks[k],f,fps,pose+k);
+            for(int hand=0;hand<2;hand++){
+                const LegPose *leg=&pose[k].motion.leg[hand];
+                Vec foot=add(marks[k].position,turn(leg->sole,marks[k].angle));
+                if(planted[k][hand]&&leg->flight==0)CHECK(nearPoint(prev[k][hand],foot,.0002f));
+                planted[k][hand]=leg->flight==0;prev[k][hand]=foot;
+                if(k&&-leg->sole.y>retreat)retreat=-leg->sole.y;
+            }
+            CHECK(planted[k][0]||planted[k][1]);
+        }
+        if(q.normal>peak)peak=q.normal;
+        if(q.normal>0){
+            count++;
+            for(int hand=0;hand<2;hand++){
+                Vec sleeve=add(marks[0].position,turn(pose[0].patch[hand].point,marks[0].angle));
+                Vec palm=add(marks[1].position,turn(pose[1].patch[1-hand].point,marks[1].angle));
+                Vec delta=sub(sleeve,palm);
+                float diff=root(dot(delta,delta));
+                if(diff>miss){miss=diff;worst=f;}
+            }
+        }
+    }
+    wsprintfW(msg,L"Brace %d/%d %d fps, contact %d, peak %d N, palm miss %d um at %d, back step %d mm\r\n",
+        h0,h1,fps,count,(int)peak,(int)(miss*1e6f),worst,(int)(retreat*1000));
+    logLine(msg);
+    CHECK(assist?(count>fps/3&&peak>70&&retreat>.15f):(!count&&!peak&&retreat<.05f));
+    CHECK(miss<.0005f);
+    CHECK(continueShot(&p,&copy)&&contains(copy.prior[1].notes,assist?L"扶住":L"自己跨步"));
+    copy=p;copy.routes[2].brace.assist=2;CHECK(!validProject(&copy));
+    copy=p;copy.obj[1].base.position.y+=1;CHECK(!validProject(&copy));
+    copy=p;insertObject(&copy,BOX,turn(vec(0,.43f,0),yaw));CHECK(!validProject(&copy));
+    clearBeats(&copy);U32 before=digest(&copy,sizeof copy);
+    CHECK(!planBrace(&copy,0,0,0,assist,NULL)&&digest(&copy,sizeof copy)==before);
+    return 0;
+}
 static int checkTeam(int fps,float angle,BOOL challenge){
     static StudyPose study;
     setup(&p,0);p.fps=fps;
@@ -971,6 +1030,11 @@ int tests(void){
     CHECK(rigidTests());
     CHECK(slipTests());
     CHECK(braceDynamicsTests());
+    CHECK(checkBrace(24,0,180,170,TRUE)==0);
+    CHECK(checkBrace(25,37,170,180,TRUE)==0);
+    CHECK(checkBrace(30,-90,182,156,TRUE)==0);
+    CHECK(checkBrace(30,112,165,193,TRUE)==0);
+    CHECK(checkBrace(24,0,180,170,FALSE)==0);
     logLine(L"Brace reaction, friction, recoil and self-recovery PASS\r\n");
     CHECK(teamDynamicsTests());
     CHECK(checkSlip(14,24,0,FALSE)==0);

@@ -134,7 +134,11 @@ BOOL makeRequest(const Project *p,const Observation *s,const WCHAR *model,WCHAR 
         append(&data,L",\"line\":");quoted(&data,heard?b->line:L"");
         if(seen){
             append(&data,L",\"action\":");quoted(&data,((const WCHAR *[]){L"wait",L"face",L"approach",L"greet",L"sit",L"stand",
-                L"lift_cup",L"lift_bottle",L"lift_crate",L"haul",L"pair_lift",L"offer_lift"})[b->action]);
+                L"lift_cup",L"lift_bottle",L"lift_crate",L"haul",L"pair_lift",L"offer_lift",L"stumble"})[b->action]);
+            if(b->action==STUMBLE){
+                append(&data,L",\"steadied_by\":");number(&data,p->routes[i].brace.assist?b->target:0);
+                append(&data,L",\"balanced\":true");
+            }
             if(b->action==TEAM_LIFT){
                 const TeamLift *t=&p->routes[i].team;
                 append(&data,L",\"partner\":");number(&data,t->peer);

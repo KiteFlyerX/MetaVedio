@@ -1,6 +1,7 @@
 #include "haul.h"
 #include "slip.h"
 #include "team.h"
+#include "brace.h"
 #include "cargo.h"
 
 // All planning is in metres in the actor's initial frame. Facing is fixed,
@@ -115,6 +116,7 @@ static BOOL prepare(Plan *map,const Project *p,int actor,int cargoId,int frame,i
     map->body=vec(.28f*self->size.x*(build?.0096f*build:1)+.03f,.25f*self->size.y+.03f,stature(p,actor));
     if(map->footprint==1)map->body=vec(.282f,.282f,stature(p,actor));
     if(map->footprint>=2)map->body=vec(.384f,.263f,1.34f);
+    if(map->footprint==4)map->body=vec(.57f,.22f,stature(p,actor));
     map->load=vec(.425f,.21f,1.31f);
     for(int i=0;i<p->count;i++){
         const Object *o=p->obj+i;
@@ -180,6 +182,24 @@ static BOOL teamPassage(const Project *p,const Beat *b,const Route *r,int actor,
     }
     release(map);
     return ok;
+}
+BOOL braceClear(const Project *p,int j){
+    const Beat *b=p->drama.beats+j;
+    for(int k=0;k<2;k++){
+        const Beat *walk=b-2+k;
+        int actor=findObject(p,walk->actor);
+        Pose prior=walk==p->drama.beats?atFrame(p->obj+actor,walk->first):
+            stagePose(p,p->obj+actor,walk->first-1,NULL);
+        Vec delta=sub(prior.position,walk->from.position);
+        if(dot(delta,delta)>.000001f||prior.angle!=walk->from.angle||
+           !teamPassage(p,walk,p->routes+j-2+k,actor,0,0,walk->from,walk->to.position,1))return FALSE;
+        Pose start=walk->to;
+        Vec forward=turn(vec(0,1,0),start.angle);
+        Vec end=add(start.position,mul(forward,k?.59f:.55f));
+        if(k)start.position=sub(start.position,mul(forward,.32f));
+        if(!teamPassage(p,b,NULL,actor,0,k?b->actor:b->target,start,end,4))return FALSE;
+    }
+    return TRUE;
 }
 BOOL teamClear(const Project *p,int j){
     const Beat *b=p->drama.beats+j;

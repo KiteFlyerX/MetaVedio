@@ -2,6 +2,7 @@
 #include "cargo.h"
 #include "drama.h"
 #include "team.h"
+#include "brace.h"
 
 // Work in path distance, not elapsed wall time. At any frame both targets
 // can be recovered from the authored keys, even after a cut or reverse seek.
@@ -246,7 +247,10 @@ BodyMotion bodyMotion(const Object *o,Pose pose,const Beat *beat,const Route *ro
         m.leg[j].sole=vec(.105f*k*width,.045f*k+lead*transfer,0);
     }
     float rotation=0;
-    if(own&&(lifting(beat->action)||beat->action==HAUL||team)){
+    if(braceMember(beat,o->id)){
+        BraceState q=braceAt(&route->brace,(float)(frame-beat->first)/fps);
+        bracePosture(&m,&q,&route->brace,beat->target==o->id);
+    }else if(own&&(lifting(beat->action)||beat->action==HAUL||team)){
         m.load=team?teamLoad(beat,route,beat->actor!=o->id,time):actionLoad(beat,route,frame,fps);
         if(m.load.kind)balance(&m,width,height);
         if(m.load.haul)carrySteps(&m);

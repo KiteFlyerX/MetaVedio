@@ -72,7 +72,7 @@ typedef struct {
     Key keys[KEYS]; // position, yaw and pitch
 } Camera;
 enum { STAY, FACE_ACTOR, APPROACH, GREET, SIT_DOWN, STAND_UP,
-       LIFT_CUP, LIFT_BOTTLE, LIFT_CRATE, HAUL, TEAM_LIFT, OFFER_LIFT, ACTIONS, BEATS=64 };
+       LIFT_CUP, LIFT_BOTTLE, LIFT_CRATE, HAUL, TEAM_LIFT, OFFER_LIFT, STUMBLE, ACTIONS, BEATS=64 };
 static inline BOOL lifting(int action){return action>=LIFT_CUP&&action<=LIFT_CRATE;}
 typedef struct {
     int seat;

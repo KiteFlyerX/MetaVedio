@@ -2,6 +2,8 @@
 #include "haul.h"
 #include "slip.h"
 #include "team.h"
+#include "brace.h"
+#include "drama.h"
 
 static float squared(Vec x,Vec y){Vec d=sub(x,y);return dot(d,d);}
 static Vec station(Pose a,float z){return add(a.position,turn(vec(0,.55f,z),a.angle));}
@@ -195,6 +197,90 @@ static BOOL closePose(Pose a,Pose b){
     return squared(a.position,b.position)<.000001f&&a.angle==b.angle;
 }
 static float opposite(float angle){return angle>180?angle-180:angle+180;}
+static Brace braceProfiles(const Project *p,int i,int j,int assist){
+    Brace a={.assist=assist};
+    for(int k=0;k<2;k++){
+        int n=k?j:i;
+        const Shape *s=&p->profiles[n].shape;
+        int slim=p->obj[n].appearance;
+        a.height[k]=s->height?s->height/180.f:(slim?.949f:1);
+        a.width[k]=s->build?.0096f*s->build:(slim?.91f:1);
+    }
+    return a;
+}
+static Pose bracePartner(Pose pose){
+    pose.position=add(pose.position,turn(vec(0,BRACE_GAP,0),pose.angle));
+    pose.angle=opposite(pose.angle);
+    return pose;
+}
+BOOL validBrace(const Project *p,int j){
+    const Beat *b=p->drama.beats+j;
+    const Route *r=p->routes+j;
+    int i=findObject(p,b->actor),other=findObject(p,b->target);
+    if(j<2||!actorReady(p,i)||!actorReady(p,other)||i==other||r->count||r->cushion||
+       (U32)r->brace.assist>1||b->last-b->first!=BRACE_SECONDS*p->fps||
+       b->from.pose||b->to.pose||!closePose(b->from,b->to))return FALSE;
+    Brace pair=braceProfiles(p,i,other,r->brace.assist);
+    float diff=pair.height[1]-pair.height[0];
+    if(pair.assist&&(diff<-.16f||diff>.16f))return FALSE;
+    for(int k=0;k<2;k++){
+        const Beat *walk=b-2+k;
+        if(pair.width[k]!=r->brace.width[k]||pair.height[k]!=r->brace.height[k]||
+           (walk->action!=APPROACH&&walk->action!=FACE_ACTOR)||walk->actor!=(k?b->target:b->actor)||
+           walk->last+1!=walk[1].first||walk->to.pose||
+           !closePose(walk->to,k?bracePartner(b->from):b->from))return FALSE;
+    }
+    return TRUE;
+}
+// Set the starting marks before the change of balance. The same three
+// beats, including both approach paths, are used for the control shot.
+BOOL planBrace(Project *p,int subject,int partnerId,int frame,BOOL assist,WCHAR *error){
+    int n=p->drama.count;
+    if(!actorReady(p,subject)||frame<0||frame>=60*p->fps||n>BEATS-3||
+       (n&&p->drama.beats[n-1].last>=frame)||seatAt(p,p->obj[subject].id,frame))
+        return fail(error,L"请选择站立演员，在排演末尾给走位和失衡动作留出时间。");
+    Pose mark=stagePose(p,p->obj+subject,frame,NULL),other={0};
+    int peer=-1;
+    float best=16.0001f;
+    for(int i=0;i<p->count;i++){
+        if(i==subject||!actorReady(p,i)||(partnerId&&p->obj[i].id!=partnerId)||seatAt(p,p->obj[i].id,frame))continue;
+        Pose a=stagePose(p,p->obj+i,frame,NULL);
+        float d=squared(a.position,mark.position);
+        if(d<best&&a.position.z==mark.position.z){peer=i;other=a;best=d;}
+    }
+    if(peer<0)return fail(error,L"需要同一平地上四米内的另一位站立演员。两位演员须保持原比例。");
+    Brace pair=braceProfiles(p,subject,peer,assist);
+    float diff=pair.height[1]-pair.height[0];
+    if(assist&&(diff<-.16f||diff>.16f))return fail(error,L"双手搀扶要求两位演员的身高差不超过 28 厘米。");
+    mark.angle=stageHeading(mark.position,other.position,mark.angle);mark.pose=0;
+    Project *trial=allocate(sizeof *trial);*trial=*p;
+    BOOL ok=TRUE;
+    for(int k=0;k<2&&ok;k++){
+        Beat *step=trial->drama.beats+n+k;
+        ok=teamWalk(trial,k?peer:subject,k?bracePartner(mark):mark,frame,step,trial->routes+n+k);
+        if(ok){
+            trial->reactions[n+k]=(Reaction){0};
+            frame=step->last+1;trial->drama.count++;
+        }
+    }
+    int last=frame+BRACE_SECONDS*p->fps;
+    if(ok&&last<60*p->fps){
+        trial->drama.beats[n+2]=(Beat){p->obj[subject].id,p->obj[peer].id,STUMBLE,frame,last,mark,mark};
+        trial->routes[n+2]=(Route){.brace=pair};
+        trial->reactions[n+2]=(Reaction){0};
+        trial->drama.count++;
+        if(last>=p->frames){
+            if(p->night==p->frames)trial->night=last+1;
+            if(p->fog==p->frames)trial->fog=last+1;
+            if(p->cut==p->frames)trial->cut=last+1;
+            trial->frames=last+1;
+        }
+        ok=validProject(trial);
+        if(ok)*p=*trial;
+    }else ok=FALSE;
+    release(trial);
+    return ok||fail(error,L"两人无法安全就位。请给前跨、撤步及两侧手臂留出空地，检查镜头时长。");
+}
 // Validate all numeric inputs before sampling any motion, even for an
 // untrusted project. Positions are checked again after all tracks validate.
 BOOL validTeam(const Project *p,int j){

@@ -61,29 +61,40 @@ static float ratio(int value){return value?value*.01f:1;}
 // A single local frame carries the palm, thumb and curled fingers through
 // resting, walking, bracing on the lap and waving. No topology switch at
 // the first frame of a gesture.
-static void hand(Rig *r,Vec wrist,float k,float pendulum,float effort,U32 skin,ArmJoints *arm){
+static void hand(Rig *r,Vec wrist,float k,float pendulum,float effort,U32 skin,ArmJoints *arm,
+                 const ContactPatch *patch,ContactPatch *probe){
     float wave=k>0?r->greeting:0,lap=r->seated*(1-wave);
     float tilt=(.13f+.37f*pendulum)*(1-lap-wave)+1.32f*lap+2.94f*wave;
     Vec down=unit(vec(-.17f*k*lap,sine(tilt),-cosine(tilt)));
-    if(arm){
-        arm->palm=world(r,add(wrist,mul(down,.066f)));
-        return;
-    }
     float roll=1.38f*lap+1.15f*wave;
     Vec side=vec(k*sine(roll),cosine(tilt)*cosine(roll),sine(tilt)*cosine(roll));
+    float open=patch?r->brace.reach:0;
+    if(open){
+        float u=clamp(1.52f*open,0,1);
+        float turn=tilt+(PI-tilt)*u;
+        down=unit(mixV(vec(0,sine(turn),-cosine(turn)),patch->up,u*u));
+        side=unit(mixV(side,mul(cross(down,patch->out),-k),u));
+    }
     side=unit(sub(side,mul(down,dot(side,down))));
     Vec inward=mul(cross(side,down),k);
     Vec grip=add(wrist,mul(down,.066f));
+    if(arm){
+        arm->palm=world(r,grip);
+        if(patch)*probe=(ContactPatch){world(r,add(wrist,add(mul(down,.049f),mul(inward,.017f)))),inward,down};
+        return;
+    }
     // Four short rings give the palm different thickness and breadth.
     static const float stations[]={0,.020f,.049f,.066f,.076f};
     static const float widths[]={.024f,.033f,.039f,.036f,.026f};
     static const float depths[]={.020f,.020f,.017f,.014f,.006f};
-    Vertex ring[11];
+    int slices=open?12:10;
+    Vertex ring[13];
     for(int i=0;i<COUNT(stations);i++){
         Vec centre=add(wrist,mul(down,stations[i]));
         Vertex prev={0},corner={0};
-        for(int j=0;j<=10;j++){
-            float u=cosine(j*.2f*PI),v=sine(j*.2f*PI);
+        for(int j=0;j<=slices;j++){
+            float angle=open?2*PI*j/slices:j*.2f*PI;
+            float u=cosine(angle),v=sine(angle);
             Vec point=add(centre,add(mul(side,u*widths[i]),mul(inward,v*depths[i])));
             Vec normal=add(mul(side,u/widths[i]),mul(inward,v/depths[i]));
             if(i==4)normal=add(normal,mul(down,94));
@@ -97,8 +108,8 @@ static void hand(Rig *r,Vec wrist,float k,float pendulum,float effort,U32 skin,A
         }
     }
     Vec base=add(wrist,add(mul(down,.021f),mul(side,.020f)));
-    Vec joint=add(base,add(mul(down,.027f),mul(side,.022f+.010f*wave)));
-    Vec thumb=add(joint,add(mul(down,.026f),mul(inward,.017f*(1-wave))));
+    Vec joint=add(base,add(mul(down,.027f),mul(side,.022f+.010f*wave+.009f*open)));
+    Vec thumb=add(joint,add(mul(down,.026f),mul(inward,.017f*(1-wave)+.006f*open)));
     line(r,base,joint,.013f,skin);line(r,joint,thumb,.010f,skin);
     static const float length[]={.071f,.078f,.073f,.061f};
     for(int i=0;i<4;i++){
@@ -106,6 +117,8 @@ static void hand(Rig *r,Vec wrist,float k,float pendulum,float effort,U32 skin,A
         Vec p=add(grip,mul(side,gap));
         float curl=(.24f+.062f*i+.14f*effort)*(1-.84f*wave)*(1-.58f*lap);
         float spread=gap*(.18f+.62f*wave);
+        curl+=open*(.105f+.15f*r->brace.indent/.011f-curl);
+        spread+=gap*.23f*open;
         Vec q=add(p,add(mul(down,.54f*length[i]),mul(side,spread*.54f)));
         Vec distal=add(mul(down,cosine(curl)),mul(inward,sine(curl)));
         Vec tip=add(q,add(mul(distal,.46f*length[i]),mul(side,spread*.46f)));
@@ -313,6 +326,16 @@ static Vec toLocal(const Rig *r,Vec point){
     if(!r->lean)return vec(x,y,.975f+z);
     return vec(x,(y-r->lean*z)*r->leanScale,.975f+(z+r->lean*y)*r->leanScale);
 }
+// One two-link constraint for carrying a rigid grip or bracing a sleeve.
+static ArmPose reachWrist(Vec socket,Vec goal,Vec pole,float angle){
+    Vec span=sub(goal,socket),n=unit(span);
+    const float a=.316f,b=.271f;
+    float d=clamp(root(dot(span,span)),a-b+.001f,a+b-.0001f);
+    float along=(a*a-b*b+d*d)/(2*d);
+    Vec out=unit(sub(pole,mul(n,dot(n,pole))));
+    Vec elbow=add(socket,add(mul(n,along),mul(out,root(clamp(a*a-along*along,0,a*a)))));
+    return (ArmPose){elbow,add(socket,mul(n,d)),angle};
+}
 static ArmPose carry(Rig *r,Rig *base,Anatomy *body,ArmPose rest,int side,float width){
     const LoadPose *p=&r->load;
     float u=p->reach;
@@ -336,17 +359,43 @@ static ArmPose carry(Rig *r,Rig *base,Anatomy *body,ArmPose rest,int side,float 
     q->socket.y+=.023f*(u-p->lift);
     Vec socket=add(vec(.174f*side*width,-.002f,1.394f),q->socket);
     Vec goal=toLocal(r,world(base,wrist));
-    Vec span=sub(goal,socket),n=unit(span);
-    const float a=.316f,b=.271f;
-    float d=clamp(root(dot(span,span)),a-b+.001f,a+b-.0001f);
-    float along=(a*a-b*b+d*d)/(2*d);
     Vec pole=mixV(sub(rest.elbow,socket),vec(side*.145f,-.28f,-.30f),u);
     // Swing the elbow outside the corresponding knee while squatting.
     // Keep the wrist and the two bone lengths fixed during that change.
     if(sharedGrip(p))pole.x+=side*(.59f+clamp(width-1,0,.2f))*p->squat*u;
-    Vec out=unit(sub(pole,mul(n,dot(n,pole))));
-    Vec elbow=add(socket,add(mul(n,along),mul(out,root(clamp(a*a-along*along,0,a*a)))));
-    return (ArmPose){elbow,add(socket,mul(n,d)),angle};
+    return reachWrist(socket,goal,pole,angle);
+}
+static ArmPose braceArm(Rig *r,Rig *stance,Anatomy *body,ArmPose rest,int side,float width,ContactPatch *target){
+    const BraceState *q=&r->brace;
+    Shoulder *joint=body->shoulder+(side>0);
+    if(!r->helping){
+        joint->indent=q->indent;
+        return rest;
+    }
+    float u=q->reach;
+    if(!u)return rest;
+    float angle=rest.angle+u*(1.25f-rest.angle);
+    *joint=shoulderAt(restingSocket(r,body,(float)side),width,(float)side,angle,.43f+.76f*u,0);
+    float load=clamp(q->normal/150,0,1);
+    joint->socket.y-=.021f*load;
+    joint->socket.z-=.009f*load;
+    joint->activation=clamp(joint->activation+.31f*load,0,1);
+    Vec socket=add(vec(.174f*side*width,-.002f,1.394f),joint->socket);
+    // Points supplied by the other actor are already in physical metres.
+    // Convert them into this leaning trunk's material frame once.
+    ContactPatch p=r->sleeves[side>0];
+    Rig base=*stance;base.scale.z=1;
+    Vec hit=toLocal(r,world(&base,p.point));
+    Vec up=unit(sub(toLocal(r,world(&base,add(p.point,p.up))),hit));
+    Vec out=sub(toLocal(r,world(&base,add(p.point,p.out))),hit);
+    out=unit(sub(out,mul(up,dot(up,out))));
+    *target=(ContactPatch){hit,out,up};
+    float gap=clamp(.158f-q->travel+q->back,0,.14f);
+    Vec wrist=add(hit,sub(mul(out,.017f+gap),mul(up,.049f)));
+    Vec goal=mixV(rest.wrist,wrist,u);
+    goal.x+=side*.056f*(4*u*(1-u));
+    Vec pole=mixV(sub(rest.elbow,socket),vec(side*.17f,-.17f,-.31f),u);
+    return reachWrist(socket,goal,pole,angle);
 }
 // Solve before cutting the jacket: the armhole, lapel, skin and visible
 // skeleton must all start with the same elbow angle and shoulder socket.
@@ -370,12 +419,18 @@ static ArmPose solveArm(const Rig *r,Anatomy *body,const BodyMotion *motion,
         velocity+=1.22f*fps*rate;
     }
     Shoulder *q=body->shoulder+(side>0);
+    float flare=0;
+    if(r->action&&r->action->action==STUMBLE&&!r->helping){
+        flare=clamp(r->brace.travel*4.2f,0,1);
+        arm+=(.115f+r->lean-arm)*flare;
+        fore+=(.58f+r->lean-fore)*flare;
+    }
     *q=shoulderAt(restingSocket(r,body,side),width,side,arm,fore-arm,velocity*(1-lap));
     Vec socket=add(vec(side*.174f*width,-.002f,1.394f),q->socket);
-    Vec humerus=vec(side*(.042f+.052f*gesture)*width,.312f*sine(arm)-.036f,-.312f*cosine(arm));
+    Vec humerus=vec(side*(.042f+.052f*gesture+.131f*flare)*width,.312f*sine(arm)-.036f,-.312f*cosine(arm));
     Vec elbow=add(socket,mul(unit(humerus),.316f));
     float wave=gesture*.052f*sine(10.f*time);
-    Vec radius=vec(-side*(.016f+.104f*lap)+wave,.268f*sine(fore),-.268f*cosine(fore));
+    Vec radius=vec(-side*(.016f+.104f*lap-.115f*flare)+wave,.268f*sine(fore),-.268f*cosine(fore));
     return (ArmPose){elbow,add(elbow,mul(unit(radius),.271f)),arm};
 }
 // Build the neck and the folded collar as separate continuous surfaces.
@@ -705,11 +760,14 @@ static void articulate(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyP
         }
     }
     ArmPose arms[2];
+    ContactPatch contacts[2]={0};
+    BOOL brace=braceMember(r->action,o->id);
     for(int i=0;i<2;i++){
         float side=i?1.f:-1.f;
         arms[i]=solveArm(r,&organs,&motion,side,width,pose.pose*DEG,side*velocity,time,fps,frame);
         if(liftingHand(&r->load,i?1:-1))
             arms[i]=carry(r,&stance,&organs,arms[i],i?1:-1,width);
+        if(brace)arms[i]=braceArm(r,&stance,&organs,arms[i],i?1:-1,width,contacts+i);
     }
     if(study){
         memcpy(study->shoulder,organs.shoulder,sizeof study->shoulder);
@@ -725,16 +783,18 @@ static void articulate(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyP
         Vec elbow=armPose.elbow,wrist=armPose.wrist;
         const Shoulder *joint=organs.shoulder+(side>0);
         Vec shoulder=add(vec(k*.174f*width,-.002f,1.394f),joint->socket);
+        ContactPatch *patch=r->helping&&r->brace.reach>0?contacts+(side>0):NULL;
         if(study){
             ArmJoints *a=&study->arm[side>0];
             a->shoulder=world(r,shoulder);a->elbow=world(r,elbow);a->wrist=world(r,wrist);
-            hand(r,wrist,k,arm,motion.effort,skin,a);
+            if(brace&&!r->helping)study->patch[side>0]=sleevePatch(r,shoulder,elbow,wrist,k,joint);
+            hand(r,wrist,k,arm,motion.effort,skin,a,patch,study->patch+(side>0));
             continue;
         }
         dressArm(r,shoulder,elbow,wrist,k,joint,coat,trim);
         if(liftingHand(&r->load,side))
             loadHand(&stance,side,toLocal(&stance,world(r,wrist)),toLocal(&stance,world(r,elbow)),0,skin);
-        else hand(r,wrist,k,arm,motion.effort,skin,NULL);
+        else hand(r,wrist,k,arm,motion.effort,skin,NULL,patch,NULL);
     }
     r->origin=world(r,vec(0,.032f,1.553f+.003f*breath+.0016f*r->expression.inhalation));
     r->lean=0;

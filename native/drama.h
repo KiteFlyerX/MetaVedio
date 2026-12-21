@@ -38,6 +38,7 @@ typedef struct {
 } Rehearsal;
 typedef BOOL (*Completion)(Rehearsal *job,const WCHAR *request,WCHAR *response);
 BOOL planStand(const Project *p,const Observation *s,Beat *b);
+float stageHeading(Vec a,Vec b,float fallback);
 BOOL planRoute(const Project *p,const Observation *s,const Target *target,Beat *beat,Route *route);
 Pose routePose(const Beat *b,const Route *route,int frame,Object *body);
 float walkProgress(const Beat *b,int frame);

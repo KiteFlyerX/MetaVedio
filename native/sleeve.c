@@ -106,7 +106,26 @@ static Vec sleeveVertex(const Sleeve *s,const Ring *r,float c,float d,int folds)
     // towards the body where the pattern has no allowance.
     float coverage=clamp((t+.17f)*10,0,1)*clamp((.587f-r->s)*130,0,1);
     float gap=clamp(h.gap+ease-.004f*strain,.0012f,.016f)*coverage;
+    if(q->indent&&d>0){
+        // Broader soft tissue displacement under the heel of the hand.
+        // Cloth gathers into a pair of ridges outside the contact patch.
+        float along=r->s-.096f;
+        float patch=bell(along,.093f)*bell(c,.91f);
+        float rim=bell(along+.055f,.024f)+bell(along-.065f,.023f);
+        skin=sub(skin,mul(r->y,.67f*q->indent*patch));
+        gap+=q->indent*(.30f*rim*bell(c,.92f)-.33f*patch)/q->width;
+    }
     return add(skin,mul(add(mul(r->x,c),mul(r->y,d)),gap*q->width));
+}
+// The same ring and azimuth are emitted at every detail level during
+// a catch. The partner can recover this patch before either mesh is drawn.
+ContactPatch sleevePatch(Rig *r,Vec socket,Vec elbow,Vec wrist,float side,const Shoulder *q){
+    Sleeve s=sleeveFrame(socket,elbow,wrist,side,q);
+    Ring mid=station(&s,pattern[6]);
+    Vec point=sleeveVertex(&s,&mid,0,1,1);
+    Vec up=unit(sub(world(r,socket),world(r,elbow)));
+    Vec out=unit(sub(world(r,add(point,mid.y)),world(r,point)));
+    return (ContactPatch){world(r,point),out,up};
 }
 BOOL sleeveTestCases(void){
     Shoulder q=shoulderAt(vec(0,0,0),1,1,1.335f,1.76f,1.23f);
@@ -138,6 +157,7 @@ void dressArm(Rig *r,Vec socket,Vec elbow,Vec wrist,float side,const Shoulder *q
         s.panel=panel;
     }
     int sides=r->detail==2?SIDES:r->detail?16:10;
+    if(q->indent)sides=SIDES;
     Vec ring[3][SIDES];
     Vertex row[SIDES+1];
     float distances[3];
@@ -153,7 +173,7 @@ void dressArm(Rig *r,Vec socket,Vec elbow,Vec wrist,float side,const Shoulder *q
             distances[index%3]=cut.at;
             for(int j=0;j<sides;j++){
                 float angle=2*PI*j/sides;
-                ring[index%3][j]=sleeveVertex(&s,&section,cosine(angle),sine(angle),r->detail);
+                ring[index%3][j]=sleeveVertex(&s,&section,cosine(angle),sine(angle),r->detail||q->indent>0);
             }
             // The last row is an inward-facing cuff hem.
             int final=i==COUNT(pattern)-1;

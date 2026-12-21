@@ -217,12 +217,47 @@ BOOL lockResponseTest(const Project *p,int i){
 // thread. Reuse one mesh arena and reset the street shadow cache on exit.
 static Mesh moving;
 static BOOL studyDirty;
-static void actorCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int frame){
+static Vec reverseFacing(Vec v){return vec(-v.x,-v.y,v.z);}
+void actorCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int frame){
     r->seated=sittingAt(p,o->id,frame,&r->cushion);
     const Beat *beat=speakingAt(p,frame);
     r->expression=expressionAt(p,i,frame,a,beat);
     r->speech=r->expression.jaw;
     const Route *route=beat?p->routes+(beat-p->drama.beats):NULL;
+    if(braceMember(beat,o->id)){
+        r->action=beat;r->route=route;
+        r->brace=braceAt(&route->brace,(float)(frame-beat->first)/p->fps);
+        r->helping=o->id==beat->target;
+        const BraceState *q=&r->brace;
+        Expression *e=&r->expression;
+        float alert=r->helping?clamp((q->time-.112f)*8,0,1)*clamp((2.16f-q->time)*1.5f,0,1):
+            clamp(3.9f*q->travel,0,1);
+        float effort=clamp(q->normal/145,0,1);
+        e->pitch-=(r->helping?.14f:.26f)*alert;
+        e->gazeZ+=(-1.28f-e->gazeZ)*alert;
+        e->gazeX*=1-alert;e->yaw*=1-alert;
+        e->inhalation+=.25f*alert;e->brow+=.22f*alert;
+        e->press=clamp(e->press+.32f*effort,0,1);
+        e->squint=clamp(e->squint+.35f*effort,0,1);
+        if(r->helping&&q->reach>0){
+            // Resolve the other actor in their own unscaled floor frame.
+            // Only the helper reads the subject, never the converse.
+            int n=findObject(p,beat->actor);
+            Rig source={.cs=1,.shape=&p->profiles[n].shape};
+            Object body;
+            Pose mark=stagePose(p,p->obj+n,frame,&body);
+            actorCues(&source,p,n,&body,mark,frame);
+            StudyPose *pose=allocate(sizeof *pose);
+            capturePose(&source,&body,mark,frame,p->fps,pose);
+            for(int k=0;k<2;k++){
+                ContactPatch patch=pose->patch[1-k];
+                r->sleeves[k]=(ContactPatch){add(vec(0,BRACE_GAP,0),reverseFacing(patch.point)),
+                    reverseFacing(patch.out),reverseFacing(patch.up)};
+            }
+            release(pose);
+        }
+        return;
+    }
     BOOL team=teamMember(beat,route,o->id);
     if(beat&&(beat->actor==o->id||team)){
         r->action=beat;r->route=p->routes+(beat-p->drama.beats);

@@ -3,6 +3,7 @@
 #include "load.h"
 #include "expression.h"
 #include "reconstruct.h"
+#include "brace.h"
 
 // World coordinates are metres, Z up. Only the street mesh is retained between frames.
 enum { PLASTER, STONE, TILE, FOLIAGE, WOOD, GLASS, LEATHER, CLOTH, PAVER, BARK, PORE, HAIR_FIBER, RIB, EYE, FACE_MAP, EAR_MAP, HAIR_MAP, LOCK_MAP, NECK_MAP, CORNEA_MAP, ROOT_MAP, SOLID=-1 };
@@ -71,6 +72,7 @@ BOOL exposureTest(void);
 BOOL skinTransportTest(void);
 U32 sampleMakeup(const Makeup *face,int part,float x,float y,float z,float *diffuse,float *specular);
 U32 readPortrait(const Projection *p,float u,float v);
+typedef struct {Vec point,out,up;} ContactPatch;
 typedef struct {
     Mesh *mesh;
     Vec origin,scale,light;
@@ -97,6 +99,9 @@ typedef struct {
     Vec lockMid[3];
     float lockMidTurn[3];
     LoadPose load;
+    BraceState brace;
+    int helping;
+    ContactPatch sleeves[2];
 } Rig;
 Features headFeatures(const Rig *r);
 void prepareHead(Rig *r,int longHair,FacialFrame *frame);

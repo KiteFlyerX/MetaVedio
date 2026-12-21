@@ -45,12 +45,19 @@ BraceState braceAt(const Brace *pair,float seconds){
     q.travel*=end;q.drop*=end;q.back*=end;q.time=t;
     return q;
 }
-void bracePosture(BodyMotion *m,const BraceState *s,int helper){
+void bracePosture(BodyMotion *m,const BraceState *s,const Brace *p,int helper){
     float t=s->time;
     float engage=helper?s->reach:clamp(s->travel*3.6f,0,1);
     float stress=clamp(s->normal/150,0,1);
     float shift=helper?-s->back:s->travel;
     float squat=helper?.064f*engage+.00052f*s->friction+.48f*s->back:s->drop;
+    if(helper){
+        // Lower a taller helper at the hips, keeping the palms within
+        // the arm span even as the supported knees flex after contact.
+        float mismatch=(p->height[1]-p->height[0])/p->height[1];
+        squat+=engage*clamp(.068f+1.26f*mismatch,-.051f,.26f);
+        shift+=.031f*engage;
+    }
     m->lean=helper?.14f*engage-.76f*s->back:1.36f*shift;
     m->center.y=shift-.419f*m->lean/root(1+m->lean*m->lean);
     m->center.z-=squat;

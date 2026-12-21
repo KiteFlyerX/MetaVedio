@@ -2,6 +2,7 @@
 #include "cargo.h"
 #include "slip.h"
 #include "team.h"
+#include "brace.h"
 
 static BOOL textOK(const WCHAR *s,int cap){
     for(int i=0;i<cap;i++){
@@ -21,7 +22,7 @@ static BOOL poseOK(Pose a){
 }
 const WCHAR *actionLabel(int action){
     static const WCHAR *const labels[]={L"停留",L"转向",L"靠近",L"致意",L"入座",L"起身",
-        L"拿空杯",L"拿瓶装水",L"搬重箱",L"搬运箱子",L"双人合抬",L"邀请合抬"};
+        L"拿空杯",L"拿瓶装水",L"搬重箱",L"搬运箱子",L"双人合抬",L"邀请合抬",L"失衡"};
     _Static_assert(COUNT(labels)==ACTIONS,"missing action label");
     return (U32)action<ACTIONS?labels[action]:L"";
 }
@@ -141,6 +142,9 @@ BOOL validDrama(const Project *p){
         }else if(b->action==STAND_UP){
             if(!seats[i])return FALSE;
             seats[i]=0;
+        }else if(b->action==STUMBLE){
+            int other=findObject(p,b->target);
+            if(other<0||seats[i]||seats[other]||!validBrace(p,j))return FALSE;
         }else if(b->action==TEAM_LIFT){
             if(seats[i]||!validTeam(p,j)||seats[findObject(p,route->team.peer)])return FALSE;
         }else if(b->action==OFFER_LIFT){
@@ -214,6 +218,13 @@ BOOL continueShot(const Project *src,Project *dest){
             if(b->actor==o->id){
                 retain(carry,L"我的记忆",b->memory);
                 retain(carry,L"心情",src->reactions[j].mood);
+            }
+            if(b->action==STUMBLE&&sawAction(src,o->id,b,listener)){
+                WCHAR note[90];
+                if(src->routes[j].brace.assist)
+                    wsprintfW(note,L"脚下一晃，被%s扶住，两人都已站稳。",src->drama.roles[findObject(src,b->target)].name);
+                else lstrcpyW(note,L"脚下一晃，自己跨步站稳了。");
+                retain(carry,src->drama.roles[findObject(src,b->actor)].name,note);
             }
             if(b->action==TEAM_LIFT&&sawAction(src,o->id,b,listener)){
                 const TeamLift *t=&src->routes[j].team;
@@ -312,6 +323,16 @@ Pose beatEnd(const Project *p,const Beat *b){
 }
 BOOL sawAction(const Project *p,int observer,const Beat *b,Vec listener){
     if(observer==b->actor)return TRUE;
+    if(b->action==STUMBLE){
+        if(observer==b->target)return TRUE;
+        int i=findObject(p,observer),frame=b->first+p->fps;
+        if(i<0)return FALSE;
+        Pose who=stagePose(p,p->obj+i,frame,NULL);
+        Vec eye=add(who.position,vec(0,0,seatAt(p,observer,frame)?1.17f:1.55f));
+        Vec hit=add(b->from.position,turn(vec(0,.29f,1.15f),b->from.angle));
+        Vec ray=sub(hit,eye);
+        return dot(ray,ray)<=196&&turn(ray,-who.angle).y>0&&canObserve(p,frame,eye,hit);
+    }
     if(b->action==TEAM_LIFT&&p->routes[b-p->drama.beats].team.peer==observer)return TRUE;
     if(b->action==HAUL){
         const Route *r=p->routes+(b-p->drama.beats);
@@ -402,6 +423,7 @@ int teamInvitation(const Project *p,const Observation *s,int cargo){
     return box&&partner?b->actor:0;
 }
 BOOL planBeat(Project *p,const Observation *s,const Decision *d){
+    if(d->action==STUMBLE)return FALSE; // recorded only by the paired planner
     Drama *dr=&p->drama;
     int duration=(lifting(d->action)?5:2)*p->fps;
     if(dr->count>=BEATS||s->frame<0||s->frame+duration>60*p->fps||
