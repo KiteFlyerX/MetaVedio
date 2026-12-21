@@ -7,6 +7,7 @@
 #include "haul.h"
 #include "cargo.h"
 #include "rigid.h"
+#include "flight.h"
 #include "slip.h"
 #include "team.h"
 #include "brace.h"
@@ -1076,6 +1077,8 @@ int tests(void){
     CHECK(softTests());
     CHECK(haulRouteTests());
     CHECK(rigidTests());
+    CHECK(flightTests());
+    logLine(L"Free box rotation, swept floor contact, friction and rest PASS\r\n");
     CHECK(slipTests());
     CHECK(braceDynamicsTests());
     CHECK(checkBalanceSignal()==0);
