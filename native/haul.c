@@ -1,4 +1,5 @@
 #include "haul.h"
+#include "slip.h"
 
 // All planning is in metres in the actor's initial frame. Facing is fixed,
 // so translating each footprint along a segment is a continuous 2D test.
@@ -253,6 +254,15 @@ BOOL haulClear(const Project *p,int actorIndex,const Beat *b,const Route *route)
     Plan *map=allocate(sizeof *map);
     map->origin=b->from;map->goal=local(map,b->to.position);
     BOOL ok=prepare(map,p,actorIndex,b->target,b->first,b->last)&&endpoints(map);
+    if(ok&&dropped(route)){
+        // Reserve empty floor under the full handle span, plus the
+        // recoil step. A dropped box may no longer pass above a table.
+        Vec mid=local(map,haulPath(b,route,.5f).position);
+        Vec foot=add(mid,vec(0,-.38f,0));
+        float lo,hi;
+        ok=landingSpan(route,&lo,&hi)&&clear(map,mid,foot,FALSE)&&
+           clear(map,add(mid,vec(lo+map->body.x,.37f,0)),add(mid,vec(hi-map->body.x,.37f,0)),FALSE);
+    }
     // Preserve the take. A newly available detour cannot clear the recorded leg.
     Vec a=vec(0,0,0);
     for(int i=0;ok&&i<=route->count;i++){

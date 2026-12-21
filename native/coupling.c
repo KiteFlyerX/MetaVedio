@@ -1,17 +1,18 @@
 #include "cargo.h"
 #include "haul.h"
+#include "slip.h"
 
 static float step(float t,float a,float b){
     float u=clamp((t-a)/(b-a),0,1);
     return clamp(u*u*u*(10+u*(6*u-15)),0,1);
 }
 int haulSteps(const Beat *b,const Route *r){
-    return maxI(1,(int)(haulLength(b,r)/.255f+.9999f));
+    int count=maxI(1,(int)(haulLength(b,r)/.255f+.9999f));
+    return r->cushion?count+(count&1):count;
 }
 // Short acceleration and braking intervals keep the stride frequency
 // nearly constant even on a long detour.
-float haulProgress(const Route *r,float phase){
-    float t=phase*r->carry.seconds-2.5f,d=r->carry.seconds-5;
+static float travel(float t,float d){
     if(t<=0||d<=0)return 0;
     if(t>=d)return 1;
     float a=clamp(.25f*d,.01f,.36f);
@@ -19,8 +20,21 @@ float haulProgress(const Route *r,float phase){
     if(t>d-a)return 1-.5f*(d-t)*(d-t)/(a*(d-a));
     return (t-.5f*a)/(d-a);
 }
+float haulProgress(const Route *r,float phase){
+    float t=phase*r->carry.seconds;
+    if(!r->cushion)return travel(t-2.5f,r->carry.seconds-5);
+    float stop=testStart(r),walk=stop-2.5f;
+    if(t<=stop)return .5f*travel(t-2.5f,walk);
+    if(dropped(r))return .5f;
+    return .5f+.5f*travel(t-stop-pauseLength(r),walk);
+}
 Pose carrierAt(const Beat *b,const Route *r,float phase){
-    return haulPath(b,r,haulProgress(r,phase));
+    Pose a=haulPath(b,r,haulProgress(r,phase));
+    if(dropped(r)){
+        float t=clamp((looseAge(r,phase)-.075f)/.76f,0,1);
+        a.position=add(a.position,turn(vec(0,-.38f*t*t*(3-2*t),0),a.angle));
+    }
+    return a;
 }
 // The centre of mass is lowest when both soles are down. Some of this
 // displacement travels through the elbows into the suspended box.
@@ -29,7 +43,8 @@ static float dip(const Route *r,int pairs,float time){
     float s=2*pairs*haulProgress(r,time/r->carry.seconds);
     float u=s-(int)s;
     float arc=4*u*(1-u);
-    return step(s,0,1)*step(2*pairs-s,0,1)*(1-arc*arc);
+    float stop=r->cushion?step(s>pairs?s-pairs:pairs-s,0,1):1;
+    return stop*step(s,0,1)*step(2*pairs-s,0,1)*(1-arc*arc);
 }
 // A unilateral table contact supplies only the part of the weight the
 // arms have not taken. Integrate from pickup on every seek. The controller
@@ -122,6 +137,7 @@ LoadPose haulLoad(const Beat *b,const Route *r,float phase){
     p.lean=(.48f+.19f*tall)*bend-(.41f+.17f*tall)*p.lift+shake;
     p.focus=step(t,0,.57f)*step(left,0,.72f)*(1-.72f*p.lift);
     feet(&p,pairs);
+    if(r->cushion)stumble(&p);
     return p;
 }
 LoadPose actionLoad(const Beat *b,const Route *r,int frame,int fps){

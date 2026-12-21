@@ -1,4 +1,5 @@
 #include "grip.h"
+#include "rigid.h"
 
 // Local hand axes are dorsal, distal and radial. In this frame the
 // contact surface is always a cylinder, including the transverse grips
@@ -18,7 +19,11 @@ Vec loadWrist(const LoadPose *p,int side){
     Grip g=gripFor(p->kind,side);
     Vec d=restOffset(g,p->kind);
     Vec offset=p->kind==LIFT_CRATE?vec(0,d.y,d.x):vec(side*d.x,d.y,0);
-    return add(add(p->prop,g.center),offset);
+    Vec target=tip(add(g.center,offset),p->tilt);
+    if(side>0)target.z+=.027f*p->slip;
+    target.x+=side*.070f*p->recoil;
+    target.z+=.076f*p->recoil;
+    return add(p->prop,target);
 }
 static Palm handFrame(const LoadPose *p,int side,Vec wrist,Vec elbow){
     Vec forearm=unit(sub(wrist,elbow));
@@ -34,10 +39,14 @@ static Palm handFrame(const LoadPose *p,int side,Vec wrist,Vec elbow){
     if(p->haul){
         // A sideways acceleration produces a roll moment about the
         // handles, about 26 mm above the centre of mass of the crate.
-        share+=side*p->reaction.x*.026f/.586f;
+        share+=side*(p->reaction.x*.026f/.586f+p->gripBias);
         share=root(share*share+.25f*(p->reaction.x*p->reaction.x+p->reaction.y*p->reaction.y));
     }
     h.pull=clamp(p->grip*(.13f+.87f*root(clamp(share/74,0,1))),0,1);
+    if(p->tilt){
+        float turnAngle=p->tilt*p->reach;
+        h.back=tip(h.back,turnAngle);h.radial=tip(h.radial,turnAngle);
+    }
     return h;
 }
 static Vec point(const Palm *h,Vec local){
@@ -212,12 +221,14 @@ static void fingerBones(Rig *r,const Palm *h,const Digit *d,Vec elbow,int i){
     }
 }
 void loadHand(Rig *r,int side,Vec wrist,Vec elbow,int bones,U32 skin){
-    Palm h=handFrame(&r->load,side,wrist,elbow);
+    LoadPose load=r->load;
+    if(side>0)load.grip*=1-.68f*load.slip;
+    Palm h=handFrame(&load,side,wrist,elbow);
     Grip g=gripFor(r->load.kind,side);
     skin=mixColor(skin,0x562919,49)|SKIN;
     if(!bones)palmSkin(r,&h,elbow,skin);
     for(int i=0;i<5;i++){
-        Digit d=flexDigit(&h,&r->load,g,i);
+        Digit d=flexDigit(&h,&load,g,i);
         if(bones)fingerBones(r,&h,&d,elbow,i);
         else fingerSkin(r,&h,&d,i,skin);
     }

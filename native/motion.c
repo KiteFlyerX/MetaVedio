@@ -194,8 +194,9 @@ static void carrySteps(BodyMotion *m){
     m->pressure=mixV(m->pressure,m->leg[transfer>0].sole,absF(transfer));
     m->center.x+=.049f*transfer-clamp(p->reaction.x*.00048f,-.024f,.024f);
     m->center.y+=.022f*transfer-clamp(p->reaction.y*.00048f,-.021f,.021f);
-    m->bank=-.032f*transfer+.00054f*p->reaction.x;
-    m->twist=.023f*transfer;
+    m->center.x+=.039f*p->slip*p->reach-.029f*p->recoil;
+    m->bank=-.032f*transfer+.00054f*p->reaction.x-.093f*p->slip*p->reach;
+    m->twist=p->twist+.023f*transfer;
     m->effort=p->effort;
 }
 BodyMotion bodyMotion(const Object *o,Pose pose,const Beat *beat,const Route *route,

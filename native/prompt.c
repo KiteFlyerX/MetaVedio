@@ -1,5 +1,6 @@
 #include "fit.h"
 #include "cargo.h"
+#include "slip.h"
 
 // Keep roles and dialogue in a quoted scene snapshot, separate from instructions.
 typedef struct {WCHAR *p;int used;BOOL overflow;} Writer;
@@ -115,7 +116,7 @@ BOOL makeRequest(const Project *p,const Observation *s,const WCHAR *model,WCHAR 
         const Beat *b=&dr->beats[i];
         if(b->last>=s->frame)continue;
         Vec listener=stagePose(p,&p->obj[s->index],b->last,NULL).position;
-        Vec delta=sub(listener,b->to.position);
+        Vec delta=sub(listener,beatEnd(p,b).position);
         BOOL heard=b->actor==me||dot(delta,delta)<=81;
         BOOL seen=sawAction(p,me,b,listener);
         if(!seen&&(!*b->line||!heard))continue;
@@ -128,9 +129,11 @@ BOOL makeRequest(const Project *p,const Observation *s,const WCHAR *model,WCHAR 
                 L"lift_cup",L"lift_bottle",L"lift_crate",L"haul"})[b->action]);
             if(b->action==HAUL){
                 const Route *route=p->routes+i;
-                BOOL delivered=route->carry.mass<=route->carry.capacity;
+                BOOL delivered=!dropped(route)&&route->carry.mass<=route->carry.capacity;
                 append(&data,L",\"delivered\":");append(&data,delivered?L"true":L"false");
-                append(&data,L",\"bench_id\":");number(&data,delivered?route->carry.drop:route->carry.pickup);
+                append(&data,L",\"bench_id\":");number(&data,dropped(route)?0:delivered?route->carry.drop:route->carry.pickup);
+                append(&data,L",\"grip_result\":");
+                quoted(&data,dropped(route)?L"dropped":route->cushion?L"recovered":delivered?L"held":L"overload");
             }
             if(b->actor==me||b->action==HAUL){append(&data,L",\"target\":");number(&data,b->target);}
         }

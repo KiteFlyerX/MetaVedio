@@ -162,7 +162,11 @@ static void properties(int bottom){
                 button(x,y+305,100,27,L"复制对象",DUPLICATE,0);
                 button(x+110,y+305,100,27,L"删除对象",REMOVE,0);
             }
-            button(x,y+270,100,27,L"配色",COLOR,0);
+            if(o->type==CARGO){
+                const WCHAR *state=o->appearance?L"右把手湿滑":L"双侧把手干燥";
+                if(locked)label(x,y+270,210,27,state,MUTED,app.regular,0);
+                else button(x,y+270,210,27,o->appearance?L"右把手湿滑 · 点击擦干":L"把手干燥 · 点击使右侧湿滑",HANDLE_WET,o->appearance);
+            }
             return;
         }
         BOOL fixed=haulActor(p,o);

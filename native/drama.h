@@ -44,6 +44,7 @@ float walkProgress(const Beat *b,int frame);
 Pose routeSample(const Beat *b,const Route *r,float walk,float time,Object *body);
 BOOL canObserve(const Project *p,int frame,Vec a,Vec b);
 BOOL sawAction(const Project *p,int observer,const Beat *b,Vec listener);
+Pose beatEnd(const Project *p,const Beat *b);
 void observeScene(const Project *p,int index,int frame,Observation *s);
 BOOL planBeat(Project *p,const Observation *s,const Decision *d);
 BOOL makeRequest(const Project *p,const Observation *s,const WCHAR *model,WCHAR *result);

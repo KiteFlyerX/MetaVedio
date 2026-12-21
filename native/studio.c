@@ -1,5 +1,6 @@
 #include "ui.h"
 #include "drama.h"
+#include "slip.h"
 
 Editor app;
 enum { HISTORY=32 };
@@ -162,7 +163,7 @@ static void guide(void){
         L"5   选中演员按 A，编辑角色档案、载入定妆照或调整三维造型。每位演员可分别选择表演、设计和图像连接。开放排演后可离线回放。\n\n"
         L"6   点击「+ 座椅」增加可交互的道具。镜头菜单中选「接续排演」，新镜头将继承站位、座位与每人的记忆。\n\n"
         L"7   选中站立的演员，在已有排演之后定位到空帧。按 Ctrl+1 拿空杯、Ctrl+2 拿瓶装水、Ctrl+3 搬重箱。每次追加 5 秒本地排演，无需联网。排演期间由排演层控制演员，原关键帧保留。\n\n"
-        L"8   选中原始比例的站立演员按 Ctrl+4 摆台放箱。拖动道具可水平移动，选中箱子可调质量（1–40 kg）。保留正前方的箱子和工作台，另一张台可移到同高、同向的新位置。选回演员按 Ctrl+5 搬运，过重时演员会尝试后放弃。若要重新布置，撤销动作或选中演员按 A 清空排演。\n\n"
+        L"8   选中站立演员按 Ctrl+4 摆台放箱。选中箱子可调质量（1–40 kg）和右把手干湿。选回演员按 Ctrl+5 搬运。湿滑时可能补握成功，也可能失手落地，请在路线中段和身后留出空地。撤销动作或选中演员按 A 清空排演后可以重新布置。\n\n"
         L"快捷键    左右键逐帧，Home 回到开头，Ctrl+Z 撤销，Ctrl+Y 重做，Ctrl+S 保存，Esc 停止导出。\n"
         L"资产文件包含所选对象和动画。发布时会写入 Windows 用户名，请只分享你有权分发的内容。",
         L"使用指南   /   电子好莱坞",MB_OK);
@@ -416,7 +417,7 @@ static void localHaul(Project *p,const Object *o,int id){
     const Beat *b=&p->drama.beats[i];
     const Route *r=&p->routes[i];
     wsprintfW(app.notice,L"第 %d–%d 帧   ·   %s   空格播放，Ctrl+Z 撤销。",
-        b->first,b->last,r->carry.mass>r->carry.capacity?
+        b->first,b->last,dropped(r)?L"右手打滑，箱子落地，演员退开。":r->cushion?L"演员补握后把箱子搬到了空台。":r->carry.mass>r->carry.capacity?
         L"搬运箱过重，演员尝试后放弃，箱子留在原台。":L"演员将搬运箱移至空台。");
 }
 static void edit(int id){
@@ -507,6 +508,9 @@ static void edit(int id){
         case LOCAL_CUP:case LOCAL_BOTTLE:case LOCAL_CRATE:
             localLift(p,o,LIFT_CUP+id-LOCAL_CUP);break;
         case CARRY_SET:case LOCAL_HAUL:localHaul(p,o,id);break;
+        case HANDLE_WET:
+            if(o&&o->type==CARGO)o->appearance=!o->appearance;
+            break;
         case AI_CAST:
             if(!o||o->type!=ACTOR){tell(L"请先选中一位演员，再打开 AI 排演。");break;}
             if(castDialog(app.window,p,app.selected,&app.frame)){
@@ -670,7 +674,7 @@ void dispatch(int id,int x,int y){
             id==WALK||field==JOINT||scaling){
             tell(L"工作台和搬运箱尺寸固定，位置由布景和搬运动作控制，不支持关键帧。");invalidate();return;
         }
-        if((id==REMOVE||id==DUPLICATE||(field>=POS_X&&field<=ANGLE)||field==CARGO_MASS)&&
+        if((id==REMOVE||id==DUPLICATE||id==HANDLE_WET||(field>=POS_X&&field<=ANGLE)||field==CARGO_MASS)&&
            usesCargo(&app.project,o->id)){
             tell(L"道具已参与搬运。请撤销动作或选中演员按 A 清空排演后再调整。");invalidate();return;
         }
@@ -1029,6 +1033,8 @@ static BOOL localHaulTest(HWND w){
     }
     if(box<0||p->obj[box].base.pose!=14)return FALSE;
     dispatch(CHOOSE+box,0,0);paint();
+    if(!clickControl(w,HANDLE_WET)||!p->obj[box].appearance)return FALSE;
+    dispatch(UNDO,0,0);paint();
     if(!clickControl(w,MORE+CARGO_MASS)||p->obj[box].base.pose<=14)return FALSE;
     dispatch(UNDO,0,0);
     if(placed!=digest(p,sizeof *p))return FALSE;
@@ -1042,7 +1048,7 @@ static BOOL localHaulTest(HWND w){
         dispatch(CHOOSE+i,0,0);
         if(!usesCargo(p,selected()->id))return FALSE;
         dispatch(MORE+POS_X,0,0);dispatch(LESS+ANGLE,0,0);
-        dispatch(MORE+CARGO_MASS,0,0);dispatch(REMOVE,0,0);
+        dispatch(MORE+CARGO_MASS,0,0);dispatch(HANDLE_WET,0,0);dispatch(REMOVE,0,0);
     }
     if(app.history!=2||recorded!=digest(p,sizeof *p))return FALSE;
     dispatch(UNDO,0,0);

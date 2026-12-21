@@ -1,5 +1,6 @@
 #include "drama.h"
 #include "cargo.h"
+#include "slip.h"
 
 static BOOL textOK(const WCHAR *s,int cap){
     for(int i=0;i<cap;i++){
@@ -197,7 +198,7 @@ BOOL continueShot(const Project *src,Project *dest){
             const Beat *b=&src->drama.beats[j];
             if(b->last>last)break;
             Vec listener=stagePose(src,o,b->last,NULL).position;
-            Vec delta=sub(listener,b->to.position);
+            Vec delta=sub(listener,beatEnd(src,b).position);
             if(b->actor==o->id||dot(delta,delta)<=81){
                 const Role *speaker=&src->drama.roles[findObject(src,b->actor)];
                 retain(carry,speaker->name,b->line);
@@ -209,7 +210,9 @@ BOOL continueShot(const Project *src,Project *dest){
             if(b->action==HAUL&&sawAction(src,o->id,b,listener)){
                 const Route *r=&src->routes[j];
                 WCHAR outcome[88];
-                if(r->carry.mass>r->carry.capacity)
+                if(dropped(r))
+                    wsprintfW(outcome,L"搬运 %d 号箱时失手，箱子落地，人已退开。",b->target);
+                else if(r->carry.mass>r->carry.capacity)
                     wsprintfW(outcome,L"试举 %d 号箱后松手，箱子仍在 %d 号工作台。",b->target,r->carry.pickup);
                 else wsprintfW(outcome,L"把 %d 号箱搬到 %d 号工作台。",b->target,r->carry.drop);
                 retain(carry,src->drama.roles[findObject(src,b->actor)].name,outcome);
@@ -248,7 +251,7 @@ Pose stagePose(const Project *p,const Object *o,int frame,Object *body){
     for(int j=d->count-1;j>=0;j--){
         const Beat *b=&d->beats[j];
         if(b->actor!=o->id||frame<b->first)continue;
-        if(frame>=b->last)return b->to;
+        if(frame>=b->last)return beatEnd(p,b);
         return routePose(b,&p->routes[j],frame,body);
     }
     return atFrame(o,d->beats[0].first);
@@ -283,10 +286,17 @@ static BOOL blocked(const Project *p,int frame,Vec a,Vec b,int ignore,float pad)
 BOOL canObserve(const Project *p,int frame,Vec a,Vec b){
     return !blocked(p,frame,a,b,0,0);
 }
+Pose beatEnd(const Project *p,const Beat *b){
+    if(b->action==HAUL){
+        const Route *r=p->routes+(b-p->drama.beats);
+        if(dropped(r))return carrierAt(b,r,1);
+    }
+    return b->to;
+}
 BOOL sawAction(const Project *p,int observer,const Beat *b,Vec listener){
     if(observer==b->actor)return TRUE;
-    Vec delta=sub(listener,b->to.position);
-    Vec eye=add(listener,vec(0,0,1.55f)),subject=add(b->to.position,vec(0,0,1.55f));
+    Vec end=beatEnd(p,b).position,delta=sub(listener,end);
+    Vec eye=add(listener,vec(0,0,1.55f)),subject=add(end,vec(0,0,1.55f));
     return dot(delta,delta)<=196&&canObserve(p,b->last,eye,subject);
 }
 static void see(const Project *p,Observation *s,int id,Vec point,const WCHAR *name,BOOL actor){

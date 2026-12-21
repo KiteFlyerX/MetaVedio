@@ -14,6 +14,7 @@ typedef struct {
     Vec reaction;
     float stance; // signed foot transfer, positive when supported on the right
     Vec footShift[2];
+    float tilt,slip,gripBias,recoil;
 } LoadPose;
 LoadPose sampleLoad(int kind,float phase,float seconds);
 LoadPose beatLoad(const Beat *b,int frame,int fps);

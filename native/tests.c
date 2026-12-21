@@ -7,6 +7,7 @@
 #include "haul.h"
 #include "cargo.h"
 #include "rigid.h"
+#include "slip.h"
 #include "anatomy.h"
 BOOL haulFilm(Surface *s);
 BOOL loadTests(void);
@@ -94,6 +95,60 @@ static int haulContacts(int height,int build,int fps,int kg){
         CHECK(focusYaw(&p,0,b->last/2,stagePose(&p,p.obj,b->last/2,NULL))<-.12f);
         CHECK(steps[0]==haulSteps(b,r)&&steps[0]==steps[1]);
     }
+    return 0;
+}
+static int checkSlip(int kg,int fps,float angle,BOOL drop){
+    setup(&p,0);p.fps=fps;
+    insertObject(&p,ACTOR,vec(-1,0,0));p.obj[0].appearance=0;p.obj[0].base.angle=angle;
+    CHECK(addCarrySet(&p,0,0));
+    Object *box=p.obj+3;
+    box->base.pose=(float)kg;box->appearance=1;
+    WCHAR error[180]={0};
+    if(!planHaul(&p,0,0,0,0,error)){
+        logLine(error);logLine(L"\r\n");return 1;
+    }
+    CHECK(validProject(&p));
+    Beat *b=p.drama.beats;Route *r=p.routes;
+    CHECK(drop==dropped(r)&&r->cushion>0);
+    int falls=0,turned=0,stumbles=0;float peak=0;
+    Vec previous[2]={{0}},last={0};BOOL planted[2]={0};
+    for(int f=0;f<p.frames;f++){
+        Pose a=stagePose(&p,p.obj,f,NULL);
+        Vec pos=stagePose(&p,box,f,NULL).position;
+        float tilt=crateTilt(&p,box->id,f);
+        BodyMotion m=bodyMotion(p.obj,a,b,r,f,fps,1,1,0,0);
+        const LoadPose *q=&m.load;
+        float freeTime=looseAge(r,q->phase);
+        if(tilt>.025f)turned++;
+        if(tilt>peak)peak=tilt;
+        if(freeTime>=0){
+            BodyState state=tumble(r,freeTime);
+            CHECK(bottomGap(r,&state)>=-.0001f&&!q->force);
+            if(state.velocity.z< -1)falls++;
+            if(m.leg[0].flight||m.leg[1].flight)stumbles++;
+        }else CHECK(nearPoint(pos,add(a.position,turn(q->prop,a.angle)),.0001f));
+        if(f)CHECK(nearPoint(pos,last,.24f));
+        last=pos;
+        for(int k=0;k<2;k++){
+            const LegPose *leg=m.leg+k;
+            Vec foot=add(a.position,turn(leg->sole,a.angle));
+            if(!leg->flight&&planted[k])CHECK(nearPoint(foot,previous[k],.0002f));
+            planted[k]=leg->flight==0;previous[k]=foot;
+        }
+        CHECK(planted[0]||planted[1]);
+    }
+    CHECK(turned&&peak>.03f);
+    if(drop){
+        CHECK(falls>2&&stumbles>5&&last.z<.0001f);
+        Vec rootPosition=stagePose(&p,p.obj,p.frames,NULL).position;
+        CHECK(nearPoint(rootPosition,add(haulPath(b,r,.5f).position,turn(vec(0,-.38f,0),angle)),.0001f));
+        CHECK(!benchOccupied(&p,p.obj[1].base.position,p.frames)&&!benchOccupied(&p,p.obj[2].base.position,p.frames));
+        copy=p;insertObject(&copy,BOX,rootPosition);CHECK(!validProject(&copy));
+    }else CHECK(!falls&&!stumbles&&nearPoint(last,add(p.obj[2].base.position,vec(0,0,.8f)),.0001f));
+    CHECK(continueShot(&p,&copy)&&nearPoint(copy.obj[3].base.position,last,.0001f));
+    if(drop)CHECK(contains(copy.prior[0].notes,L"失手"));
+    copy=p;copy.routes[0].cushion=0;CHECK(!validProject(&copy));
+    copy=p;copy.obj[3].appearance=0;CHECK(!validProject(&copy));
     return 0;
 }
 static int checkHaul(void){
@@ -784,6 +839,12 @@ int tests(void){
     CHECK(softTests());
     CHECK(haulRouteTests());
     CHECK(rigidTests());
+    CHECK(slipTests());
+    CHECK(checkSlip(14,24,0,FALSE)==0);
+    CHECK(checkSlip(20,24,0,TRUE)==0);
+    CHECK(checkSlip(20,25,37,TRUE)==0);
+    CHECK(checkSlip(20,30,-90,TRUE)==0);
+    logLine(L"Wet grip, recovery, impact, planted retreat, final pose and continuity PASS\r\n");
     CHECK(checkHaul()==0);
     if(argument(L"--haul"))return haulFilm(&s)?0:1;
     logLine(L"Load transfer, contact IK, finger hinges, tissue and fabric PASS\r\n");

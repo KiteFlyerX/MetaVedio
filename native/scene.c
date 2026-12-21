@@ -1,5 +1,6 @@
 #include "anatomy.h"
 #include "cargo.h"
+#include "slip.h"
 #include "motion.h"
 #include "grip.h"
 
@@ -406,7 +407,14 @@ static void drawScene(Surface *s,const Project *p,int frame,int which,int w,int 
                 break;
             }
             case CHAIR:buildChair(&r,o->color);break;
-            case WORKBENCH:case CARGO:sceneProp(&r,o->type);break;
+            case CARGO:{
+                float tilt=crateTilt(p,o->id,frame);
+                if(tilt){
+                    r.nodCos=1;r.tiltCos=cosine(tilt);r.tiltSin=sine(tilt);
+                }
+                sceneProp(&r,CARGO);break;
+            }
+            case WORKBENCH:sceneProp(&r,WORKBENCH);break;
             case BOX:box(&r,vec(0,0,.5f),vec(1,1,1),o->color,PLASTER);break;
             case GROUND:box(&r,vec(0,0,-.025f),vec(1,1,.05f),o->color,STONE);break;
             case COLUMN:rod(&r,vec(0,0,0),vec(0,0,1),.5f,.5f,o->color,PLASTER,32);break;
