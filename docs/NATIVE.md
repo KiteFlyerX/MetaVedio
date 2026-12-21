@@ -38,6 +38,28 @@
 - 每个角色有独立的前情记录，最多保留 383 个 UTF-16 代码单元，容量不足时先移除最早的完整条目。个人前情会随工程保存，并在该角色下次请求时发送给所选模型。它保留自己的新增记忆及九米内听见的台词。初始设定单独保留。
 - 移动已绑定座位前先清空当前镜头的排演。对于接续后尚未排演的镜头，移动静态座椅会带动座上角色，直接移动角色则解除占座。删除使用过的座位会提示清空排演。
 
+## 失衡与搀扶
+
+双击 **Brace.html**，点「伸手」切换到掌心近景，选 ¼ 倍速再按空格。按 A 看林舟前跨和林夏撤步，按 B 看袖子受压，按 C 看相同起始条件下林舟自己站稳的动作。三段无声视频同步播放，左右键逐帧。点击曲线可跳到指定时刻。
+
+| 工程 | 用途 |
+|---|---|
+| Brace-stage.ehp | 同一个工坊和两位演员，尚未排演。选中将要失衡的演员，按 Ctrl+9 试演同伴搀扶 |
+| Brace-catch.ehp | A 全景、B 近景。第 59 帧进入失衡阶段，62 帧林夏伸手，第 69～88 帧双手承力，89 帧起卸力、松手 |
+| Brace-solo.ehp | C 对照。保留同伴、走位和最初的扰动，林舟自己迈步恢复平衡。与 Ctrl+0 相同 |
+
+帧号从 0 开始。第 70 帧的水平阻力为 155 N，第 71 帧向上托力为 79 N。两个数值分别表示林夏双手施加的水平与竖直分量。绿色实线和橙色虚线比较林舟上身沿两人连线的前移量。有人扶时最大前移 269 mm、最大下沉 136 mm，自己站稳时分别是 309 mm 和 180 mm。这里记录的是简化模型的位移和力，未用真人动作捕捉或测力设备标定。
+
+### 换人和重拍
+
+1. 将两名原比例的演员放在同一平地。单击即将失衡的一位，按 **Ctrl+9** 或点击「同伴搀扶」。程序寻找 4 米内最近的站立搭档，安排两段走位和一段 4 秒的共同动作。两人身高差需在 28 cm 以内。给伸臂、前跨、撤步留出空间，镜头总长不超过 60 秒。
+2. 按空格查看，按 **Ctrl+Z** 一次撤销包括走位在内的整次排演，再按 **Ctrl+0** 或点击「自己站稳」做对照。两种试演都需要两名演员。场地受阻或时长不足时不会写入部分动作。
+3. 选配表演模型时，站立角色可用 `unsteady` 向同一平地两米内的可见站立同伴求扶，`target` 与 `next` 都填同伴 ID，`line` 填求助台词。下一轮被点名的人看得见求助者并面向他时，可以对带有 `asks_for_support` 的人物使用 `steady`，也可以用 `wait` 等动作回应。走位和承重由本地程序执行。拒绝会让请求过期，不会自动追加试镜。感知到实际失衡的角色能在事件中读到 `stumble`、`steadied_by` 和 `balanced`。搀扶者 ID 为 0 表示自行站稳。
+
+[受力计算](../native/brace.c)每秒计算 240 次。双方先走到相对的站位。失衡者前移，搭档经过反应时间后伸手。手掌接触时计算水平阻力和受摩擦上限约束的竖向托力，反作用影响搭档重心和撤步。双手[腕部定位](../native/actor.c)跟随对方上臂的[衣袖曲面](../native/sleeve.c)，每只手的四根长指分别沿曲面弯曲。局部压力改变衣袖轮廓和边缘褶皱。
+
+当前仅排演两名站立演员面对面的前倾、扶稳和自行收步。前倾扰动、反应时间和迈步时段由程序设定。接触力采用双掌合力，拇指姿态随手掌调整。没有通用人体碰撞、任意方向跌倒或完整软组织求解，掌心及指节接触点的测试也不能排除所有网格穿插。
+
 ## 双人合抬
 
 林舟失手后，林夏走近询问。两人绕到箱子两边，蹲下握杆，合抬 20 kg 的箱子，横移到工作台前再放下。打开免安装包里的 **Team.html** 看这段续拍。按空格播放，左右键逐帧，点击曲线定位。建议点「松力」并切到 ¼ 倍速，等箱子倾斜时切换 **B** 和 **C**，观察同一帧的手部和正常合抬。
@@ -375,6 +397,8 @@ Start-Process .\ElectronicHollywood.exe -ArgumentList '--haul' -NoNewWindow -Wai
 Start-Process .\ElectronicHollywood.exe -ArgumentList '--slip' -NoNewWindow -Wait
 Start-Process .\ElectronicHollywood.exe -ArgumentList '--team-preview' -NoNewWindow -Wait
 Start-Process .\ElectronicHollywood.exe -ArgumentList '--team' -NoNewWindow -Wait
+Start-Process .\ElectronicHollywood.exe -ArgumentList '--brace-preview' -NoNewWindow -Wait
+Start-Process .\ElectronicHollywood.exe -ArgumentList '--brace' -NoNewWindow -Wait
 Set-Location ..
 ```
 
@@ -399,6 +423,7 @@ Set-Location ..
 .\scripts\export-haul.ps1 -Current out\test-HAUL -OutputFile out\Haul.html
 .\scripts\export-haul.ps1 -Slip -Current out\test-SLIP -OutputFile out\Slip.html
 .\scripts\export-haul.ps1 -Team -Current out\test-TEAM -OutputFile out\Team.html
+.\scripts\export-haul.ps1 -Brace -Current out\test-BRACE -OutputFile out\Brace.html
 .\scripts\export-movement.ps1 -Structure -Current out\test-B -OutputFile out\Structure.html
 .\scripts\export-movement.ps1 -Baseline out\test-A -Current out\test-B -OutputFile out\Movement.html
 ~~~
@@ -406,6 +431,20 @@ Set-Location ..
 - --benchmark 连续 60 秒重复渲染固定镜头，记录离屏渲染耗时，不含屏幕呈现和输入等待。
 
 ## 开发机验证记录
+
+### 失衡与搀扶版
+
+`--brace` 优先读取工作目录的 Zhou-acting.ehp 和 Lin-acting.ehp。缺少哪一份就用程序生成相应人物。每次在新目录写入三份 EHP、三段 AVI、两份 CSV。将上面的 test-BRACE 替换为实际目录，输出网页须尚不存在。`--brace-preview` 改为输出两组共 40 张静帧、工程和数据。
+
+CSV 各列依次为帧号、失衡者前移和下沉（mm）、双手水平阻力和向上托力（N）、袖面中心压入量（0.1 mm）、搀扶者后移（mm，可为负）、阶段。0～7 对应走位、就位、失衡、伸手、搀扶、松手、收步、站稳。
+
+| 测试 | 本次结果 |
+|---|---|
+| 原生程序 | Windows x64，EXE 1,188,352 字节。严格编译、自测和系统导入审计通过。只复制 EXE 也能生成 40 张预览图 |
+| 接触 | 180/170、170/180、182/156、165/193 cm，24/25/30 帧率。承重帧检查两只掌心和每手四根长指各三个定位点，误差阈值 0.5 mm。支撑脚相邻落地帧的位移阈值 0.2 mm |
+| 决策 | 固定回复验证求扶、接受、拒绝、背向、遮挡、第三人、过期、个人记忆和续拍。样片使用离线导演动作，未调用在线服务 |
+| 成片 | 3 段各 141 帧，24 帧/秒，960×540。重开工程后共乱序核对 15 帧，网页中 423 帧与原始 AVI 的 JPEG 一致 |
+| 内存 | 物理内存 32,124 MiB。512 MiB 单进程提交量限制下峰值 220,479,488 字节，约 210.3 MiB。八个文件与常规运行逐字节一致。统计不含浏览器和系统，尚未在实体 16 GB 电脑上验收 |
 
 ### 双人合抬版
 
@@ -482,6 +521,7 @@ check-memory.exe --loads
 check-memory.exe --haul
 check-memory.exe --slip
 check-memory.exe --team
+check-memory.exe --brace
 ~~~
 
 ### 用成片复查比例和外缘
