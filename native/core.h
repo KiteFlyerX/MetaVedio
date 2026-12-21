@@ -11,7 +11,7 @@ typedef unsigned char U8;
 typedef unsigned long long U64;
 typedef struct { float x,y,z; } Vec;
 #define COUNT(a) ((int)(sizeof(a)/sizeof((a)[0])))
-#define RENDER_VERSION 0x2027010cu
+#define RENDER_VERSION 0x2027010du
 #define PI 3.14159265f
 #define DEG (PI/180.f)
 static inline int minI(int a,int b){return a<b?a:b;}
@@ -88,12 +88,17 @@ typedef struct {
     float mass,capacity[2],height[2],seconds;
 } TeamLift;
 typedef struct {
+    float height[2],width[2];
+    int assist;
+} Brace;
+typedef struct {
     int count;
     // A haul uses at most eight waypoints. Keep the last two slots for
     // the support IDs and physical parameters of this recorded take.
     union {
         Vec via[VIA_POINTS];
         TeamLift team;
+        Brace brace;
         struct {
             Vec path[VIA_POINTS-2];
             int pickup,drop;

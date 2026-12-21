@@ -9,6 +9,7 @@
 #include "rigid.h"
 #include "slip.h"
 #include "team.h"
+#include "brace.h"
 #include "anatomy.h"
 BOOL haulFilm(Surface *s);
 BOOL slipFilm(Surface *s);
@@ -969,6 +970,8 @@ int tests(void){
     CHECK(haulRouteTests());
     CHECK(rigidTests());
     CHECK(slipTests());
+    CHECK(braceDynamicsTests());
+    logLine(L"Brace reaction, friction, recoil and self-recovery PASS\r\n");
     CHECK(teamDynamicsTests());
     CHECK(checkSlip(14,24,0,FALSE)==0);
     CHECK(checkSlip(20,24,0,TRUE)==0);
