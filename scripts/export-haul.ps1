@@ -18,6 +18,8 @@
     .\scripts\export-haul.ps1 -Protect -Current out\test-H -OutputFile out\Protect.html
 .EXAMPLE
     .\scripts\export-haul.ps1 -Contact -Current out\test-I -OutputFile out\Contact.html
+.EXAMPLE
+    .\scripts\export-haul.ps1 -Balance -Current out\test-J -OutputFile out\Balance.html
 #>
 [CmdletBinding()]
 param(
@@ -30,20 +32,23 @@ param(
     [switch]$Tandem,
     [switch]$Protect,
     [switch]$Contact,
+    [switch]$Balance,
     [switch]$SkidReturn
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-if (([int]$Team.IsPresent + [int]$Slip.IsPresent + [int]$Brace.IsPresent + [int]$Skid.IsPresent + [int]$SkidReturn.IsPresent + [int]$Tandem.IsPresent + [int]$Protect.IsPresent + [int]$Contact.IsPresent) -gt 1) { throw 'Select only one comparison.' }
+$modes = @($Team,$Slip,$Brace,$Skid,$SkidReturn,$Tandem,$Protect,$Contact,$Balance)
+if (@($modes | Where-Object { $_.IsPresent }).Count -gt 1) { throw 'Select only one comparison.' }
 
 # Never embed an unchecked CSV cell in the page. The row index must be the
 # original frame index so missing rows cannot silently shift the graphs.
-function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States, [int]$WetSides=0, [switch]$Narrow) {
+function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States, [int]$WetSides=0, [switch]$Narrow, [int]$Cloth=0) {
     $csv = Get-Item -LiteralPath $File
     if ($csv.Length -gt 1MB) { throw "Unexpected telemetry size: $File" }
     $lines = [IO.File]::ReadAllLines($csv.FullName)
     $header = if ($SkidReturn) { 'frame,mass,zhou,lin,base,state' }
         elseif ($Contact) { 'frame,shift0,shift1,pairBefore,pairAfter,selfBefore,selfAfter' }
+        elseif ($Balance) { 'frame,cloth,normal,shear,indent,palm,slip,impulse,travel,drop,give,step,state' }
         elseif ($Protect) { 'frame,knee0,palm0,knee1,palm1,assist,base,state' }
         elseif ($Tandem) { 'frame,mass,zhou,lin,base,roll,slide0,slide1,pull0,pull1,state' }
         elseif ($Skid) { 'frame,shoe,travel,normal,gripL,gripR,bottom,bench,state' }
@@ -58,13 +63,30 @@ function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States, [int]$
     }
     $stage = 0
     $leadSlide = $peerSlide = 0
+    $slipDistance = $impulse = 0
     $touched = 0
     for ($i = 1; $i -lt $lines.Length; $i++) {
         if ($lines[$i] -notmatch $format) {
             throw "Invalid number or column count in row $i of $File"
         }
         $row = [int[]]($lines[$i] -split ',')
-        if ($Contact) {
+        if ($Balance) {
+            $mu = if ($Cloth -eq 1) { .115 } else { .55 }
+            if ($row[0] -ne $i-1 -or $row[1] -ne $Cloth -or
+                $row[2] -lt 0 -or $row[2] -gt 320 -or [math]::Abs([double]$row[3]) -gt 1+$mu*$row[2] -or
+                ($row[12] -ne 4 -and ($row[2] -or $row[3])) -or
+                $row[4] -lt 0 -or $row[4] -gt 135 -or $row[5] -lt 0 -or $row[5] -gt 45 -or
+                $row[6] -lt $slipDistance -or $row[6] -gt 350 -or
+                $row[7] -lt $impulse -or $row[7] -gt 2200 -or
+                $row[8] -lt -20 -or $row[8] -gt 500 -or $row[9] -lt -20 -or $row[9] -gt 300 -or
+                $row[10] -lt -50 -or $row[10] -gt 160 -or $row[11] -lt 0 -or $row[11] -gt 240 -or
+                (($Cloth -eq 2 -or $row[12] -lt 4) -and ($row[2..7+10..11] -ne 0).Count)) {
+                throw "Invalid balance reading in row $i of $File"
+            }
+            $slipDistance = $row[6]
+            $impulse = $row[7]
+            if ($row[2] -and $row[4] -and $row[5]) { $touched = 1 }
+        } elseif ($Contact) {
             if ($row[0] -ne $i-1 -or $row[1] -gt 85 -or $row[2] -gt 85 -or
                 ($row[1..6] -lt 0).Count -or ($row[3..6] -gt 300).Count -or
                 ((!$Narrow -or $i -eq 1 -or $i -eq $lines.Length-1) -and
@@ -151,6 +173,9 @@ function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States, [int]$
     }
     if ($States -and $stage -ne $States.Length) { throw "Incomplete grip sequence in $File" }
     if ($Narrow -and $touched -ne 7) { throw "Missing side step or contact in $File" }
+    if ($Balance -and $Cloth -ne 2 -and (!$touched -or !$impulse -or !$slipDistance)) {
+        throw "Incomplete palm contact in $File"
+    }
     if ($Protect) {
         $expected = if ($WetSides -eq 2) { 15 } elseif ($States -contains 6) { 19 } else { 3 }
         if ($touched -ne $expected) { throw "Missing contact in $File" }
@@ -203,7 +228,15 @@ $template = [IO.File]::ReadAllText("$PSScriptRoot\..\docs\haul.html") -split '@@
 if ($template.Length -ne 2) { throw 'Expected a single data slot in haul.html' }
 $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputFile)
 if (Test-Path -LiteralPath $path) { throw "Output already exists: $path" }
-if ($Contact) {
+if ($Balance) {
+    $names = @('Balance-cloth','Balance-cloth-detail','Balance-slick-detail','Balance-slick','Balance-solo')
+    $haul = @(Read-HaulData (Join-Path $Current 'Balance-cloth.csv') 0 @(0,1,2,3,4,5,6,7))
+    $over = @(Read-HaulData (Join-Path $Current 'Balance-slick.csv') 0 @(0,1,2,3,4,5,6,7) -Cloth 1)
+    $solo = @(Read-HaulData (Join-Path $Current 'Balance-solo.csv') 0 @(0,1,2,6,7) -Cloth 2)
+    if ($haul.Count -ne $over.Count -or $haul.Count -ne $solo.Count) { throw 'Expected synchronized balance takes.' }
+    $tail = ',[' + ($solo -join ',') + '],"balance"'
+    $counts = @($haul.Count,$haul.Count,$over.Count,$over.Count,$solo.Count)
+} elseif ($Contact) {
     $names = @('Contact-pass','Contact-raw','Contact-detail','Contact-wide')
     $haul = @(Read-HaulData (Join-Path $Current 'Contact-pass.csv') 0 @() -Narrow)
     $over = @(Read-HaulData (Join-Path $Current 'Contact-wide.csv') 0 @())
