@@ -286,7 +286,8 @@ BOOL validBrace(const Project *p,int j){
     const Route *r=p->routes+j;
     int i=findObject(p,b->actor),other=findObject(p,b->target);
     if(j<2||!actorReady(p,i)||!actorReady(p,other)||i==other||r->count||r->cushion||
-       (U32)r->brace.assist>1||b->last-b->first!=BRACE_SECONDS*p->fps||
+       (U32)r->brace.assist>1||(U32)r->brace.slick>(U32)r->brace.assist||
+       b->last-b->first!=BRACE_SECONDS*p->fps||
        b->from.pose||b->to.pose||!closePose(b->from,b->to))return FALSE;
     Brace pair=braceProfiles(p,i,other,r->brace.assist);
     float diff=pair.height[1]-pair.height[0];

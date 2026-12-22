@@ -89,11 +89,12 @@ static void hand(Rig *r,Vec wrist,float k,float pendulum,float effort,U32 skin,A
     }
     side=unit(sub(side,mul(down,dot(side,down))));
     Vec inward=mul(cross(side,down),k);
+    float pad=patch&&r->helping?r->brace.pad.palm*open:0;
     Vec grip=add(wrist,mul(down,.066f));
     if(arm){
         arm->palm=world(r,grip);
         if(!patch)return;
-        *probe=(ContactPatch){world(r,add(wrist,add(mul(down,.049f),mul(inward,.017f)))),inward,down};
+        *probe=(ContactPatch){world(r,add(wrist,add(mul(down,.049f),mul(inward,.017f-pad)))),inward,down};
     }
     // Four short rings give the palm different thickness and breadth.
     static const float stations[]={0,.020f,.049f,.066f,.076f};
@@ -109,7 +110,9 @@ static void hand(Rig *r,Vec wrist,float k,float pendulum,float effort,U32 skin,A
             float u=cosine(angle),v=sine(angle);
             float depth=depths[i];
             if(guard->side&&v>0)depth-=clamp(depth-.017f,0,.004f)*open;
-            Vec point=add(centre,add(mul(side,u*widths[i]),mul(inward,v*depth)));
+            float load=mound(0,stations[i]-.049f,1,.041f)*pad;
+            if(v>0)depth-=load*v*v;
+            Vec point=add(centre,add(mul(side,u*(widths[i]+.42f*load)),mul(inward,v*depth)));
             Vec normal=add(mul(side,u/widths[i]),mul(inward,v/depths[i]));
             if(i==4)normal=add(normal,mul(down,94));
             Vertex next=sample(r,point,normal,0,0);
@@ -141,7 +144,7 @@ static void hand(Rig *r,Vec wrist,float k,float pendulum,float effort,U32 skin,A
         Vec tip=add(q,add(mul(distal,.46f*length[i]),mul(side,spread*.46f)));
         if(patch){
             float follow=clamp((open-.80f)*5,0,1);
-            Vec offset=sub(add(wrist,add(mul(down,.049f),mul(inward,.017f))),patch->point);
+            Vec offset=sub(add(wrist,add(mul(down,.049f),mul(inward,.017f-pad))),patch->point);
             p=mixV(p,add(patch->pads[i][0],offset),follow);
             q=mixV(q,add(patch->pads[i][1],offset),follow);
             tip=mixV(tip,add(patch->pads[i][2],offset),follow);
@@ -485,6 +488,11 @@ static ArmPose braceArm(Rig *r,Rig *stance,Anatomy *body,ArmPose rest,int side,f
     if(!r->helping&&!table){
         joint->rear=rear;
         joint->indent=q->indent;
+        if(!rear){
+            joint->skinDepth=q->pad.skin;
+            joint->shear=q->pad.shear;
+            joint->station=clamp(.137f-q->pad.slip,.043f,.183f);
+        }
         return rest;
     }
     float u=q->reach;
@@ -508,7 +516,7 @@ static ArmPose braceArm(Rig *r,Rig *stance,Anatomy *body,ArmPose rest,int side,f
     for(int i=0;i<4;i++)for(int j=0;j<3;j++)
         target->pads[i][j]=toLocal(r,world(&base,p.pads[i][j]));
     float gap=table?0:clamp((rear?.137f:.158f)-q->travel+q->back,0,.14f);
-    Vec wrist=add(hit,sub(mul(out,.017f+gap),mul(up,.049f)));
+    Vec wrist=add(hit,sub(mul(out,.017f+gap-q->pad.palm*u),mul(up,.049f)));
     Vec goal=mixV(rest.wrist,wrist,u);
     goal.x+=side*.056f*(4*u*(1-u));
     Vec pole=mixV(sub(rest.elbow,socket),vec(side*.17f,-.17f,-.31f),u);

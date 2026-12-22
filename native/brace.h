@@ -1,11 +1,15 @@
 #pragma once
 #include "motion.h"
+#include "response.h"
 
 // Positions in metres along the line joining the two standing actors.
 // Positive travel is toward the helper. The hand pair shares one resultant.
 typedef struct {
     float travel,back,drop,velocity,recoil,down;
     float normal,friction,reach,indent,first,step[2],time;
+    PadState pad;
+    float give,giveRate,impulse,liftImpulse;
+    float capture[2],liftOff[2],plant[2];
 } BraceState;
 #define BRACE_GAP .79f
 #define BRACE_SECONDS 4

@@ -109,13 +109,29 @@ static Vec sleeveVertex(const Sleeve *s,const Ring *r,float c,float d,int folds)
     if(q->indent&&(q->rear?d<0:d>0)){
         // Broader soft tissue displacement under the heel of the hand.
         // Cloth gathers into a pair of ridges outside the contact patch.
-        float along=r->s-.096f;
+        float along=r->s-(q->station?q->station:.096f);
         float across=c-.5f*s->side;
         float patch=bell(along,.093f)*bell(across,.86f);
         float rim=bell(along+.055f,.024f)+bell(along-.065f,.023f);
         Vec axis=add(mul(r->x,c),mul(r->y,d));
-        skin=sub(skin,mul(axis,.67f*q->indent*patch));
-        gap+=q->indent*(.30f*rim*bell(across,.92f)-.33f*patch)/q->width;
+        if(q->station){
+            // Deep tissue spreads the load. The superficial layer follows
+            // the smaller heel of the hand. Carry the folds with elastic
+            // shear only; sliding moves the entire pressure centre instead.
+            float broad=bell(along,.118f)*bell(across,1.04f);
+            float narrow=bell(along,.062f)*bell(across,.69f);
+            float deep=q->indent-q->skinDepth;
+            float sideRim=bell(along,.075f)*bell(across*across-.49f,.34f);
+            float roll=.23f*deep*(rim*bell(across,.88f)+sideRim);
+            skin=add(skin,mul(axis,roll-deep*broad-q->skinDepth*narrow));
+            skin=sub(skin,mul(s->upper,q->shear*patch));
+            gap+=(-.13f*q->indent*narrow+.28f*q->shear*
+                (bell(along+.045f,.024f)-bell(along-.056f,.026f))*bell(across,.86f))/q->width;
+            gap=clamp(gap,.0008f,.019f);
+        }else{
+            skin=sub(skin,mul(axis,.67f*q->indent*patch));
+            gap+=q->indent*(.30f*rim*bell(across,.92f)-.33f*patch)/q->width;
+        }
     }
     return add(skin,mul(add(mul(r->x,c),mul(r->y,d)),gap*q->width));
 }
@@ -138,7 +154,8 @@ ContactPatch sleevePatch(Rig *r,Vec socket,Vec elbow,Vec wrist,float side,const 
         s.panel=panel;
     }
     float face=q->rear?-1.f:1.f;
-    Ring mid=station(&s,pattern[6]);
+    float at=q->station?q->station:.096f;
+    Ring mid=sleeveAt(&s,at);
     float azimuth=face*(side>0?PI/3:2*PI/3);
     Vec point=sleeveVertex(&s,&mid,.5f*side,face*.8660254f,1);
     Vec radial=add(mul(mid.x,.5f*side),mul(mid.y,face*.8660254f));
@@ -148,7 +165,7 @@ ContactPatch sleevePatch(Rig *r,Vec socket,Vec elbow,Vec wrist,float side,const 
     static const float finger[]={.071f,.078f,.073f,.061f};
     for(int i=0;i<4;i++)for(int j=0;j<3;j++){
         float u=j==2?1:j==1?.54f:0;
-        Ring ring=sleeveAt(&s,.079f-finger[i]*u);
+        Ring ring=sleeveAt(&s,at-.017f-finger[i]*u);
         float angle=azimuth+face*side*(.027f-.018f*i)*(1+.23f*u)/(.060f*q->width);
         float c=cosine(angle),d=sine(angle);
         Vec outer=add(mul(ring.x,c),mul(ring.y,d));
@@ -194,8 +211,9 @@ void dressArm(Rig *r,Vec socket,Vec elbow,Vec wrist,float side,const Shoulder *q
     int index=0;
     for(int i=0;i<COUNT(pattern);i++){
         Cut a=pattern[i],b=pattern[minI(i+1,COUNT(pattern)-1)];
-        float pitch=r->detail==2?.010f:.020f;
-        int steps=r->detail?maxI(1,(int)((b.at-a.at)/pitch+.96f)):1;
+        BOOL patch=q->indent>.0001f&&a.at<.27f;
+        float pitch=patch?.005f:r->detail==2?.010f:.020f;
+        int steps=r->detail||patch?maxI(1,(int)((b.at-a.at)/pitch+.96f)):1;
         for(int k=0;k<steps;k++){
             float t=(float)k/steps;
             Cut cut={a.at+(b.at-a.at)*t,a.across+(b.across-a.across)*t,a.deep+(b.deep-a.deep)*t};
@@ -220,7 +238,7 @@ void dressArm(Rig *r,Vec socket,Vec elbow,Vec wrist,float side,const Shoulder *q
                     Vertex next=sample(r,mid[p],cross(along,around),(float)j/sides,v*2);
                     if(q->indent){
                         float az=2*PI*p/sides;
-                        float shade=bell(v-.083f,.117f)*bell(cosine(az)-.5f*side,.91f)*clamp(sine(az)*(q->rear?-3:3),0,1);
+                        float shade=bell(v-(q->station?q->station:.083f),.117f)*bell(cosine(az)-.5f*side,.91f)*clamp(sine(az)*(q->rear?-3:3),0,1);
                         next.bounce-=.28f*shade*clamp(q->indent/.005f,0,1);
                     }
                     if(n&&j){

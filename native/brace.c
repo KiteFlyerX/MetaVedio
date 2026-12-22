@@ -7,34 +7,66 @@ static float ramp(float a,float b,float t){
 static float mass(const Brace *p,int i){
     return 72*p->width[i]*p->width[i]*p->height[i];
 }
-// Reduced sagittal model. A brief acceleration tips the trunk forward.
-// The recovery leg starts braking only after the foot has swung forward.
-// Palm pressure resists closing, never pulls a departing partner. Friction
-// can unload the knees only within the force budget of the two palms.
+// Position plus velocity over the natural frequency of the inverted
+// pendulum predicts where a foot must catch the travelling centre of mass.
+// Select the landing mark only during swing, never move it after planting.
+static void recovery(BraceState *q,const Brace *p,float t,float dt,int helper){
+    float x=helper?q->back:q->travel*.68f;
+    float v=helper?q->recoil:q->velocity*.68f;
+    float edge=helper?.057f:.151f;
+    float cp=x+v*root(.97f*p->height[helper]/9.81f);
+    q->capture[helper]=cp;
+    if(!q->liftOff[helper]){
+        if(cp<=edge||(helper&&!q->first))return;
+        q->liftOff[helper]=t+(helper?.043f:.06f);
+        q->plant[helper]=q->liftOff[helper]+(helper?.31f:.41f);
+        q->step[helper]=helper?.13f:.19f;
+    }
+    float remaining=q->plant[helper]-t;
+    if(remaining<=0)return;
+    float target=clamp(cp+(helper?.087f:.071f),helper?.13f:.19f,helper?.24f:.36f);
+    float adjust=clamp(remaining*6,0,1)*clamp(dt*24,0,1);
+    q->step[helper]+=adjust*(target-q->step[helper]);
+}
+
+// Four effective masses: one horizontal and one vertical per participant.
+// Only foot/leg reactions and the initial stumble change net momentum.
+// Apply one palm impulse to both bodies, with opposite signs on each axis.
+static void transfer(BraceState *q,float a,float b,float j,float lift){
+    q->velocity-=j/(a*.68f);q->recoil+=j/(b*.74f);
+    q->down-=lift/(a*.53f);q->giveRate+=lift/(b*.59f);
+    q->impulse+=j;q->liftImpulse+=lift;
+}
 static void advance(BraceState *q,const Brace *p,float t,float dt){
     float a=mass(p,0),b=mass(p,1);
     float onset=ramp(0,.142f,t);
-    float braking=ramp(.39f,.61f,t),stand=ramp(.78f,1.53f,t);
+    float stand=ramp(.78f,1.53f,t);
+    float braking=q->plant[0]?ramp(q->plant[0]-.17f,q->plant[0]+.05f,t):0;
     q->reach=p->assist*ramp(.145f,.418f,t)*(1-ramp(1.38f,1.88f,t));
     float squeeze=q->travel-q->back-.158f;
     float closing=q->velocity-q->recoil;
-    float spring=1470*squeeze+90*closing;
+    float spring=1470*(squeeze-q->indent-q->pad.palm)+90*closing;
     BOOL touching=q->reach==1&&squeeze>0;
     if(touching&&!q->first)q->first=t;
     float settle=ramp(q->first,q->first+.054f,t);
     q->normal=touching?settle*clamp(spring,0,3.65f*b):0;
-    q->friction=clamp(770*q->drop+65*q->down,0,.55f*q->normal);
-    q->indent=clamp(q->normal/15900,0,.011f);
+    // Project relative descent onto the upper sleeve. The elbows follow
+    // part of the fall rather than forcing the entire drop into the cloth.
+    float slide=.72f*dt*(q->down-q->giveRate);
+    q->friction=pressPad(&q->pad,q->normal,slide,dt,p->slick?.115f:.55f);
+    q->indent=q->pad.skin+q->pad.deep;
     float restoring=braking*(25*(q->travel-.206f*(1-stand))+6.8f*q->velocity);
     float acceleration=39.6f*onset*(1-onset)+5.4f*q->travel-1.70f*q->velocity-restoring;
-    // Both axes use equal and opposite hand forces. The legs supply
-    // external restoring forces relative to their own planted feet.
-    q->velocity+=dt*(acceleration-q->normal/(a*.68f));
-    q->recoil+=dt*(q->normal/(b*.74f)-37*q->back-8*q->recoil);
-    q->down+=dt*((.58f*q->travel-q->drop)*59-11*q->down-q->friction/(a*.53f));
-    q->travel+=dt*q->velocity;q->back+=dt*q->recoil;q->drop+=dt*q->down;
-    if(t<.575f)q->step[0]=clamp(.108f+.76f*q->travel,.11f,.36f);
-    if(q->first&&t<q->first+.33f)q->step[1]=clamp(.135f+1.38f*q->back,.13f,.24f);
+    float planted=q->plant[1]?ramp(q->plant[1]-.06f,q->plant[1]+.08f,t):0;
+    q->velocity+=dt*acceleration;
+    q->recoil-=dt*((29+17*planted)*q->back+(6.8f+3*planted)*q->recoil);
+    q->down+=dt*((.58f*q->travel-q->drop)*59-11*q->down);
+    q->giveRate-=dt*(49*q->give+10*q->giveRate);
+    transfer(q,a,b,dt*q->normal,dt*q->friction);
+    q->travel+=dt*q->velocity;q->back+=dt*q->recoil;
+    q->drop+=dt*q->down;q->give+=dt*q->giveRate;
+    recovery(q,p,t,dt,0);
+    recovery(q,p,t,dt,1);
 }
 BraceState braceAt(const Brace *pair,float seconds){
     BraceState q={0};
@@ -44,7 +76,7 @@ BraceState braceAt(const Brace *pair,float seconds){
     const float dt=1.f/240;
     for(int k=0;k*dt<t;k++)advance(&q,pair,k*dt,clamp(t-k*dt,0,dt));
     float end=1-ramp(2.35f,3.15f,t);
-    q.travel*=end;q.drop*=end;q.back*=end;q.time=t;
+    q.travel*=end;q.drop*=end;q.back*=end;q.give*=end;q.time=t;
     return q;
 }
 void bracePosture(BodyMotion *m,const BraceState *s,const Brace *p,int helper){
@@ -52,7 +84,7 @@ void bracePosture(BodyMotion *m,const BraceState *s,const Brace *p,int helper){
     float engage=helper?s->reach:clamp(s->travel*3.6f,0,1);
     float stress=clamp(s->normal/150,0,1);
     float shift=helper?-s->back:s->travel;
-    float squat=helper?.064f*engage+.00052f*s->friction+.48f*s->back:s->drop;
+    float squat=helper?.064f*engage+s->give+.48f*s->back:s->drop;
     if(helper){
         // Lower a taller helper at the hips, keeping the palms within
         // the arm span even as the supported knees flex after contact.
@@ -65,10 +97,9 @@ void bracePosture(BodyMotion *m,const BraceState *s,const Brace *p,int helper){
     m->center.z-=squat;
     m->effort=clamp(.68f*engage+.32f*stress,0,1);
     m->bank=(helper?-.044f:.086f)*engage;
-    if(helper&&!s->first)return;
+    if(!s->liftOff[helper])return;
     int foot=helper?0:1;
-    float start=helper?s->first+.045f:.155f;
-    float land=helper?s->first+.36f:.59f;
+    float start=s->liftOff[helper],land=s->plant[helper];
     float lift=ramp(start,land,t),home=ramp(helper?1.60f:1.85f,helper?2.12f:2.43f,t);
     float u=lift-home;
     LegPose *leg=&m->leg[foot];
@@ -78,11 +109,19 @@ void bracePosture(BodyMotion *m,const BraceState *s,const Brace *p,int helper){
     leg->sole.z=.083f*leg->flight;
     m->center.x+=(helper?1:-1)*(.041f*leg->flight-.026f*u);
     m->center.z-=.017f*leg->flight;
-    m->rightSupport=.5f+(helper?1:-1)*(.5f*leg->flight-.22f*u*(1-leg->flight));
+    BOOL swing=(lift>0&&lift<1)||(home>0&&home<1);
+    float share=clamp(s->capture[helper]/s->step[helper],0,1);
+    m->rightSupport=.5f+(helper?1:-1)*(swing?.5f:-.33f*share*u);
     m->pressure=mixV(m->leg[0].sole,m->leg[1].sole,m->rightSupport);
 }
 
 BOOL braceDynamicsTests(void){
+    if(!responseTests())return FALSE;
+    BraceState momentum={0};
+    transfer(&momentum,76,57,7.1f,2.5f);
+    float x=momentum.velocity*76*.68f+momentum.recoil*57*.74f;
+    float y=momentum.down*76*.53f+momentum.giveRate*57*.59f;
+    if(x*x+y*y>1e-10f||momentum.recoil<=0||momentum.down>=0)return FALSE;
     Brace pair={{1,.95f},{1,.91f},1},solo=pair;solo.assist=0;
     float peak=0,unassisted=0,helped=0;
     for(int i=0;i<=240;i++){
@@ -90,12 +129,15 @@ BOOL braceDynamicsTests(void){
         BraceState a=braceAt(&pair,t),b=braceAt(&solo,t);
         if(b.normal||b.friction||b.back||b.indent||b.first||b.reach)return FALSE;
         if(!a.first&&a.travel!=b.travel)return FALSE;
-        if(a.normal<0||a.friction<0||a.friction>.55f*a.normal||
+        if(a.normal<0||a.friction<-.55f*a.normal-.0001f||a.friction>.55f*a.normal+.0001f||
            (a.normal&&(a.reach<1||a.indent<=0||a.first<.41f)))return FALSE;
         if(a.normal>peak)peak=a.normal;
         if(a.travel>helped)helped=a.travel;
         if(b.travel>unassisted)unassisted=b.travel;
         if(i==240&&(a.travel||a.back||a.normal||a.reach||a.drop||b.travel))return FALSE;
     }
+    WCHAR msg[160];
+    wsprintfW(msg,L"Balance peak %d assisted %d unassisted %d mm\r\n",(int)peak,(int)(helped*1000),(int)(unassisted*1000));
+    logLine(msg);
     return peak>100&&peak<180&&helped+.035f<unassisted;
 }

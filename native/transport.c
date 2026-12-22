@@ -739,7 +739,7 @@ static BOOL braceReadings(const Project *p,const WCHAR *path){
             q.first&&q.reach>0?5:q.time>=1.60f?6:q.reach>0?3:2;
         WCHAR wide[112];char row[112];
         int n=wsprintfW(wide,L"%d,%d,%d,%d,%d,%d,%d,%d\r\n",f,rounded(q.travel*1000),rounded(q.drop*1000),
-            rounded(q.normal),rounded(q.friction),rounded(q.indent*10000),rounded(q.back*1000),state);
+            rounded(q.normal),rounded(clamp(q.friction,0,320)),rounded(q.indent*10000),rounded(q.back*1000),state);
         for(int j=0;j<n;j++)row[j]=(char)wide[j];
         ok=writeAll(h,row,(U32)n);
     }
