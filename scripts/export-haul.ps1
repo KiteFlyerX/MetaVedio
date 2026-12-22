@@ -64,6 +64,7 @@ function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States, [int]$
     $stage = 0
     $leadSlide = $peerSlide = 0
     $slipDistance = $impulse = 0
+    $indent = $palm = 0
     $touched = 0
     for ($i = 1; $i -lt $lines.Length; $i++) {
         if ($lines[$i] -notmatch $format) {
@@ -75,6 +76,7 @@ function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States, [int]$
             if ($row[0] -ne $i-1 -or $row[1] -ne $Cloth -or
                 $row[2] -lt 0 -or $row[2] -gt 320 -or [math]::Abs([double]$row[3]) -gt 1+$mu*$row[2] -or
                 ($row[12] -ne 4 -and ($row[2] -or $row[3])) -or
+                ($row[12] -gt 4 -and ($row[4] -gt $indent -or $row[5] -gt $palm)) -or
                 $row[4] -lt 0 -or $row[4] -gt 135 -or $row[5] -lt 0 -or $row[5] -gt 45 -or
                 $row[6] -lt $slipDistance -or $row[6] -gt 350 -or
                 $row[7] -lt $impulse -or $row[7] -gt 2200 -or
@@ -85,6 +87,8 @@ function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States, [int]$
             }
             $slipDistance = $row[6]
             $impulse = $row[7]
+            $indent = $row[4]
+            $palm = $row[5]
             if ($row[2] -and $row[4] -and $row[5]) { $touched = 1 }
         } elseif ($Contact) {
             if ($row[0] -ne $i-1 -or $row[1] -gt 85 -or $row[2] -gt 85 -or
@@ -150,10 +154,14 @@ function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States, [int]$
                 $row[2] -lt 0 -or $row[2] -gt 300 -or $row[3] -lt 0 -or $row[3] -gt 500 -or
                 $row[4] -lt 0 -or $row[4] -gt 1+.55*$row[3] -or $row[5] -lt 0 -or $row[5] -gt 110 -or
                 $row[6] -lt -30 -or $row[6] -gt 200 -or
-                ($row[7] -ne 4 -and ($row[3] -or $row[4] -or $row[5])) -or
+                ($row[7] -ne 4 -and ($row[3] -or $row[4])) -or
+                ($row[7] -eq 5 -and $row[5] -gt $indent) -or
+                ($row[7] -notin 4,5 -and $row[5]) -or
                 ($States -notcontains 4 -and $row[6])) {
                 throw "Invalid contact data in row $i of $File"
             }
+            # A released sleeve recovers more slowly than the force falls.
+            $indent = $row[5]
         } elseif ($row[0] -ne $i-1 -or $row[1] -ne $ExpectedMass -or
             $row[2] -lt 0 -or
             (!$Team -and ($row[5] -lt 0 -or $row[5] -gt 100)) -or
