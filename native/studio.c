@@ -165,7 +165,7 @@ static void guide(void){
         L"6   点击「+ 座椅」增加可交互的道具。镜头菜单中选「接续排演」，新镜头将继承站位、座位与每人的记忆。\n\n"
         L"7   选中站立的演员，在已有排演之后定位到空帧。按 Ctrl+1 拿空杯、Ctrl+2 拿瓶装水、Ctrl+3 搬重箱。每次追加 5 秒本地排演，无需联网。排演期间由排演层控制演员，原关键帧保留。\n\n"
         L"8   选中站立演员按 Ctrl+4 摆台放箱。选中箱子可调质量（1–40 kg）和右把手干湿。选回演员按 Ctrl+5 搬运。湿滑时可能补握成功，也可能失手落地，请在路线中段和身后留出空地。撤销动作或选中演员按 A 清空排演后可以重新布置。\n\n"
-        L"9   落箱后选中另一位演员按 Ctrl+6 追加目击反应。选中领抬演员按 Ctrl+7，与同伴合抬地上的箱子。Ctrl+8 试演同伴短暂松力后的补救。需在箱子前后和空台两边留出走位空间。\n\n"
+        L"9   落箱后选中目击者按 Ctrl+6 追加反应。选中领抬演员按 Ctrl+7 合抬，Ctrl+8 试演同伴松力。直线横移时可先选中静态地面，切为湿滑并拖到落脚处，给补步和放箱留出空间。\n\n"
         L"10  选中将要失衡的演员，按 Ctrl+9 让同伴上前搀扶，或 Ctrl+0 对照自己站稳。两人需同一平地、相距四米以内。\n\n"
         L"快捷键    左右键逐帧，Home 回到开头，Ctrl+Z 撤销，Ctrl+Y 重做，Ctrl+S 保存，Esc 停止导出。\n"
         L"资产文件包含所选对象和动画。发布时会写入 Windows 用户名，请只分享你有权分发的内容。",
@@ -540,8 +540,11 @@ static void edit(int id){
             if(!planTeam(p,app.selected,0,0,first,id==LOCAL_YIELD,msg)){tell(msg);break;}
             const Beat *b=&p->drama.beats[p->drama.count-1];
             app.frame=first;
+            const TeamLift *t=&p->routes[p->drama.count-1].team;
             wsprintfW(app.notice,L"第 %d 帧开始走位，第 %d 帧合抬。%s  空格播放，Ctrl+Z 撤销整次动作。",
-                first,b->first,id==LOCAL_YIELD?L"同伴短暂松力，两人重新扶稳。":L"两人共同搬到空台。");
+                first,b->first,t->crossing.lower?L"两人失衡，把箱子放回地面。":
+                t->crossing.stride?L"踩滑后补步站稳，送到空台。":
+                id==LOCAL_YIELD?L"同伴短暂松力，两人重新扶稳。":L"两人共同搬到空台。");
             break;
         }
         case LOCAL_WITNESS:
@@ -552,7 +555,7 @@ static void edit(int id){
             }else tell(L"请在落箱后选中看到这一幕的另一位演员。需留出两秒，距离不超过 6 米。");
             break;
         case HANDLE_WET:
-            if(o&&o->type==CARGO)o->appearance=!o->appearance;
+            if(o&&(o->type==CARGO||(o->type==GROUND&&!o->count)))o->appearance=!o->appearance;
             break;
         case AI_CAST:
             if(!o||o->type!=ACTOR){tell(L"请先选中一位演员，再打开 AI 排演。");break;}
@@ -837,7 +840,7 @@ static Vec dragRight,dragUp,dragHit;
 static int dragX,dragY;
 static void beginDrag(int x,int y){
     Object *o=selected();Surface *s=&app.viewport;
-    if(!o||o->type==STREET||o->type==GROUND||app.mode)return;
+    if(!o||o->type==STREET||(o->type==GROUND&&!o->appearance)||app.mode)return;
     if(carryProp(o)&&usesCargo(&app.project,o->id))return;
     if(o->type==ACTOR&&app.project.drama.count&&app.frame>=app.project.drama.beats[0].first)return;
     int u=(x-app.area.left)*s->w/(app.area.right-app.area.left);
@@ -845,7 +848,7 @@ static void beginDrag(int x,int y){
     if((U32)u>=(U32)s->w||(U32)v>=(U32)s->h||s->ids[v*s->w+u]!=o->id)return;
     float scale=(float)s->h/((float)(app.area.bottom-app.area.top)*s->focal*s->depth[v*s->w+u]);
     dragRight=mul(s->right,scale);dragUp=mul(s->up,scale);
-    if(carryProp(o)){
+    if(carryProp(o)||o->type==GROUND){
         Vec ray=add(s->forward,add(mul(s->right,(u+.5f-s->w*.5f)/s->focal),
             mul(s->up,(s->h*.5f-v-.5f)/s->focal)));
         dragHit=mul(ray,1/s->depth[v*s->w+u]);
@@ -859,7 +862,7 @@ static void moveDrag(int x,int y){
     if(!o)return;
     Pose a=atFrame(&before.obj[app.selected],app.frame);
     Vec delta=add(mul(dragRight,(float)(x-dragX)),mul(dragUp,(float)(dragY-y)));
-    if(carryProp(o)){
+    if(carryProp(o)||o->type==GROUND){
         // Intersect the cursor ray with the horizontal plane at the grab point.
         Vec ray=add(dragHit,delta);
         if(dragHit.z*dragHit.z>.0004f){
@@ -1129,6 +1132,10 @@ static BOOL localHaulTest(HWND w){
     dispatch(UNDO,0,0);
     if(p->drama.count!=1||!validProject(p))return FALSE;
     logLine(L"Carry set, mass, haul, overload, locked props and undo/redo PASS\r\n");
+    setup(p,0);resetEditor();dispatch(ADD+GROUND,0,0);paint();
+    if(!clickControl(w,HANDLE_WET)||!p->obj[0].appearance)return FALSE;
+    dispatch(UNDO,0,0);if(p->obj[0].appearance)return FALSE;
+    logLine(L"Wet ground material control and undo PASS\r\n");
     setup(p,0);insertObject(p,ACTOR,vec(0,0,0));insertObject(p,ACTOR,vec(0,1.5f,0));
     resetEditor();dispatch(CHOOSE,0,0);paint();
     if(shortcut('9',TRUE)!=LOCAL_BRACE||shortcut('0',TRUE)!=LOCAL_RECOVER)return FALSE;

@@ -235,7 +235,9 @@ BOOL continueShot(const Project *src,Project *dest){
             if(b->action==TEAM_LIFT&&sawAction(src,o->id,b,listener)){
                 const TeamLift *t=&src->routes[j].team;
                 WCHAR line[112];
-                wsprintfW(line,L"和%s合力从地面抬起 %d 号箱，已放稳在 %d 号工作台。",
+                wsprintfW(line,t->crossing.lower?L"和%s合抬 %d 号箱时打滑，已把箱子放回地面，未送到 %d 号工作台。":
+                    t->crossing.stride?L"和%s合抬 %d 号箱时打滑，补步站稳，已送到 %d 号工作台。":
+                    L"和%s合力从地面抬起 %d 号箱，已放稳在 %d 号工作台。",
                     src->drama.roles[findObject(src,t->peer)].name,b->target,t->bench);
                 retain(carry,src->drama.roles[findObject(src,b->actor)].name,line);
             }

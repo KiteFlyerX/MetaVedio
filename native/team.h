@@ -7,9 +7,21 @@
 #define RAIL_Z .173f
 #define TEAM_STAND .716f
 #define TEAM_ALIGNMENT 6.f
+#define TEAM_START 3.95f
+#define TEAM_FINISH 2.86f
+#define REBALANCE 1.70f
+typedef struct {
+    float travel,speed,pull,slide,impulse,step,dip;
+} Carrier;
+typedef struct {
+    Carrier carrier[2];
+    float box,speed;
+    int lower;
+} Tandem;
 typedef struct {
     float bottom,angle,force[2],support;
     float velocity,spin;
+    Tandem motion;
 } TeamState;
 static inline BOOL teamMember(const Beat *b,const Route *r,int id){
     return b&&r&&b->action==TEAM_LIFT&&(b->actor==id||r->team.peer==id);
@@ -22,6 +34,11 @@ static inline Vec pitchPoint(Vec v,float a){
     return vec(v.x,c*v.y-s*v.z,s*v.y+c*v.z);
 }
 float teamDuration(const TeamLift *t,int fps);
+int teamStrides(const TeamLift *t);
+void teamFooting(const Project *p,const Beat *b,Route *r);
+void tandemStep(const TeamLift *t,TeamState *q,float time,float dt);
+void tandemPose(const TeamLift *t,const Tandem *q,LoadPose *p,Vec path);
+float tandemOffset(const TeamLift *t,const Tandem *q,float phase);
 TeamState teamSample(const TeamLift *t,float phase);
 float teamProgress(const TeamLift *t,float phase);
 Pose teamActor(const Beat *b,const Route *r,int id,float phase);

@@ -400,6 +400,79 @@ static BOOL skidReadings(const Project *p,const WCHAR *path){
     if(ok)return finishFile(h,part,path,TRUE);
     CloseHandle(h);DeleteFileW(part);return FALSE;
 }
+static BOOL tandemReadings(const Project *p,const WCHAR *path){
+    WCHAR part[64];wsprintfW(part,L"%s.part",path);
+    HANDLE h=CreateFileW(part,GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
+    if(h==INVALID_HANDLE_VALUE)return FALSE;
+    const char header[]="frame,mass,zhou,lin,base,roll,slide0,slide1,pull0,pull1,state\r\n";
+    BOOL ok=writeAll(h,header,sizeof header-1);
+    const Beat *b=p->drama.beats+2;
+    const TeamLift *t=&p->routes[2].team;
+    for(int f=0;ok&&f<p->frames;f++){
+        float phase=beatPhase(b,f),time=phase*t->seconds;
+        TeamState q=teamSample(t,phase);
+        Carrier *c=q.motion.carrier;
+        int state=time<1.6f?0:time<TEAM_START?1:2;
+        if(t->crossing.stride&&time>=t->crossing.onset){
+            float age=time-t->crossing.onset;
+            state=q.motion.lower?5:age<.28f?3:age<REBALANCE?4:2;
+        }
+        if(time>TEAM_START&&q.support>0)state=t->crossing.lower?6:7;
+        WCHAR wide[150];char row[150];
+        int n=wsprintfW(wide,L"%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\r\n",f,rounded(t->mass),
+            rounded(q.force[0]),rounded(q.force[1]),rounded(1000*q.bottom),rounded(q.angle*10/DEG),
+            rounded(1000*c[0].slide),rounded(1000*c[1].slide),rounded(c[0].pull),rounded(c[1].pull),state);
+        for(int j=0;j<n;j++)row[j]=(char)wide[j];
+        ok=writeAll(h,row,(U32)n);
+    }
+    if(ok)return finishFile(h,part,path,TRUE);
+    CloseHandle(h);DeleteFileW(part);return FALSE;
+}
+BOOL tandemFilm(Surface *s,BOOL stills){
+    static Project p;
+    static const WCHAR *names[]={L"Tandem-dry",L"Tandem-catch",L"Tandem-lower"};
+    for(int k=0;k<COUNT(names);k++){
+        if(!castZhou(&p)||!castLin(&p))return FALSE;
+        p.obj[0].base=(Pose){vec(-1,-TEAM_STAND,0),0};
+        p.obj[1].base=(Pose){vec(-1,TEAM_STAND,0),180};
+        int box=insertObject(&p,CARGO,vec(-1,0,0));
+        p.obj[box].base.pose=24;
+        insertObject(&p,WORKBENCH,vec(1.2f,0,0));
+        for(int i=0;i<2;i++){
+            int a=insertObject(&p,GROUND,vec(0,i?.73f:-.61f,0));
+            p.obj[a].size=vec(.28f,.53f,1);
+            p.obj[a].color=0x968b7e;p.obj[a].appearance=i<k;
+        }
+        panel(&p,vec(0,0,-.10f),vec(16,12,.10f),0x968b7e);
+        panel(&p,vec(0,-3.6f,0),vec(14,.10f,5),0x728486);
+        workshop(&p);p.lightAngle=-38;
+        lstrcpyW(p.drama.direction,L"林舟和林夏合抬木箱，准备放上工作台，留意脚下。");
+        lstrcpyW(p.drama.roles[0].goal,L"搬到右侧工作台，失衡时先护住同伴和箱子。");
+        panel(&p,vec(4.55f,1,0),vec(.16f,11,5),0xb6b3a6);
+        panel(&p,vec(4.44f,1,0),vec(.05f,11,1.08f),0x536e70);
+        panel(&p,vec(4.4f,1,1.08f),vec(.06f,11,.05f),0x425254);
+        p.cam[0]=(Camera){.eye={-3.97f,-2.87f,1.93f},.yaw=-55,.pitch=-12,.fov=34};
+        p.cam[1]=(Camera){.eye={2.68f,2.21f,1.08f},.yaw=131,.pitch=-7,.fov=34};
+        WCHAR msg[224]={0},file[48],csv[48],avi[48];
+        if(k==1&&!saveProject(L"Tandem-stage.ehp",&p))return FALSE;
+        if(!planTeam(&p,0,0,0,0,FALSE,msg)){logLine(msg);return FALSE;}
+        TeamLift *t=&p.routes[2].team;
+        int start=p.drama.beats[2].first+rounded((k?t->crossing.onset:(t->seconds+TEAM_START-TEAM_FINISH)*.5f)*p.fps);
+        wsprintfW(msg,L"%s %d frames, stride %d, contact %d, floor %d\r\n",names[k],p.frames,
+            t->crossing.stride,start,t->crossing.lower);logLine(msg);
+        wsprintfW(file,L"%s.ehp",names[k]);wsprintfW(csv,L"%s.csv",names[k]);wsprintfW(avi,L"%s.avi",names[k]);
+        if(!saveProject(file,&p)||!tandemReadings(&p,csv))return FALSE;
+        if(stills){
+            int shots[]={0,start,start+6,start+10,start+17,start+32,start+56,p.frames-1};
+            if(!pairedStills(s,&p,names[k],shots,COUNT(shots)))return FALSE;
+        }else{
+            if((t->crossing.stride>0)!=(k>0)||t->crossing.lower!=(k==2))return FALSE;
+            if(!film(s,&p,file,avi,0))return FALSE;
+            logLine(L"Tandem project, force traces, AVI index and reverse seeks PASS\r\n");
+        }
+    }
+    return TRUE;
+}
 static BOOL skidScene(Project *p,int k){
     if(!castZhou(p)||!addCarrySet(p,0,0)||!castLin(p))return FALSE;
     p->obj[4].base=(Pose){vec(0,k==3?-1.62f:-.94f,0),0};

@@ -5,20 +5,26 @@
 // floor/bench impulses are allowed. Rebuild at fixed substeps on any seek.
 static const float gravity=9.81f,halfZ=.1225f,halfY=.152f;
 static const float inverseRadius2=78.0f; // 1 / (Ixx / mass) for the wooden case
-static const float startWalk=3.95f,endMargin=2.86f;
+static const float startWalk=TEAM_START,endMargin=TEAM_FINISH;
 static float smooth(float x){
     x=clamp(x,0,1);
     return x*x*x*(10+x*(6*x-15));
 }
 static float window(float s,float a,float b){return smooth((s-a)/(b-a));}
 static float distance(Vec d){return root(dot(d,d));}
-static int strides(const TeamLift *t){
+int teamStrides(const TeamLift *t){
     float arc=distance(t->bow)+TEAM_STAND*DEG*root(t->alignment*t->alignment);
     return maxI(2,(int)((distance(sub(t->end,t->start))+arc)/.224f+.999f));
 }
 float teamDuration(const TeamLift *t,int fps){
     float ratio=t->mass/(t->capacity[0]+t->capacity[1]);
-    float duration=startWalk+endMargin+strides(t)*(.53f+.23f*ratio);
+    int n=teamStrides(t);
+    float duration=startWalk+endMargin+n*(.53f+.23f*ratio);
+    if(t->crossing.stride){
+        int left=n-t->crossing.stride-1;
+        duration=t->crossing.onset+REBALANCE+endMargin;
+        if(!t->crossing.lower&&left)duration+=t->crossing.walk*left/n+.25f;
+    }
     return (float)(int)(duration*fps+.9999f)/fps;
 }
 // The helper's unloading pulse is independent of wetness of the short
@@ -28,16 +34,21 @@ static float yieldAt(const TeamLift *t,float s){
     float age=s-3.30f;
     return window(age,0,.056f)*(1-window(age,.082f,.178f));
 }
-static float drive(const TeamLift *t,int i,float time,float z,float speed,float angle,float omega){
+static float drive(const TeamLift *t,int i,float time,float z,const TeamState *q){
+    float speed=q->velocity,angle=q->angle,omega=q->spin;
     float left=t->seconds-time;
     float lag=i?.146f+.054f*clamp(1-t->capacity[1]/t->capacity[0],0,1):0;
     float take=window(time,1.28f+lag,1.64f+lag)*window(left,1.24f,1.61f);
     if(!take)return 0;
     // The late lifter catches up as both carriers match the lift speed.
     float follow=lag*(1-.90f*window(time,1.80f,2.52f));
-    float goal=.93f*window(time-follow,1.64f,3.08f)-.136f*(1-window(left,1.63f,2.63f));
-    float walk=clamp((time-startWalk)/(t->seconds-endMargin-startWalk),0,1);
-    float stride=2*PI*strides(t)*smooth(walk);
+    float goal=.93f*window(time-follow,1.64f,3.08f);
+    goal-=q->motion.carrier[i].dip;
+    if(t->crossing.lower)goal=(goal+.008f)*window(left,1.68f,3.64f)-.008f;
+    else goal-=.136f*(1-window(left,1.63f,2.63f));
+    float walk=t->crossing.stride?teamProgress(t,time/t->seconds):
+        window(time,startWalk,t->seconds-endMargin);
+    float stride=2*PI*teamStrides(t)*walk;
     goal-=.004f*(1-cosine(2*stride));
     float side=i?1.f:-1.f;
     float h=RAIL_Z-halfZ;
@@ -55,11 +66,12 @@ static float drive(const TeamLift *t,int i,float time,float z,float speed,float 
     return take*clamp(.5f*t->mass*accel*response+catchUp,0,limit);
 }
 static void integrate(const TeamLift *t,TeamState *q,float s,float dt){
+    if(t->crossing.stride)tandemStep(t,q,s,dt);
     float a=q->angle,c=cosine(a),sn=sine(a);
     float z=q->bottom+halfZ*c;
     float torque=0,force=0;
     for(int i=0;i<2;i++){
-        float f=drive(t,i,s,z,q->velocity,a,q->spin);
+        float f=drive(t,i,s,z,q);
         q->force[i]=f;force+=f;
         torque+=f*((i?RAIL_Y:-RAIL_Y)*c-(RAIL_Z-halfZ)*sn);
     }
@@ -68,7 +80,7 @@ static void integrate(const TeamLift *t,TeamState *q,float s,float dt){
     z+=dt*q->velocity;
     a+=dt*q->spin;
     sn=sine(a);c=cosine(a);
-    float surface=s<t->seconds-endMargin?0:.8f;
+    float surface=t->crossing.lower||s<t->seconds-endMargin?0:.8f;
     float edge=halfY*(sn<0?-sn:sn);
     float gap=z-halfZ*c-edge-surface;
     q->support=0;
@@ -106,8 +118,8 @@ static TeamState solve(const TeamLift *t,float seconds,BOOL *valid){
             // Reserve 4 cm of clearance above the table for the traverse.
             float rim=q.bottom-halfY*root(sine(q.angle)*sine(q.angle));
             if(!(q.angle>=-.32f&&q.angle<=.32f&&rim>-.0001f)||
-               (s>=startWalk&&s<=t->seconds-endMargin&&rim<.84f)){
-
+               (!t->crossing.lower&&s>=startWalk&&s<=t->seconds-endMargin&&rim<.84f&&
+                (!t->crossing.stride||s<t->crossing.onset||s>t->crossing.onset+REBALANCE))){
                 *valid=FALSE;break;
             }
         }
@@ -119,21 +131,27 @@ BOOL teamPossible(const TeamLift *t){
     BOOL ok=TRUE;
     TeamState q=solve(t,t->seconds,&ok);
 
-    return ok&&q.support>0&&q.angle==0&&q.bottom>.7999f&&q.bottom<.8001f;
+    return ok&&q.support>0&&q.angle==0&&q.motion.lower==t->crossing.lower&&
+        (t->crossing.lower?q.bottom==0:q.bottom>.7999f&&q.bottom<.8001f);
 }
 TeamState teamSample(const TeamLift *t,float phase){
     // Cloth, limbs and cameras request the same substeps many times.
     // Cache one short trajectory, keyed only by solver inputs. A worker
     // contending with the preview can replay locally without waiting.
-    static TeamState trace[20*HZ+1];
+    static TeamState trace[22*HZ+1];
     static TeamLift key;
     static LONG busy;
     static int through;
     float seconds=clamp(phase,0,1)*t->seconds;
     if(seconds<=1)return (TeamState){.support=t->mass*gravity};
-    if(seconds>20||InterlockedCompareExchange(&busy,1,0))return solve(t,seconds,NULL);
+    if(seconds>22||InterlockedCompareExchange(&busy,1,0))return solve(t,seconds,NULL);
     if(!through||key.seconds!=t->seconds||key.challenge!=t->challenge||key.mass!=t->mass||
-       key.capacity[0]!=t->capacity[0]||key.capacity[1]!=t->capacity[1]||strides(&key)!=strides(t)){
+       key.capacity[0]!=t->capacity[0]||key.capacity[1]!=t->capacity[1]||teamStrides(&key)!=teamStrides(t)||
+       key.crossing.stride!=t->crossing.stride||(t->crossing.stride&&
+       (key.crossing.lower!=t->crossing.lower||key.crossing.onset!=t->crossing.onset||
+        key.crossing.speed!=t->crossing.speed||key.crossing.walk!=t->crossing.walk||
+        key.crossing.friction[0]!=t->crossing.friction[0]||key.crossing.friction[1]!=t->crossing.friction[1]||
+        distance(sub(key.end,key.start))!=distance(sub(t->end,t->start))))){
         key=*t;through=HZ;trace[HZ]=(TeamState){.support=t->mass*gravity};
     }
     float step=1.f/HZ;
@@ -152,6 +170,16 @@ TeamState teamSample(const TeamLift *t,float phase){
 }
 float teamProgress(const TeamLift *t,float phase){
     if(phase<=0)return 0; // docking is planned before the bench is chosen
+    if(t->crossing.stride){
+        float time=clamp(phase,0,1)*t->seconds;
+        float age=time-t->crossing.onset;
+        if(age<0)return window(time,startWalk,startWalk+t->crossing.walk);
+        int k=t->crossing.stride,n=teamStrides(t);
+        if(age<REBALANCE)return (k+window(age,0,1.04f))/n;
+        if(t->crossing.lower||k+1==n)return (float)(k+1)/n;
+        float u=window(time,t->crossing.onset+REBALANCE,t->seconds-endMargin);
+        return (k+1+(n-k-1)*u)/n;
+    }
     if(phase>=1)return 1;
     return window(phase*t->seconds,startWalk,t->seconds-endMargin);
 }
@@ -160,7 +188,9 @@ Vec teamCenter(const TeamLift *t,float u){
 }
 Vec teamBase(const TeamLift *t,float phase){
     Vec p=teamCenter(t,teamProgress(t,phase));
-    p.z+=teamSample(t,phase).bottom;
+    TeamState q=teamSample(t,phase);
+    if(t->crossing.stride)p=add(p,mul(sub(t->end,t->start),tandemOffset(t,&q.motion,phase)));
+    p.z+=q.bottom;
     return p;
 }
 Pose teamActor(const Beat *b,const Route *r,int id,float phase){
@@ -174,7 +204,7 @@ Pose teamActor(const Beat *b,const Route *r,int id,float phase){
     return a;
 }
 static void footwork(const TeamLift *t,LoadPose *p,Vec path,Vec bow){
-    int n=strides(t);
+    int n=teamStrides(t);
     float progress=teamProgress(t,p->phase),s=n*progress;
     if(s<=0||s>=n)return;
     int k=(int)s;
@@ -221,8 +251,17 @@ LoadPose teamLoad(const Beat *b,const Route *r,int peer,float phase){
     float yaw=b->from.angle+t->alignment*teamProgress(t,phase);
     Vec path=turn(sub(t->end,t->start),-yaw),bow=turn(t->bow,-yaw);
     if(peer){path=mul(path,-1);bow=mul(bow,-1);}
-    float duration=t->seconds-endMargin-startWalk;
-    float u=clamp((s-startWalk)/duration,0,1);
+    float start=startWalk,duration=t->seconds-endMargin-startWalk;
+    if(t->crossing.stride){
+        duration=t->crossing.walk;
+        if(s>=t->crossing.onset+REBALANCE){
+            start=t->crossing.onset+REBALANCE;
+            duration=t->seconds-endMargin-start;
+            path=mul(path,duration>.1f?1-teamProgress(t,start/t->seconds):0);
+            if(duration<.1f)duration=1;
+        }
+    }
+    float u=clamp((s-start)/duration,0,1);
     float acceleration=60*u*(1-u)*(1-2*u)/(duration*duration);
     p.reaction=mul(path,-.5f*t->mass*acceleration);
     if(t->alignment){
@@ -231,7 +270,13 @@ LoadPose teamLoad(const Beat *b,const Route *r,int peer,float phase){
         p.reaction=add(p.reaction,mul(bow,-.5f*t->mass*curve));
     }
     p.reaction.z=-p.force;
-    footwork(t,&p,path,bow);
+    if(t->crossing.stride&&s>=t->crossing.onset&&s<t->crossing.onset+REBALANCE)
+        tandemPose(t,&q.motion,&p,path);
+    else{
+        if(t->crossing.stride&&s>=t->crossing.onset)
+            path=turn(sub(t->end,t->start),-yaw+(peer?180:0));
+        footwork(t,&p,path,bow);
+    }
     return p;
 }
 BOOL teamDynamicsTests(void){

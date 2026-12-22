@@ -17,6 +17,7 @@ typedef struct {
     float footTurn[2];
     float tilt,slip,gripBias,recoil;
     float pitch; // rotation about the local transverse rail
+    float sway,brace,alarm; // lateral pelvis offset, torso roll, protective reflex
     int partner;
 } LoadPose;
 static inline BOOL sharedGrip(const LoadPose *p){return p->haul&&p->haul->action==TEAM_LIFT;}

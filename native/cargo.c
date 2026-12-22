@@ -117,6 +117,7 @@ BOOL validHaul(const Project *p,int j){
     for(int k=j-1;k>=0;k--){
         const Beat *prev=p->drama.beats+k;
         if(prev->action==TEAM_LIFT&&prev->target==b->target){
+            if(p->routes[k].team.crossing.lower)return FALSE;
             old.position=add(p->routes[k].team.end,vec(0,0,.80f));
             old.angle=p->obj[findObject(p,p->routes[k].team.bench)].base.angle;
             break;
@@ -382,6 +383,13 @@ BOOL validTeam(const Project *p,int j){
            (walk->action!=APPROACH&&walk->action!=FACE_ACTOR)||walk->actor!=id||
            walk->last+1!=walk[1].first||!closePose(walk->to,teamActor(b,r,id,0)))return FALSE;
     }
+    Route expected=*r;
+    teamFooting(p,b,&expected);
+    const TeamLift *e=&expected.team;
+    if(e->crossing.stride!=t->crossing.stride||e->crossing.lower!=t->crossing.lower||
+       e->crossing.friction[0]!=t->crossing.friction[0]||e->crossing.friction[1]!=t->crossing.friction[1]||
+       e->crossing.onset!=t->crossing.onset||e->crossing.speed!=t->crossing.speed||
+       e->crossing.walk!=t->crossing.walk)return FALSE;
     return closePose(b->from,teamActor(b,r,b->actor,0))&&closePose(b->to,teamActor(b,r,b->actor,1))&&
         t->seconds==(float)(b->last-b->first)/p->fps&&t->seconds==teamDuration(t,p->fps)&&teamPossible(t);
 }
@@ -446,6 +454,7 @@ static BOOL scheduleTeam(Project *p,int lead,int peerId,int cargoId,int frame,BO
         if(gap>=best||gap<=.25f||benchOccupied(p,o->base.position,frame-1))continue;
         t->bench=o->id;t->end=o->base.position;t->alignment=angle;
         t->bow=cornerOffset(t,o->base.angle);
+        teamFooting(p,&b,&r);
         t->seconds=teamDuration(t,p->fps);
         b.last=frame+(int)(t->seconds*p->fps+.5f);
         b.to=teamActor(&b,&r,b.actor,1);

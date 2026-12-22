@@ -242,6 +242,17 @@ BOOL teamClear(const Project *p,int j){
         if(!teamPassage(p,b,t->alignment?r:NULL,actor,b->target,peer,start,end.position,t->alignment?7:1))return FALSE;
     }
     int actor=findObject(p,b->actor);
+    if(t->crossing.stride){
+        // Both rails can dip below a tabletop during the protective step.
+        // Check its whole swept interval including an overshoot allowance.
+        int n=teamStrides(t),k=t->crossing.stride;
+        Pose low=box;
+        low.position=teamCenter(t,(float)k/n);
+        Vec edge=teamCenter(t,(k+1.28f)/n);
+        if(!teamPassage(p,b,NULL,actor,b->target,t->peer,low,edge,2))return FALSE;
+        if(t->crossing.lower)return teamPassage(p,b,NULL,actor,b->target,t->peer,box,t->start,2)&&
+            teamPassage(p,b,NULL,actor,b->target,t->peer,box,low.position,3);
+    }
     return teamPassage(p,b,NULL,actor,b->target,t->peer,box,t->start,2)&&
            teamPassage(p,b,t->alignment?r:NULL,actor,b->target,t->peer,box,t->end,t->alignment?6:3);
 }

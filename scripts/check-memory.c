@@ -15,11 +15,12 @@ int main(int argc,char **argv){
     int loads=argc==2&&!strcmp(argv[1],"--loads");
     int slip=argc==2&&!strcmp(argv[1],"--slip");
     int skid=argc==2&&!strcmp(argv[1],"--skid");
+    int tandem=argc==2&&!strcmp(argv[1],"--tandem");
     int brace=argc==2&&!strcmp(argv[1],"--brace");
     int team=argc==2&&!strcmp(argv[1],"--team");
     int haul=argc==2&&!strcmp(argv[1],"--haul");
-    if(argc>1&&!movement&&!reach&&!loads&&!haul&&!slip&&!team&&!brace&&!skid){
-        fprintf(stderr,"Usage: check-memory.exe [--movement | --reach | --loads | --haul | --slip | --team | --brace | --skid]\n");
+    if(argc>1&&!movement&&!reach&&!loads&&!haul&&!slip&&!team&&!brace&&!skid&&!tandem){
+        fprintf(stderr,"Usage: check-memory.exe [--movement | --reach | --loads | --haul | --slip | --team | --brace | --skid | --tandem]\n");
         return 2;
     }
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits={0};
@@ -31,6 +32,7 @@ int main(int argc,char **argv){
     WCHAR lift[]=L"ElectronicHollywood.exe --loads";
     WCHAR drop[]=L"ElectronicHollywood.exe --slip";
     WCHAR stumble[]=L"ElectronicHollywood.exe --skid";
+    WCHAR paired[]=L"ElectronicHollywood.exe --tandem";
     WCHAR steady[]=L"ElectronicHollywood.exe --brace";
     WCHAR pair[]=L"ElectronicHollywood.exe --team";
     WCHAR moveBox[]=L"ElectronicHollywood.exe --haul";
@@ -47,7 +49,7 @@ int main(int argc,char **argv){
     startup.cb=sizeof startup;
     startup.dwFlags=STARTF_USESHOWWINDOW;
     startup.wShowWindow=SW_HIDE;
-    if(!CreateProcessW(L".\\ElectronicHollywood.exe",skid?stumble:brace?steady:team?pair:slip?drop:haul?moveBox:loads?lift:reach?shoulder:movement?take:fit,NULL,NULL,TRUE,0,NULL,NULL,&startup,&child))
+    if(!CreateProcessW(L".\\ElectronicHollywood.exe",tandem?paired:skid?stumble:brace?steady:team?pair:slip?drop:haul?moveBox:loads?lift:reach?shoulder:movement?take:fit,NULL,NULL,TRUE,0,NULL,NULL,&startup,&child))
         return failed("CreateProcess");
     CloseHandle(child.hThread);
     if(WaitForSingleObject(child.hProcess,INFINITE)!=WAIT_OBJECT_0||
@@ -57,6 +59,6 @@ int main(int argc,char **argv){
         return failed("QueryInformationJobObject");
     CloseHandle(job);
     printf("%s exit %lu, per-process commit limit %zu bytes, largest process peak %zu bytes\n",
-        skid?"skid":brace?"brace":team?"team":slip?"slip":haul?"haul":loads?"loads":reach?"reach":movement?"movement":"fit",status,limits.ProcessMemoryLimit,limits.PeakProcessMemoryUsed);
+        tandem?"tandem":skid?"skid":brace?"brace":team?"team":slip?"slip":haul?"haul":loads?"loads":reach?"reach":movement?"movement":"fit",status,limits.ProcessMemoryLimit,limits.PeakProcessMemoryUsed);
     return status||!limits.PeakProcessMemoryUsed||limits.PeakProcessMemoryUsed>limits.ProcessMemoryLimit;
 }

@@ -18,6 +18,7 @@ BOOL slipFilm(Surface *s);
 BOOL teamFilm(Surface *s,BOOL stills);
 BOOL braceFilm(Surface *s,BOOL stills);
 BOOL skidFilm(Surface *s,BOOL stills);
+BOOL tandemFilm(Surface *s,BOOL stills);
 BOOL loadTests(void);
 int loadMovies(Surface *s);
 int reachTest(void);
@@ -493,6 +494,87 @@ static int checkTeam(int fps,float angle,BOOL challenge){
     copy=p;copy.routes[4].team.mass=1;CHECK(!validProject(&copy));
     copy=p;insertObject(&copy,BOX,b->to.position);CHECK(!validProject(&copy));
     logLine(L"Team pickup, paired wrists, planted feet, load transfer and shot continuity PASS\r\n");
+    return 0;
+}
+static int checkTandem(int fps,float yaw,int wet,int stride){
+    static StudyPose study;
+    static Observation seen;
+    static WCHAR request[REQUEST_CHARS];
+    setup(&p,0);p.fps=fps;p.frames=p.cut=p.fog=p.night=1;
+    for(int i=0;i<2;i++){
+        insertObject(&p,ACTOR,turn(vec(-1,i?TEAM_STAND:-TEAM_STAND,0),yaw));
+        p.obj[i].appearance=i;p.obj[i].base.angle=yaw+180*i;
+    }
+    insertObject(&p,CARGO,turn(vec(-1,0,0),yaw));p.obj[2].base.pose=24;
+    insertObject(&p,WORKBENCH,turn(vec(1.2f,0,0),yaw));
+    p.obj[2].base.angle=p.obj[3].base.angle=yaw;
+    for(int i=0;i<2;i++){
+        int patch=insertObject(&p,GROUND,turn(vec(.22f*(stride-4),i?.73f:-.61f,0),yaw));
+        p.obj[patch].appearance=(wet>>i)&1;
+        p.obj[patch].size=vec(.28f,.53f,1);p.obj[patch].base.angle=yaw+11;
+    }
+    WCHAR msg[224]={0};
+    if(!planTeam(&p,0,0,0,0,FALSE,msg)){logLine(msg);return 1;}
+    const Beat *b=p.drama.beats+2;
+    const Route *r=p.routes+2;
+    const TeamLift *t=&r->team;
+    CHECK(validProject(&p)&&t->crossing.stride==(wet?stride:0)&&t->crossing.lower==(wet==3));
+    BOOL planted[2][2]={0};
+    Vec previous[2][2]={0};
+    float slip[2]={0},pull[2]={0},closest=1,worst=0;
+    for(int f=b->first;f<=b->last;f++){
+        float u=beatPhase(b,f);
+        TeamState q=teamSample(t,u);
+        Vec box=placedCargo(&p,p.obj+2,f).position;
+        CHECK(q.bottom>=-.0001f&&q.angle>=-.32f&&q.angle<=.32f);
+        for(int i=0;i<2;i++){
+            Pose a=stagePose(&p,p.obj+i,f,NULL);
+            Rig rig={0};rig.cs=1;rig.shape=&p.profiles[i].shape;rig.action=b;rig.route=r;
+            rig.expression=expressionAt(&p,i,f,a,b);
+            capturePose(&rig,p.obj+i,a,f,fps,&study);
+            const LoadPose *load=&study.motion.load;
+            const Carrier *c=q.motion.carrier+i;
+            CHECK(c->slide>=slip[i]&&c->slide<.25f);slip[i]=c->slide;
+            if(c->pull>pull[i])pull[i]=c->pull;
+            CHECK(nearPoint(box,add(a.position,turn(load->prop,a.angle)),.0002f));
+            for(int j=0;j<2;j++){
+                const LegPose *leg=study.motion.leg+j;
+                Vec foot=add(a.position,turn(leg->sole,a.angle));
+                if(planted[i][j]&&leg->flight==0){
+                    BOOL sliding=(wet&(1<<i))&&j!=i&&c->slide>0&&u*t->seconds<t->crossing.onset+.30f;
+                    CHECK(nearPoint(foot,previous[i][j],sliding?.04f:.0002f));
+                }
+                planted[i][j]=leg->flight==0;previous[i][j]=foot;
+                if(load->reach<.99999f)continue;
+                Vec wrist=study.arm[j].wrist,elbow=study.arm[j].elbow;
+                Vec miss=sub(wrist,loadWrist(load,j?1:-1));
+                if(dot(miss,miss)>worst)worst=dot(miss,miss);
+                Vec fore=sub(wrist,elbow),v=sub(leg->knee,elbow);
+                Vec d=sub(v,mul(fore,clamp(dot(v,fore)/dot(fore,fore),0,1)));
+                if(dot(d,d)<closest)closest=dot(d,d);
+            }
+            CHECK(planted[i][0]||planted[i][1]);
+        }
+    }
+    wsprintfW(msg,L"Tandem %d fps wet %d stride %d, slide %d/%d mm, pull %d/%d N, wrist %d um, knee %d mm\r\n",
+        fps,wet,stride,(int)(1000*slip[0]),(int)(1000*slip[1]),(int)pull[0],(int)pull[1],
+        (int)(1e6f*root(worst)),(int)(1000*root(closest)));logLine(msg);
+    CHECK(worst<.0002f*.0002f&&closest>.11f*.11f);
+    for(int i=0;i<2;i++)CHECK((wet&(1<<i))?slip[i]>.045f:slip[i]==0);
+    if(wet==1||wet==2)CHECK(pull[wet==1]>55);
+    CHECK(continueShot(&p,&copy));
+    Vec end=t->crossing.lower?teamCenter(t,(float)(stride+1)/teamStrides(t)):add(t->end,vec(0,0,.8f));
+    CHECK(nearPoint(copy.obj[2].base.position,end,.0001f));
+    if(wet){
+        CHECK(contains(copy.prior[0].notes,t->crossing.lower?L"放回地面":L"补步"));
+        observeScene(&p,1,p.frames,&seen);CHECK(makeRequest(&p,&seen,L"test",request));
+        CHECK(contains(request,t->crossing.lower?L"\\\"delivered\\\":false":L"\\\"recovered\\\":true"));
+        copy=p;copy.routes[2].team.crossing.lower^=1;CHECK(!validProject(&copy));
+        copy=p;copy.routes[2].team.crossing.speed+=.01f;CHECK(!validProject(&copy));
+        copy=p;copy.obj[4].appearance=copy.obj[5].appearance=0;CHECK(!validProject(&copy));
+        copy=p;int block=insertObject(&copy,BOX,teamCenter(t,(stride+.5f)/teamStrides(t)));
+        copy.obj[block].size=vec(.12f,.12f,.6f);CHECK(!validProject(&copy));
+    }
     return 0;
 }
 static int checkWitness(void){
@@ -1267,9 +1349,14 @@ int tests(void){
     CHECK(checkTeam(24,0,TRUE)==0);
     CHECK(checkTeam(25,37,FALSE)==0);
     CHECK(checkTeam(30,-90,TRUE)==0);
+    CHECK(checkTandem(24,0,0,4)==0);
+    CHECK(checkTandem(24,0,1,4)==0);
+    CHECK(checkTandem(25,37,2,3)==0);
+    CHECK(checkTandem(30,-90,3,4)==0);
     logLine(L"Wet grip, recovery, impact, planted retreat, final pose and continuity PASS\r\n");
     CHECK(checkHaul()==0);
     if(argument(L"--haul"))return haulFilm(&s)?0:1;
+    if(argument(L"--tandem")||argument(L"--tandem-preview"))return tandemFilm(&s,argument(L"--tandem-preview"))?0:1;
     if(argument(L"--slip"))return slipFilm(&s)?0:1;
     if(argument(L"--team")||argument(L"--team-preview"))return teamFilm(&s,argument(L"--team-preview"))?0:1;
     if(argument(L"--brace")||argument(L"--brace-preview"))return braceFilm(&s,argument(L"--brace-preview"))?0:1;

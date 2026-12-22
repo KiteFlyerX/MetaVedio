@@ -212,6 +212,8 @@ static void carrySteps(BodyMotion *m){
     m->center.y+=.022f*transfer-clamp(p->reaction.y*.00048f,-.021f,.021f);
     m->center.x+=.039f*p->slip*p->reach-.029f*p->recoil;
     m->bank=-.032f*transfer+.00054f*p->reaction.x-.093f*p->slip*p->reach;
+    m->center.x+=p->sway;
+    m->bank+=p->brace;
     m->twist=p->twist+.023f*transfer;
     m->effort=p->effort;
 }

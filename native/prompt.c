@@ -154,7 +154,11 @@ BOOL makeRequest(const Project *p,const Observation *s,const WCHAR *model,WCHAR 
                 const TeamLift *t=&p->routes[i].team;
                 append(&data,L",\"partner\":");number(&data,t->peer);
                 append(&data,L",\"bench_id\":");number(&data,t->bench);
-                append(&data,L",\"delivered\":true");
+                if(t->crossing.stride){
+                    append(&data,L",\"slippery_step\":");number(&data,t->crossing.stride);
+                    append(&data,t->crossing.lower?L",\"set_down_on_floor\":true":L",\"recovered\":true");
+                }
+                append(&data,t->crossing.lower?L",\"delivered\":false":L",\"delivered\":true");
             }
             if(b->action==OFFER_LIFT||b->action==OFFER_SPOT){
                 append(&data,L",\"invited_actor\":");number(&data,p->reactions[i].next);

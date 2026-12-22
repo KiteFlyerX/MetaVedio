@@ -105,6 +105,7 @@ static void objects(int bottom){
         WCHAR str[80];
         const WCHAR *name=app.project.drama.roles[i].name;
         if(o->type==ACTOR&&*name)wsprintfW(str,L"AI   %s",name);
+        else if(o->type==GROUND&&o->appearance)wsprintfW(str,L"湿滑地面  %02d",o->id);
         else wsprintfW(str,L"%s  %02d",typeName[o->type],o->id);
         label(41,y,103,30,str,i==app.selected?GREEN:TEXT_MAIN,app.regular,0);
         if(o->count)label(145,y,26,30,L"◆",GOLD,app.small,1);
@@ -179,7 +180,15 @@ static void properties(int bottom){
                 const Beat *b=speakingAt(p,app.frame);
                 const WCHAR *state=seatAt(p,o->id,app.frame)?L"就座中":L"等待";
                 if(b&&b->actor==o->id)state=b->action==STAY&&*b->line?L"说话":actionLabel(b->action);
-                if(b&&teamMember(b,p->routes+(b-p->drama.beats),o->id))state=actionLabel(TEAM_LIFT);
+                if(b&&teamMember(b,p->routes+(b-p->drama.beats),o->id)){
+                    const TeamLift *t=&p->routes[b-p->drama.beats].team;
+                    float age=beatPhase(b,app.frame)*t->seconds-t->crossing.onset;
+                    state=actionLabel(TEAM_LIFT);
+                    if(t->crossing.stride&&age>=0){
+                        if(t->crossing.lower&&age>.30f)state=L"放回地面";
+                        else if(age<REBALANCE)state=age<.30f?L"失衡":L"补步";
+                    }
+                }
                 if(b&&skidPeer(b,p->routes+(b-p->drama.beats),o->id))
                     state=p->routes[b-p->drama.beats].carry.skid.assist?L"接应":L"观察";
                 if(braceMember(b,o->id)&&o->id==b->target)
@@ -194,6 +203,11 @@ static void properties(int bottom){
             if(actor>=0)wsprintfW(info,L"已占用    %s",p->drama.roles[actor].name);
             else lstrcpyW(info,o->count?L"移动道具 · 不可入座":L"空位 · 可供演员入座");
             label(x,y+237,209,28,info,GREEN,app.regular,0);
+        }
+        if(o->type==GROUND){
+            if(!o->count)button(x+110,y+206,100,27,o->appearance?L"湿滑 · 擦干":L"干燥 · 打湿",HANDLE_WET,o->appearance);
+            label(x,y+237,210,28,o->count?L"仅静态地面参与合抬摩擦计算":
+                o->appearance?L"拖至合抬落脚处，可调宽度和深度":L"打湿后可影响直线横移合抬",MUTED,app.small,0);
         }
         keyTools(x,y+270);
         button(x,y+305,100,27,L"复制对象",DUPLICATE,0);

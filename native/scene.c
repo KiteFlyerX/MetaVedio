@@ -309,6 +309,10 @@ void actorCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int frame){
                 e->pitch=-.19f*watch+.096f*load->lift;
                 e->gazeZ=-2.9f*watch;
                 e->brow+=clamp(2*load->pitch,-.13f,.19f);
+                e->brow+=.32f*load->alarm;
+                e->inhalation+=.34f*load->alarm;
+                e->roll-=.55f*load->brace;
+                e->yaw-=.54f*load->brace;
             }
             e->pitch-=watch*(.50f-.115f*load->lift);
             e->brow+=.28f*load->recoil;
@@ -518,7 +522,10 @@ static void drawScene(Surface *s,const Project *p,int frame,int which,int w,int 
             }
             case WORKBENCH:sceneProp(&r,WORKBENCH);break;
             case BOX:box(&r,vec(0,0,.5f),vec(1,1,1),o->color,PLASTER);break;
-            case GROUND:box(&r,vec(0,0,-.025f),vec(1,1,.05f),o->color,STONE);break;
+        case GROUND:
+            box(&r,vec(0,0,-.025f),vec(1,1,.05f),o->color,STONE);
+            if(o->appearance)box(&r,vec(0,0,.0006f),vec(1,1,.0012f),0x627478|METAL,TILE);
+            break;
             case COLUMN:rod(&r,vec(0,0,0),vec(0,0,1),.5f,.5f,o->color,PLASTER,32);break;
         }
         s->makeup=r.makeup;
