@@ -434,6 +434,10 @@ static void localHaul(Project *p,const Object *o,int id){
         b->first,b->last,dropped(r)?L"右手打滑，箱子落地，演员退开。":r->cushion?L"演员补握后把箱子搬到了空台。":r->carry.mass>r->carry.capacity?
         L"搬运箱过重，演员尝试后放弃，箱子留在原台。":L"演员将搬运箱移至空台。");
 }
+static int selectedLift(int id,BOOL shift){
+    if(id==LOCAL_YIELD)return shift?TEAM_INDEPENDENT:TEAM_YIELD;
+    return shift?TEAM_CAUTIOUS:TEAM_NORMAL;
+}
 static void edit(int id){
     Project *p=&app.project;
     Camera *c=&p->cam[activeCam()];
@@ -537,8 +541,7 @@ static void edit(int id){
             int first=app.frame;
             if(p->drama.count)first=maxI(first,p->drama.beats[p->drama.count-1].last+1);
             WCHAR msg[200]={0};
-            BOOL shift=GetKeyState(VK_SHIFT)<0;
-            int strategy=id==LOCAL_YIELD?(shift?TEAM_INDEPENDENT:TEAM_YIELD):shift?TEAM_CAUTIOUS:TEAM_NORMAL;
+            int strategy=selectedLift(id,GetKeyState(VK_SHIFT)<0);
             if(!planTeam(p,app.selected,0,0,first,strategy,msg)){tell(msg);break;}
             const Beat *b=&p->drama.beats[p->drama.count-1];
             app.frame=first;
@@ -549,7 +552,7 @@ static void edit(int id){
                 t->crossing.knees?L"放稳箱子，失衡者自己撑地起身。":
                 t->crossing.lower?L"两人失衡，把箱子放回地面。":
                 t->crossing.stride?L"踩滑后补步站稳，送到空台。":
-                id==LOCAL_YIELD?L"同伴短暂松力，两人重新扶稳。":L"两人共同搬到空台。");
+                strategy==TEAM_YIELD?L"同伴短暂松力，两人重新扶稳。":L"两人共同搬到空台。");
             break;
         }
         case LOCAL_WITNESS:
@@ -959,8 +962,12 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             if(app.studying)action((short)HIWORD(wp)>0?STUDY_IN:STUDY_OUT,0,0);
             else action((short)HIWORD(wp)>0?LESS+FOV:MORE+FOV,0,0);
             return 0;
+        case WM_KEYUP:
+            if(wp==VK_SHIFT)InvalidateRect(hwnd,NULL,FALSE);
+            return 0;
         case WM_KEYDOWN:
             if(modal)return 0;
+            if(wp==VK_SHIFT){if(!(lp&(1L<<30)))InvalidateRect(hwnd,NULL,FALSE);return 0;}
             if(!(lp&(1L<<30))||wp==VK_LEFT||wp==VK_RIGHT)action(shortcut(wp,GetKeyState(VK_CONTROL)&0x8000),0,0);
             return 0;
         case WM_CLOSE:
@@ -1127,6 +1134,8 @@ static BOOL localHaulTest(HWND w){
     dispatch(CHOOSE+viewer,0,0);paint();
     if(!clickControl(w,LOCAL_WITNESS)||p->drama.count!=2||p->drama.beats[1].action!=APPROACH)return FALSE;
     if(shortcut('7',TRUE)!=LOCAL_TEAM||shortcut('8',TRUE)!=LOCAL_YIELD)return FALSE;
+    if(selectedLift(shortcut('7',TRUE),TRUE)!=TEAM_CAUTIOUS||
+       selectedLift(shortcut('8',TRUE),TRUE)!=TEAM_INDEPENDENT)return FALSE;
     dispatch(CHOOSE,0,0);paint();
     if(!clickControl(w,LOCAL_TEAM)||p->drama.count!=5||!validProject(p)||p->routes[4].team.strategy!=TEAM_NORMAL)return FALSE;
     dispatch(UNDO,0,0);paint();

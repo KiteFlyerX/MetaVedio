@@ -351,8 +351,11 @@ static void timeline(int y){
             if(h>.799f&&h<.801f)tableBox=TRUE;
         }
         if(floorBox){
-            button(left,y+9,step-6,29,compact?L"双人合抬":L"双人合抬 Ctrl+7",LOCAL_TEAM,1);
-            button(left+step,y+9,step-6,29,compact?L"中途松力":L"中途松力 Ctrl+8",LOCAL_YIELD,1);
+            BOOL shift=GetKeyState(VK_SHIFT)<0;
+            const WCHAR *lift=shift?L"谨慎合抬":compact?L"双人合抬":L"双人合抬 Ctrl+7";
+            const WCHAR *recover=shift?L"各自起身":compact?L"中途松力":L"中途松力 Ctrl+8";
+            button(left,y+9,step-6,29,lift,LOCAL_TEAM,1);
+            button(left+step,y+9,step-6,29,recover,LOCAL_YIELD,1);
         }else if(tableBox){
             button(left,y+9,step-6,29,compact?L"打滑接应":L"打滑接应 Ctrl+G",LOCAL_SKID,1);
             button(left+step,y+9,step-6,29,compact?L"独自打滑":L"独自打滑 Ctrl+J",LOCAL_ALONE,0);
