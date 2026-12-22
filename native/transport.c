@@ -138,7 +138,8 @@ static BOOL film(Surface *s,Project *p,const WCHAR *project,const WCHAR *path,in
     static Movie movie;
     if(!openMovie(&movie,path,p,WIDTH,HEIGHT))return FALSE;
     int last=p->frames-1;
-    int beats=p->drama.count,action=p->drama.beats[beats-1].action;
+    // A crossing can be keyed entirely by the director, with no AI beats.
+    int beats=p->drama.count,action=beats?p->drama.beats[beats-1].action:0;
     int probe[]={last,last/2,last/4,3*last/4,0};
     U32 hashes[COUNT(probe)]={0};
     for(int f=0;f<=last;f++){
@@ -155,7 +156,7 @@ static BOOL film(Surface *s,Project *p,const WCHAR *project,const WCHAR *path,in
     if(!checkMovie(path,WIDTH,HEIGHT,p->fps,p->frames))return FALSE;
     clearTextureCache();
     if(!loadProject(project,p)||!validProject(p)||p->frames!=last+1||
-       p->drama.count!=beats||p->drama.beats[beats-1].action!=action)return FALSE;
+       p->drama.count!=beats||(beats&&p->drama.beats[beats-1].action!=action))return FALSE;
     for(int j=0;j<COUNT(probe);j++){
         loadFilmFrame(s,p,probe[j],lens);
         if(hashes[j]!=digest(s->pixels,WIDTH*HEIGHT*sizeof(U32)))return FALSE;

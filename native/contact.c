@@ -260,7 +260,9 @@ static BOOL selfPair(int a,int b){
         if(a==CHEST&&b>=THIGH&&b<SHIN)return FALSE;
         return TRUE;
     }
-    if((a<THIGH)==(b<THIGH)&&(a&1)==(b&1))return FALSE;
+    // Adjacent links meet at the joint. The same hand can still hit
+    // its upper arm and the same shoe can still hit its thigh.
+    if(b==a+2&&(a<THIGH)==(b<THIGH))return FALSE;
     return TRUE;
 }
 static BOOL intentional(const Body *a,int i,const Body *b,int j){
@@ -435,6 +437,17 @@ static BOOL contacts(Body *a,Body *b,int pass,ContactReport *report){
     }
     return changed;
 }
+static void resolve(Body *actors,int count,ContactReport *report){
+    clearance(actors,count);
+    // Jacobi iteration: both actors see the same pre-correction geometry.
+    for(int pass=0;pass<ITERATIONS;pass++){
+        BOOL changed=FALSE;
+        for(int i=0;i<count;i++)for(int j=i;j<count;j++)
+            if(contacts(actors+i,actors+j,pass,report))changed=TRUE;
+        if(!changed)break;
+        for(int i=0;i<count;i++)project(actors+i,FALSE);
+    }
+}
 ContactFrame *solveContacts(const Project *p,int frame){
     ContactFrame *out=allocate(sizeof *out);
     int count=0;
@@ -449,9 +462,13 @@ ContactFrame *solveContacts(const Project *p,int frame){
         if(frame>0){
             prev->index=i;prev->fix=b->fix;
             prepare(prev,tmp,p,frame-1);
+            prev->swept=FALSE;
         }
     }
-    if(frame>0)clearance(prior,count);
+    // Sweep from the previous constrained pose, including elbow and knee
+    // corrections. Rebuild just that endpoint without a recursive history,
+    // so a jump in the timeline costs the same as one forward step.
+    if(frame>0)resolve(prior,count,&out->report);
     memset(out,0,sizeof *out);
     for(int i=0;i<count;i++){
         Body *b=actors+i;
@@ -461,16 +478,9 @@ ContactFrame *solveContacts(const Project *p,int frame){
     release(tmp);
     for(int i=0;i<count;i++)for(int j=i;j<count;j++)
         contacts(actors+i,actors+j,-1,&out->report);
-    clearance(actors,count);
-    // Jacobi iteration: both actors see the same pre-correction geometry.
-    for(int pass=0;pass<=ITERATIONS;pass++){
-        BOOL changed=FALSE;
-        for(int i=0;i<count;i++)for(int j=i;j<count;j++)
-            if(contacts(actors+i,actors+j,pass,&out->report))changed=TRUE;
-        if(pass==ITERATIONS)break;
-        if(!changed){pass=ITERATIONS-1;continue;}
-        for(int i=0;i<count;i++)project(actors+i,FALSE);
-    }
+    resolve(actors,count,&out->report);
+    for(int i=0;i<count;i++)for(int j=i;j<count;j++)
+        contacts(actors+i,actors+j,ITERATIONS,&out->report);
     release(actors);
     return out;
 }
