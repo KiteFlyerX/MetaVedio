@@ -439,7 +439,7 @@ void inspectBody(Surface *s,const Project *p,int actor,int frame,Inspection view
     }
     develop(s);
 }
-static void drawScene(Surface *s,const Project *p,int frame,int which,int w,int h,const EyePreview *eyes){
+static void drawScene(Surface *s,const Project *p,int frame,int which,int w,int h,const EyePreview *eyes,BOOL solve){
     static Mesh harbor;
     static Vec lastOrigin,lastScale,lastLight;
     static float lastAngle;
@@ -482,7 +482,7 @@ static void drawScene(Surface *s,const Project *p,int frame,int which,int w,int 
         if(changed)castShadow(s,&harbor,1);
         s->current=street->id;submit(s,&harbor);
     }
-    ContactFrame *contacts=solveContacts(p,frame);
+    ContactFrame *contacts=solve?solveContacts(p,frame):NULL;
     for(int i=0;i<p->count;i++){
         const Object *o=&p->obj[i];
         if(o->type==STREET)continue;
@@ -501,7 +501,7 @@ static void drawScene(Surface *s,const Project *p,int frame,int which,int w,int 
                 r.shape=&p->profiles[i].shape;
                 r.features=&p->faces[i].features;
                 authoredCues(&r,p,i,o,a,frame);
-                r.correction=contacts->actor[i];
+                if(contacts)r.correction=contacts->actor[i];
                 // The head and the body need different subdivisions. A close
                 // camera may be much nearer the eyes than the actor's feet.
                 float stature=o->size.z*(r.shape->height?.01f*r.shape->height:(o->appearance?1.71f:1.8f));
@@ -567,8 +567,13 @@ static void drawScene(Surface *s,const Project *p,int frame,int which,int w,int 
     drawDialogue(s,p,frame);
 }
 void render(Surface *s,const Project *p,int frame,int which,int w,int h){
-    drawScene(s,p,frame,which,w,h,NULL);
+    drawScene(s,p,frame,which,w,h,NULL,TRUE);
+}
+// Only the comparison export uses this reference view. The same camera,
+// actor keys, costume, lighting and sampling are used in both passes.
+void renderUncorrected(Surface *s,const Project *p,int frame,int w,int h){
+    drawScene(s,p,frame,0,w,h,NULL,FALSE);
 }
 void renderPortrait(Surface *s,const Project *p,int frame,int side,const EyePreview *eyes){
-    drawScene(s,p,frame,0,side,side,eyes);
+    drawScene(s,p,frame,0,side,side,eyes,TRUE);
 }

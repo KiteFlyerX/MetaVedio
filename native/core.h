@@ -271,6 +271,7 @@ void drawDialogue(Surface *s,const Project *p,int frame);
 void startFrame(Surface *s,int w,int h,View cam,int night,int fog);
 void triangle(Surface *s,Vertex a,Vertex b,Vertex c,U32 color,int texture);
 void render(Surface *s,const Project *p,int frame,int which,int w,int h);
+void renderUncorrected(Surface *s,const Project *p,int frame,int w,int h);
 typedef struct {float x,z,opening;BOOL clay,aim;} EyePreview;
 void renderPortrait(Surface *s,const Project *p,int frame,int side,const EyePreview *eyes);
 

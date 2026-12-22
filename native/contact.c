@@ -350,8 +350,10 @@ static void project(Body *b,BOOL approaching){
             Vec axis=mul(a->spin,1/angle);
             angle=lesser(.105f,angle);
             a->bend=add(a->base,rotate(sub(a->bend,a->base),axis,angle));
+            // The hand rig retains the authored wrist orientation.
+            Vec palm=sub(a->tip,a->end);
             a->end=add(a->base,rotate(sub(a->end,a->base),axis,angle));
-            a->tip=add(a->base,rotate(sub(a->tip,a->base),axis,angle));
+            a->tip=add(a->end,palm);
         }
         if(angle>1e-6f||a->swivel||moved){
             Vec d=rotate(sub(a->bend,a->base),unit(sub(a->end,a->base)),clamp(a->swivel,-.101f,.101f));
@@ -375,7 +377,9 @@ static void anticipate(Body *a,Body *b){
     Vec normal=vec(-path.y/speed,path.x/speed,0);
     float across=dot(normal,gap);
     if(across<0){across=-across;normal=mul(normal,-1);}
-    float space=.287f*(a->width+b->width)-across;
+    // Include the sleeve and the natural outward excursion of a swinging
+    // elbow. Otherwise clearing the partner can drive a wrist into a hip.
+    float space=.304f*(a->width+b->width)-across;
     if(space<=0)return;
     float alongPath=dot(gap,path)/speed;
     float horizon=.23f+lesser(.82f,.65f*speed);

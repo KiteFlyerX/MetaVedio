@@ -123,7 +123,8 @@ void loadFilmFrame(Surface *s,const Project *p,int frame,int lens){
     if(lens==2){
         Inspection view={BONES_MASK|MUSCLE_MASK,-1,0,-52,0,1,TRUE};
         inspectBody(s,p,0,frame,view,2*WIDTH,2*HEIGHT);
-    }else render(s,p,frame,lens,2*WIDTH,2*HEIGHT);
+    }else if(lens==3)renderUncorrected(s,p,frame,2*WIDTH,2*HEIGHT);
+    else render(s,p,frame,lens,2*WIDTH,2*HEIGHT);
     for(int y=0;y<HEIGHT;y++)for(int x=0;x<WIDTH;x++){
         const U32 *q=s->pixels+4*y*WIDTH+2*x;
         U32 a=q[0],b=q[1],c=q[2*WIDTH],d=q[2*WIDTH+1];

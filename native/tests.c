@@ -20,6 +20,7 @@ BOOL teamFilm(Surface *s,BOOL stills);
 BOOL braceFilm(Surface *s,BOOL stills);
 BOOL skidFilm(Surface *s,BOOL stills);
 BOOL tandemFilm(Surface *s,BOOL stills);
+BOOL contactFilm(Surface *s,BOOL stills);
 BOOL loadTests(void);
 int loadMovies(Surface *s);
 int reachTest(void);
@@ -674,6 +675,32 @@ static int checkCrossing(int fps,float yaw,float gap){
         CHECK(before>.03f&&after<.001f&&touched>0&&shifted>touched);
         CHECK(peak[0]>.02f*.02f&&peak[1]>.02f*.02f);
     }else CHECK(!touched&&!shifted&&after==0);
+    return 0;
+}
+static int checkRestingContact(void){
+    setup(&p,0);
+    for(int i=0;i<2;i++){
+        int k=insertObject(&p,ACTOR,vec(.489f*i,0,0));
+        p.obj[k].appearance=0;
+    }
+    ContactFrame *rest=solveContacts(&p,0);
+    CHECK(rest->report.pair&&rest->report.pairBefore>.01f&&rest->report.pairAfter<.001f);
+    CHECK(rest->actor[0].arms&&rest->actor[1].arms);
+    U32 hash=digest(rest,sizeof *rest);
+    release(rest);
+    ContactFrame *last=solveContacts(&p,10);
+    release(last);
+    rest=solveContacts(&p,0);
+    CHECK(digest(rest,sizeof *rest)==hash);release(rest);
+    // A held key is an instantaneous edit, not a path through the actor.
+    Object *other=p.obj+1;
+    CHECK(setKey(other->keys,&other->count,0,(Pose){vec(-1,0,0)},1)>=0);
+    CHECK(setKey(other->keys,&other->count,12,(Pose){vec(1,0,0)},0)>=0);
+    ContactFrame *cut=solveContacts(&p,12);
+    CHECK(!cut->report.pair&&!cut->report.pairAfter);
+    CHECK(!cut->actor[0].legs&&!cut->actor[1].legs);
+    CHECK(!dot(cut->actor[0].shift,cut->actor[0].shift)&&!dot(cut->actor[1].shift,cut->actor[1].shift));
+    release(cut);
     return 0;
 }
 static int checkProtection(int fps,float yaw,int mask,BOOL solo,int tall,int shortCm){
@@ -1572,6 +1599,7 @@ int tests(void){
     CHECK(!checkCrossing(25,37,.49f));
     CHECK(!checkCrossing(30,-90,.42f));
     CHECK(!checkCrossing(24,0,.77f));
+    CHECK(!checkRestingContact());
     logLine(L"Capsule sweep, pivot, rest, separation and reversed contact order PASS\r\n");
     CHECK(loadTests());
     CHECK(gripTests());
@@ -1622,6 +1650,7 @@ int tests(void){
     if(argument(L"--haul"))return haulFilm(&s)?0:1;
     if(argument(L"--tandem")||argument(L"--tandem-preview"))return tandemFilm(&s,argument(L"--tandem-preview"))?0:1;
     if(argument(L"--protect")||argument(L"--protect-preview"))return tandemFilm(&s,argument(L"--protect-preview"))?0:1;
+    if(argument(L"--contact")||argument(L"--contact-preview"))return contactFilm(&s,argument(L"--contact-preview"))?0:1;
     if(argument(L"--slip"))return slipFilm(&s)?0:1;
     if(argument(L"--team")||argument(L"--team-preview"))return teamFilm(&s,argument(L"--team-preview"))?0:1;
     if(argument(L"--brace")||argument(L"--brace-preview"))return braceFilm(&s,argument(L"--brace-preview"))?0:1;

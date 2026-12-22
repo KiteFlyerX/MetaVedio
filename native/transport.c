@@ -352,6 +352,62 @@ static BOOL pairedStills(Surface *s,const Project *p,const WCHAR *name,const int
     }
     return TRUE;
 }
+// Displacements and capsule overlaps in integer millimetres. The two
+// views and the uncorrected control share the same source animation.
+static BOOL contactReadings(const Project *p,const WCHAR *path){
+    WCHAR part[64];wsprintfW(part,L"%s.part",path);
+    HANDLE h=CreateFileW(part,GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
+    if(h==INVALID_HANDLE_VALUE)return FALSE;
+    const char header[]="frame,shift0,shift1,pairBefore,pairAfter,selfBefore,selfAfter\r\n";
+    BOOL ok=writeAll(h,header,sizeof header-1);
+    for(int f=0;ok&&f<p->frames;f++){
+        ContactFrame *result=solveContacts(p,f);
+        const ContactReport *r=&result->report;
+        Vec a=result->actor[0].shift,b=result->actor[1].shift;
+        WCHAR line[128];char row[128];
+        int n=wsprintfW(line,L"%d,%d,%d,%d,%d,%d,%d\r\n",f,rounded(1000*root(a.x*a.x+a.y*a.y)),
+            rounded(1000*root(b.x*b.x+b.y*b.y)),rounded(1000*r->pairBefore),rounded(1000*r->pairAfter),
+            rounded(1000*r->selfBefore),rounded(1000*r->selfAfter));
+        release(result);
+        for(int j=0;j<n;j++)row[j]=(char)line[j];
+        ok=writeAll(h,row,(U32)n);
+    }
+    if(ok)return finishFile(h,part,path,TRUE);
+    CloseHandle(h);DeleteFileW(part);return FALSE;
+}
+BOOL contactFilm(Surface *s,BOOL stills){
+    static Project p;
+    for(int wide=0;wide<2;wide++){
+        if(!castZhou(&p)||!castLin(&p))return FALSE;
+        p.frames=p.cut=p.fog=p.night=73;
+        for(int i=0;i<2;i++){
+            Object *o=p.obj+i;
+            float side=i?1.f:-1.f;
+            o->base=(Pose){vec(side*(wide?.385f:.23f),side*1.12f,0),180.f*i};
+            o->walk=1;o->count=0;
+            Pose end=o->base;end.position.y*=-1;
+            if(setKey(o->keys,&o->count,0,o->base,0)<0||setKey(o->keys,&o->count,72,end,0)<0)return FALSE;
+        }
+        panel(&p,vec(0,0,-.10f),vec(16,12,.10f),0x968b7e);
+        panel(&p,vec(0,-4.9f,0),vec(14,.10f,5),0x728486);
+        workshop(&p);p.lightAngle=-38;
+        p.cam[0]=(Camera){.eye={2.29f,-3.54f,1.41f},.yaw=33,.pitch=-7,.fov=35};
+        p.cam[1]=(Camera){.eye={.13f,-2.09f,1.42f},.yaw=4,.pitch=-6,.fov=35};
+        lstrcpyW(p.drama.direction,L"林舟和林夏在工坊迎面走过，留意彼此的肩膀和摆臂。");
+        const WCHAR *project=wide?L"Contact-wide.ehp":L"Contact-pass.ehp";
+        if(!validProject(&p)||!saveProject(project,&p)||
+           !contactReadings(&p,wide?L"Contact-wide.csv":L"Contact-pass.csv"))return FALSE;
+        if(stills){
+            int shots[]={0,24,32,34,36,38,42,48,72};
+            if(!pairedStills(s,&p,wide?L"Contact-wide":L"Contact-pass",shots,COUNT(shots)))return FALSE;
+        }else{
+            if(!film(s,&p,project,wide?L"Contact-wide.avi":L"Contact-pass.avi",0))return FALSE;
+            if(!wide&&(!film(s,&p,project,L"Contact-raw.avi",3)||!film(s,&p,project,L"Contact-detail.avi",1)))return FALSE;
+        }
+    }
+    logLine(L"Passing actors, contact telemetry and clearance comparison PASS\r\n");
+    return TRUE;
+}
 BOOL teamFilm(Surface *s,BOOL stills){
     static Project p;
     for(int k=1;k>=0;k--){
