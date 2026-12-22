@@ -1,3 +1,4 @@
+#include "contact.h"
 #include "skid.h"
 #include "ui.h"
 #include "drama.h"
@@ -1486,6 +1487,8 @@ int tests(void){
     if(argument(L"--reach"))return reachTest();
     initSurface(&s);
     CHECK(motionTestCases());
+    CHECK(contactGeometryTests());
+    logLine(L"Capsule sweep, pivot, rest, separation and reversed contact order PASS\r\n");
     CHECK(loadTests());
     CHECK(gripTests());
     CHECK(softTests());
