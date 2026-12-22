@@ -14,6 +14,8 @@
 .EXAMPLE
     .\scripts\export-haul.ps1 -SkidReturn -Current out\test-F -OutputFile out\Skid-return.html
     .\scripts\export-haul.ps1 -Tandem -Current out\test-G -OutputFile out\Tandem.html
+.EXAMPLE
+    .\scripts\export-haul.ps1 -Protect -Current out\test-H -OutputFile out\Protect.html
 #>
 [CmdletBinding()]
 param(
@@ -24,11 +26,12 @@ param(
     [switch]$Brace,
     [switch]$Skid,
     [switch]$Tandem,
+    [switch]$Protect,
     [switch]$SkidReturn
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-if (([int]$Team.IsPresent + [int]$Slip.IsPresent + [int]$Brace.IsPresent + [int]$Skid.IsPresent + [int]$SkidReturn.IsPresent + [int]$Tandem.IsPresent) -gt 1) { throw 'Select only one comparison.' }
+if (([int]$Team.IsPresent + [int]$Slip.IsPresent + [int]$Brace.IsPresent + [int]$Skid.IsPresent + [int]$SkidReturn.IsPresent + [int]$Tandem.IsPresent + [int]$Protect.IsPresent) -gt 1) { throw 'Select only one comparison.' }
 
 # Never embed an unchecked CSV cell in the page. The row index must be the
 # original frame index so missing rows cannot silently shift the graphs.
@@ -37,6 +40,7 @@ function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States, [int]$
     if ($csv.Length -gt 1MB) { throw "Unexpected telemetry size: $File" }
     $lines = [IO.File]::ReadAllLines($csv.FullName)
     $header = if ($SkidReturn) { 'frame,mass,zhou,lin,base,state' }
+        elseif ($Protect) { 'frame,knee0,palm0,knee1,palm1,assist,base,state' }
         elseif ($Tandem) { 'frame,mass,zhou,lin,base,roll,slide0,slide1,pull0,pull1,state' }
         elseif ($Skid) { 'frame,shoe,travel,normal,gripL,gripR,bottom,bench,state' }
         elseif ($Brace) { 'frame,forward,drop,normal,upward,indent,recoil,state' }
@@ -50,12 +54,30 @@ function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States, [int]$
     }
     $stage = 0
     $leadSlide = $peerSlide = 0
+    $touched = 0
     for ($i = 1; $i -lt $lines.Length; $i++) {
         if ($lines[$i] -notmatch $format) {
             throw "Invalid number or column count in row $i of $File"
         }
         $row = [int[]]($lines[$i] -split ',')
-        if ($Tandem) {
+        if ($Protect) {
+            $state = $row[7]
+            if ($row[0] -ne $i-1 -or $row[6] -lt 0 -or $row[6] -gt 1250 -or
+                ($state -ge 3 -and $row[6]) -or ($state -eq 1 -and !$row[6]) -or
+                ($WetSides -ne 2 -and ($row[3] -or $row[4])) -or
+                $row[5] -lt 0 -or $row[5] -gt 180 -or
+                ($row[5] -and ($state -notin 6,7 -or $States -notcontains 6))) {
+                throw "Invalid floor or partner reaction in row $i of $File"
+            }
+            for ($j=1; $j -le 4; $j++) {
+                $limit = if ($j % 2) { 650 } else { 180 }
+                if ($row[$j] -lt 0 -or $row[$j] -gt $limit -or ($row[$j] -and $state -notin 5,6)) {
+                    throw "Invalid knee or palm contact in row $i of $File"
+                }
+                if ($row[$j]) { $touched = $touched -bor (1 -shl ($j-1)) }
+            }
+            if ($row[5] -and $state -eq 6) { $touched = $touched -bor 16 }
+        } elseif ($Tandem) {
             if ($row[0] -ne $i-1 -or $row[1] -ne $ExpectedMass -or
                 $row[2] -lt 0 -or $row[2] -gt 350 -or $row[3] -lt 0 -or $row[3] -gt 350 -or
                 $row[4] -lt 0 -or $row[4] -gt 1250 -or $row[5] -lt -185 -or $row[5] -gt 185 -or
@@ -114,6 +136,10 @@ function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States, [int]$
         '[' + ($row -join ',') + ']'
     }
     if ($States -and $stage -ne $States.Length) { throw "Incomplete grip sequence in $File" }
+    if ($Protect) {
+        $expected = if ($WetSides -eq 2) { 15 } elseif ($States -contains 6) { 19 } else { 3 }
+        if ($touched -ne $expected) { throw "Missing contact in $File" }
+    }
 }
 
 # Stream the studio's single-track MJPEG file in native/media.c order.
@@ -162,7 +188,15 @@ $template = [IO.File]::ReadAllText("$PSScriptRoot\..\docs\haul.html") -split '@@
 if ($template.Length -ne 2) { throw 'Expected a single data slot in haul.html' }
 $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputFile)
 if (Test-Path -LiteralPath $path) { throw "Output already exists: $path" }
-if ($Tandem) {
+if ($Protect) {
+    $names = @('Protect-reach','Protect-detail','Protect-solo','Protect-both')
+    $haul = @(Read-HaulData (Join-Path $Current 'Protect-reach.csv') 0 @(0,1,2,3,4,5,6,7,8) 1)
+    $over = @(Read-HaulData (Join-Path $Current 'Protect-solo.csv') 0 @(0,1,2,3,4,5,7,8) 1)
+    $both = @(Read-HaulData (Join-Path $Current 'Protect-both.csv') 0 @(0,1,2,3,4,5,7,8) 2)
+    if ($haul.Count -ne $over.Count -or $haul.Count -ne $both.Count) { throw 'Expected synchronized recovery takes.' }
+    $tail = ',[' + ($both -join ',') + '],"protect"'
+    $counts = @($haul.Count,$haul.Count,$over.Count,$both.Count)
+} elseif ($Tandem) {
     $names = @('Tandem-catch','Tandem-careful','Tandem-lower','Tandem-dry')
     $haul = @(Read-HaulData (Join-Path $Current 'Tandem-catch.csv') 24 @(0,1,2,3,4,2,7) 1)
     $over = @(Read-HaulData (Join-Path $Current 'Tandem-careful.csv') 24 @(0,1,2,3,5,6) 1)

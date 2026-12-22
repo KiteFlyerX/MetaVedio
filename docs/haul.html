@@ -255,23 +255,24 @@ const frameLabel=frame=>String(frame).padStart(3,'0')+' 帧'
 function start() {
   const [haul,over,dry,mode,late]=JSON.parse(el('readings').textContent)
   const sequence=mode==='sequence'
-  const tandem=mode==='tandem', skid=mode==='skid', slip=!!dry&&!skid&&!tandem
-  const brace=mode==='brace', paired=haul[0].length===8, team=paired&&!brace
+  const protect=mode==='protect', tandem=mode==='tandem', skid=mode==='skid', slip=!!dry&&!skid&&!tandem&&!protect
+  const brace=mode==='brace', paired=!protect&&haul[0].length===8, team=paired&&!brace
   const images=all('script[type="application/octet-stream"]')
-  const tracks=tandem?[haul,over,dry,late]:sequence?[haul]:skid?[haul,haul,over,dry,late]:slip?[haul,haul,over,dry]:[haul,haul,over]
+  const tracks=protect?[haul,haul,over,dry]:tandem?[haul,over,dry,late]:sequence?[haul]:skid?[haul,haul,over,dry,late]:slip?[haul,haul,over,dry]:[haul,haul,over]
   const offsets=[]
   let count=0
   for(const track of tracks) {offsets.push(count);count+=track.length}
   if (images.length!==count) throw Error('Incomplete take')
   let horizontal=true
-  if(tandem){
+  if(tandem||protect){
     document.body.classList.add('team','tandem','slip')
-    document.title='合抬时的脚下支撑 · 林舟与林夏'
-    document.querySelector('h1').textContent='合抬时的脚下支撑'
+    const heading=protect?'放箱后的撑地与搀扶':'合抬时的脚下支撑'
+    document.title=heading+' · 林舟与林夏'
+    document.querySelector('h1').textContent=heading
     document.querySelector('header small').firstChild.textContent='林舟 · 林夏　/　24 kg'
-    el('stage').setAttribute('aria-label','相同路线的三种地面条件与两种应对方式')
+    el('stage').setAttribute('aria-label',protect?'同伴搀扶的两个机位、独自起身与两人撑地':'相同路线的三种地面条件与两种应对方式')
     el('stage').append(el('stage').lastElementChild.cloneNode(true))
-    const titles=['单侧湿滑 · 补步','单侧湿滑 · 先放箱','两侧湿滑 · 放箱','干地 · 送达']
+    const titles=protect?['同伴搀扶 · 全景','同伴搀扶 · 近景','自行起身','两人撑地']:['单侧湿滑 · 补步','单侧湿滑 · 先放箱','两侧湿滑 · 放箱','干地 · 送达']
     all('.camera').forEach((camera,i)=>{
       camera.setAttribute('aria-keyshortcuts','ABCD'[i])
       camera.querySelector('b').textContent='ABCD'[i]
@@ -290,7 +291,7 @@ function start() {
     document.querySelector('#legend small').replaceWith(toggle)
     el('track').setAttribute('aria-label','拖动定位接触和失衡时刻')
     document.querySelector('footer .wide').textContent='空格播放　← → 逐帧　A – D 切换画面'
-    document.querySelector('footer span:last-child').textContent='横向力仅计失衡时的牵拉，沿行进方向为正。滑距为累计模拟值。'
+    document.querySelector('footer span:last-child').textContent=protect?'A、B 为同一动作。曲线显示当前镜头的模拟支撑力，图例标注峰值。':'横向力仅计失衡时的牵拉，沿行进方向为正。滑距为累计模拟值。'
   }
   if(sequence){
     document.body.classList.add('sequence')
@@ -387,7 +388,8 @@ function start() {
   }
   const last=Math.max(...tracks.map(track=>track.length))-1
   const index=(shot,frame)=>Math.min(tracks[shot].length-1,frame)
-  const percent=frame=>frame/Math.max(1,last)
+  let first=0
+  const percent=frame=>clamp((frame-first)/Math.max(1,last-first),0,1)
   const cameras=all('.camera'), canvases=all('canvas'), rates=all('[data-rate]'), zooms=all('[data-zoom]')
   const crops=cameras.map(()=>({zoom:1,x:480,y:270}))
   const peak=(rows,column=2)=>rows.reduce((best,row)=>row[column]>best[column]?row:best)
@@ -401,7 +403,7 @@ function start() {
   const heightMax=Math.max(...haul.map(row=>row[3]))
   const hold=haul.findIndex(row=>row[3]===heightMax)
   const land=haul.findIndex(row=>row[0]>mid&&row[4]>0&&row[3]<=0)
-  const locate=(rows,state)=>rows.findIndex(row=>row[tandem?10:sequence?5:skid?8:paired?7:6]===state)
+  const locate=(rows,state)=>rows.findIndex(row=>row[tandem?10:sequence?5:skid?8:paired||protect?7:6]===state)
   const release=locate(haul,5)
   const eventRows=team?haul.filter(row=>row[7]===5):[]
   const leastForce=team?eventRows.reduce((a,b)=>b[3]<a[3]?b:a)[0]:0
@@ -411,12 +413,55 @@ function start() {
   if(skid)target=peak(haul,3)[0]
   if(sequence)target=locate(haul,7)+31
   if(tandem)target=peak(haul,9)[0]
+  if(protect)target=peak(haul,5)[0]
   let running=false, poster=target>0, rate=1, due=0, tick=0
   el('track').max=last
+  if(protect){
+    const landFrame=locate(haul,3)
+    const range=document.createElement('button')
+    range.dataset.graph='range'
+    document.querySelector('[data-graph="force"]').after(range)
+    range.onclick=()=>{
+      setRange(first?0:landFrame)
+      if(target<first)inspect(first)
+      else paint()
+    }
+    setRange(landFrame)
+  }
+
+  function setRange(start){
+    first=start
+    el('track').min=start
+    const range=document.querySelector('[data-graph="range"]')
+    range.textContent=start?'看全片':'放大接触段'
+    range.title=start?'展开从走位到站稳的时间轴':'从箱底接触地面开始查看'
+    plot()
+  }
 
   // Both force traces share the same time and force scales. A short trace
   // ends at its last sample even when the corresponding view holds still.
   function plot() {
+    if(protect){
+      const labels=['林舟膝部','林舟手掌','林夏膝部','林夏手掌','托扶力','箱底高度']
+      all('#readout div').forEach((cell,i)=>{
+        cell.firstElementChild.textContent=labels[i]
+        cell.lastElementChild.textContent=i===5?'mm':'N'
+      })
+      const toggle=document.querySelector('[data-graph]')
+      toggle.textContent=horizontal?'手掌 ⇄':'膝部 ⇄'
+      toggle.title=horizontal?'查看两人的膝部支撑力':'查看手掌撑地与同伴托扶'
+      const columns=horizontal?[2,main===3?4:5]:[1,3]
+      const ceiling=Math.max(1,...tracks.map(rows=>peak(rows,1)[1]),...tracks.map(rows=>peak(rows,3)[3]))
+      const scale=horizontal?180:ceiling
+      const rows=tracks[main]
+      for(const [i,col] of columns.entries()){
+        const points=rows.slice(first).map(row=>(1000*percent(row[0]))+','+(61-56*row[col]/scale))
+        el(i?'over':'normal').setAttribute('points',points.join(' '))
+        all('.peak')[i].textContent=(i?'┄ ':'━ ')+labels[col-1]+' '+peak(rows,col)[col]+' N'
+      }
+      document.querySelector('#plot svg').setAttribute('aria-label',labels[columns[0]-1]+'实线，'+labels[columns[1]-1]+'虚线')
+      return
+    }
     if(tandem){
       const labels=horizontal?['林舟横向力','林夏横向力']:['林舟承重','林夏承重']
       labels.push('林舟滑距','林夏滑距','箱底高度','倾角')
@@ -452,7 +497,11 @@ function start() {
       all('.peak')[i].textContent=(i===0?'━ ':'┄ ')+value
     }
   }
-  const cues=tandem?[
+  const cues=protect?[
+    ['踩滑',locate(haul,1),0],['触地',locate(haul,3),0],['松手',locate(haul,4)+3,1],
+    ['屈膝',peak(haul,1)[0],0],['撑地',peak(haul,2)[0],1],['托扶',peak(haul,5)[0],1],
+    ['独自',peak(haul,5)[0],2],['双人',peak(dry,4)[0],3],['起身',locate(haul,7)+7,0]
+  ]:tandem?[
     ['起箱',locate(haul,1)+16,0],['踩滑',locate(haul,3)+2,0],['牵拉',peak(haul,9)[0],0],
     ['补步',locate(haul,4)+5,0],['先放箱',locate(over,6)-11,1],['双侧',locate(dry,5)+6,2],
     ['落地',locate(dry,6),2],['干地',peak(haul,9)[0],3],['送达',locate(haul,7),0]
@@ -502,7 +551,14 @@ function start() {
     const [frame,mass,force,height,travel,grip]=row
     const action=team?['走位','下蹲','握杆','起箱','调平',frame>leastForce?'补力':'松力','横移','下放','落台','松手']:
       ['准备','承重','提起','打滑','已补握','下落','碰撞','落稳','询问','落台']
-    if(tandem){
+    if(protect){
+      const states=['合抬准备','踩滑','放低','箱底触地','松手','撑地','托扶','起身','站稳']
+      if(!row[7]&&row[6])states[0]='合抬'
+      if(row[7]===5&&!row[2]&&!row[4])states[5]='屈膝'
+      el('state').textContent='ABCD'[main]+' · '+states[row[7]]
+      const cells=['force','height','travel','grip','base','roll']
+      cells.forEach((id,i)=>{el(id).textContent=row[i+1]})
+    }else if(tandem){
       const states=['握杆','起箱','横移','踩滑','补步','放低','落地','送达']
       el('state').textContent='ABCD'[main]+' · '+(shown>frame?'定格':states[row[10]])
       el('force').textContent=row[horizontal?8:2]
@@ -570,7 +626,7 @@ function start() {
   }
   zooms.forEach(button=>button.onclick=()=>magnify(Number(button.dataset.zoom)))
   cameras.forEach((button,i)=>{
-    if(!sequence)button.querySelector('em').textContent=skid?['0.94 m','0.94 m','0.94 m','0.94 m','1.62 m'][i]:brace?(i===1?'近景':'全景'):tracks[i][0][1]+' kg'
+    if(!sequence)button.querySelector('em').textContent=protect?'24 kg':skid?['0.94 m','0.94 m','0.94 m','0.94 m','1.62 m'][i]:brace?(i===1?'近景':'全景'):tracks[i][0][1]+' kg'
     button.onclick=event=>{
       if (main!==i) return switchCamera(i)
       if (crops[i].zoom!==1) return
@@ -606,6 +662,7 @@ function start() {
   // scrubbing so the forces, timeline and views always advance together.
   async function seek(frame) {
     target=clamp(frame,0,last)
+    if(target<first)setRange(0)
     el('track').value=target
     if (busy) return
     el('error').hidden=true
