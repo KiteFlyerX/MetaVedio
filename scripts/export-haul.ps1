@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Export a haul, wet-grip, team lift, balance or foot slip comparison for offline review.
+    Export a haul, wet-grip, team lift, balance, slip or body contact comparison for offline review.
 .EXAMPLE
     .\scripts\export-haul.ps1 -Current out\test-B -OutputFile out\Haul.html
 .EXAMPLE
@@ -16,6 +16,8 @@
     .\scripts\export-haul.ps1 -Tandem -Current out\test-G -OutputFile out\Tandem.html
 .EXAMPLE
     .\scripts\export-haul.ps1 -Protect -Current out\test-H -OutputFile out\Protect.html
+.EXAMPLE
+    .\scripts\export-haul.ps1 -Contact -Current out\test-I -OutputFile out\Contact.html
 #>
 [CmdletBinding()]
 param(
@@ -27,19 +29,21 @@ param(
     [switch]$Skid,
     [switch]$Tandem,
     [switch]$Protect,
+    [switch]$Contact,
     [switch]$SkidReturn
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-if (([int]$Team.IsPresent + [int]$Slip.IsPresent + [int]$Brace.IsPresent + [int]$Skid.IsPresent + [int]$SkidReturn.IsPresent + [int]$Tandem.IsPresent + [int]$Protect.IsPresent) -gt 1) { throw 'Select only one comparison.' }
+if (([int]$Team.IsPresent + [int]$Slip.IsPresent + [int]$Brace.IsPresent + [int]$Skid.IsPresent + [int]$SkidReturn.IsPresent + [int]$Tandem.IsPresent + [int]$Protect.IsPresent + [int]$Contact.IsPresent) -gt 1) { throw 'Select only one comparison.' }
 
 # Never embed an unchecked CSV cell in the page. The row index must be the
 # original frame index so missing rows cannot silently shift the graphs.
-function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States, [int]$WetSides=0) {
+function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States, [int]$WetSides=0, [switch]$Narrow) {
     $csv = Get-Item -LiteralPath $File
     if ($csv.Length -gt 1MB) { throw "Unexpected telemetry size: $File" }
     $lines = [IO.File]::ReadAllLines($csv.FullName)
     $header = if ($SkidReturn) { 'frame,mass,zhou,lin,base,state' }
+        elseif ($Contact) { 'frame,shift0,shift1,pairBefore,pairAfter,selfBefore,selfAfter' }
         elseif ($Protect) { 'frame,knee0,palm0,knee1,palm1,assist,base,state' }
         elseif ($Tandem) { 'frame,mass,zhou,lin,base,roll,slide0,slide1,pull0,pull1,state' }
         elseif ($Skid) { 'frame,shoe,travel,normal,gripL,gripR,bottom,bench,state' }
@@ -60,7 +64,17 @@ function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States, [int]$
             throw "Invalid number or column count in row $i of $File"
         }
         $row = [int[]]($lines[$i] -split ',')
-        if ($Protect) {
+        if ($Contact) {
+            if ($row[0] -ne $i-1 -or $row[1] -gt 85 -or $row[2] -gt 85 -or
+                ($row[1..6] -lt 0).Count -or ($row[3..6] -gt 300).Count -or
+                ((!$Narrow -or $i -eq 1 -or $i -eq $lines.Length-1) -and
+                    ($row[1] -or $row[2] -or $row[3] -or $row[4]))) {
+                throw "Invalid body contact in row $i of $File"
+            }
+            for ($j=1; $j -le 3; $j++) {
+                if ($row[$j]) { $touched = $touched -bor (1 -shl ($j-1)) }
+            }
+        } elseif ($Protect) {
             $state = $row[7]
             if ($row[0] -ne $i-1 -or $row[6] -lt 0 -or $row[6] -gt 1250 -or
                 ($state -ge 3 -and $row[6]) -or ($state -eq 1 -and !$row[6]) -or
@@ -136,6 +150,7 @@ function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States, [int]$
         '[' + ($row -join ',') + ']'
     }
     if ($States -and $stage -ne $States.Length) { throw "Incomplete grip sequence in $File" }
+    if ($Narrow -and $touched -ne 7) { throw "Missing side step or contact in $File" }
     if ($Protect) {
         $expected = if ($WetSides -eq 2) { 15 } elseif ($States -contains 6) { 19 } else { 3 }
         if ($touched -ne $expected) { throw "Missing contact in $File" }
@@ -188,7 +203,14 @@ $template = [IO.File]::ReadAllText("$PSScriptRoot\..\docs\haul.html") -split '@@
 if ($template.Length -ne 2) { throw 'Expected a single data slot in haul.html' }
 $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputFile)
 if (Test-Path -LiteralPath $path) { throw "Output already exists: $path" }
-if ($Protect) {
+if ($Contact) {
+    $names = @('Contact-pass','Contact-raw','Contact-detail','Contact-wide')
+    $haul = @(Read-HaulData (Join-Path $Current 'Contact-pass.csv') 0 @() -Narrow)
+    $over = @(Read-HaulData (Join-Path $Current 'Contact-wide.csv') 0 @())
+    if ($haul.Count -ne 73 -or $over.Count -ne $haul.Count) { throw 'Expected two 73-frame crossings.' }
+    $tail = ',null,"contact"'
+    $counts = @($haul.Count,$haul.Count,$haul.Count,$over.Count)
+} elseif ($Protect) {
     $names = @('Protect-reach','Protect-detail','Protect-solo','Protect-both')
     $haul = @(Read-HaulData (Join-Path $Current 'Protect-reach.csv') 0 @(0,1,2,3,4,5,6,7,8) 1)
     $over = @(Read-HaulData (Join-Path $Current 'Protect-solo.csv') 0 @(0,1,2,3,4,5,7,8) 1)
