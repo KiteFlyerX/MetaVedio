@@ -728,6 +728,21 @@ static int checkProtection(int fps,float yaw,int mask,BOOL solo,int tall,int sho
     }
     copy=p;copy.routes[2].team.crossing.knees^=1;CHECK(!validProject(&copy));
     copy=p;copy.obj[mask==2?5:4].appearance=0;CHECK(!validProject(&copy));
+    if(mask==3){
+        // Previous EHP5 recordings could include the same long wet
+        // patches but ended after the set-down, with no new contact beat.
+        copy=p;
+        Beat *old=copy.drama.beats+2;
+        TeamLift *lift=&copy.routes[2].team;
+        lift->crossing.knees=0;
+        lift->seconds=teamDuration(lift,fps);
+        old->last=old->first+(int)(lift->seconds*fps+.5f);
+        copy.frames=copy.cut=copy.fog=copy.night=old->last+1;
+        CHECK(validProject(&copy)&&!teamSample(lift,1).motion.knees);
+        CHECK(saveProject(L"Legacy-wet.ehp",&copy)&&loadProject(L"Legacy-wet.ehp",&copy));
+        CHECK(validProject(&copy)&&copy.frames<p.frames&&nearPoint(teamBase(lift,1),teamBase(t,1),.0001f));
+        copy.obj[4].appearance=0;CHECK(!validProject(&copy));
+    }
     copy=p;int obstacle=insertObject(&copy,BOX,turn(vec(.29f,-1.07f,0),yaw));
     copy.obj[obstacle].size=vec(.05f,.05f,.35f);CHECK(!validProject(&copy));
     return 0;

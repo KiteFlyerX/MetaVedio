@@ -384,7 +384,10 @@ BOOL validTeam(const Project *p,int j){
            walk->last+1!=walk[1].first||!closePose(walk->to,teamActor(b,r,id,0)))return FALSE;
     }
     Route expected=*r;
-    teamFooting(p,b,&expected);
+    // EHP5 routes recorded before protective contacts have a zero mask.
+    // Recheck their original braking rule, endpoint and duration without
+    // moving later beats. Newly staged lifts always test both actors.
+    teamFooting(p,b,&expected,t->crossing.knees!=0||t->strategy==TEAM_INDEPENDENT);
     if(!sameFooting(&expected.team.crossing,&t->crossing))return FALSE;
     return closePose(b->from,teamActor(b,r,b->actor,0))&&closePose(b->to,teamActor(b,r,b->actor,1))&&
         t->seconds==(float)(b->last-b->first)/p->fps&&t->seconds==teamDuration(t,p->fps)&&teamPossible(t);
@@ -450,7 +453,7 @@ static BOOL scheduleTeam(Project *p,int lead,int peerId,int cargoId,int frame,in
         if(gap>=best||gap<=.25f||benchOccupied(p,o->base.position,frame-1))continue;
         t->bench=o->id;t->end=o->base.position;t->alignment=angle;
         t->bow=cornerOffset(t,o->base.angle);
-        teamFooting(p,&b,&r);
+        teamFooting(p,&b,&r,TRUE);
         t->seconds=teamDuration(t,p->fps);
         b.last=frame+(int)(t->seconds*p->fps+.5f);
         b.to=teamActor(&b,&r,b.actor,1);

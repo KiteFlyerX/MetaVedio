@@ -26,7 +26,7 @@ static float traction(const Project *p,Pose stand,float side,float width){
     for(;wet;wet>>=1)total+=wet&1;
     return .72f-(.72f-.058f)*total/6;
 }
-void teamFooting(const Project *p,const Beat *b,Route *r){
+void teamFooting(const Project *p,const Beat *b,Route *r,BOOL protection){
     TeamLift *t=&r->team;
     memset(&t->crossing,0,sizeof t->crossing);
     Vec path=turn(sub(t->end,t->start),-b->from.angle);
@@ -78,6 +78,9 @@ void teamFooting(const Project *p,const Beat *b,Route *r){
         t->crossing.onset=TEAM_START+hi*walk;
         // The decision is causal. Only simulate through the braking phase.
         // Both outcomes share the exact same motion until after that point.
+        // Reserve time for either actor during the forecast. Replace the
+        // candidate mask with the actual contacts before scheduling.
+        t->crossing.knees=protection?3:0;
         t->seconds=teamDuration(t,p->fps);
         TeamState q=teamSample(t,(t->crossing.onset+.34f)/t->seconds);
         t->crossing.lower=q.motion.lower;
@@ -132,6 +135,7 @@ void tandemStep(const TeamLift *t,TeamState *q,float time,float dt){
     if(age>.14f&&age<.30f){
         BOOL sliding=m->carrier[0].slide>.045f||m->carrier[1].slide>.045f;
         if(beyond>.124f||(t->strategy==TEAM_CAUTIOUS&&sliding))m->lower=1;
+        if(!t->crossing.knees)return;
         // Test the braking distance available at the next plant. A wet
         // first step alone is insufficient to trigger a knee contact.
         for(int i=0;i<2;i++){
