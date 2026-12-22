@@ -521,7 +521,7 @@ BOOL tandemFilm(Surface *s,BOOL stills){
             Pose close={vec(2.83f,-1.92f,1.16f),57,-11.5f};
             Camera *reverse=cam+1;
             Pose wide={reverse->eye,reverse->yaw,reverse->pitch};
-            Pose ground={vec(-.994f,-.524f,.367f),-63,-6.8f};
+            Pose ground={vec(-1.064f,-.57f,.432f),-62,-4.7f};
             if(setKey(reverse->keys,&reverse->count,start-68,wide,0)<0||
                setKey(reverse->keys,&reverse->count,start+10,ground,0)<0||
                setKey(reverse->keys,&reverse->count,start+50,ground,0)<0||

@@ -206,9 +206,12 @@ static void kneeling(BodyMotion *m,float width){
     // heel, comes down first. The other sole stays in its world frame.
     float side=(float)g->side,pitch=-1.115f;
     float pad=.059f*width-clamp(g->kneeForce/107000,0,.004f);
-    Vec pelvis=vec(.057f*side,-.114f,.318f);
     float toe=.201f*width,sn=sine(pitch),cs=cosine(pitch);
     float ankle=-toe*sn+.092f*cs;
+    // Preserve clearance between the seat and the folded shin, including
+    // the transient lift as the toe rolls onto its support point.
+    float seat=clamp(ankle+.159f*width,.325f,.416f);
+    Vec pelvis=vec(.057f*side,-.114f,seat);
     float d=pelvis.z-pad,h=ankle-pad;
     float kneeY=pelvis.y+root(.455f*.455f-d*d);
     float ankleY=kneeY-root(.455f*.455f-h*h);
@@ -219,6 +222,7 @@ static void kneeling(BodyMotion *m,float width){
     leg->flight=4*k*(1-k);
     leg->sole.z+=.031f*leg->flight;
     m->center=mixV(m->center,pelvis,k);
+    m->center.z+=.021f*leg->flight;
     m->rightSupport+=k*((g->side<0)-m->rightSupport);
     m->pressure=mixV(m->pressure,m->leg[g->side<0].sole,k);
 }

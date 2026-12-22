@@ -1,4 +1,7 @@
 #include "contact.h"
+#include "anatomy.h"
+#include "team.h"
+#include "skid.h"
 
 static float sizeOf(Vec v){return root(dot(v,v));}
 static float greater(float x,float y){return x>y?x:y;}
@@ -85,4 +88,385 @@ BOOL contactGeometryTests(void){
     if(!sweptContact(hand,end,wall,wall,&h)||h.time<=0||h.time>=1)return FALSE;
     end=hand;end.a.x=end.b.x=.3f;b=wall;b.a.x=b.b.x=.6f;
     return !sweptContact(hand,end,wall,b,&h);
+}
+
+// Keep the simulated joints in the same unscaled space as bodyMotion.
+// The contact query, including the previous frame, is in world metres.
+enum { HEAD,CHEST,COLLAR,HIPS,UPPER,FORE=UPPER+2,HAND=FORE+2,
+       THIGH=HAND+2,SHIN=THIGH+2,SHOE=SHIN+2,SEGMENTS=SHOE+2 };
+typedef struct {Vec base,bend,end,tip,spin;float swivel,freedom,hinge;} Chain;
+typedef struct {
+    int index,canShift,swept,link,brace;
+    float cs,sn,width,weight;
+    Vec origin,scale,shift,step,head,chest,waist,path;
+    Chain arms[2],legs[2];
+    Capsule previous[SEGMENTS],current[SEGMENTS],raw[SEGMENTS];
+    Vec lo,hi;
+    PoseCorrection *fix;
+} Body;
+typedef struct {Rig rig;Object object;StudyPose pose;} Sample;
+static Vec unscaled(Vec p,float h){p.z/=h;return p;}
+static Vec location(const Body *b,Vec a){
+    float x=a.x*b->scale.x,y=a.y*b->scale.y;
+    return add(b->origin,vec(b->cs*x-b->sn*y,b->sn*x+b->cs*y,b->scale.z*a.z));
+}
+static Vec localVector(const Body *b,Vec v){
+    return vec((b->cs*v.x+b->sn*v.y)/b->scale.x,(b->cs*v.y-b->sn*v.x)/b->scale.y,v.z/b->scale.z);
+}
+static Capsule bone(const Body *b,Vec a,Vec c,float radius){
+    return (Capsule){location(b,a),location(b,c),radius*b->width};
+}
+static void envelope(Body *b){
+    Capsule *c=b->current;
+    Vec head=add(b->head,b->shift),chest=add(b->chest,b->shift),waist=add(b->waist,b->shift);
+    c[HEAD]=bone(b,head,add(head,vec(0,0,.073f)),.096f);
+    c[CHEST]=bone(b,waist,chest,.115f);
+    c[COLLAR]=bone(b,mixV(chest,b->arms[0].base,.71f),mixV(chest,b->arms[1].base,.71f),.083f);
+    c[HIPS]=bone(b,b->legs[0].base,b->legs[1].base,.088f);
+    for(int i=0;i<2;i++){
+        Chain *a=b->arms+i,*l=b->legs+i;
+        c[UPPER+i]=bone(b,mixV(a->base,a->bend,.10f),a->bend,.053f);
+        c[FORE+i]=bone(b,a->bend,a->end,.043f);
+        c[HAND+i]=bone(b,a->end,a->tip,.029f);
+        c[THIGH+i]=bone(b,mixV(l->base,l->bend,.10f),l->bend,.067f);
+        c[SHIN+i]=bone(b,l->bend,l->end,.051f);
+        c[SHOE+i]=bone(b,l->end,l->tip,.048f);
+    }
+}
+// Both endpoints come from the unmodified action, independent of draw
+// order and playback direction. Sampling never calls the contact pass.
+static void sampleBody(Body *b,Sample *tmp,const Project *p,int frame,BOOL adjust){
+    int i=b->index;
+    Object *o=&tmp->object;
+    Pose mark=stagePose(p,p->obj+i,frame,o);
+    Rig *r=&tmp->rig;
+    *r=(Rig){.cs=1,.shape=&p->profiles[i].shape};
+    authoredCues(r,p,i,o,mark,frame);
+    if(adjust)r->correction=*b->fix;
+    StudyPose *s=&tmp->pose;
+    capturePose(r,o,mark,frame,p->fps,s);
+    float h=s->height;
+    b->origin=mark.position;b->cs=cosine(mark.angle*DEG);b->sn=sine(mark.angle*DEG);
+    b->scale=o->size;b->scale.z*=h;
+    b->width=s->width*.5f*(o->size.x+o->size.y);
+    b->weight=1/clamp(b->width*b->width*b->scale.z,.4f,2.5f);
+    b->head=add(unscaled(s->head.origin,h),vec(0,0,1.587f));
+    b->chest=unscaled(world(&s->trunk,vec(0,.018f,1.334f)),h);
+    b->waist=unscaled(world(&s->trunk,vec(0,0,1.064f)),h);
+    LoadPose *load=&s->motion.load;
+    const Protection *g=&load->protect;
+    b->brace=braceMember(r->action,o->id)||(r->action&&r->action->action==HAUL&&skidding(r->route));
+    b->link=g->join>0?-g->side:0;
+    b->canShift=!r->seated&&!b->brace&&!load->kind;
+    for(int k=0;k<2;k++){
+        const ArmJoints *joint=s->arm+k;
+        const LegPose *leg=s->motion.leg+k;
+        int side=k?1:-1;
+        Chain *a=b->arms+k,*l=b->legs+k;
+        a->base=unscaled(joint->shoulder,h);a->bend=unscaled(joint->elbow,h);
+        a->end=unscaled(joint->wrist,h);a->tip=unscaled(joint->palm,h);
+        // Sleeve patches are material anchors on the upper arm. Preserve
+        // the subject's sleeve as well as the helper's planted wrist.
+        a->freedom=!liftingHand(load,side)&&!b->brace?1.f:0.f;
+        a->hinge=!(b->brace&&!r->helping);
+        if(liftingHand(load,side)&&!b->brace){
+            float attached=g->side==side?g->plant:g->join;
+            a->tip=mixV(a->tip,add(a->end,vec(0,.070f,0)),load->reach*(1-attached));
+        }
+        l->base=unscaled(leg->hip,h);l->bend=unscaled(leg->knee,h);
+        l->end=unscaled(leg->ankle,h);
+        Vec toe=vec(0,.146f*s->width*cosine(leg->pitch),.048f+.146f*s->width*sine(leg->pitch));
+        l->tip=add(unscaled(leg->sole,h),turn(toe,leg->yaw));
+        l->hinge=side==g->side?1-g->kneel:1;
+    }
+    envelope(b);
+}
+// Straighten from a deep squat before turning a knee through an arm.
+// Find the shallowest permissible trunk lean with the two wrist targets
+// still reachable. Test in the unscaled frame of the two-link arm.
+static float straighten(const Body *b,const StudyPose *s){
+    const LoadPose *load=&s->motion.load;
+    float lean=s->trunk.lean;
+    if(!sharedGrip(load)||lean<.59f||load->squat<.50f)return 0;
+    float crush=0;
+    for(int i=CHEST;i<=COLLAR;i++)for(int j=THIGH;j<SHOE;j++){
+        Touch hit;
+        if(closestContact(b->current[i],b->current[j],&hit))crush=greater(crush,hit.depth);
+    }
+    float t=clamp(crush/.074f,0,1);
+    if(!t)return 0;
+    float deep=clamp((load->squat-.50f)/.49f,0,1);
+    float lo=0,hi=(lean-.59f)*t*t*(3-2*t)*deep*deep*(3-2*deep);
+    Vec center=s->motion.center,front=vec(-s->trunk.sn,s->trunk.cs,0);
+    for(int iter=0;iter<12;iter++){
+        float diff=(lo+hi)*.5f,next=lean-diff;
+        float gain=s->trunk.leanScale/root(1+next*next);
+        float sn=diff*gain,cs=(1+next*lean)*gain;
+        BOOL valid=TRUE;
+        for(int k=0;k<2;k++){
+            const Chain *a=b->arms+k;
+            Vec d=sub(a->base,center);
+            float y=dot(d,front);
+            Vec offset=mul(front,(cs-1)*y-sn*d.z);
+            offset.z=sn*y+(cs-1)*d.z;
+            Vec arm=sub(add(a->base,offset),a->end);
+            if(dot(arm,arm)>.552f*.552f)valid=FALSE;
+        }
+        if(valid)lo=diff;
+        else hi=diff;
+    }
+    return lo;
+}
+static Vec lowPoint(Vec a,Vec b){return vec(lesser(a.x,b.x),lesser(a.y,b.y),lesser(a.z,b.z));}
+static Vec highPoint(Vec a,Vec b){return vec(greater(a.x,b.x),greater(a.y,b.y),greater(a.z,b.z));}
+static BOOL nearBox(Vec lo,Vec hi,Vec otherLo,Vec otherHi,float pad){
+    return lo.x<=otherHi.x+pad&&lo.y<=otherHi.y+pad&&lo.z<=otherHi.z+pad&&
+        otherLo.x<=hi.x+pad&&otherLo.y<=hi.y+pad&&otherLo.z<=hi.z+pad;
+}
+static void prepare(Body *b,Sample *tmp,const Project *p,int frame){
+    const Object *o=p->obj+b->index;
+    b->swept=frame>0;
+    for(int j=1;j<o->count;j++)if(o->keys[j-1].hold&&o->keys[j].frame==frame)b->swept=FALSE;
+    sampleBody(b,tmp,p,frame,FALSE);
+    memcpy(b->raw,b->current,sizeof b->raw);
+    b->fix->straighten=straighten(b,&tmp->pose);
+    if(b->fix->straighten)sampleBody(b,tmp,p,frame,TRUE);
+    // Estimate the local walking direction without predicting across a
+    // held key. Keep the prior contact interval separate from this horizon.
+    if(b->canShift){
+        int start=maxI(0,frame-p->fps/3),end=minI(p->frames-1,frame+p->fps/3);
+        for(int j=1;j<o->count;j++)if(o->keys[j-1].hold){
+            if(o->keys[j].frame<=frame)start=maxI(start,o->keys[j].frame);
+            else end=minI(end,o->keys[j].frame-1);
+        }
+        b->path=sub(stagePose(p,o,end,NULL).position,stagePose(p,o,start,NULL).position);
+        b->path.z=0;
+    }
+    if(!b->swept)memcpy(b->previous,b->current,sizeof b->current);
+    b->lo=b->hi=b->origin;
+    for(int j=0;j<SEGMENTS;j++){
+        Capsule a=b->current[j],d=b->previous[j];
+        b->lo=lowPoint(b->lo,lowPoint(lowPoint(a.a,a.b),lowPoint(d.a,d.b)));
+        b->hi=highPoint(b->hi,highPoint(highPoint(a.a,a.b),highPoint(d.a,d.b)));
+    }
+}
+
+static BOOL selfPair(int a,int b){
+    // Ignore only the shared joints and neighbouring torso surfaces.
+    if(b<UPPER)return FALSE;
+    if(a<UPPER){
+        if(a==COLLAR&&b<FORE)return FALSE;
+        if(a==HIPS&&b>=THIGH&&b<SHIN)return FALSE;
+        if(a==CHEST&&b>=THIGH&&b<SHIN)return FALSE;
+        return TRUE;
+    }
+    if((a<THIGH)==(b<THIGH)&&(a&1)==(b&1))return FALSE;
+    return TRUE;
+}
+static BOOL intentional(const Body *a,int i,const Body *b,int j){
+    if(a->link&&b->link&&i>=FORE&&i<THIGH&&j>=FORE&&j<THIGH&&
+       (i&1)==(a->link>0)&&(j&1)==(b->link>0))return TRUE;
+    if(a->brace&&b->brace)
+        return (i>=HAND&&i<THIGH&&j>=UPPER&&j<HAND)||(j>=HAND&&j<THIGH&&i>=UPPER&&i<HAND);
+    return FALSE;
+}
+static Vec capped(Vec v,float max){
+    float d=dot(v,v);
+    return d>max*max?mul(v,max/root(d)):v;
+}
+static Vec rotate(Vec point,Vec axis,float angle){
+    float c=cosine(angle);
+    return add(add(mul(point,c),mul(cross(axis,point),sine(angle))),mul(axis,dot(axis,point)*(1-c)));
+}
+static Vec tangent(const Chain *l){
+    return cross(unit(sub(l->end,l->base)),sub(l->bend,l->base));
+}
+static float movable(const Body *b,int segment,BOOL pair){
+    if(segment<UPPER)return pair&&b->canShift?.28f*b->weight:0;
+    if(segment>=SHOE)return 0;
+    const Chain *c=segment<THIGH?b->arms+(segment&1):b->legs+(segment&1);
+    if(segment>=HAND&&segment<THIGH)return b->weight*c->freedom;
+    return b->weight*greater(c->freedom,.64f*c->hinge);
+}
+// A reaction on a free arm can turn the shoulder. A hand on a handle
+// or a partner leaves just the elbow swivel. Knees also rotate around
+// the hip-to-ankle line so the loaded shoe never moves.
+static void push(Body *b,int part,float u,Vec impulse){
+    Vec delta=localVector(b,impulse);
+    if(part<UPPER){
+        delta.z=0;
+        b->step=add(b->step,delta);
+        return;
+    }
+    Chain *l=(part<THIGH?b->arms:b->legs)+(part&1);
+    BOOL palm=part>=HAND&&part<THIGH;
+    if(l->freedom){
+        Vec arm=localVector(b,sub(along(b->current[part],u),location(b,l->base)));
+        l->spin=add(l->spin,mul(cross(arm,delta),1/(dot(arm,arm)+.006f)));
+    }
+    if(!palm&&l->hinge){
+        Vec v=tangent(l);
+        float leverage=(part<FORE||(part>=THIGH&&part<SHIN))?.10f+.90f*u:1-u;
+        l->swivel+=leverage*l->hinge*dot(v,delta)/(dot(v,v)+.0016f);
+    }
+}
+static void translate(Chain *l,Vec delta){
+    l->base=add(l->base,delta);l->bend=add(l->bend,delta);
+    l->end=add(l->end,delta);l->tip=add(l->tip,delta);
+}
+static void project(Body *b,BOOL approaching){
+    Vec shift=sub(capped(add(b->shift,capped(b->step,approaching?.085f:.026f)),.085f),b->shift);
+    b->step=vec(0,0,0);
+    BOOL moved=dot(shift,shift)>1e-12f;
+    if(moved){
+        // Keep the pelvis below the reach limit of BOTH legs.
+        for(int i=0;i<2;i++){
+            Chain *l=b->legs+i;
+            Vec d=sub(add(l->base,shift),l->end);
+            float maxZ=root(clamp(.909f*.909f-d.x*d.x-d.y*d.y,0,1));
+            shift.z-=greater(0,d.z-maxZ);
+        }
+        b->shift=add(b->shift,shift);
+        b->fix->shift=b->shift;
+    }
+    for(int k=0;k<2;k++){
+        Chain *l=b->legs+k,*a=b->arms+k;
+        if(moved){
+            translate(a,shift);
+            l->base=add(l->base,shift);
+            Vec axis=sub(l->end,l->base),n=unit(axis);
+            Vec pole=sub(l->bend,mixV(l->base,l->end,.5f));
+            Vec bend=unit(sub(pole,mul(n,dot(n,pole))));
+            float r=root(clamp(.455f*.455f-.25f*dot(axis,axis),0,.21f));
+            l->bend=add(mixV(l->base,l->end,.5f),mul(bend,r));
+        }
+        if(moved||l->swivel){
+            Vec d=rotate(sub(l->bend,l->base),unit(sub(l->end,l->base)),clamp(l->swivel,-.051f,.051f));
+            l->bend=add(l->base,d);
+            b->fix->legs|=1<<k;b->fix->knee[k]=l->bend;
+        }
+        float angle=sizeOf(a->spin);
+        if(angle>1e-6f){
+            Vec axis=mul(a->spin,1/angle);
+            angle=lesser(.105f,angle);
+            a->bend=add(a->base,rotate(sub(a->bend,a->base),axis,angle));
+            a->end=add(a->base,rotate(sub(a->end,a->base),axis,angle));
+            a->tip=add(a->base,rotate(sub(a->tip,a->base),axis,angle));
+        }
+        if(angle>1e-6f||a->swivel||moved){
+            Vec d=rotate(sub(a->bend,a->base),unit(sub(a->end,a->base)),clamp(a->swivel,-.101f,.101f));
+            a->bend=add(a->base,d);
+            b->fix->arms|=1<<k;b->fix->elbow[k]=a->bend;b->fix->wrist[k]=a->end;
+        }
+        l->swivel=a->swivel=0;
+        a->spin=vec(0,0,0);
+    }
+    envelope(b);
+}
+
+// For a passing pair, share the projected shoulder clearance before the
+// wrists can become entangled. The correction fades on both sides of the
+// encounter and never edits a floor mark or a planted foot.
+static void anticipate(Body *a,Body *b){
+    if(!a->canShift&&!b->canShift)return;
+    Vec path=sub(a->path,b->path),gap=sub(a->origin,b->origin);
+    float speed=sizeOf(path);
+    if(speed<.01f||gap.z*gap.z>.21f)return;
+    Vec normal=vec(-path.y/speed,path.x/speed,0);
+    float across=dot(normal,gap);
+    if(across<0){across=-across;normal=mul(normal,-1);}
+    float space=.287f*(a->width+b->width)-across;
+    if(space<=0)return;
+    float alongPath=dot(gap,path)/speed;
+    float horizon=.23f+lesser(.82f,.65f*speed);
+    float t=clamp(1-alongPath*alongPath/(horizon*horizon),0,1);
+    float wa=a->canShift?a->weight:0,wb=b->canShift?b->weight:0;
+    float yield=t*t*(3-2*t)*clamp((speed-.01f)*5,0,1);
+    Vec force=mul(normal,yield*lesser(space,.17f)/(wa+wb));
+    a->step=add(a->step,localVector(a,mul(force,wa)));
+    b->step=add(b->step,localVector(b,mul(force,-wb)));
+}
+static void clearance(Body *actors,int count){
+    for(int i=0;i<count;i++)for(int j=i+1;j<count;j++)anticipate(actors+i,actors+j);
+    for(int i=0;i<count;i++)if(dot(actors[i].step,actors[i].step)>1e-12f)project(actors+i,TRUE);
+}
+enum { ITERATIONS=6 };
+static BOOL contact(Body *a,int i,Body *b,int j,int pass,ContactReport *report){
+    Capsule x=pass<0?a->raw[i]:a->current[i],y=pass<0?b->raw[j]:b->current[j];
+    Vec lx=lowPoint(x.a,x.b),hx=highPoint(x.a,x.b),ly=lowPoint(y.a,y.b),hy=highPoint(y.a,y.b);
+    Capsule u=a->previous[i],v=b->previous[j];
+    BOOL sweep=pass>=0&&pass<ITERATIONS&&a->swept&&b->swept;
+    if(sweep){
+        lx=lowPoint(lx,lowPoint(u.a,u.b));hx=highPoint(hx,highPoint(u.a,u.b));
+        ly=lowPoint(ly,lowPoint(v.a,v.b));hy=highPoint(hy,highPoint(v.a,v.b));
+    }
+    if(!nearBox(lx,hx,ly,hy,x.radius+y.radius))return FALSE;
+    Touch hit;
+    if(sweep){
+        if(!sweptContact(u,x,v,y,&hit))return FALSE;
+        if(!pass&&hit.time<1)report->sweeps++;
+    }else if(!closestContact(x,y,&hit))return FALSE;
+    BOOL pair=a!=b;
+    if(pass<0||pass==ITERATIONS){
+        float *peak=pair?(pass>0?&report->pairAfter:&report->pairBefore):
+            (pass>0?&report->selfAfter:&report->selfBefore);
+        *peak=greater(*peak,hit.depth);
+        if(pass<0){if(pair)report->pair++;else report->self++;}
+        return FALSE;
+    }
+    if(hit.depth<.00025f)return FALSE;
+    float wa=movable(a,i,pair),wb=movable(b,j,pair);
+    if(wa+wb<1e-6f)return FALSE;
+    Vec impulse=mul(hit.normal,.76f*lesser(hit.depth,.065f)/(wa+wb));
+    if(wa>0)push(a,i,hit.u,mul(impulse,wa));
+    if(wb>0)push(b,j,hit.v,mul(impulse,-wb));
+    return TRUE;
+}
+static BOOL contacts(Body *a,Body *b,int pass,ContactReport *report){
+    BOOL changed=FALSE;
+    if(a!=b&&!nearBox(a->lo,a->hi,b->lo,b->hi,.50f*(a->width+b->width)))return FALSE;
+    for(int i=0;i<SEGMENTS;i++)for(int j=a==b?i+1:0;j<SEGMENTS;j++){
+        if(a==b?!selfPair(i,j):intentional(a,i,b,j))continue;
+        if(contact(a,i,b,j,pass,report))changed=TRUE;
+    }
+    return changed;
+}
+ContactFrame *solveContacts(const Project *p,int frame){
+    ContactFrame *out=allocate(sizeof *out);
+    int count=0;
+    for(int i=0;i<p->count;i++)if(p->obj[i].type==ACTOR)count++;
+    if(!count)return out;
+    Body *actors=allocate(count*2*sizeof *actors),*prior=actors+count;
+    Sample *tmp=allocate(sizeof *tmp);
+    int n=0;
+    for(int i=0;i<p->count;i++)if(p->obj[i].type==ACTOR){
+        Body *b=actors+n,*prev=prior+n++;
+        b->index=i;b->fix=out->actor+i;
+        if(frame>0){
+            prev->index=i;prev->fix=b->fix;
+            prepare(prev,tmp,p,frame-1);
+        }
+    }
+    if(frame>0)clearance(prior,count);
+    memset(out,0,sizeof *out);
+    for(int i=0;i<count;i++){
+        Body *b=actors+i;
+        if(frame>0)memcpy(b->previous,prior[i].current,sizeof b->previous);
+        prepare(b,tmp,p,frame);
+    }
+    release(tmp);
+    for(int i=0;i<count;i++)for(int j=i;j<count;j++)
+        contacts(actors+i,actors+j,-1,&out->report);
+    clearance(actors,count);
+    // Jacobi iteration: both actors see the same pre-correction geometry.
+    for(int pass=0;pass<=ITERATIONS;pass++){
+        BOOL changed=FALSE;
+        for(int i=0;i<count;i++)for(int j=i;j<count;j++)
+            if(contacts(actors+i,actors+j,pass,&out->report))changed=TRUE;
+        if(pass==ITERATIONS)break;
+        if(!changed){pass=ITERATIONS-1;continue;}
+        for(int i=0;i<count;i++)project(actors+i,FALSE);
+    }
+    release(actors);
+    return out;
 }

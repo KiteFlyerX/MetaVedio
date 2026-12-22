@@ -4,6 +4,7 @@
 #include "expression.h"
 #include "reconstruct.h"
 #include "brace.h"
+#include "contact.h"
 
 // World coordinates are metres, Z up. Only the street mesh is retained between frames.
 enum { PLASTER, STONE, TILE, FOLIAGE, WOOD, GLASS, LEATHER, CLOTH, PAVER, BARK, PORE, HAIR_FIBER, RIB, EYE, FACE_MAP, EAR_MAP, HAIR_MAP, LOCK_MAP, NECK_MAP, CORNEA_MAP, ROOT_MAP, SOLID=-1 };
@@ -102,6 +103,7 @@ typedef struct {
     BraceState brace;
     int helping;
     ContactPatch sleeves[2];
+    PoseCorrection correction;
 } Rig;
 Features headFeatures(const Rig *r);
 void prepareHead(Rig *r,int longHair,FacialFrame *frame);

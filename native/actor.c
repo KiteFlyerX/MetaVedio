@@ -848,6 +848,16 @@ static void articulate(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyP
     float width=shape->build?.96f*ratio(shape->build):(longHair?.91f:1);
     float height=shape->height?shape->height/180.f:(longHair?.949f:1);
     BodyMotion motion=bodyMotion(o,pose,r->action,r->route,frame,fps,width,height,r->seated,r->cushion);
+    const PoseCorrection *fix=&r->correction;
+    motion.lean-=fix->straighten;
+    if(fix->legs){
+        motion.center=add(motion.center,fix->shift);
+        for(int k=0;k<2;k++){
+            LegPose *leg=motion.leg+k;
+            leg->hip=add(leg->hip,fix->shift);
+            if(fix->legs&(1<<k))leg->knee=fix->knee[k];
+        }
+    }
     r->scale.z*=height;
     r->load=motion.load;
     Rig stance=*r;
@@ -903,6 +913,10 @@ static void articulate(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyP
             arms[i]=carry(r,&stance,&organs,arms[i],i?1:-1,width);
         if(brace)arms[i]=braceArm(r,&stance,&organs,arms[i],i?1:-1,width,contacts+i);
         if(r->load.protect.side)arms[i]=protectArm(r,&stance,&organs,arms[i],i?1:-1,width,contacts+i);
+        if(fix->arms&(1<<i)){
+            arms[i].elbow=toLocal(r,world(&stance,fix->elbow[i]));
+            arms[i].wrist=toLocal(r,world(&stance,fix->wrist[i]));
+        }
     }
     if(study){
         memcpy(study->shoulder,organs.shoulder,sizeof study->shoulder);

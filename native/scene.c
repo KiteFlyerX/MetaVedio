@@ -234,6 +234,12 @@ static Mesh moving;
 static BOOL studyDirty;
 static Vec reverseFacing(Vec v){return vec(-v.x,-v.y,v.z);}
 void actorCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int frame){
+    authoredCues(r,p,i,o,a,frame);
+    ContactFrame *result=solveContacts(p,frame);
+    r->correction=result->actor[i];
+    release(result);
+}
+void authoredCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int frame){
     r->seated=sittingAt(p,o->id,frame,&r->cushion);
     const Beat *beat=speakingAt(p,frame);
     r->expression=expressionAt(p,i,frame,a,beat);
@@ -263,7 +269,7 @@ void actorCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int frame){
             Rig source={.cs=1,.shape=&p->profiles[n].shape};
             Object body;
             Pose mark=stagePose(p,p->obj+n,frame,&body);
-            actorCues(&source,p,n,&body,mark,frame);
+            authoredCues(&source,p,n,&body,mark,frame);
             StudyPose *pose=allocate(sizeof *pose);
             capturePose(&source,&body,mark,frame,p->fps,pose);
             for(int k=0;k<2;k++){
@@ -476,11 +482,12 @@ static void drawScene(Surface *s,const Project *p,int frame,int which,int w,int 
         if(changed)castShadow(s,&harbor,1);
         s->current=street->id;submit(s,&harbor);
     }
+    ContactFrame *contacts=solveContacts(p,frame);
     for(int i=0;i<p->count;i++){
         const Object *o=&p->obj[i];
         if(o->type==STREET)continue;
-        Object body;
-        // Like moving, this scratch belongs to the sequential actor pass.
+        // Like moving, these buffers belong to the sequential actor pass.
+        static Object body;
         static Makeup makeup;
         Pose a=stagePose(p,o,frame,&body);
         if(o->type==ACTOR)o=&body;
@@ -493,7 +500,8 @@ static void drawScene(Surface *s,const Project *p,int frame,int which,int w,int 
                 r.detail=height>240?2:height>64?1:0;
                 r.shape=&p->profiles[i].shape;
                 r.features=&p->faces[i].features;
-                actorCues(&r,p,i,o,a,frame);
+                authoredCues(&r,p,i,o,a,frame);
+                r.correction=contacts->actor[i];
                 // The head and the body need different subdivisions. A close
                 // camera may be much nearer the eyes than the actor's feet.
                 float stature=o->size.z*(r.shape->height?.01f*r.shape->height:(o->appearance?1.71f:1.8f));
@@ -553,6 +561,7 @@ static void drawScene(Surface *s,const Project *p,int frame,int which,int w,int 
         castShadow(s,&moving,0);submit(s,&moving);
         s->makeup=NULL;
     }
+    release(contacts);
     develop(s);
     groundContact(s,p,frame);
     drawDialogue(s,p,frame);

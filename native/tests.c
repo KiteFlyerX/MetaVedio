@@ -605,6 +605,77 @@ static int checkTandem(int fps,float yaw,int wet,int stride,int strategy){
     }
     return 0;
 }
+static int checkCrossing(int fps,float yaw,float gap){
+    static StudyPose solved,raw;
+    setup(&p,0);p.fps=fps;p.frames=p.cut=p.fog=p.night=fps*3+1;
+    for(int i=0;i<2;i++){
+        float side=i?1.f:-1.f;
+        Pose a={turn(vec(gap*.5f*side,1.12f*side,0),yaw),yaw+180*i};
+        Pose b={turn(vec(gap*.5f*side,-1.12f*side,0),yaw),a.angle};
+        int k=insertObject(&p,ACTOR,a.position);
+        Object *o=p.obj+k;o->appearance=i;o->base=a;o->walk=1;
+        CHECK(setKey(o->keys,&o->count,0,a,0)>=0&&setKey(o->keys,&o->count,p.frames-1,b,0)>=0);
+    }
+    CHECK(validProject(&p));
+    int touched=0,sweeps=0,shifted=0;
+    float before=0,after=0,peak[2]={0},speed=0,drift=0;
+    Vec prev[2][2]={0};
+    for(int f=0;f<p.frames;f++){
+        ContactFrame *solution=solveContacts(&p,f);
+        const ContactReport *r=&solution->report;
+        if(r->pair)touched++;
+        sweeps+=r->sweeps;
+        if(dot(solution->actor[0].shift,solution->actor[0].shift)>.000001f)shifted++;
+        if(r->pairBefore>before)before=r->pairBefore;
+        if(r->pairAfter>after)after=r->pairAfter;
+        for(int i=0;i<2;i++){
+            static Rig rig;
+            static Object body;
+            Pose a=stagePose(&p,p.obj+i,f,&body);
+            rig=(Rig){.cs=1,.shape=&p.profiles[i].shape};
+            authoredCues(&rig,&p,i,&body,a,f);
+            capturePose(&rig,&body,a,f,p.fps,&raw);
+            rig.correction=solution->actor[i];
+            capturePose(&rig,&body,a,f,p.fps,&solved);
+            for(int j=0;j<2;j++){
+                const ArmJoints *arm=solved.arm+j;
+                const LegPose *leg=solved.motion.leg+j;
+                CHECK(nearPoint(leg->sole,raw.motion.leg[j].sole,.00001f));
+                Vec lengths[]={sub(arm->elbow,arm->shoulder),sub(arm->wrist,arm->elbow),
+                    sub(leg->hip,leg->knee),sub(leg->knee,leg->ankle)};
+                const float expected[]={.316f,.271f,.455f,.455f};
+                for(int k=0;k<4;k++){
+                    Vec v=lengths[k];v.z/=solved.height;
+                    float error=root(dot(v,v))-expected[k];
+                    if(error*error>drift)drift=error*error;
+                }
+                Vec d=sub(arm->wrist,raw.arm[j].wrist);
+                if(dot(d,d)>peak[i])peak[i]=dot(d,d);
+                Vec move=sub(d,prev[i][j]);prev[i][j]=d;
+                if(dot(move,move)>speed)speed=dot(move,move);
+            }
+        }
+        if(f==p.frames/2){
+            copy=p;
+            Object swap=copy.obj[1];copy.obj[1]=copy.obj[0];copy.obj[0]=swap;
+            ContactFrame *other=solveContacts(&copy,f);
+            CHECK(nearPoint(solution->actor[0].elbow[1],other->actor[1].elbow[1],.0001f));
+            release(other);
+        }
+        release(solution);
+    }
+    WCHAR msg[140];
+    wsprintfW(msg,L"Crossing %d fps %d mm: %d frames %d sweeps, overlap %d -> %d mm, wrist %d/%d mm, step %d mm, drift %d um\r\n",
+        fps,(int)(gap*1000),touched,sweeps,(int)(1000*before),(int)(1000*after),
+        (int)(root(peak[0])*1000),(int)(root(peak[1])*1000),(int)(root(speed)*1000),(int)(root(drift)*1e6f));
+    logLine(msg);
+    CHECK(drift<.00005f*.00005f&&speed<.025f*.025f);
+    if(gap<.55f){
+        CHECK(before>.03f&&after<.001f&&touched>0&&shifted>touched);
+        CHECK(peak[0]>.02f*.02f&&peak[1]>.02f*.02f);
+    }else CHECK(!touched&&!shifted&&after==0);
+    return 0;
+}
 static int checkProtection(int fps,float yaw,int mask,BOOL solo,int tall,int shortCm){
     static StudyPose pose[2];
     static Observation seen;
@@ -646,12 +717,18 @@ static int checkProtection(int fps,float yaw,int mask,BOOL solo,int tall,int sho
     int floor=0,held=0,knee=0;
     Vec prev[2][2][2]={0};
     float fastest[2]={0};int peak[2]={0};
+    float totalBefore=0,totalAfter=0,worstBefore=0,worstAfter=0;
     BOOL previous=FALSE;
     float worst=0,pair=0,low=0,high=0,minToe=0;
     for(int f=b->first;f<=b->last;f++){
         float phase=beatPhase(b,f);
         TeamState q=teamSample(t,phase);
         if(!q.motion.settled)continue;
+        ContactFrame *all=solveContacts(&p,f);
+        totalBefore+=all->report.selfBefore;totalAfter+=all->report.selfAfter;
+        if(all->report.selfBefore>worstBefore)worstBefore=all->report.selfBefore;
+        if(all->report.selfAfter>worstAfter)worstAfter=all->report.selfAfter;
+        release(all);
         CHECK(q.support>0&&q.bottom==0&&q.force[0]+q.force[1]==0);
         Vec contact[2]={0};
         float net=0;
@@ -713,6 +790,9 @@ static int checkProtection(int fps,float yaw,int mask,BOOL solo,int tall,int sho
         tall,shortCm,mask,solo,floor,knee,held,(int)(1e6f*root(worst)),(int)(1e6f*root(pair)),
         (int)(low*1e6f),(int)(high*1e6f),(int)(minToe*1e6f));logLine(msg);
     CHECK(floor>fps/2&&knee>fps/2&&((held>0)==(mask!=3&&!solo)));
+    wsprintfW(msg,L"Self overlap mm peak %d -> %d, total %d -> %d\r\n",
+        (int)(1000*worstBefore),(int)(1000*worstAfter),(int)(1000*totalBefore),(int)(1000*totalAfter));logLine(msg);
+    CHECK(worstBefore>.05f&&worstAfter<.012f&&totalAfter<.1f*totalBefore);
     wsprintfW(msg,L"Protect peak elbow %d mm at %d, wrist %d mm at %d\r\n",
         (int)(1000*root(fastest[0])),peak[0],(int)(1000*root(fastest[1])),peak[1]);logLine(msg);
     CHECK(fastest[0]*fps*fps<2.35f*2.35f&&fastest[1]*fps*fps<2.2f*2.2f);
@@ -1488,6 +1568,10 @@ int tests(void){
     initSurface(&s);
     CHECK(motionTestCases());
     CHECK(contactGeometryTests());
+    CHECK(!checkCrossing(24,0,.46f));
+    CHECK(!checkCrossing(25,37,.49f));
+    CHECK(!checkCrossing(30,-90,.42f));
+    CHECK(!checkCrossing(24,0,.77f));
     logLine(L"Capsule sweep, pivot, rest, separation and reversed contact order PASS\r\n");
     CHECK(loadTests());
     CHECK(gripTests());
