@@ -1642,6 +1642,8 @@ int tests(void){
     CHECK(!checkSkid(25,175,TRUE,FALSE,.92f,161,185));
     logLine(L"Free box rotation, swept floor contact, friction and rest PASS\r\n");
     CHECK(slipTests());
+    CHECK(dynamicsTests());
+    logLine(L"Angular impulse, suspended and grounded links, five pad loads and grip limits PASS\r\n");
     CHECK(braceDynamicsTests());
     CHECK(checkBalanceSignal()==0);
     for(int slick=0;slick<=1;slick++){

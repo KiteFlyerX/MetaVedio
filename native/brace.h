@@ -1,6 +1,7 @@
 #pragma once
 #include "motion.h"
 #include "response.h"
+#include "dynamics.h"
 
 // Positions in metres along the line joining the two standing actors.
 // Positive travel is toward the helper. The hand pair shares one resultant.
