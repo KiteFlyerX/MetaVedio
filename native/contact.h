@@ -19,8 +19,19 @@ typedef struct {
     int self,pair,sweeps;
     float selfBefore,selfAfter,pairBefore,pairAfter;
 } ContactReport;
+// A small set of resolved world-space patches used only while building
+// the visible surface. A reaction is measured in N s, not a displacement.
+enum { PRESSURE_SITES=4 };
+typedef struct {Vec centre,inward,shear;float depth,radius;} PressureSite;
+typedef struct {
+    Vec impulse;
+    PressureSite site[PRESSURE_SITES];
+    int count;
+} PressureField;
+void compressSurface(const PressureField *field,Vec *point,Vec *normal);
 typedef struct {
     PoseCorrection actor[OBJECTS];
+    PressureField pressure[OBJECTS];
     ContactReport report;
 } ContactFrame;
 ContactFrame *solveContacts(const Project *p,int frame);

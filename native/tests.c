@@ -689,18 +689,39 @@ static int checkRestingContact(void){
     ContactFrame *rest=solveContacts(&p,0);
     CHECK(rest->report.pair&&rest->report.pairBefore>.01f&&rest->report.pairAfter<.001f);
     CHECK(rest->actor[0].arms&&rest->actor[1].arms);
+    CHECK(rest->pressure[0].count&&rest->pressure[1].count);
+    const PressureSite *skin=rest->pressure[0].site;
+    Vec point=skin->centre,normal=mul(skin->inward,-1);
+    compressSurface(rest->pressure,&point,&normal);
+    CHECK(dot(sub(point,skin->centre),skin->inward)>.0001f);
+    CHECK(!dot(rest->pressure[0].impulse,rest->pressure[0].impulse));
     U32 hash=digest(rest,sizeof *rest);
     release(rest);
     ContactFrame *last=solveContacts(&p,10);
     release(last);
     rest=solveContacts(&p,0);
     CHECK(digest(rest,sizeof *rest)==hash);release(rest);
-    // A held key is an instantaneous edit, not a path through the actor.
+    // An oblique impact in a symmetric out-and-back run has no net path
+    // for the avoidance predictor. Its reaction comes from the collision.
     Object *other=p.obj+1;
+    Pose away={vec(.535f,-.012f,0)};
+    CHECK(setKey(other->keys,&other->count,0,away,0)>=0);
+    CHECK(setKey(other->keys,&other->count,1,other->base,0)>=0);
+    CHECK(setKey(other->keys,&other->count,2,away,0)>=0);
+    ContactFrame *impact=solveContacts(&p,1);
+    Vec j=impact->pressure[1].impulse;
+    CHECK(dot(j,j)>.01f&&j.x>0&&j.y<0);
+    CHECK(nearPoint(add(j,impact->pressure[0].impulse),vec(0,0,0),.00001f));
+    CHECK(impact->pressure[0].count&&impact->pressure[1].count);
+    CHECK(dot(impact->actor[0].shift,impact->actor[0].shift)>0);
+    release(impact);
+    other->count=0;
+    // A held key is an instantaneous edit, not a path through the actor.
     CHECK(setKey(other->keys,&other->count,0,(Pose){vec(-1,0,0)},1)>=0);
     CHECK(setKey(other->keys,&other->count,12,(Pose){vec(1,0,0)},0)>=0);
     ContactFrame *cut=solveContacts(&p,12);
     CHECK(!cut->report.pair&&!cut->report.pairAfter);
+    CHECK(!dot(cut->pressure[0].impulse,cut->pressure[0].impulse));
     CHECK(!cut->actor[0].legs&&!cut->actor[1].legs);
     CHECK(!dot(cut->actor[0].shift,cut->actor[0].shift)&&!dot(cut->actor[1].shift,cut->actor[1].shift));
     release(cut);

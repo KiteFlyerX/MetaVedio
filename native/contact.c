@@ -2,6 +2,7 @@
 #include "anatomy.h"
 #include "team.h"
 #include "skid.h"
+#include "response.h"
 
 static float sizeOf(Vec v){return root(dot(v,v));}
 static float greater(float x,float y){return x>y?x:y;}
@@ -96,6 +97,12 @@ enum { HEAD,CHEST,COLLAR,HIPS,UPPER,FORE=UPPER+2,HAND=FORE+2,
        THIGH=HAND+2,SHIN=THIGH+2,SHOE=SHIN+2,SEGMENTS=SHOE+2 };
 typedef struct {Vec base,bend,end,tip,spin;float swivel,freedom,hinge;} Chain;
 typedef struct {
+    int part,peer,active;
+    float u;
+    Vec inward,tangent;
+    PadState pad;
+} SkinMark;
+typedef struct Body {
     int index,canShift,swept,link,brace;
     float cs,sn,width,weight;
     Vec origin,scale,shift,step,head,chest,waist,path;
@@ -103,6 +110,11 @@ typedef struct {
     Capsule previous[SEGMENTS],current[SEGMENTS],raw[SEGMENTS];
     Vec lo,hi;
     PoseCorrection *fix;
+    const struct Body *prior;
+    SkinMark marks[PRESSURE_SITES];
+    int count;
+    float dt;
+    Vec impulse;
 } Body;
 typedef struct {Rig rig;Object object;StudyPose pose;} Sample;
 static Vec unscaled(Vec p,float h){p.z/=h;return p;}
@@ -226,6 +238,7 @@ static BOOL nearBox(Vec lo,Vec hi,Vec otherLo,Vec otherHi,float pad){
 static void prepare(Body *b,Sample *tmp,const Project *p,int frame){
     const Object *o=p->obj+b->index;
     b->swept=frame>0;
+    b->dt=1.f/p->fps;
     for(int j=1;j<o->count;j++)if(o->keys[j-1].hold&&o->keys[j].frame==frame)b->swept=FALSE;
     sampleBody(b,tmp,p,frame,FALSE);
     memcpy(b->raw,b->current,sizeof b->raw);
@@ -397,7 +410,99 @@ static void clearance(Body *actors,int count){
     for(int i=0;i<count;i++)if(dot(actors[i].step,actors[i].step)>1e-12f)project(actors+i,TRUE);
 }
 enum { ITERATIONS=6 };
-static BOOL contact(Body *a,int i,Body *b,int j,int pass,ContactReport *report){
+// Transient, unplanned contact. One strongest manifold per pair prevents
+// double-counting the same hit at an elbow, a cuff and a wrist. Anchored
+// hands and staged palm/sleeve contacts have their own material solver.
+typedef struct {int i,j;Touch hit;} Manifold;
+static void mark(Body *b,int part,int peer,float u,Vec normal,Vec tangent,float load,float distance){
+    if(part>=SHOE||b->brace||(!b->canShift&&part>=HAND&&part<THIGH))return;
+    int index=0;
+    for(;index<b->count;index++)
+        if(b->marks[index].part==part&&b->marks[index].peer==peer)break;
+    if(index==PRESSURE_SITES)return;
+    if(index==b->count)b->count++;
+    SkinMark *m=b->marks+index;
+    if(dot(m->inward,normal)<.6f)m->pad=(PadState){0};
+    m->part=part;m->peer=peer;m->u=u;m->inward=normal;m->active=1;
+    m->pad.shear*=dot(tangent,m->tangent);
+    m->tangent=tangent;
+    pressPad(&m->pad,load,distance,b->dt,.48f);
+}
+static void imprint(Body *b,PressureField *out){
+    out->impulse=b->impulse;
+    for(int i=0;i<b->count;i++){
+        SkinMark *m=b->marks+i;
+        if(!m->active)pressPad(&m->pad,0,0,b->dt,.48f);
+        Capsule c=b->current[m->part];
+        float depth=.54f*(m->pad.skin+m->pad.deep);
+        if(depth<.00003f)continue;
+        Vec centre=sub(along(c,m->u),mul(m->inward,c.radius));
+        float radius=clamp(1.25f*c.radius,.043f,.11f);
+        out->site[out->count++]=(PressureSite){centre,m->inward,
+            mul(m->tangent,-.45f*m->pad.shear),depth,radius};
+    }
+}
+void compressSurface(const PressureField *field,Vec *point,Vec *normal){
+    // Evaluate a compact indentation with a raised rim. Its radial profile
+    // (1-s)^2(1-4s) integrates to zero over a tangent disk, s=r^2/R^2.
+    // The gradient also bends the shading normal. Reject the opposite skin.
+    Vec moved=*point,shade=*normal;
+    for(int i=0;i<field->count;i++){
+        const PressureSite *q=field->site+i;
+        Vec offset=sub(*point,q->centre);
+        float r2=q->radius*q->radius;
+        if(dot(offset,offset)>1.25f*r2)continue;
+        float z=dot(offset,q->inward);
+        Vec radial=sub(offset,mul(q->inward,z));
+        float s=dot(radial,radial)/r2;
+        float align=clamp(-dot(*normal,q->inward)*1.6f,0,1);
+        float fade=align*clamp(1-4*z*z/r2,0,1);
+        if(s>=1||!fade)continue;
+        float w=fade*(1-s)*(1-s);
+        moved=add(moved,add(mul(q->inward,q->depth*w*(1-4*s)),mul(q->shear,w)));
+        shade=add(shade,mul(radial,12*q->depth*fade*(1-s)*(2*s-1)/r2));
+    }
+    *point=moved;*normal=unit(shade);
+}
+static void respond(Body *a,Body *b,const Manifold *m){
+    int i=m->i,j=m->j;
+    Touch hit=m->hit;
+    Vec n=hit.normal,delta={0};
+    // Measure input motion, not the geometric depenetration done in the
+    // previous frame. A motionless pair cannot create repeated kicks.
+    if(a->prior&&b->prior&&a->swept&&b->swept){
+        Vec da=sub(along(a->raw[i],hit.u),along(a->prior->raw[i],hit.u));
+        Vec db=sub(along(b->raw[j],hit.v),along(b->prior->raw[j],hit.v));
+        delta=sub(da,db);
+    }
+    float speed=dot(n,delta);
+    Vec tangent=sub(delta,mul(n,speed));
+    float distance=sizeOf(tangent);
+    tangent=distance>1e-7f?mul(tangent,1/distance):vec(0,0,0);
+    float dt=a->dt;
+    float mass=72/(a->weight+b->weight);
+    if(i>=UPPER||j>=UPPER)mass*=.19f;
+    float impulse=contactImpulse(-speed/dt,mass,hit.depth,dt);
+    float load=clamp(greater(impulse/dt,5400*hit.depth),0,310);
+    mark(a,i,b->index,hit.u,n,tangent,load,distance);
+    mark(b,j,a->index,hit.v,mul(n,-1),mul(tangent,-1),load,distance);
+    if(a==b)return;
+    float drag=lesser(.48f*load*dt,mass*distance/dt);
+    Vec kick=sub(mul(n,impulse),mul(tangent,drag));
+    a->impulse=add(a->impulse,kick);
+    b->impulse=sub(b->impulse,kick);
+    // Recoil of a planted subject is limited by the existing leg reach
+    // projection. For a locked stance the supports take the reaction.
+    if(a->canShift){
+        Vec d=localVector(a,mul(kick,a->weight*dt/72));
+        d.z=-clamp(-d.z,0,.009f);a->step=add(a->step,d);
+    }
+    if(b->canShift){
+        Vec d=localVector(b,mul(kick,-b->weight*dt/72));
+        d.z=-clamp(-d.z,0,.009f);b->step=add(b->step,d);
+    }
+}
+static BOOL contact(Body *a,int i,Body *b,int j,int pass,ContactReport *report,Manifold *best){
     Capsule x=pass<0?a->raw[i]:a->current[i],y=pass<0?b->raw[j]:b->current[j];
     Vec lx=lowPoint(x.a,x.b),hx=highPoint(x.a,x.b),ly=lowPoint(y.a,y.b),hy=highPoint(y.a,y.b);
     Capsule u=a->previous[i],v=b->previous[j];
@@ -421,6 +526,7 @@ static BOOL contact(Body *a,int i,Body *b,int j,int pass,ContactReport *report){
         return FALSE;
     }
     if(hit.depth<.00025f)return FALSE;
+    if(!pass&&hit.depth>best->hit.depth)*best=(Manifold){i,j,hit};
     float wa=movable(a,i,pair),wb=movable(b,j,pair);
     if(wa+wb<1e-6f)return FALSE;
     Vec impulse=mul(hit.normal,.76f*lesser(hit.depth,.065f)/(wa+wb));
@@ -430,10 +536,15 @@ static BOOL contact(Body *a,int i,Body *b,int j,int pass,ContactReport *report){
 }
 static BOOL contacts(Body *a,Body *b,int pass,ContactReport *report){
     BOOL changed=FALSE;
+    Manifold best={0};
     if(a!=b&&!nearBox(a->lo,a->hi,b->lo,b->hi,.50f*(a->width+b->width)))return FALSE;
     for(int i=0;i<SEGMENTS;i++)for(int j=a==b?i+1:0;j<SEGMENTS;j++){
         if(a==b?!selfPair(i,j):intentional(a,i,b,j))continue;
-        if(contact(a,i,b,j,pass,report))changed=TRUE;
+        if(contact(a,i,b,j,pass,report,&best))changed=TRUE;
+    }
+    if(best.hit.depth>0){
+        respond(a,b,&best);
+        if(a!=b)changed=TRUE;
     }
     return changed;
 }
@@ -474,11 +585,20 @@ ContactFrame *solveContacts(const Project *p,int frame){
         Body *b=actors+i;
         if(frame>0)memcpy(b->previous,prior[i].current,sizeof b->previous);
         prepare(b,tmp,p,frame);
+        if(b->swept){
+            b->prior=prior+i;
+            b->count=prior[i].count;
+            memcpy(b->marks,prior[i].marks,sizeof b->marks);
+            for(int k=0;k<b->count;k++){
+                b->marks[k].active=0;
+            }
+        }
     }
     release(tmp);
     for(int i=0;i<count;i++)for(int j=i;j<count;j++)
         contacts(actors+i,actors+j,-1,&out->report);
     resolve(actors,count,&out->report);
+    for(int i=0;i<count;i++)imprint(actors+i,out->pressure+actors[i].index);
     for(int i=0;i<count;i++)for(int j=i;j<count;j++)
         contacts(actors+i,actors+j,ITERATIONS,&out->report);
     release(actors);

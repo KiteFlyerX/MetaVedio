@@ -104,6 +104,7 @@ typedef struct {
     int helping;
     ContactPatch sleeves[2];
     PoseCorrection correction;
+    const PressureField *pressure;
 } Rig;
 Features headFeatures(const Rig *r);
 void prepareHead(Rig *r,int longHair,FacialFrame *frame);
@@ -144,7 +145,9 @@ static inline float sunTerm(Rig *r,Vec n){
 static inline Vertex sample(Rig *r,Vec p,Vec n,float u,float v){
     if(r->nodCos)n=headRotation(r,n);
     Vec norm=normalOf(r,n);
-    Vertex out={world(r,p),u,v,sunTerm(r,norm),0};
+    Vec point=world(r,p);
+    if(r->pressure)compressSurface(r->pressure,&point,&norm);
+    Vertex out={point,u,v,sunTerm(r,norm),0};
     if(r->person){
         Vec view=unit(sub(r->eye,out.p));
         float facing=clamp(dot(view,norm),0,1);

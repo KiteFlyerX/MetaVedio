@@ -503,7 +503,10 @@ static void drawScene(Surface *s,const Project *p,int frame,int which,int w,int 
                 r.shape=&p->profiles[i].shape;
                 r.features=&p->faces[i].features;
                 authoredCues(&r,p,i,o,a,frame);
-                if(contacts)r.correction=contacts->actor[i];
+                if(contacts){
+                    r.correction=contacts->actor[i];
+                    if(contacts->pressure[i].count)r.pressure=contacts->pressure+i;
+                }
                 // The head and the body need different subdivisions. A close
                 // camera may be much nearer the eyes than the actor's feet.
                 float stature=o->size.z*(r.shape->height?.01f*r.shape->height:(o->appearance?1.71f:1.8f));
