@@ -10,14 +10,16 @@
 #define TEAM_START 3.95f
 #define TEAM_FINISH 2.86f
 #define REBALANCE 1.70f
-enum { TEAM_NORMAL,TEAM_YIELD,TEAM_CAUTIOUS };
+#define STAND_UP_TIME 2.85f
+enum { TEAM_NORMAL,TEAM_YIELD,TEAM_CAUTIOUS,TEAM_INDEPENDENT };
 typedef struct {
     float travel,speed,pull,slide,impulse,step,dip;
 } Carrier;
 typedef struct {
     Carrier carrier[2];
     float box,speed;
-    int lower;
+    int lower,knees;
+    float settled;
 } Tandem;
 typedef struct {
     float bottom,angle,force[2],support;
@@ -25,7 +27,7 @@ typedef struct {
     Tandem motion;
 } TeamState;
 static inline BOOL sameFooting(const Crossing *a,const Crossing *b){
-    return a->stride==b->stride&&a->lower==b->lower&&a->walk==b->walk&&
+    return a->stride==b->stride&&a->lower==b->lower&&a->walk==b->walk&&a->knees==b->knees&&
         a->onset==b->onset&&a->speed==b->speed&&
         a->friction[0]==b->friction[0]&&a->friction[1]==b->friction[1]&&
         a->plant[0]==b->plant[0]&&a->plant[1]==b->plant[1];
@@ -46,6 +48,7 @@ void teamFooting(const Project *p,const Beat *b,Route *r);
 void tandemStep(const TeamLift *t,TeamState *q,float time,float dt);
 void tandemPose(const TeamLift *t,const Tandem *q,LoadPose *p,Vec path);
 float tandemOffset(const TeamLift *t,const Tandem *q,float phase);
+void protectionLoad(const TeamLift *t,const TeamState *state,LoadPose *p,Vec path);
 TeamState teamSample(const TeamLift *t,float phase);
 float teamProgress(const TeamLift *t,float phase);
 Pose teamActor(const Beat *b,const Route *r,int id,float phase);

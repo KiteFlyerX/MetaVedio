@@ -168,6 +168,7 @@ void buildActor(Rig *r,const Object *o,Pose pose,int frame,int fps);
 void faceDetails(Rig *r,int longHair,int detail,U32 skin,U32 hair,float opening);
 void shadowBegin(Surface *s,Vec center,BOOL changed);
 void soleContact(Rig *shoe,float width);
+void supportShadow(Vec position,Vec along,float radius,float span);
 void groundContact(Surface *s,const Project *p,int frame);
 void castShadow(Surface *s,const Mesh *mesh,int fixed);
 void develop(Surface *s);

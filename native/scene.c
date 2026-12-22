@@ -327,6 +327,13 @@ void actorCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int frame){
                 e->inhalation+=.34f*load->alarm;
                 e->roll-=.55f*load->brace;
                 e->yaw-=.54f*load->brace;
+                if(load->protect.side){
+                    const Protection *g=&load->protect;
+                    watch=clamp(watch+.18f*g->plant-.52f*g->join,0,1);
+                    e->inhalation+=.34f*g->kneel;
+                    e->gazeX+=g->side*(1.42f*g->plant-1.68f*g->join);
+                    e->press=clamp(e->press+.24f*g->plant,0,1);
+                }
             }
             e->pitch-=watch*(.50f-.115f*load->lift);
             e->brow+=.28f*load->recoil;

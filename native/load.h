@@ -1,6 +1,15 @@
 #pragma once
 #include "core.h"
 
+// The palm touching the floor and the free hand reaching for a partner
+// have independent goals. Forces are positive up, including the helper's
+// opposite (downward) hand reaction.
+typedef struct {
+    int side,down,helper;
+    float age,kneel,plant,join;
+    float palmForce,kneeForce,shared,feet;
+} Protection;
+
 // All points in the actor's unscaled stance frame, in metres. The bottom
 // of the prop is the common contact reference for both wrists and the desk.
 typedef struct {
@@ -19,6 +28,7 @@ typedef struct {
     float pitch; // rotation about the local transverse rail
     float sway,brace,alarm; // lateral pelvis offset, torso roll, protective reflex
     int partner;
+    Protection protect;
 } LoadPose;
 static inline BOOL sharedGrip(const LoadPose *p){return p->haul&&p->haul->action==TEAM_LIFT;}
 LoadPose sampleLoad(int kind,float phase,float seconds);

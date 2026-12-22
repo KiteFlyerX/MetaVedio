@@ -93,8 +93,12 @@ typedef struct {
     Vec middle,along;
     float radius,span,rise;
 } Footprint;
-static Footprint soles[OBJECTS*2];
+static Footprint soles[OBJECTS*4];
 static int soleCount;
+void supportShadow(Vec position,Vec along,float radius,float span){
+    if(soleCount==COUNT(soles))return;
+    soles[soleCount++]=(Footprint){position,along,radius,span,0};
+}
 void soleContact(Rig *shoe,float width){
     if(soleCount==COUNT(soles))return;
     Vec mid=world(shoe,vec(0,.065f*width,0));

@@ -604,6 +604,95 @@ static int checkTandem(int fps,float yaw,int wet,int stride,int strategy){
     }
     return 0;
 }
+static int checkProtection(int fps,float yaw,int mask,BOOL solo,int tall,int shortCm){
+    static StudyPose pose[2];
+    setup(&p,0);p.fps=fps;p.frames=p.cut=p.fog=p.night=1;
+    for(int i=0;i<2;i++){
+        insertObject(&p,ACTOR,turn(vec(1,i?TEAM_STAND:-TEAM_STAND,0),yaw));
+        p.obj[i].appearance=i;p.obj[i].base.angle=yaw+i*180;
+        p.profiles[i].shape.height=i?shortCm:tall;
+    }
+    insertObject(&p,CARGO,turn(vec(1,0,0),yaw));p.obj[2].base.pose=24;
+    insertObject(&p,WORKBENCH,turn(vec(-1.2f,0,0),yaw));
+    p.obj[2].base.angle=p.obj[3].base.angle=yaw;
+    for(int i=0;i<2;i++){
+        BOOL longPatch=(mask>>i)&1;
+        int k=insertObject(&p,GROUND,turn(vec(longPatch?-.11f:0,i?.62f:-.71f,0),yaw));
+        p.obj[k].appearance=1;p.obj[k].base.angle=yaw;
+        p.obj[k].size=vec(longPatch?.5f:.28f,.53f,1);
+    }
+    WCHAR msg[224]={0};
+    int mode=solo?TEAM_INDEPENDENT:TEAM_NORMAL;
+    if(!planTeam(&p,0,0,0,0,mode,msg)){logLine(msg);return 1;}
+    const Beat *b=p.drama.beats+2;
+    const Route *r=p.routes+2;
+    const TeamLift *t=&r->team;
+    CHECK(t->crossing.knees==mask&&t->crossing.lower&&validProject(&p));
+    int floor=0,held=0,knee=0;
+    float worst=0,pair=0,low=0,high=0,minToe=0;
+    for(int f=b->first;f<=b->last;f++){
+        float phase=beatPhase(b,f);
+        TeamState q=teamSample(t,phase);
+        if(!q.motion.settled)continue;
+        CHECK(q.support>0&&q.bottom==0&&q.force[0]+q.force[1]==0);
+        Vec contact[2]={0};
+        float net=0;
+        for(int i=0;i<2;i++){
+            Pose a=stagePose(&p,p.obj+i,f,NULL);
+            Rig rig={.cs=1,.shape=&p.profiles[i].shape};
+            actorCues(&rig,&p,i,p.obj+i,a,f);
+            StudyPose *sampled=pose+i;
+            capturePose(&rig,p.obj+i,a,f,p.fps,sampled);
+            const LoadPose *load=&sampled->motion.load;
+            const Protection *g=&load->protect;
+            int side=g->side>0;
+            CHECK(g->side&&(g->down==((mask>>i)&1))&&g->feet>=0);
+            float residual=g->feet+g->shared+g->kneeForce+g->palmForce-2.95f*t->capacity[i]*9.81f;
+            CHECK(residual*residual<.001f);net+=g->shared;
+            if(g->down){
+                const LegPose *leg=&sampled->motion.leg[side];
+                float gap=leg->knee.z-.059f*sampled->width*sampled->height;
+                float toe=leg->sole.z+.201f*sampled->width*sine(leg->pitch)*sampled->height;
+                if(gap<low)low=gap;
+                if(toe<minToe)minToe=toe;
+                if(g->kneeForce>0){
+                    if(gap>high)high=gap;
+                    knee++;CHECK(g->kneel==1);
+                }
+                if(g->palmForce>0){
+                    const ContactPatch *palm=sampled->patch+side;
+                    Vec d=sub(palm->point,vec(.405f*g->side,.307f,0));
+                    if(dot(d,d)>worst)worst=dot(d,d);
+                    CHECK(g->plant==1&&load->grip==0);floor++;
+                    for(int aPad=0;aPad<4;aPad++)for(int j=0;j<3;j++){
+                        float h=palm->pads[aPad][j].z-(j==2?.0076f:.0089f);
+                        if(h*h>worst)worst=h*h;
+                    }
+                }
+            }
+            if(g->shared!=0){
+                CHECK(g->join==1&&load->grip==0);
+                contact[i]=add(a.position,turn(sampled->patch[1-side].point,a.angle));
+            }
+            if(f==b->last)CHECK(!g->join&&!g->kneel&&!g->plant&&!g->shared);
+        }
+        CHECK(net==0);
+        if(pose[0].motion.load.protect.shared){
+            Vec diff=sub(contact[0],contact[1]);held++;
+            if(dot(diff,diff)>pair)pair=dot(diff,diff);
+        }
+    }
+    wsprintfW(msg,L"Protect %d/%d mask %d solo %d, support frames %d/%d/%d, um palm %d link %d knee %d..%d toe %d\r\n",
+        tall,shortCm,mask,solo,floor,knee,held,(int)(1e6f*root(worst)),(int)(1e6f*root(pair)),
+        (int)(low*1e6f),(int)(high*1e6f),(int)(minToe*1e6f));logLine(msg);
+    CHECK(floor>fps/2&&knee>fps/2&&((held>0)==(mask!=3&&!solo)));
+    CHECK(worst<.0002f*.0002f&&pair<.0002f*.0002f&&low>-.005f&&high<.0002f&&minToe>-.0002f);
+    copy=p;copy.routes[2].team.crossing.knees^=1;CHECK(!validProject(&copy));
+    copy=p;copy.obj[mask==2?5:4].appearance=0;CHECK(!validProject(&copy));
+    copy=p;int obstacle=insertObject(&copy,BOX,turn(vec(.29f,-1.07f,0),yaw));
+    copy.obj[obstacle].size=vec(.05f,.05f,.35f);CHECK(!validProject(&copy));
+    return 0;
+}
 static int checkWitness(void){
     static Observation seen;
     static WCHAR request[REQUEST_CHARS];
@@ -1382,10 +1471,15 @@ int tests(void){
     CHECK(checkTandem(30,-90,3,4,TEAM_NORMAL)==0);
     CHECK(checkTandem(24,0,1,4,TEAM_CAUTIOUS)==0);
     logLine(L"Tandem traction, two-way grip, cautious invitation, floor set-down and next pickup PASS\r\n");
+    CHECK(!checkProtection(24,0,1,FALSE,180,170));
+    CHECK(!checkProtection(25,37,1,TRUE,180,170));
+    CHECK(!checkProtection(30,-90,3,FALSE,180,170));
+    CHECK(!checkProtection(24,0,2,FALSE,170,189));
     logLine(L"Wet grip, recovery, impact, planted retreat, final pose and continuity PASS\r\n");
     CHECK(checkHaul()==0);
     if(argument(L"--haul"))return haulFilm(&s)?0:1;
     if(argument(L"--tandem")||argument(L"--tandem-preview"))return tandemFilm(&s,argument(L"--tandem-preview"))?0:1;
+    if(argument(L"--protect")||argument(L"--protect-preview"))return tandemFilm(&s,argument(L"--protect-preview"))?0:1;
     if(argument(L"--slip"))return slipFilm(&s)?0:1;
     if(argument(L"--team")||argument(L"--team-preview"))return teamFilm(&s,argument(L"--team-preview"))?0:1;
     if(argument(L"--brace")||argument(L"--brace-preview"))return braceFilm(&s,argument(L"--brace-preview"))?0:1;

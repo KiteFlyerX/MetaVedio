@@ -123,6 +123,9 @@ static BOOL prepare(Plan *map,const Project *p,int actor,int cargoId,int frame,i
     // path while correcting a case yaw of at most six degrees.
     if(map->footprint==6)map->body=vec(.411f,.302f,1.34f);
     if(map->footprint==7)map->body=vec(.314f,.314f,stature(p,actor));
+    // Toe rolls behind the pelvis. The outside palm and the hand reaching
+    // over the rails need more room than the upright side-step.
+    if(map->footprint==8)map->body=vec(.54f,.56f,stature(p,actor));
     map->load=vec(.425f,.21f,1.31f);
     for(int i=0;i<p->count;i++){
         const Object *o=p->obj+i;
@@ -239,6 +242,11 @@ BOOL teamClear(const Project *p,int j){
         Pose origin=walk->from;origin.angle=box.angle;
         if(!teamPassage(p,walk,r-2+k,actor,0,0,origin,walk->to.position,1))return FALSE;
         Pose start=teamActor(b,r,id,0),end=teamActor(b,r,id,1);
+        if(t->crossing.knees){
+            if(!teamPassage(p,b,NULL,actor,b->target,peer,end,end.position,8))return FALSE;
+            Vec reach=add(end.position,turn(vec(0,.35f,0),end.angle));
+            if(!teamPassage(p,b,NULL,actor,b->target,peer,end,reach,8))return FALSE;
+        }
         if(!teamPassage(p,b,t->alignment?r:NULL,actor,b->target,peer,start,end.position,t->alignment?7:1))return FALSE;
     }
     int actor=findObject(p,b->actor);

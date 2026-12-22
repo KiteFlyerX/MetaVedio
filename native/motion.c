@@ -193,6 +193,35 @@ static void balance(BodyMotion *m,float width,float height){
         ((m->center.y*movable+front)*body+p->force*lever)/total,0);
     m->rightSupport=.5f+m->pressure.x/(.210f*width);
 }
+static void kneeling(BodyMotion *m,float width){
+    const Protection *g=&m->load.protect;
+    float k=g->kneel;
+    if(g->helper){
+        m->center.y+=.09f*g->join;
+        m->center.z-=.017f*(-g->shared/120);
+    }
+    if(!k)return;
+    // At the kneeling limit, construct a triangle from hip to pad and
+    // back to the elevated ankle. Invert rollFoot so the toe, not the
+    // heel, comes down first. The other sole stays in its world frame.
+    float side=(float)g->side,pitch=-1.115f;
+    float pad=.059f*width-clamp(g->kneeForce/107000,0,.004f);
+    Vec pelvis=vec(.057f*side,-.114f,.318f);
+    float toe=.201f*width,sn=sine(pitch),cs=cosine(pitch);
+    float ankle=-toe*sn+.092f*cs;
+    float d=pelvis.z-pad,h=ankle-pad;
+    float kneeY=pelvis.y+root(.455f*.455f-d*d);
+    float ankleY=kneeY-root(.455f*.455f-h*h);
+    Vec sole=vec(pelvis.x+side*.084f*width,ankleY-toe*(1-cs)+.092f*sn,0);
+    LegPose *leg=m->leg+(g->side>0);
+    leg->sole=mixV(leg->sole,sole,k);
+    leg->pitch=pitch*k;
+    leg->flight=4*k*(1-k);
+    leg->sole.z+=.031f*leg->flight;
+    m->center=mixV(m->center,pelvis,k);
+    m->rightSupport+=k*((g->side<0)-m->rightSupport);
+    m->pressure=mixV(m->pressure,m->leg[g->side<0].sole,k);
+}
 static void carrySteps(BodyMotion *m){
     LoadPose *p=&m->load;
     float transfer=p->stance;
@@ -264,6 +293,7 @@ BodyMotion bodyMotion(const Object *o,Pose pose,const Beat *beat,const Route *ro
         m.load=team?teamLoad(beat,route,beat->actor!=o->id,time):actionLoad(beat,route,frame,fps);
         if(m.load.kind)balance(&m,width,height);
         if(m.load.haul)carrySteps(&m);
+        if(m.load.protect.side)kneeling(&m,width);
         if(beat->action==HAUL&&skidding(route)){
             Skid s=skidAt(route,skidTime(route,time));
             skidBody(&m,route,&s,FALSE);

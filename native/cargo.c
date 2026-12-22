@@ -363,7 +363,7 @@ BOOL validTeam(const Project *p,int j){
     const Route *r=p->routes+j;
     const TeamLift *t=&r->team;
     int cargo=findObject(p,b->target),table=findObject(p,t->bench);
-    if(r->count||r->cushion||t->peer==b->actor||(U32)t->strategy>TEAM_CAUTIOUS||
+    if(r->count||r->cushion||t->peer==b->actor||(U32)t->strategy>TEAM_INDEPENDENT||
        t->approaches!=2||j<2||table<0||p->obj[table].type!=WORKBENCH||
        cargo<0||p->obj[cargo].type!=CARGO||p->obj[cargo].base.pose!=t->mass||
        !(t->mass>=1&&t->mass<=40)||t->start.z!=t->end.z||

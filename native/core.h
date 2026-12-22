@@ -11,7 +11,7 @@ typedef unsigned char U8;
 typedef unsigned long long U64;
 typedef struct { float x,y,z; } Vec;
 #define COUNT(a) ((int)(sizeof(a)/sizeof((a)[0])))
-#define RENDER_VERSION 0x20270111u
+#define RENDER_VERSION 0x20270112u
 #define PI 3.14159265f
 #define DEG (PI/180.f)
 static inline int minI(int a,int b){return a<b?a:b;}
@@ -84,6 +84,7 @@ enum { VIA_POINTS=10, CAFE_TABLES=5, SEAT_BASE=-4, LAST_SEAT=SEAT_BASE-CAFE_TABL
 typedef struct {
     int stride,lower;
     float friction[2],plant[2],onset,speed,walk;
+    int knees; // bit i is set when the corrective foothold also gives way
 } Crossing;
 // A shared take occupies one ordinary route record. All contact samples
 // are reconstructed from these inputs, never stored in the project.

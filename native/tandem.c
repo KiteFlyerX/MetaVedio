@@ -81,6 +81,7 @@ void teamFooting(const Project *p,const Beat *b,Route *r){
         t->seconds=teamDuration(t,p->fps);
         TeamState q=teamSample(t,(t->crossing.onset+.34f)/t->seconds);
         t->crossing.lower=q.motion.lower;
+        t->crossing.knees=q.motion.knees;
         return;
     }
 }
@@ -131,6 +132,17 @@ void tandemStep(const TeamLift *t,TeamState *q,float time,float dt){
     if(age>.14f&&age<.30f){
         BOOL sliding=m->carrier[0].slide>.045f||m->carrier[1].slide>.045f;
         if(beyond>.124f||(t->strategy==TEAM_CAUTIOUS&&sliding))m->lower=1;
+        // Test the braking distance available at the next plant. A wet
+        // first step alone is insufficient to trigger a knee contact.
+        for(int i=0;i<2;i++){
+            const Carrier *a=m->carrier+i;
+            float room=step+.065f-a->travel;
+            float mass=2.95f*t->capacity[i];
+            float brake=t->crossing.plant[i]*(9.81f+q->force[i]/mass);
+            if(a->slide>.055f&&a->speed>0&&a->speed*a->speed>2*brake*room){
+                m->lower=1;m->knees|=1<<i;
+            }
+        }
     }
 }
 float tandemOffset(const TeamLift *t,const Tandem *q,float phase){
@@ -173,4 +185,49 @@ void tandemPose(const TeamLift *t,const Tandem *q,LoadPose *p,Vec path){
     p->gripBias=clamp(p->reaction.x*.064f,-7.f,7.f);
     p->squat+=.088f*strain;
     p->lean+=.105f*strain;
+}
+
+// Once the case is supported, the remaining forces are those on the
+// actors. Solve hand support once in the same sign convention on both
+// sides. The knee and palm pads have finite compressive travel.
+void protectionLoad(const TeamLift *t,const TeamState *state,LoadPose *p,Vec path){
+    Protection *g=&p->protect;
+    int i=p->partner,mask=t->crossing.knees;
+    float age=p->phase*t->seconds-state->motion.settled;
+    float body=2.95f*t->capacity[i]*9.81f;
+    g->age=age;g->side=path.x>0?1:-1;
+    g->down=(mask>>i)&1;
+    BOOL link=mask!=3&&t->strategy!=TEAM_INDEPENDENT;
+    g->helper=link&&!g->down;
+    // The palm remains on the rail while fingers uncurl. Both actors
+    // wait for an actual floor reaction, including on a reverse seek.
+    p->grip*=1-ramp(age,0,.145f);
+    float transfer=0;
+    if(link){
+        int subject=mask==1?0:1;
+        float available=9.81f*t->capacity[1-subject]*.52f;
+        float wanted=2.95f*t->capacity[subject]*9.81f*.18f;
+        transfer=clamp(wanted,0,available);
+        g->join=ramp(age,.61f,1.11f)*(1-ramp(age,2.19f,2.81f));
+        float load=transfer*ramp(age,1.11f,1.41f)*(1-ramp(age,1.82f,2.19f));
+        g->shared=g->helper?-load:load;
+    }
+    // Assistance reduces the time spent on the injured side. Ground
+    // reactions taper before a support can lift, never during free flight.
+    float rise=2.23f-.46f*clamp(transfer/(.18f*body),0,1);
+    if(g->down){
+        g->kneel=ramp(age,.065f,.625f)*(1-ramp(age,rise,rise+.62f));
+        g->plant=ramp(age,.155f,.70f)*(1-ramp(age,rise-.14f,rise+.39f));
+        float knee=ramp(age,.625f,.741f)*(1-ramp(age,rise-.21f,rise));
+        float palm=ramp(age,.70f,.815f)*(1-ramp(age,rise-.37f,rise-.14f));
+        float impact=clamp(state->motion.carrier[i].slide*1.75f,0,.27f);
+        g->kneeForce=knee*(body*(.32f+impact*(1-ramp(age,.74f,1.02f)))-.36f*g->shared);
+        g->palmForce=palm*clamp(.17f*body-.62f*g->shared,0,180);
+        p->brace=g->side*(.112f*g->kneel+.035f*g->palmForce/180);
+        p->lean+=.78f*g->kneel;
+    }
+    g->feet=body-g->palmForce-g->kneeForce-g->shared;
+    p->alarm=clamp(g->kneel+.54f*g->join,0,1)*(1-ramp(age,.67f,1.55f));
+    p->focus=clamp(p->focus-.48f*g->join,0,1);
+    p->effort=clamp(p->effort+.35f*g->kneel+root(g->shared*g->shared)/235,0,1);
 }

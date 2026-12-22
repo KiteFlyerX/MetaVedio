@@ -23,6 +23,7 @@ float teamDuration(const TeamLift *t,int fps){
     if(t->crossing.stride){
         int left=n-t->crossing.stride-1;
         duration=t->crossing.onset+REBALANCE+endMargin;
+        if(t->crossing.knees)duration+=STAND_UP_TIME;
         if(!t->crossing.lower&&left)duration+=t->crossing.walk*left/n+.25f;
     }
     return (float)(int)(duration*fps+.9999f)/fps;
@@ -36,7 +37,7 @@ static float yieldAt(const TeamLift *t,float s){
 }
 static float drive(const TeamLift *t,int i,float time,float z,const TeamState *q){
     float speed=q->velocity,angle=q->angle,omega=q->spin;
-    float left=t->seconds-time;
+    float left=t->seconds-time-(t->crossing.knees?STAND_UP_TIME:0);
     float lag=i?.146f+.054f*clamp(1-t->capacity[1]/t->capacity[0],0,1):0;
     float take=window(time,1.28f+lag,1.64f+lag)*window(left,1.24f,1.61f);
     if(!take)return 0;
@@ -106,6 +107,10 @@ static void integrate(const TeamLift *t,TeamState *q,float s,float dt){
         }
     }
     q->angle=a;q->bottom=z-halfZ*c;
+    // Only a resting, fully supported case can free a hand for bracing.
+    if(t->crossing.knees&&!q->motion.settled&&s>t->crossing.onset&&a==0&&
+       q->bottom==0&&q->support>0&&q->force[0]+q->force[1]==0)
+        q->motion.settled=s+dt;
 }
 enum { HZ=240 };
 static TeamState solve(const TeamLift *t,float seconds,BOOL *valid){
@@ -132,6 +137,8 @@ BOOL teamPossible(const TeamLift *t){
     TeamState q=solve(t,t->seconds,&ok);
 
     return ok&&q.support>0&&q.angle==0&&q.motion.lower==t->crossing.lower&&
+        q.motion.knees==t->crossing.knees&&(!t->crossing.knees||
+        (q.motion.settled>0&&q.motion.settled<t->seconds-3.70f))&&
         (t->crossing.lower?q.bottom==0:q.bottom>.7999f&&q.bottom<.8001f);
 }
 TeamState teamSample(const TeamLift *t,float phase){
@@ -270,6 +277,7 @@ LoadPose teamLoad(const Beat *b,const Route *r,int peer,float phase){
     if(t->crossing.stride&&s>=t->crossing.onset&&s<t->crossing.onset+REBALANCE)
         tandemPose(t,&q.motion,&p,path);
     else footwork(t,&p,path,bow);
+    if(t->crossing.knees&&q.motion.settled)protectionLoad(t,&q,&p,path);
     return p;
 }
 BOOL teamDynamicsTests(void){
