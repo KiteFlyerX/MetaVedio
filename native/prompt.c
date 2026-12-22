@@ -37,7 +37,8 @@ static const WCHAR instructions[]=
     L"地面搬运箱 on_floor 为 true 时，可用 offer_lift 提议合抬，target 填箱子 id、next 填六米内可见的另一位站立演员 id、line 填邀请。"
     L"只有刚收到邀请的角色可用 pair_lift 接受，target 填带有 invited_by 的箱子 id。也可用 wait 拒绝或提醒同伴。"
     L"wet_floor 表示可见的湿滑地面。合抬横移时可能打滑，pair_lift 会尝试补步稳住，改用 pair_lift_safe 接受则在明显打滑时先放箱。"
-    L"结果以 delivered 为准，set_down_on_floor 表示箱子仍在地上。"
+    L"补步仍踩滑时可能在箱子放稳后单膝撑地，默认由站稳的同伴扶起。收到邀请也可用 pair_lift_self 接受，约定各自起身。"
+    L"结果以 delivered 为准，set_down_on_floor 表示箱子仍在地上。knelt 是撑地演员 id 列表，helped_by 是扶人者 id，0 表示无人帮扶。"
     L"剧情中自己站立不稳时，可用 unsteady 出声求扶，target 和 next 同填同一平地两米内可见的站立同伴 id，line 填求助台词。"
     L"只有上一轮被点名、正看向求助者时才能用 steady，target 填带有 asks_for_support 的人物 id。也可以 wait 留在原地回应。"
     L"stumble 是已发生的动作，steadied_by 为搀扶者 id，0 表示自己站稳。"
@@ -161,6 +162,16 @@ BOOL makeRequest(const Project *p,const Observation *s,const WCHAR *model,WCHAR 
                 append(&data,L",\"partner\":");number(&data,t->peer);
                 append(&data,L",\"bench_id\":");number(&data,t->crossing.lower?0:t->bench);
                 if(t->strategy==TEAM_CAUTIOUS)append(&data,L",\"cautious\":true");
+                int mask=t->crossing.knees;
+                if(mask){
+                    append(&data,L",\"knelt\":[");
+                    if(mask&1)number(&data,b->actor);
+                    if(mask==3)put(&data,',');
+                    if(mask&2)number(&data,t->peer);
+                    append(&data,L"],\"helped_by\":");
+                    number(&data,teamAssisted(t)?(mask==1?t->peer:b->actor):0);
+                    append(&data,L",\"back_on_feet\":true");
+                }
                 if(t->crossing.stride){
                     append(&data,L",\"slippery_step\":");number(&data,t->crossing.stride);
                     append(&data,t->crossing.lower?L",\"set_down_on_floor\":true":L",\"recovered\":true");
@@ -332,7 +343,8 @@ static BOOL decision(Reader *r,Decision *d){
             else if(!lstrcmpW(kind,L"stand_clear"))d->action=STAND_CLEAR;
             else if(!lstrcmpW(kind,L"offer_lift"))d->action=OFFER_LIFT;
             else if(!lstrcmpW(kind,L"pair_lift"))d->action=TEAM_LIFT;
-            else if(!lstrcmpW(kind,L"pair_lift_safe")){d->action=TEAM_LIFT;d->cautious=TRUE;}
+            else if(!lstrcmpW(kind,L"pair_lift_safe")){d->action=TEAM_LIFT;d->liftStrategy=TEAM_CAUTIOUS;}
+            else if(!lstrcmpW(kind,L"pair_lift_self")){d->action=TEAM_LIFT;d->liftStrategy=TEAM_INDEPENDENT;}
             else if(!lstrcmpW(kind,L"unsteady"))d->action=UNSTEADY;
             else if(!lstrcmpW(kind,L"steady"))d->action=STUMBLE;
             else return FALSE;

@@ -12,6 +12,10 @@
 #define REBALANCE 1.70f
 #define STAND_UP_TIME 2.85f
 enum { TEAM_NORMAL,TEAM_YIELD,TEAM_CAUTIOUS,TEAM_INDEPENDENT };
+static inline BOOL teamAssisted(const TeamLift *t){
+    int mask=t->crossing.knees;
+    return (mask==1||mask==2)&&t->strategy!=TEAM_INDEPENDENT;
+}
 typedef struct {
     float travel,speed,pull,slide,impulse,step,dip;
 } Carrier;

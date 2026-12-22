@@ -197,7 +197,7 @@ void protectionLoad(const TeamLift *t,const TeamState *state,LoadPose *p,Vec pat
     float body=2.95f*t->capacity[i]*9.81f;
     g->age=age;g->side=path.x>0?1:-1;
     g->down=(mask>>i)&1;
-    BOOL link=mask!=3&&t->strategy!=TEAM_INDEPENDENT;
+    BOOL link=teamAssisted(t);
     g->helper=link&&!g->down;
     // The palm remains on the rail while fingers uncurl. Both actors
     // wait for an actual floor reaction, including on a reverse seek.

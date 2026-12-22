@@ -606,6 +606,8 @@ static int checkTandem(int fps,float yaw,int wet,int stride,int strategy){
 }
 static int checkProtection(int fps,float yaw,int mask,BOOL solo,int tall,int shortCm){
     static StudyPose pose[2];
+    static Observation seen;
+    static WCHAR request[REQUEST_CHARS];
     setup(&p,0);p.fps=fps;p.frames=p.cut=p.fog=p.night=1;
     for(int i=0;i<2;i++){
         insertObject(&p,ACTOR,turn(vec(1,i?TEAM_STAND:-TEAM_STAND,0),yaw));
@@ -623,6 +625,18 @@ static int checkProtection(int fps,float yaw,int mask,BOOL solo,int tall,int sho
     }
     WCHAR msg[224]={0};
     int mode=solo?TEAM_INDEPENDENT:TEAM_NORMAL;
+    if(solo){
+        copy=p;
+        Decision invite={.action=OFFER_LIFT,.target=3,.line=L"一起搬吗？",.reaction={.next=1}},answer;
+        CHECK(readDecision(L"{\"choices\":[{\"message\":{\"content\":\"{\\\"action\\\":\\\"pair_lift_self\\\",\\\"target\\\":3,\\\"line\\\":\\\"放稳后各自起身。\\\",\\\"memory\\\":\\\"担心牵连她\\\"}\"}}]}",&answer));
+        observeScene(&copy,0,0,&seen);CHECK(!planBeat(&copy,&seen,&answer));
+        observeScene(&copy,1,0,&seen);CHECK(planBeat(&copy,&seen,&invite));
+        observeScene(&copy,0,copy.drama.beats[0].last+1,&seen);
+        CHECK(planBeat(&copy,&seen,&answer)&&validProject(&copy));
+        CHECK(copy.routes[3].team.strategy==mode&&copy.routes[3].team.crossing.knees==mask);
+        observeScene(&copy,1,copy.frames,&seen);
+        CHECK(makeRequest(&copy,&seen,L"test",request)&&!contains(request,L"担心牵连她"));
+    }
     if(!planTeam(&p,0,0,0,0,mode,msg)){logLine(msg);return 1;}
     const Beat *b=p.drama.beats+2;
     const Route *r=p.routes+2;
@@ -687,6 +701,16 @@ static int checkProtection(int fps,float yaw,int mask,BOOL solo,int tall,int sho
         (int)(low*1e6f),(int)(high*1e6f),(int)(minToe*1e6f));logLine(msg);
     CHECK(floor>fps/2&&knee>fps/2&&((held>0)==(mask!=3&&!solo)));
     CHECK(worst<.0002f*.0002f&&pair<.0002f*.0002f&&low>-.005f&&high<.0002f&&minToe>-.0002f);
+    observeScene(&p,1,p.frames,&seen);
+    CHECK(makeRequest(&p,&seen,L"test",request)&&contains(request,L"\\\"back_on_feet\\\":true"));
+    CHECK(contains(request,mask==3?L"\\\"knelt\\\":[1,2]":mask==1?L"\\\"knelt\\\":[1]":L"\\\"knelt\\\":[2]"));
+    CHECK(contains(request,!held?L"\\\"helped_by\\\":0":mask==1?L"\\\"helped_by\\\":2":L"\\\"helped_by\\\":1"));
+    CHECK(contains(request,L"\\\"delivered\\\":false")&&contains(request,L"\\\"bench_id\\\":0"));
+    CHECK(continueShot(&p,&copy)&&nearPoint(copy.obj[2].base.position,teamBase(t,1),.0001f));
+    for(int i=0;i<2;i++){
+        CHECK(contains(copy.prior[i].notes,held?L"托住":mask==3?L"各自起身":L"自己起身"));
+        CHECK(nearPoint(copy.obj[i].base.position,teamActor(b,r,p.obj[i].id,1).position,.0001f));
+    }
     copy=p;copy.routes[2].team.crossing.knees^=1;CHECK(!validProject(&copy));
     copy=p;copy.obj[mask==2?5:4].appearance=0;CHECK(!validProject(&copy));
     copy=p;int obstacle=insertObject(&copy,BOX,turn(vec(.29f,-1.07f,0),yaw));
@@ -1475,6 +1499,7 @@ int tests(void){
     CHECK(!checkProtection(25,37,1,TRUE,180,170));
     CHECK(!checkProtection(30,-90,3,FALSE,180,170));
     CHECK(!checkProtection(24,0,2,FALSE,170,189));
+    CHECK(!checkProtection(25,37,1,FALSE,205,150));
     logLine(L"Wet grip, recovery, impact, planted retreat, final pose and continuity PASS\r\n");
     CHECK(checkHaul()==0);
     if(argument(L"--haul"))return haulFilm(&s)?0:1;

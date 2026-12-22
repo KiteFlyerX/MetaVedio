@@ -240,6 +240,15 @@ BOOL continueShot(const Project *src,Project *dest){
                     L"和%s合力从地面抬起 %d 号箱，已放稳在 %d 号工作台。",
                     src->drama.roles[findObject(src,t->peer)].name,b->target,t->bench);
                 retain(carry,src->drama.roles[findObject(src,b->actor)].name,line);
+                int mask=t->crossing.knees;
+                if(mask){
+                    int subject=mask==2?t->peer:b->actor,helper=mask==1?t->peer:b->actor;
+                    if(mask==3)lstrcpyW(line,L"两人都单膝撑地，各自起身站稳。");
+                    else if(teamAssisted(t))
+                        wsprintfW(line,L"单膝撑地，%s托住我的手，扶我起身站稳。",src->drama.roles[findObject(src,helper)].name);
+                    else lstrcpyW(line,L"单膝撑地，自己起身站稳。");
+                    retain(carry,src->drama.roles[findObject(src,subject)].name,line);
+                }
             }
             if(b->action==HAUL&&sawAction(src,o->id,b,listener)){
                 const Route *r=&src->routes[j];
@@ -531,8 +540,7 @@ BOOL planBeat(Project *p,const Observation *s,const Decision *d){
     }
     if(d->action==TEAM_LIFT){
         int peer=teamInvitation(p,s,d->target),first=dr->count;
-        int strategy=d->cautious?TEAM_CAUTIOUS:TEAM_NORMAL;
-        if(!peer||!planTeam(p,s->index,peer,d->target,s->frame,strategy,NULL))return FALSE;
+        if(!peer||!planTeam(p,s->index,peer,d->target,s->frame,d->liftStrategy,NULL))return FALSE;
         // Speak the answer while taking position, before hands meet rails.
         lstrcpyW(dr->beats[first].line,d->line);lstrcpyW(dr->beats[first].memory,d->memory);
         p->reactions[first]=d->reaction;

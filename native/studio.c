@@ -537,13 +537,17 @@ static void edit(int id){
             int first=app.frame;
             if(p->drama.count)first=maxI(first,p->drama.beats[p->drama.count-1].last+1);
             WCHAR msg[200]={0};
-            int strategy=id==LOCAL_YIELD?TEAM_YIELD:GetKeyState(VK_SHIFT)<0?TEAM_CAUTIOUS:TEAM_NORMAL;
+            BOOL shift=GetKeyState(VK_SHIFT)<0;
+            int strategy=id==LOCAL_YIELD?(shift?TEAM_INDEPENDENT:TEAM_YIELD):shift?TEAM_CAUTIOUS:TEAM_NORMAL;
             if(!planTeam(p,app.selected,0,0,first,strategy,msg)){tell(msg);break;}
             const Beat *b=&p->drama.beats[p->drama.count-1];
             app.frame=first;
             const TeamLift *t=&p->routes[p->drama.count-1].team;
             wsprintfW(app.notice,L"第 %d 帧开始走位，第 %d 帧合抬。%s  空格播放，Ctrl+Z 撤销整次动作。",
-                first,b->first,t->crossing.lower?L"两人失衡，把箱子放回地面。":
+                first,b->first,teamAssisted(t)?L"放稳箱子，扶起撑地的同伴。":
+                t->crossing.knees==3?L"放稳箱子，两人各自撑地起身。":
+                t->crossing.knees?L"放稳箱子，失衡者自己撑地起身。":
+                t->crossing.lower?L"两人失衡，把箱子放回地面。":
                 t->crossing.stride?L"踩滑后补步站稳，送到空台。":
                 id==LOCAL_YIELD?L"同伴短暂松力，两人重新扶稳。":L"两人共同搬到空台。");
             break;

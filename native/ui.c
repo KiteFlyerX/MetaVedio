@@ -182,11 +182,19 @@ static void properties(int bottom){
                 if(b&&b->actor==o->id)state=b->action==STAY&&*b->line?L"说话":actionLabel(b->action);
                 if(b&&teamMember(b,p->routes+(b-p->drama.beats),o->id)){
                     const TeamLift *t=&p->routes[b-p->drama.beats].team;
-                    float age=beatPhase(b,app.frame)*t->seconds-t->crossing.onset;
+                    float phase=beatPhase(b,app.frame),age=phase*t->seconds-t->crossing.onset;
                     state=actionLabel(TEAM_LIFT);
                     if(t->crossing.stride&&age>=0){
                         if(t->crossing.lower&&age>.30f)state=L"放回地面";
                         else if(age<REBALANCE)state=age<.30f?L"失衡":L"补步";
+                        if(t->crossing.knees){
+                            LoadPose load=teamLoad(b,p->routes+(b-p->drama.beats),o->id==t->peer,phase);
+                            const Protection *g=&load.protect;
+                            if(g->side)state=load.reach==0?L"站稳":g->age<.16f?L"松手":
+                                g->shared>0?L"借力":g->shared<0?L"托扶":
+                                g->palmForce?L"撑地":g->kneeForce?L"单膝跪地":
+                                g->age>1.6f?L"起身":g->down?L"屈膝":g->helper?L"伸手":L"稳住";
+                        }
                     }
                 }
                 if(b&&skidPeer(b,p->routes+(b-p->drama.beats),o->id))
