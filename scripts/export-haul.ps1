@@ -13,6 +13,7 @@
     .\scripts\export-haul.ps1 -Skid -Current out\test-F -OutputFile out\Skid.html
 .EXAMPLE
     .\scripts\export-haul.ps1 -SkidReturn -Current out\test-F -OutputFile out\Skid-return.html
+    .\scripts\export-haul.ps1 -Tandem -Current out\test-G -OutputFile out\Tandem.html
 #>
 [CmdletBinding()]
 param(
@@ -22,19 +23,21 @@ param(
     [switch]$Team,
     [switch]$Brace,
     [switch]$Skid,
+    [switch]$Tandem,
     [switch]$SkidReturn
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-if (([int]$Team.IsPresent + [int]$Slip.IsPresent + [int]$Brace.IsPresent + [int]$Skid.IsPresent + [int]$SkidReturn.IsPresent) -gt 1) { throw 'Select only one comparison.' }
+if (([int]$Team.IsPresent + [int]$Slip.IsPresent + [int]$Brace.IsPresent + [int]$Skid.IsPresent + [int]$SkidReturn.IsPresent + [int]$Tandem.IsPresent) -gt 1) { throw 'Select only one comparison.' }
 
 # Never embed an unchecked CSV cell in the page. The row index must be the
 # original frame index so missing rows cannot silently shift the graphs.
-function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States) {
+function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States, [int]$WetSides=0) {
     $csv = Get-Item -LiteralPath $File
     if ($csv.Length -gt 1MB) { throw "Unexpected telemetry size: $File" }
     $lines = [IO.File]::ReadAllLines($csv.FullName)
     $header = if ($SkidReturn) { 'frame,mass,zhou,lin,base,state' }
+        elseif ($Tandem) { 'frame,mass,zhou,lin,base,roll,slide0,slide1,pull0,pull1,state' }
         elseif ($Skid) { 'frame,shoe,travel,normal,gripL,gripR,bottom,bench,state' }
         elseif ($Brace) { 'frame,forward,drop,normal,upward,indent,recoil,state' }
         elseif ($Team) { 'frame,mass,lead,partner,bottom,pitch,support,state' }
@@ -46,12 +49,30 @@ function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States) {
         throw "Expected 1 to 1440 rows with the studio telemetry header: $File"
     }
     $stage = 0
+    $leadSlide = $peerSlide = 0
     for ($i = 1; $i -lt $lines.Length; $i++) {
         if ($lines[$i] -notmatch $format) {
             throw "Invalid number or column count in row $i of $File"
         }
         $row = [int[]]($lines[$i] -split ',')
-        if ($SkidReturn) {
+        if ($Tandem) {
+            if ($row[0] -ne $i-1 -or $row[1] -ne $ExpectedMass -or
+                $row[2] -lt 0 -or $row[2] -gt 350 -or $row[3] -lt 0 -or $row[3] -gt 350 -or
+                $row[4] -lt 0 -or $row[4] -gt 1250 -or $row[5] -lt -185 -or $row[5] -gt 185 -or
+                $row[6] -lt $leadSlide -or $row[6] -gt 300 -or $row[7] -lt $peerSlide -or $row[7] -gt 300 -or
+                $row[8] -lt -500 -or $row[8] -gt 500 -or $row[9] -lt -500 -or $row[9] -gt 500 -or
+                ($row[10] -lt 3 -and $stage -le 3 -and ($row[6] -or $row[7]))) {
+                throw "Invalid tandem contact in row $i of $File"
+            }
+            $leadSlide = $row[6]
+            $peerSlide = $row[7]
+            if ($i -eq $lines.Length-1) {
+                $height = if ($States[-1] -eq 6) { 0 } else { 800 }
+                if ($row[4] -ne $height -or $row[2] -or $row[3] -or
+                    (($WetSides -ge 1) -ne ($leadSlide -gt 0)) -or
+                    (($WetSides -eq 2) -ne ($peerSlide -gt 0))) { throw "Unexpected tandem ending in $File" }
+            }
+        } elseif ($SkidReturn) {
             if ($row[0] -ne $i-1 -or $row[1] -ne $ExpectedMass -or $row[2] -lt 0 -or
                 $row[2] -gt 350 -or $row[3] -lt 0 -or $row[3] -gt 350 -or
                 $row[4] -lt -5 -or $row[4] -gt 1300 -or ($row[5] -lt 6 -and $row[3])) {
@@ -141,7 +162,15 @@ $template = [IO.File]::ReadAllText("$PSScriptRoot\..\docs\haul.html") -split '@@
 if ($template.Length -ne 2) { throw 'Expected a single data slot in haul.html' }
 $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputFile)
 if (Test-Path -LiteralPath $path) { throw "Output already exists: $path" }
-if ($SkidReturn) {
+if ($Tandem) {
+    $names = @('Tandem-catch','Tandem-careful','Tandem-lower','Tandem-dry')
+    $haul = @(Read-HaulData (Join-Path $Current 'Tandem-catch.csv') 24 @(0,1,2,3,4,2,7) 1)
+    $over = @(Read-HaulData (Join-Path $Current 'Tandem-careful.csv') 24 @(0,1,2,3,5,6) 1)
+    $both = @(Read-HaulData (Join-Path $Current 'Tandem-lower.csv') 24 @(0,1,2,3,5,6) 2)
+    $dry = @(Read-HaulData (Join-Path $Current 'Tandem-dry.csv') 24 @(0,1,2,7))
+    $tail = ',[' + ($both -join ',') + '],"tandem",[' + ($dry -join ',') + ']'
+    $counts = @($haul.Count,$over.Count,$both.Count,$dry.Count)
+} elseif ($SkidReturn) {
     $names = @('Skid-return')
     $haul = @(Read-HaulData (Join-Path $Current 'Skid-return.csv') 20 @(0,1,2,3,4,5,6,7,8,9))
     $over = @()
