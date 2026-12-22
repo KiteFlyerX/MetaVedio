@@ -123,10 +123,25 @@ BOOL braceDynamicsTests(void){
     float y=momentum.down*76*.53f+momentum.giveRate*57*.59f;
     if(x*x+y*y>1e-10f||momentum.recoil<=0||momentum.down>=0)return FALSE;
     Brace pair={{1,.95f},{1,.91f},1},solo=pair;solo.assist=0;
+    Brace satin=pair;satin.slick=1;
     float peak=0,unassisted=0,helped=0;
+    float travel=0,slick=0,normalWork=0,step=0;
+    BOOL reversed=FALSE;
     for(int i=0;i<=240;i++){
         float t=i/60.f;
         BraceState a=braceAt(&pair,t),b=braceAt(&solo,t);
+        BraceState c=braceAt(&satin,t);
+        if(c.friction>c.normal*.115f+.0001f||c.friction<-c.normal*.115f-.0001f)return FALSE;
+        if(c.normal!=a.normal||c.travel!=a.travel||a.pad.distance<travel||
+            c.pad.distance<slick||a.pad.work<normalWork)return FALSE;
+        if(a.friction<0)reversed=TRUE;
+        if(a.plant[1]&&a.time>=a.plant[1]){
+            if(step&&step!=a.step[1])return FALSE;
+            step=a.step[1];
+        }
+        if(a.first&&a.liftOff[1]&&a.liftOff[1]<=a.first)return FALSE;
+        if(i==96&&!(c.drop>a.drop+.006f&&a.give>c.give+.01f))return FALSE;
+        travel=a.pad.distance;slick=c.pad.distance;normalWork=a.pad.work;
         if(b.normal||b.friction||b.back||b.indent||b.first||b.reach)return FALSE;
         if(!a.first&&a.travel!=b.travel)return FALSE;
         if(a.normal<0||a.friction<-.55f*a.normal-.0001f||a.friction>.55f*a.normal+.0001f||
@@ -139,5 +154,6 @@ BOOL braceDynamicsTests(void){
     WCHAR msg[160];
     wsprintfW(msg,L"Balance peak %d assisted %d unassisted %d mm\r\n",(int)peak,(int)(helped*1000),(int)(unassisted*1000));
     logLine(msg);
+    if(!reversed||!step||!(travel>.02f&&slick>travel+.018f&&normalWork>0))return FALSE;
     return peak>100&&peak<180&&helped+.035f<unassisted;
 }

@@ -200,7 +200,8 @@ static void properties(int bottom){
                 if(b&&skidPeer(b,p->routes+(b-p->drama.beats),o->id))
                     state=p->routes[b-p->drama.beats].carry.skid.assist?L"接应":L"观察";
                 if(braceMember(b,o->id)&&o->id==b->target)
-                    state=p->routes[b-p->drama.beats].brace.assist?L"搀扶":L"观察";
+                    state=p->routes[b-p->drama.beats].brace.slick?L"滑袖搀扶":
+                        p->routes[b-p->drama.beats].brace.assist?L"搀扶":L"观察";
                 button(x+136,y+206,74,27,state,AI_CAST,1);
             }else button(x+136,y+206,74,27,o->walk?L"行走中":L"静止",WALK,o->walk);
             field(x,y+237,L"摆臂 °",a.pose,JOINT);
@@ -370,7 +371,8 @@ static void timeline(int y){
             button(left+4*step,y+9,step-6,29,compact?L"目击反应":L"目击反应 Ctrl+6",LOCAL_WITNESS,1);
         else button(left+4*step,y+9,step-6,29,compact?L"搬到空台":L"搬到空台 Ctrl+5",LOCAL_HAUL,1);
         if(partner){
-            button(left+5*step,y+9,step-6,29,compact?L"同伴搀扶":L"同伴搀扶 Ctrl+9",LOCAL_BRACE,1);
+            const WCHAR *brace=GetKeyState(VK_SHIFT)<0?L"光滑袖料":compact?L"同伴搀扶":L"同伴搀扶 Ctrl+9";
+            button(left+5*step,y+9,step-6,29,brace,LOCAL_BRACE,1);
             button(left+6*step,y+9,step-6,29,compact?L"自己站稳":L"自己站稳 Ctrl+0",LOCAL_RECOVER,0);
         }
     }else if(carryProp(o)&&app.tab!=1){

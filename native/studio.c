@@ -532,9 +532,11 @@ static void edit(int id){
             int first=n?maxI(app.frame,p->drama.beats[n-1].last+1):app.frame;
             WCHAR msg[200]={0};
             if(!planBrace(p,app.selected,0,first,id==LOCAL_BRACE,msg)){tell(msg);break;}
+            BOOL slick=id==LOCAL_BRACE&&GetKeyState(VK_SHIFT)<0;
+            p->routes[n+2].brace.slick=slick;
             app.frame=first;
             wsprintfW(app.notice,L"第 %d 帧就位，%s  空格播放，Ctrl+Z 撤销整次动作。",
-                p->drama.beats[n+2].first,id==LOCAL_BRACE?L"同伴伸手扶稳。":L"演员自己跨步站稳。");
+                p->drama.beats[n+2].first,slick?L"袖料光滑，留意掌心滑动。":id==LOCAL_BRACE?L"同伴伸手扶稳。":L"演员自己跨步站稳。");
             break;
         }
         case LOCAL_TEAM:case LOCAL_YIELD:{
