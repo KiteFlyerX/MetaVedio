@@ -169,7 +169,8 @@ ContactPatch sleevePatch(Rig *r,Vec socket,Vec elbow,Vec wrist,float side,const 
         float angle=azimuth+face*side*(.027f-.018f*i)*(1+.23f*u)/(.060f*q->width);
         float c=cosine(angle),d=sine(angle);
         Vec outer=add(mul(ring.x,c),mul(ring.y,d));
-        contact.pads[i][j]=world(r,add(sleeveVertex(&s,&ring,c,d,1),mul(outer,j==2?.0076f:.0089f)));
+        float offset=(j==2?.0076f:.0089f)*digitThickness(q->palm);
+        contact.pads[i][j]=world(r,add(sleeveVertex(&s,&ring,c,d,1),mul(outer,offset)));
     }
     release(panel);
     return contact;
@@ -192,7 +193,17 @@ BOOL sleeveTestCases(void){
             if(i>7&&i<12){if(gap>high)high=gap;if(gap<low)low=gap;}
         }
     }
-    return high-low>.004f;
+    // Test actual garment vertices, not just the scalar pad state.
+    q.station=.137f;
+    Ring centre=sleeveAt(&s,q.station);
+    Vec rest=sleeveVertex(&s,&centre,.5f,.8660254f,1);
+    Vec backFace=sleeveVertex(&s,&centre,.5f,-.8660254f,1);
+    q.indent=.008f;q.skinDepth=.003f;q.shear=.004f;
+    Vec motion=sub(sleeveVertex(&s,&centre,.5f,.8660254f,1),rest);
+    Vec outward=add(mul(centre.x,.5f),mul(centre.y,.8660254f));
+    Vec backMotion=sub(backFace,sleeveVertex(&s,&centre,.5f,-.8660254f,1));
+    return high-low>.004f&&dot(motion,outward)<-.007f&&dot(motion,s.upper)<-.0039f&&
+        dot(backMotion,backMotion)<1e-10f;
 }
 enum { SIDES=24 };
 void dressArm(Rig *r,Vec socket,Vec elbow,Vec wrist,float side,const Shoulder *q,U32 coat,U32 trim){

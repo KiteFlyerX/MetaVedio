@@ -173,6 +173,7 @@ static void fingerSkin(Rig *r,const Palm *h,const Digit *d,int i,U32 skin){
     // Rings on either side of a hinge avoid an open seam at full flexion.
     static const float along[]={0,.43f,.81f,1,1.23f,1.65f,2,2.37f,2.83f,3,3.23f,3.34f};
     static const float width[]={1.13f,.96f,.91f,1.04f,.92f,.83f,.88f,.80f,.78f,.74f,.54f,.025f};
+    float thickness=r->helping&&i?digitThickness(r->brace.pad.palm):1;
     int sides=r->detail==2?10:7;
     Vertex prev[11];
     for(int k=0;k<COUNT(along);k++){
@@ -184,10 +185,12 @@ static void fingerSkin(Rig *r,const Palm *h,const Digit *d,int i,U32 skin){
         Vertex last={0},diag={0};
         for(int n=0;n<=sides;n++){
             float a=2*PI*(n+.5f)/sides;
-            Vec radial=add(mul(ext,cosine(a)),mul(wide,sine(a)));
+            // Preserve the ring area while flattening the finger pad.
+            Vec radial=add(mul(ext,cosine(a)*thickness),mul(wide,sine(a)/thickness));
             Vec at=add(center,mul(radial,d->pad*width[k]));
             if(r->load.protect.plant&&at.z<0)at.z=0;
-            Vec normal=add(radial,mul(tangent,k>9?(float)(k-9):k==2?-.18f:k==4?.22f:.07f));
+            Vec perpendicular=add(mul(ext,cosine(a)/thickness),mul(wide,sine(a)*thickness));
+            Vec normal=add(perpendicular,mul(tangent,k>9?(float)(k-9):k==2?-.18f:k==4?.22f:.07f));
             Vertex v=sample(r,at,normal,a*.019f,along[k]*.047f);
             float fold=k==2||k==6?.075f:k==0?.15f:.01f;
             v.bounce-=fold+.105f*sine(a)*sine(a);

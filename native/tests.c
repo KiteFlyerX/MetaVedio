@@ -21,6 +21,7 @@ BOOL braceFilm(Surface *s,BOOL stills);
 BOOL skidFilm(Surface *s,BOOL stills);
 BOOL tandemFilm(Surface *s,BOOL stills);
 BOOL contactFilm(Surface *s,BOOL stills);
+BOOL balanceFilm(Surface *s,BOOL stills);
 BOOL loadTests(void);
 int loadMovies(Surface *s);
 int reachTest(void);
@@ -1677,6 +1678,7 @@ int tests(void){
     if(argument(L"--tandem")||argument(L"--tandem-preview"))return tandemFilm(&s,argument(L"--tandem-preview"))?0:1;
     if(argument(L"--protect")||argument(L"--protect-preview"))return tandemFilm(&s,argument(L"--protect-preview"))?0:1;
     if(argument(L"--contact")||argument(L"--contact-preview"))return contactFilm(&s,argument(L"--contact-preview"))?0:1;
+    if(argument(L"--balance")||argument(L"--balance-preview"))return balanceFilm(&s,argument(L"--balance-preview"))?0:1;
     if(argument(L"--slip"))return slipFilm(&s)?0:1;
     if(argument(L"--team")||argument(L"--team-preview"))return teamFilm(&s,argument(L"--team-preview"))?0:1;
     if(argument(L"--brace")||argument(L"--brace-preview"))return braceFilm(&s,argument(L"--brace-preview"))?0:1;

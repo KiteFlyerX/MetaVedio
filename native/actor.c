@@ -490,6 +490,7 @@ static ArmPose braceArm(Rig *r,Rig *stance,Anatomy *body,ArmPose rest,int side,f
         joint->indent=q->indent;
         if(!rear){
             joint->skinDepth=q->pad.skin;
+            joint->palm=q->pad.palm;
             joint->shear=q->pad.shear;
             joint->station=clamp(.137f-q->pad.slip,.043f,.183f);
         }

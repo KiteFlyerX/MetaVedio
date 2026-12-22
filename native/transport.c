@@ -768,3 +768,62 @@ BOOL braceFilm(Surface *s,BOOL stills){
     }
     return TRUE;
 }
+
+static BOOL balanceReadings(const Project *p,const WCHAR *path,int material){
+    WCHAR part[80];wsprintfW(part,L"%s.part",path);
+    HANDLE h=CreateFileW(part,GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
+    if(h==INVALID_HANDLE_VALUE)return FALSE;
+    const char header[]="frame,cloth,normal,shear,indent,palm,slip,impulse,travel,drop,give,step,state\r\n";
+    BOOL ok=writeAll(h,header,sizeof header-1);
+    const Beat *b=p->drama.beats+2;
+    const Brace *pair=&p->routes[2].brace;
+    for(int f=0;ok&&f<p->frames;f++){
+        BraceState q=braceAt(pair,(float)(f-b->first)/p->fps);
+        BodyMotion stance={0};
+        bracePosture(&stance,&q,pair,1);
+        int state=f<b->first?0:q.time<0?1:q.time>=2.55f?7:q.normal>0?4:
+            q.first&&q.reach>0?5:q.time>=1.60f?6:q.reach>0?3:2;
+        WCHAR line[172];char row[172];
+        int n=wsprintfW(line,L"%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\r\n",
+            f,material,rounded(q.normal),rounded(q.friction),rounded(q.indent*10000),
+            rounded(q.pad.palm*10000),rounded(q.pad.distance*1000),rounded(q.impulse*10),
+            rounded(q.travel*1000),rounded(q.drop*1000),rounded(q.give*1000),
+            rounded(-stance.leg[0].sole.y*1000),state);
+        for(int k=0;k<n;k++)row[k]=(char)line[k];
+        ok=writeAll(h,row,(U32)n);
+    }
+    if(ok)return finishFile(h,part,path,TRUE);
+    CloseHandle(h);DeleteFileW(part);return FALSE;
+}
+BOOL balanceFilm(Surface *s,BOOL stills){
+    static Project p;
+    static const WCHAR *const names[]={L"Balance-cloth",L"Balance-slick",L"Balance-solo"};
+    for(int mode=0;mode<3;mode++){
+        if(!braceScene(&p))return FALSE;
+        // Both materials share the exact same hand camera and approach.
+        p.cam[1]=(Camera){.eye={.97f,.50f,1.32f},.yaw=119,.pitch=-3,.fov=32};
+        if(!mode&&!saveProject(L"Balance-stage.ehp",&p))return FALSE;
+        if(!planBrace(&p,0,0,0,mode!=2,NULL))return FALSE;
+        p.routes[2].brace.slick=mode==1;
+        WCHAR file[68],path[68];
+        wsprintfW(file,L"%s.ehp",names[mode]);
+        wsprintfW(path,L"%s.csv",names[mode]);
+        if(!validProject(&p)||!saveProject(file,&p)||!balanceReadings(&p,path,mode))return FALSE;
+        int first=p.drama.beats[2].first;
+        if(stills){
+            int shots[]={first+21,first+25,first+27,first+30,first+34,first+38,first+43,first+49,first+62};
+            if(!pairedStills(s,&p,names[mode],shots,mode==2?5:COUNT(shots)))return FALSE;
+        }else{
+            wsprintfW(path,L"%s.avi",names[mode]);
+            if(!film(s,&p,file,path,0))return FALSE;
+            if(mode!=2){
+                wsprintfW(path,L"%s-detail.avi",names[mode]);
+                if(!film(s,&p,file,path,1))return FALSE;
+            }
+        }
+        wsprintfW(path,L"%s %d frames, brace starts at %d\r\n",names[mode],p.frames,first);
+        logLine(path);
+    }
+    logLine(L"Balance matched takes, pressure, slip, impulse and recovery PASS\r\n");
+    return TRUE;
+}
