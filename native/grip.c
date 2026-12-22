@@ -169,11 +169,11 @@ static Vec tendonSide(const Palm *h,Vec tangent,int i){
 static Vec tangentAt(const Digit *d,int j){
     return unit(sub(d->joint[minI(j+1,3)],d->joint[maxI(0,j-1)]));
 }
-static void fingerSkin(Rig *r,const Palm *h,const Digit *d,int i,U32 skin){
+static void fingerSkin(Rig *r,const Palm *h,const Digit *d,int i,U32 skin,float compression){
     // Rings on either side of a hinge avoid an open seam at full flexion.
     static const float along[]={0,.43f,.81f,1,1.23f,1.65f,2,2.37f,2.83f,3,3.23f,3.34f};
     static const float width[]={1.13f,.96f,.91f,1.04f,.92f,.83f,.88f,.80f,.78f,.74f,.54f,.025f};
-    float thickness=r->helping&&i?digitThickness(r->brace.pad.palm):1;
+    float thickness=digitThickness(compression);
     int sides=r->detail==2?10:7;
     Vertex prev[11];
     for(int k=0;k<COUNT(along);k++){
@@ -208,10 +208,10 @@ static void fingerSkin(Rig *r,const Palm *h,const Digit *d,int i,U32 skin){
 }
 // Start the sweep inside the palm so a curved sleeve cannot open a
 // seam at the knuckle. Preserve the phalangeal folds and nail cap.
-void braceDigit(Rig *r,int finger,Vec axis,Vec radial,Vec inward,Vec rootJoint,Vec p,Vec q,Vec tip,U32 skin){
+void braceDigit(Rig *r,int finger,Vec axis,Vec radial,Vec inward,Vec rootJoint,Vec p,Vec q,Vec tip,U32 skin,float compression){
     Palm h={.axis=axis,.radial=radial,.back=mul(inward,-1)};
     Digit d={{rootJoint,p,q,tip},finger==0?.0114f:finger==4?.0084f:.0096f};
-    fingerSkin(r,&h,&d,finger,skin);
+    fingerSkin(r,&h,&d,finger,skin,compression);
 }
 // Route the flexor and extensor over opposite sides of each hinge.
 // Both tendons share the movie's joint centres, including the thumb.
@@ -257,7 +257,7 @@ void loadHand(Rig *r,int side,Vec wrist,Vec elbow,int bones,U32 skin){
     for(int i=0;i<5;i++){
         Digit d=flexDigit(&h,&load,g,i);
         if(bones)fingerBones(r,&h,&d,elbow,i);
-        else fingerSkin(r,&h,&d,i,skin);
+        else fingerSkin(r,&h,&d,i,skin,0);
     }
 }
 

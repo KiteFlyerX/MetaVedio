@@ -282,10 +282,11 @@ void authoredCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int frame
                     continue;
                 }
                 ContactPatch patch=pose->patch[1-k];
-                r->sleeves[k]=(ContactPatch){add(vec(0,BRACE_GAP,0),reverseFacing(patch.point)),
+                Vec between=vec(0,handGap(&route->brace),0);
+                r->sleeves[k]=(ContactPatch){add(between,reverseFacing(patch.point)),
                     reverseFacing(patch.out),reverseFacing(patch.up)};
-                for(int iPad=0;iPad<4;iPad++)for(int j=0;j<3;j++)
-                    r->sleeves[k].pads[iPad][j]=add(vec(0,BRACE_GAP,0),reverseFacing(patch.pads[iPad][j]));
+                for(int iPad=0;iPad<5;iPad++)for(int j=0;j<3;j++)
+                    r->sleeves[k].pads[iPad][j]=add(between,reverseFacing(patch.pads[iPad][j]));
             }
             release(pose);
         }

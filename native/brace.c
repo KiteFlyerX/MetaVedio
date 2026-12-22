@@ -37,51 +37,177 @@ static void transfer(BraceState *q,float a,float b,float j,float lift){
     q->down-=lift/(a*.53f);q->giveRate+=lift/(b*.59f);
     q->impulse+=j;q->liftImpulse+=lift;
 }
-static void advance(BraceState *q,const Brace *p,float t,float dt){
-    float a=mass(p,0),b=mass(p,1);
-    float onset=ramp(0,.142f,t);
-    float stand=ramp(.78f,1.53f,t);
-    float braking=q->plant[0]?ramp(q->plant[0]-.17f,q->plant[0]+.05f,t):0;
-    q->reach=p->assist*ramp(.145f,.418f,t)*(1-ramp(1.38f,1.88f,t));
-    float squeeze=q->travel-q->back-.158f;
-    float closing=q->velocity-q->recoil;
-    float spring=1470*(squeeze-q->indent-q->pad.palm)+90*closing;
-    BOOL touching=q->reach==1&&squeeze>0;
-    if(touching&&!q->first)q->first=t;
-    float settle=ramp(q->first,q->first+.054f,t);
-    q->normal=touching?settle*clamp(spring,0,3.65f*b):0;
-    // Project relative descent onto the upper sleeve. The elbows follow
-    // part of the fall rather than forcing the entire drop into the cloth.
-    float slide=.72f*dt*(q->down-q->giveRate);
-    q->friction=pressPad(&q->pad,q->normal,slide,dt,p->slick?.115f:.55f);
+static float swingPhase(const BraceState *q,int actor,float t){
+    if(!q->liftOff[actor])return 0;
+    return ramp(q->liftOff[actor],q->plant[actor],t)-
+        ramp(actor?1.60f:1.85f,actor?2.12f:2.43f,t);
+}
+static void support(Exchange *x,int i,float t,float dt){
+    const BraceState *q=&x->state;
+    float u=swingPhase(q,i,t);
+    int foot=x->swing[i];
+    float weight=.5f;
+    if(u>0&&u<1)weight=0;
+    else if(u==1)weight+=.33f*clamp(q->capture[i]/q->step[i],0,1);
+    float right=foot?weight:1-weight;
+    turnLinks(x->body+i,1-right,right,dt);
+}
+static void stepToCatch(Exchange *x,const Brace *p,int i,float t,float dt){
+    BraceState *q=&x->state;
+    float sign=p->event==PARTNER_PULL?-1.f:1.f;
+    float position=sign*(i?q->back:-q->travel);
+    float velocity=sign*(i?q->recoil:-q->velocity);
+    const LinkSystem *s=x->body+i;
+    float spin=totalSpin(s)/s->scale;
+    // Add tangential velocity of the outside hip to forward capture.
+    float ahead=position+(velocity+.052f*(spin<0?-spin:spin))*root(.97f*p->height[i]/9.81f);
+    q->capture[i]=ahead;
+    if(!q->liftOff[i]){
+        if(ahead<.052f||!q->first)return;
+        q->liftOff[i]=t+.074f;
+        q->plant[i]=q->liftOff[i]+.326f;
+        x->swing[i]=(spin>0)^(sign<0);
+        q->step[i]=.094f;
+    }
+    float remaining=q->plant[i]-t;
+    if(remaining<=0)return;
+    float target=clamp(.068f+ahead,.094f,sign<0?.132f:.232f);
+    q->step[i]+=clamp(remaining*7,0,1)*dt*21*(target-q->step[i]);
+}
+// Contact coordinates share the axis through the two marks. The arms
+// meet at the same lateral point, so their yaw impulses cancel exactly.
+// During a pull the grip is compressive and only friction transports
+// forward force. Opening the hand removes traction even under effort.
+static void couple(Exchange *x,const Brace *p,float t,float dt,float request,float slide){
+    BraceState *q=&x->state;
+    BOOL pull=p->event==PARTNER_PULL;
+    float drive=p->event==OFF_AXIS_HIT?.58f*(1-ramp(.47f,.81f,t)):pull?.48f:.43f;
+    float angle=x->body[0].angle[THORAX]-x->body[1].angle[THORAX];
+    float bias=p->event?clamp((p->mirror?-drive:drive)+(pull?-.71f:.71f)*angle,-.76f,.76f):0;
+    float traction=pull?.024f*ramp(.48f,.66f,t)*(1-ramp(.87f,1.08f,t)):0;
+    q->normal=0;q->friction=0;x->torque=0;x->force=0;
+    for(int i=0;i<2;i++){
+        float side=i?1.f:-1.f;
+        int wrist=WRIST_L+1-i;
+        LinkSystem *helper=x->body+1;
+        float twist=helper->angle[wrist]-helper->angle[ELBOW_L+1-i];
+        float tilt=.013f+.41f*side*twist;
+        HandLoad *h=x->hand+i;
+        float load=request*.5f*(1+side*bias);
+        grasp(h,load,tilt,slide,p->slick?.115f:.55f,traction,dt);
+        pressPad(x->sleeve+i,2*h->normal,slide,dt,p->slick?.115f:.55f);
+        q->normal+=h->normal;
+        q->friction+=h->shear;
+        float force=pull?-h->traction:h->normal;
+        float moment=side*(.196f*p->width[0]*force+(pull?-h->dragOffset:h->offset));
+        x->force+=force;x->torque+=moment;
+        applyMoment(x->body,SHOULDER_L+i,-moment*dt);
+        applyMoment(helper,wrist,moment*dt);
+    }
+    pressPad(&q->pad,q->normal,slide,dt,p->slick?.115f:.55f);
     q->indent=q->pad.skin+q->pad.deep;
-    float restoring=braking*(25*(q->travel-.206f*(1-stand))+6.8f*q->velocity);
-    float acceleration=39.6f*onset*(1-onset)+5.4f*q->travel-1.70f*q->velocity-restoring;
-    float planted=q->plant[1]?ramp(q->plant[1]-.06f,q->plant[1]+.08f,t):0;
-    q->velocity+=dt*acceleration;
-    q->recoil-=dt*((29+17*planted)*q->back+(6.8f+3*planted)*q->recoil);
-    q->down+=dt*((.58f*q->travel-q->drop)*59-11*q->down);
-    q->giveRate-=dt*(49*q->give+10*q->giveRate);
-    transfer(q,a,b,dt*q->normal,dt*q->friction);
+}
+static void advance(Exchange *x,const Brace *p,float t,float dt){
+    BraceState *q=&x->state;
+    float a=mass(p,0),b=mass(p,1);
+    float request=0;
+    if(directed(p)){
+        // A limited extension of the partner's arms supplies the effort.
+        // Arm span, current separation and the recipient's speed feed back.
+        float effort=ramp(.391f,.535f,t)*(1-ramp(.78f,1.06f,t));
+        q->reach=ramp(.034f,.38f,t)*(1-ramp(1.07f,1.49f,t));
+        float extension=q->back-q->travel;
+        if(p->event==PARTNER_PUSH){
+            float closing=q->velocity-q->recoil;
+            request=effort*clamp(176-1180*extension+95*closing,0,3.4f*b);
+        }else request=effort*clamp(148+380*extension,0,3.1f*b);
+        if(request>0&&!q->first)q->first=t;
+        float forward=q->plant[0]?ramp(q->plant[0]-.10f,q->plant[0]+.06f,t):0;
+        float rear=q->plant[1]?ramp(q->plant[1]-.1f,q->plant[1]+.08f,t):0;
+        q->velocity-=dt*((38+20*forward)*q->travel+(8+3*forward)*q->velocity);
+        q->recoil-=dt*((48+19*rear)*q->back+(9+2*rear)*q->recoil);
+        float load=clamp(q->normal/157,0,1);
+        q->down+=dt*(68*(.058f*load-q->drop)-13*q->down);
+        q->giveRate+=dt*(62*(.039f*load-q->give)-12*q->giveRate);
+    }else{
+        float onset=ramp(0,.142f,t);
+        float stand=ramp(.78f,1.53f,t);
+        float braking=q->plant[0]?ramp(q->plant[0]-.17f,q->plant[0]+.05f,t):0;
+        q->reach=p->assist*ramp(.145f,.418f,t)*(1-ramp(1.38f,1.88f,t));
+        float squeeze=q->travel-q->back-.158f;
+        float closing=q->velocity-q->recoil;
+        float spring=1470*(squeeze-q->indent-q->pad.palm)+90*closing;
+        BOOL touching=q->reach==1&&squeeze>0;
+        if(touching&&!q->first)q->first=t;
+        float settle=ramp(q->first,q->first+.054f,t);
+        request=touching?settle*clamp(spring,0,3.65f*b):0;
+        float restoring=braking*(25*(q->travel-.206f*(1-stand))+6.8f*q->velocity);
+        float drive=p->event==OFF_AXIS_HIT?42.f:39.6f;
+        float acceleration=drive*onset*(1-onset)+5.4f*q->travel-1.70f*q->velocity-restoring;
+        float planted=q->plant[1]?ramp(q->plant[1]-.06f,q->plant[1]+.08f,t):0;
+        q->velocity+=dt*acceleration;
+        q->recoil-=dt*((29+17*planted)*q->back+(6.8f+3*planted)*q->recoil);
+        q->down+=dt*((.58f*q->travel-q->drop)*59-11*q->down);
+        q->giveRate-=dt*(49*q->give+10*q->giveRate);
+    }
+    couple(x,p,t,dt,request,.72f*dt*(q->down-q->giveRate));
+    transfer(q,a,b,dt*x->force,dt*q->friction);
     q->travel+=dt*q->velocity;q->back+=dt*q->recoil;
     q->drop+=dt*q->down;q->give+=dt*q->giveRate;
-    recovery(q,p,t,dt,0);
-    recovery(q,p,t,dt,1);
+    float residual=0;
+    for(int i=0;i<2;i++){
+        if(directed(p))stepToCatch(x,p,i,t,dt);
+        else recovery(q,p,t,dt,i);
+        support(x,i,t,dt);
+        const LinkSystem *s=x->body+i;
+        residual+=totalSpin(s)-s->ground;
+    }
+    if(residual<0)residual=-residual;
+    if(residual>x->defect)x->defect=residual;
+}
+static void integrate(Exchange *x,const Brace *pair,float t){
+    memset(x,0,sizeof *x);
+    for(int i=0;i<2;i++)setupLinks(x->body+i,pair->width[i],pair->height[i]);
+    x->swing[0]=1;
+    const float dt=1.f/240;
+    for(int k=0;k*dt<t;k++)advance(x,pair,k*dt,clamp(t-k*dt,0,dt));
+    float end=1-ramp(2.35f,3.15f,t);
+    BraceState *q=&x->state;
+    q->travel*=end;q->drop*=end;q->back*=end;q->give*=end;q->time=t;
+}
+// Pose capture, the two actors, the inspector and the renderer ask for
+// the same small set of samples. Cache values by all inputs, never by
+// object address or traversal order. Misses always integrate from rest.
+const Exchange *exchangeAt(const Brace *p,float time){
+    typedef struct {Brace pair;Exchange sample;int valid;} Entry;
+    static Entry cache[8];
+    static int cursor;
+    time=clamp(time,-.60f,BRACE_SECONDS-.60f);
+    for(int i=0;i<COUNT(cache);i++){
+        const Entry *e=cache+i;
+        const Brace *a=&e->pair;
+        if(e->valid&&time==e->sample.state.time&&a->event==p->event&&a->mirror==p->mirror&&
+            a->slick==p->slick&&a->assist==p->assist&&a->height[0]==p->height[0]&&
+            a->height[1]==p->height[1]&&a->width[0]==p->width[0]&&a->width[1]==p->width[1])
+            return &e->sample;
+    }
+    Entry *e=cache+cursor;cursor=(cursor+1)%COUNT(cache);
+    integrate(&e->sample,p,time);
+    e->pair=*p;e->valid=1;
+    return &e->sample;
 }
 BraceState braceAt(const Brace *pair,float seconds){
-    BraceState q={0};
-    float t=clamp(seconds,0,BRACE_SECONDS)-.60f;
-    // Reintegrate the short event from rest for deterministic seeking.
-    // No shared mutable simulation state between export and the inspector.
-    const float dt=1.f/240;
-    for(int k=0;k*dt<t;k++)advance(&q,pair,k*dt,clamp(t-k*dt,0,dt));
-    float end=1-ramp(2.35f,3.15f,t);
-    q.travel*=end;q.drop*=end;q.back*=end;q.give*=end;q.time=t;
-    return q;
+    return exchangeAt(pair,seconds-.60f)->state;
 }
 void bracePosture(BodyMotion *m,const BraceState *s,const Brace *p,int helper){
     float t=s->time;
-    float engage=helper?s->reach:clamp(s->travel*3.6f,0,1);
+    const Exchange *x=exchangeAt(p,t);
+    const LinkSystem *links=x->body+helper;
+    float settle=1-ramp(2.35f,3.15f,t);
+    m->twist=links->angle[THORAX]*settle;
+    m->pelvis=links->angle[HIP_RING]*settle;
+    for(int i=0;i<2;i++)m->kneeTurn[i]=(.63f*links->angle[FEMUR_L+i]+.37f*links->angle[TIBIA_L+i])*settle;
+    float engage=helper?s->reach:directed(p)?clamp(6*s->drop+3.4f*(s->travel<0?-s->travel:s->travel),0,1):clamp(s->travel*3.6f,0,1);
     float stress=clamp(s->normal/150,0,1);
     float shift=helper?-s->back:s->travel;
     float squat=helper?.064f*engage+s->give+.48f*s->back:s->drop;
@@ -90,28 +216,31 @@ void bracePosture(BodyMotion *m,const BraceState *s,const Brace *p,int helper){
         // the arm span even as the supported knees flex after contact.
         float mismatch=(p->height[1]-p->height[0])/p->height[1];
         squat+=engage*clamp(.068f+1.26f*mismatch,-.051f,.26f);
-        shift+=.031f*engage;
+        shift+=(directed(p)?.216f:p->event?.059f:.031f)*engage;
     }
-    m->lean=helper?.14f*engage-.76f*s->back:1.36f*shift;
+    m->lean=helper?(directed(p)?.32f:.14f)*engage-.76f*s->back:1.36f*shift;
     m->center.y=shift-.419f*m->lean/root(1+m->lean*m->lean);
     m->center.z-=squat;
     m->effort=clamp(.68f*engage+.32f*stress,0,1);
     m->bank=(helper?-.044f:.086f)*engage;
     if(!s->liftOff[helper])return;
-    int foot=helper?0:1;
+    int foot=x->swing[helper];
+    float stepSide=foot?1.f:-1.f;
+    float direction=directed(p)?(p->event==PARTNER_PULL?1.f:-1.f):(helper?-1.f:1.f);
     float start=s->liftOff[helper],land=s->plant[helper];
     float lift=ramp(start,land,t),home=ramp(helper?1.60f:1.85f,helper?2.12f:2.43f,t);
     float u=lift-home;
     LegPose *leg=&m->leg[foot];
     leg->flight=4*u*(1-u);
-    leg->sole.y+=(helper?-1:1)*s->step[helper]*u;
-    leg->sole.x+=(helper?-1:1)*.046f*u;
+    leg->sole.y+=direction*s->step[helper]*u;
+    leg->sole.x+=stepSide*.046f*u;
+    if(p->event)leg->yaw-=stepSide*7*u;
     leg->sole.z=.083f*leg->flight;
-    m->center.x+=(helper?1:-1)*(.041f*leg->flight-.026f*u);
+    m->center.x-=stepSide*(.041f*leg->flight-.026f*u);
     m->center.z-=.017f*leg->flight;
     BOOL swing=(lift>0&&lift<1)||(home>0&&home<1);
     float share=clamp(s->capture[helper]/s->step[helper],0,1);
-    m->rightSupport=.5f+(helper?1:-1)*(swing?.5f:-.33f*share*u);
+    m->rightSupport=.5f-stepSide*(swing?.5f:-.33f*share*u);
     m->pressure=mixV(m->leg[0].sole,m->leg[1].sole,m->rightSupport);
 }
 

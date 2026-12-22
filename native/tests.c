@@ -365,7 +365,7 @@ static int checkSkid(int fps,float yaw,BOOL assist,BOOL wet,float range,int h0,i
     CHECK(!planSkid(&copy,0,0,0,0,FALSE,NULL)&&before==digest(&copy,sizeof copy));
     return 0;
 }
-static int checkBrace(int fps,float yaw,int h0,int h1,BOOL assist,BOOL slick){
+static int checkBrace(int fps,float yaw,int h0,int h1,BOOL assist,BOOL slick,int event,int mirror){
     static StudyPose pose[2];
     setup(&p,0);p.fps=fps;
     insertObject(&p,ACTOR,vec(0,0,0));
@@ -375,7 +375,7 @@ static int checkBrace(int fps,float yaw,int h0,int h1,BOOL assist,BOOL slick){
         p.obj[k].appearance=k;p.profiles[k].shape.height=k?h1:h0;
     }
     WCHAR msg[192]={0};
-    if(!planBrace(&p,0,0,0,assist,msg)){logLine(msg);return 1;}
+    if(!planExchange(&p,0,0,0,assist,event,mirror,msg)){logLine(msg);return 1;}
     p.routes[2].brace.slick=slick;
     CHECK(p.drama.count==3&&validProject(&p));
     Beat *b=p.drama.beats+2;
@@ -385,6 +385,9 @@ static int checkBrace(int fps,float yaw,int h0,int h1,BOOL assist,BOOL slick){
     for(int f=b->first;f<=b->last;f++){
         Pose marks[2];
         BraceState q=braceAt(&p.routes[2].brace,(float)(f-b->first)/fps);
+        const Exchange *response=exchangeAt(&p.routes[2].brace,q.time);
+        CHECK(response->defect<.0001f);
+        if(event==PARTNER_PULL)CHECK(response->force<=0&&-response->force<=(slick?.115f:.55f)*q.normal+.001f);
         for(int k=0;k<2;k++){
             Object body;
             marks[k]=stagePose(&p,p.obj+k,f,&body);
@@ -409,8 +412,9 @@ static int checkBrace(int fps,float yaw,int h0,int h1,BOOL assist,BOOL slick){
                 Vec delta=sub(sleeve,palm);
                 float diff=root(dot(delta,delta));
                 if(diff>miss){miss=diff;worst=f;}
-                for(int i=0;i<4;i++)for(int j=0;j<3;j++){
+                for(int i=0;i<5;i++)for(int j=0;j<3;j++){
                     Vec pad=pose[0].patch[hand].pads[i][j],digit=pose[1].patch[1-hand].pads[i][j];
+                    if(diff>.00048f){wsprintfW(msg,L"Contact %d at %d side %d palm %d um\r\n",event,f,hand,(int)(diff*1e6f));logLine(msg);return 1;}
                     CHECK(nearPoint(add(marks[0].position,turn(pad,marks[0].angle)),
                         add(marks[1].position,turn(digit,marks[1].angle)),.0005f));
                 }
@@ -420,9 +424,14 @@ static int checkBrace(int fps,float yaw,int h0,int h1,BOOL assist,BOOL slick){
     wsprintfW(msg,L"Brace %d/%d %d fps, contact %d, peak %d N, palm miss %d um at %d, back step %d mm\r\n",
         h0,h1,fps,count,(int)peak,(int)(miss*1e6f),worst,(int)(retreat*1000));
     logLine(msg);
-    CHECK(assist?(count>fps/3&&peak>70&&retreat>.15f):(!count&&!peak&&retreat<.05f));
+    if(event)CHECK(count>fps/3&&peak>60);
+    else CHECK(assist?(count>fps/3&&peak>70&&retreat>.15f):(!count&&!peak&&retreat<.05f));
     CHECK(miss<.0005f);
-    CHECK(continueShot(&p,&copy)&&contains(copy.prior[1].notes,assist?L"扶住":L"自己跨步"));
+    CHECK(continueShot(&p,&copy));
+    CHECK(contains(copy.prior[1].notes,event==PARTNER_PUSH?L"推了":event==PARTNER_PULL?L"衣袖":
+        event==OFF_AXIS_HIT?L"撞进":assist?L"扶住":L"自己跨步"));
+    copy=p;copy.routes[2].brace.event=4;CHECK(!validProject(&copy));
+    copy=p;copy.routes[2].brace.mirror=2;CHECK(!validProject(&copy));
     copy=p;copy.routes[2].brace.assist=2;CHECK(!validProject(&copy));
     copy=p;copy.routes[2].brace.slick=2;CHECK(!validProject(&copy));
     copy=p;copy.routes[2].brace.assist=0;copy.routes[2].brace.slick=1;CHECK(!validProject(&copy));
@@ -1645,14 +1654,19 @@ int tests(void){
     CHECK(dynamicsTests());
     logLine(L"Angular impulse, suspended and grounded links, five pad loads and grip limits PASS\r\n");
     CHECK(braceDynamicsTests());
+    for(int event=PARTNER_PUSH;event<=OFF_AXIS_HIT;event++){
+        CHECK(checkBrace(24,0,180,170,TRUE,FALSE,event,0)==0);
+        CHECK(checkBrace(30,112,165,193,TRUE,FALSE,event,1)==0);
+        CHECK(checkBrace(25,-36,182,156,TRUE,TRUE,event,0)==0);
+    }
     CHECK(checkBalanceSignal()==0);
     for(int slick=0;slick<=1;slick++){
-        CHECK(checkBrace(24,0,180,170,TRUE,slick)==0);
-        CHECK(checkBrace(25,37,170,180,TRUE,slick)==0);
-        CHECK(checkBrace(30,-90,182,156,TRUE,slick)==0);
-        CHECK(checkBrace(30,112,165,193,TRUE,slick)==0);
+        CHECK(checkBrace(24,0,180,170,TRUE,slick,0,0)==0);
+        CHECK(checkBrace(25,37,170,180,TRUE,slick,0,0)==0);
+        CHECK(checkBrace(30,-90,182,156,TRUE,slick,0,0)==0);
+        CHECK(checkBrace(30,112,165,193,TRUE,slick,0,0)==0);
     }
-    CHECK(checkBrace(24,0,180,170,FALSE,FALSE)==0);
+    CHECK(checkBrace(24,0,180,170,FALSE,FALSE,0,0)==0);
     logLine(L"Brace reaction, friction, recoil and self-recovery PASS\r\n");
     CHECK(teamDynamicsTests());
     CHECK(checkSlip(14,24,0,FALSE)==0);

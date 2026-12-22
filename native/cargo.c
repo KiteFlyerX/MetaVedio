@@ -276,8 +276,8 @@ BOOL planSkid(Project *p,int i,int frame,int cargoId,int peerId,BOOL assist,WCHA
     release(trial);
     return ok||fail(error,L"请检查落箱、撤步和同伴跨步的空间，以及镜头剩余时长。");
 }
-static Pose bracePartner(Pose pose){
-    pose.position=add(pose.position,turn(vec(0,BRACE_GAP,0),pose.angle));
+static Pose bracePartner(Pose pose,const Brace *pair){
+    pose.position=add(pose.position,turn(vec(0,handGap(pair),0),pose.angle));
     pose.angle=opposite(pose.angle);
     return pose;
 }
@@ -287,6 +287,8 @@ BOOL validBrace(const Project *p,int j){
     int i=findObject(p,b->actor),other=findObject(p,b->target);
     if(j<2||!actorReady(p,i)||!actorReady(p,other)||i==other||r->count||r->cushion||
        (U32)r->brace.assist>1||(U32)r->brace.slick>(U32)r->brace.assist||
+       (U32)r->brace.event>OFF_AXIS_HIT||(U32)r->brace.mirror>1||
+       (r->brace.event&&!r->brace.assist)||(r->brace.mirror&&!r->brace.event)||
        b->last-b->first!=BRACE_SECONDS*p->fps||
        b->from.pose||b->to.pose||!closePose(b->from,b->to))return FALSE;
     Brace pair=braceProfiles(p,i,other,r->brace.assist);
@@ -297,13 +299,16 @@ BOOL validBrace(const Project *p,int j){
         if(pair.width[k]!=r->brace.width[k]||pair.height[k]!=r->brace.height[k]||
            (walk->action!=APPROACH&&walk->action!=FACE_ACTOR)||walk->actor!=(k?b->target:b->actor)||
            walk->last+1!=walk[1].first||walk->to.pose||
-           !closePose(walk->to,k?bracePartner(b->from):b->from))return FALSE;
+           !closePose(walk->to,k?bracePartner(b->from,&r->brace):b->from))return FALSE;
     }
     return TRUE;
 }
 // Set the starting marks before the change of balance. The same three
 // beats, including both approach paths, are used for the control shot.
 BOOL planBrace(Project *p,int subject,int partnerId,int frame,BOOL assist,WCHAR *error){
+    return planExchange(p,subject,partnerId,frame,assist,STEADY,0,error);
+}
+BOOL planExchange(Project *p,int subject,int partnerId,int frame,BOOL assist,int event,int mirror,WCHAR *error){
     int n=p->drama.count;
     if(!actorReady(p,subject)||frame<0||frame>=60*p->fps||n>BEATS-3||
        (n&&p->drama.beats[n-1].last>=frame)||seatAt(p,p->obj[subject].id,frame))
@@ -319,6 +324,7 @@ BOOL planBrace(Project *p,int subject,int partnerId,int frame,BOOL assist,WCHAR 
     }
     if(peer<0)return fail(error,L"需要同一平地上四米内的另一位站立演员。两位演员须保持原比例。");
     Brace pair=braceProfiles(p,subject,peer,assist);
+    pair.event=event;pair.mirror=mirror;
     float diff=pair.height[1]-pair.height[0];
     if(assist&&(diff<-.16f||diff>.16f))return fail(error,L"双手搀扶要求两位演员的身高差不超过 28 厘米。");
     mark.angle=stageHeading(mark.position,other.position,mark.angle);mark.pose=0;
@@ -326,7 +332,7 @@ BOOL planBrace(Project *p,int subject,int partnerId,int frame,BOOL assist,WCHAR 
     BOOL ok=TRUE;
     for(int k=0;k<2&&ok;k++){
         Beat *step=trial->drama.beats+n+k;
-        ok=teamWalk(trial,k?peer:subject,k?bracePartner(mark):mark,frame,step,trial->routes+n+k);
+        ok=teamWalk(trial,k?peer:subject,k?bracePartner(mark,&pair):mark,frame,step,trial->routes+n+k);
         if(ok){
             trial->reactions[n+k]=(Reaction){0};
             frame=step->last+1;trial->drama.count++;

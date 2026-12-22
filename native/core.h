@@ -11,7 +11,7 @@ typedef unsigned char U8;
 typedef unsigned long long U64;
 typedef struct { float x,y,z; } Vec;
 #define COUNT(a) ((int)(sizeof(a)/sizeof((a)[0])))
-#define RENDER_VERSION 0x20270114u
+#define RENDER_VERSION 0x20270115u
 #define PI 3.14159265f
 #define DEG (PI/180.f)
 static inline int minI(int a,int b){return a<b?a:b;}
@@ -99,6 +99,7 @@ typedef struct {
 typedef struct {
     float height[2],width[2];
     int assist,slick; // zero keeps the normal cloth in existing EHP5 takes
+    int event,mirror; // stored in unused EHP5 route space
 } Brace;
 typedef struct {
     int peer,assist,wet;

@@ -41,7 +41,7 @@ static const WCHAR instructions[]=
     L"结果以 delivered 为准，set_down_on_floor 表示箱子仍在地上。knelt 是撑地演员 id 列表，helped_by 是扶人者 id，0 表示无人帮扶。"
     L"剧情中自己站立不稳时，可用 unsteady 出声求扶，target 和 next 同填同一平地两米内可见的站立同伴 id，line 填求助台词。"
     L"只有上一轮被点名、正看向求助者时才能用 steady，target 填带有 asks_for_support 的人物 id。也可以 wait 留在原地回应。"
-    L"stumble 是已发生的动作，steadied_by 为搀扶者 id，0 表示自己站稳。"
+    L"stumble 是已发生的动作，steadied_by 为搀扶者 id，0 表示自己站稳。interaction 为 push 推肩、pull 拉袖或 catch_impact 偏撞接应，partner 为对手演员 id。"
     L"导演或剧情明确有滑倒风险时，台上箱子若有 spotter_id，可用 ask_spot 请求身后同伴接应，target 为箱子 id、next 为 spotter_id，line 说出请求。"
     L"仅被点名者下一轮能用 spot 伸手或 stand_clear 留在原地，target 填带 asks_to_spot 的人物 id。两种选择都会开始搬运。改用 wait 可暂缓。"
     L"foot_slip 表示搬运中实际打滑，steadied_by 为扶到人的同伴 id 或 0，bench_brace 表示用手撑台。扶住人时箱子仍有可能掉落。"
@@ -154,7 +154,14 @@ BOOL makeRequest(const Project *p,const Observation *s,const WCHAR *model,WCHAR 
             append(&data,L",\"action\":");quoted(&data,((const WCHAR *[]){L"wait",L"face",L"approach",L"greet",L"sit",L"stand",
                 L"lift_cup",L"lift_bottle",L"lift_crate",L"haul",L"pair_lift",L"offer_lift",L"stumble",L"unsteady",L"ask_spot"})[b->action]);
             if(b->action==STUMBLE){
-                append(&data,L",\"steadied_by\":");number(&data,p->routes[i].brace.assist?b->target:0);
+                int event=p->routes[i].brace.event;
+                if(event){
+                    append(&data,L",\"interaction\":");
+                    quoted(&data,((const WCHAR *[]){L"",L"push",L"pull",L"catch_impact"})[event]);
+                    append(&data,L",\"partner\":");number(&data,b->target);
+                }else{
+                    append(&data,L",\"steadied_by\":");number(&data,p->routes[i].brace.assist?b->target:0);
+                }
                 append(&data,L",\"balanced\":true");
             }
             if(b->action==TEAM_LIFT){

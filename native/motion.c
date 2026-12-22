@@ -128,7 +128,7 @@ static void solveLegs(BodyMotion *m,float width,float rotation){
         float k=j?1.f:-1.f;
         LegPose *leg=m->leg+j;
         rollFoot(leg,width);
-        leg->hip=add(m->center,vec(.084f*k*width,.084f*k*width*rotation,0));
+        leg->hip=add(m->center,turn(vec(.084f*k*width,.084f*k*width*rotation,0),m->pelvis/DEG));
         float span=horizontal(leg->hip,leg->ankle);
         float cap=leg->ankle.z+root(clamp(reach*reach-span*span,.04f,1));
         if(m->center.z>cap)m->center.z=cap;
@@ -137,7 +137,7 @@ static void solveLegs(BodyMotion *m,float width,float rotation){
         LegPose *leg=m->leg+j;
         leg->hip.z=m->center.z;
         Vec axis=sub(leg->ankle,leg->hip),n=unit(axis);
-        Vec pole=turn(vec(0,1,0),.42f*leg->yaw);
+        Vec pole=turn(vec(0,1,0),.42f*leg->yaw+m->kneeTurn[j]/DEG);
         Vec bend=unit(sub(pole,mul(n,dot(pole,n))));
         float d=root(clamp(length*length-.25f*dot(axis,axis),0,length*length));
         leg->knee=add(mixV(leg->hip,leg->ankle,.5f),mul(bend,d));

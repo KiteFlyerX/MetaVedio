@@ -26,8 +26,8 @@ static const Joint chain[]={
     {ELBOW_L,SHOULDER_L,174,6.3f},{ELBOW_L+1,SHOULDER_L+1,174,6.3f},
     {SHOULDER_L,THORAX,222,9.5f},{SHOULDER_L+1,THORAX,222,9.5f},
     {THORAX,LUMBAR,212,24},{LUMBAR,HIP_RING,244,26},
-    {HIP_RING,FEMUR_L,190,18},{HIP_RING,FEMUR_L+1,190,10},
-    {FEMUR_L,TIBIA_L,176,13},{FEMUR_L+1,TIBIA_L+1,176,8}
+    {HIP_RING,FEMUR_L,190,18},{HIP_RING,FEMUR_L+1,190,18},
+    {FEMUR_L,TIBIA_L,176,13},{FEMUR_L+1,TIBIA_L+1,176,13}
 };
 // Implicit spring/damper on relative velocity. Stiff joints do not
 // require an explicit clamp on either link's angular momentum.
@@ -82,7 +82,7 @@ void grasp(HandLoad *h,float desired,float tilt,float travel,float mu,float pull
         else hi=mid;
     }
     h->closure=desired>0?.5f*(lo+hi):0;
-    h->normal=h->shear=h->traction=h->offset=0;
+    h->normal=h->shear=h->traction=h->offset=h->dragOffset=0;
     for(int i=0;i<PATCHES;i++){
         FingerPad *p=h->pad+i;
         const PadGeometry *g=padShape+i;
@@ -96,7 +96,8 @@ void grasp(HandLoad *h,float desired,float tilt,float travel,float mu,float pull
         float room=mu*mu*n*n-p->shear*p->shear;
         p->traction=clamp(pull*g->k*.42f,0,root(clamp(room,0,30000)));
         h->normal+=n;h->shear+=p->shear;h->traction+=p->traction;
-        h->offset+=g->x*(pull>0?p->traction:n);
+        h->offset+=g->x*n;
+        h->dragOffset+=g->x*p->traction;
     }
 }
 

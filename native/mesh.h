@@ -73,7 +73,7 @@ BOOL exposureTest(void);
 BOOL skinTransportTest(void);
 U32 sampleMakeup(const Makeup *face,int part,float x,float y,float z,float *diffuse,float *specular);
 U32 readPortrait(const Projection *p,float u,float v);
-typedef struct {Vec point,out,up,pads[4][3];} ContactPatch;
+typedef struct {Vec point,out,up,pads[5][3];} ContactPatch;
 typedef struct {
     Mesh *mesh;
     Vec origin,scale,light;

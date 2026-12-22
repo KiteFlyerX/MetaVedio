@@ -163,13 +163,22 @@ ContactPatch sleevePatch(Rig *r,Vec socket,Vec elbow,Vec wrist,float side,const 
     Vec out=unit(sub(world(r,add(point,radial)),world(r,point)));
     ContactPatch contact={world(r,point),out,up};
     static const float finger[]={.071f,.078f,.073f,.061f};
-    for(int i=0;i<4;i++)for(int j=0;j<3;j++){
+    const HandLoad *h=r->action&&r->action->action==STUMBLE?
+        exchangeAt(&r->route->brace,r->brace.time)->hand+(side>0):NULL;
+    for(int i=0;i<(h?5:4);i++)for(int j=0;j<3;j++){
         float u=j==2?1:j==1?.54f:0;
-        Ring ring=sleeveAt(&s,at-.017f-finger[i]*u);
+        const FingerPad *pad=h?h->pad+(i==4?THUMB_PAD:i+1):NULL;
+        float wrap=pad?clamp(pad->compression*51,0,.32f):0;
+        float slide=pad?clamp(pad->surface.shear+.25f*pad->surface.slip,-.005f,.005f):0;
+        float station=i==4?at+.020f-.040f*u:at-.017f-finger[i]*u;
+        Ring ring=sleeveAt(&s,station-slide*u);
         float angle=azimuth+face*side*(.027f-.018f*i)*(1+.23f*u)/(.060f*q->width);
+        // Oppose the thumb across the inside of the sleeve.
+        if(i==4)angle=azimuth+side*(.66f+(.46f+wrap)*u);
+        else angle+=side*wrap*u*(i<2?.48f:-.48f);
         float c=cosine(angle),d=sine(angle);
         Vec outer=add(mul(ring.x,c),mul(ring.y,d));
-        float offset=(j==2?.0076f:.0089f)*digitThickness(q->palm);
+        float offset=(i==4?.010f:j==2?.0076f:.0089f)*digitThickness(pad?.5f*pad->compression:q->palm);
         contact.pads[i][j]=world(r,add(sleeveVertex(&s,&ring,c,d,1),mul(outer,offset)));
     }
     release(panel);

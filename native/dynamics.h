@@ -21,7 +21,7 @@ typedef struct {
 } FingerPad;
 typedef struct {
     FingerPad pad[PATCHES];
-    float normal,shear,traction,offset,closure;
+    float normal,shear,traction,offset,dragOffset,closure;
 } HandLoad;
 // Clearances and normal compression in metres. Each pad has a separate
 // travel limit, friction cone and elastic shear history. Index 5 = heel.

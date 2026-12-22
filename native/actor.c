@@ -89,7 +89,10 @@ static void hand(Rig *r,Vec wrist,float k,float pendulum,float effort,U32 skin,A
     }
     side=unit(sub(side,mul(down,dot(side,down))));
     Vec inward=mul(cross(side,down),k);
-    float pad=patch&&r->helping?r->brace.pad.palm*open:0;
+    const Exchange *x=patch&&r->helping&&r->action->action==STUMBLE?
+        exchangeAt(&r->route->brace,r->brace.time):NULL;
+    const HandLoad *h=x?x->hand+(k<0):NULL;
+    float pad=x?x->sleeve[k<0].palm*open:patch&&r->helping?r->brace.pad.palm*open:0;
     Vec grip=add(wrist,mul(down,.066f));
     if(arm){
         arm->palm=world(r,grip);
@@ -128,8 +131,21 @@ static void hand(Rig *r,Vec wrist,float k,float pendulum,float effort,U32 skin,A
     Vec joint=add(base,add(mul(down,.027f),mul(side,.022f+.010f*wave+.009f*open)));
     Vec thumb=add(joint,add(mul(down,.026f),mul(inward,.017f*(1-wave)+.006f*open)));
     if(guard->side)thumb=sub(thumb,mul(inward,.019f*open));
+    Vec proximal=mixV(base,joint,.74f),thumbJoint=mixV(joint,thumb,.42f);
+    if(h){
+        float follow=clamp((open-.80f)*5,0,1);
+        Vec offset=sub(add(wrist,add(mul(down,.049f),mul(inward,.017f-pad))),patch->point);
+        proximal=mixV(proximal,add(patch->pads[4][0],offset),follow);
+        thumbJoint=mixV(thumbJoint,add(patch->pads[4][1],offset),follow);
+        thumb=mixV(thumb,add(patch->pads[4][2],offset),follow);
+        if(arm){
+            probe->pads[4][0]=world(r,proximal);
+            probe->pads[4][1]=world(r,thumbJoint);
+            probe->pads[4][2]=world(r,thumb);
+        }
+    }
     if(!arm&&patch)
-        braceDigit(r,0,down,side,inward,base,mixV(base,joint,.74f),mixV(joint,thumb,.42f),thumb,skin);
+        braceDigit(r,0,down,side,inward,base,proximal,thumbJoint,thumb,skin,h?.5f*h->pad[0].compression:0);
     else if(!arm){line(r,base,joint,.013f,skin);line(r,joint,thumb,.010f,skin);}
     static const float length[]={.071f,.078f,.073f,.061f};
     for(int i=0;i<4;i++){
@@ -153,7 +169,7 @@ static void hand(Rig *r,Vec wrist,float k,float pendulum,float effort,U32 skin,A
             probe->pads[i][0]=world(r,p);probe->pads[i][1]=world(r,q);probe->pads[i][2]=world(r,tip);
         }else if(patch){
             Vec rootJoint=add(wrist,add(mul(down,.051f),mul(side,.82f*gap)));
-            braceDigit(r,i+1,down,side,inward,rootJoint,p,q,tip,skin);
+            braceDigit(r,i+1,down,side,inward,rootJoint,p,q,tip,skin,h?.5f*h->pad[i+1].compression:pad);
         }else{
             line(r,p,q,.0089f,skin);line(r,q,tip,.0076f,skin);
         }
@@ -484,15 +500,18 @@ static ArmPose braceArm(Rig *r,Rig *stance,Anatomy *body,ArmPose rest,int side,f
     const BraceState *q=&r->brace;
     Shoulder *joint=body->shoulder+(side>0);
     BOOL rear=r->action->action==HAUL;
+    const Exchange *x=rear?NULL:exchangeAt(&r->route->brace,q->time);
+    int sleeve=r->helping?side<0:side>0;
+    const PadState *cloth=rear?&q->pad:x->sleeve+sleeve;
     BOOL table=rear&&!r->helping&&side<0&&q->reach>0;
     if(!r->helping&&!table){
         joint->rear=rear;
-        joint->indent=q->indent;
+        joint->indent=rear?q->indent:cloth->skin+cloth->deep;
         if(!rear){
-            joint->skinDepth=q->pad.skin;
-            joint->palm=q->pad.palm;
-            joint->shear=q->pad.shear;
-            joint->station=clamp(.137f-q->pad.slip,.043f,.183f);
+            joint->skinDepth=cloth->skin;
+            joint->palm=cloth->palm;
+            joint->shear=cloth->shear;
+            joint->station=clamp(.137f-cloth->slip,.043f,.183f);
         }
         return rest;
     }
@@ -500,7 +519,7 @@ static ArmPose braceArm(Rig *r,Rig *stance,Anatomy *body,ArmPose rest,int side,f
     if(!u)return rest;
     float angle=rest.angle+u*(1.25f-rest.angle);
     *joint=shoulderAt(restingSocket(r,body,(float)side),width,(float)side,angle,.43f+.76f*u,0);
-    float load=clamp(q->normal/150,0,1);
+    float load=clamp(x?x->hand[sleeve].normal/75:q->normal/150,0,1);
     joint->socket.y-=.021f*load;
     joint->socket.z-=.009f*load;
     joint->activation=clamp(joint->activation+.31f*load,0,1);
@@ -514,13 +533,17 @@ static ArmPose braceArm(Rig *r,Rig *stance,Anatomy *body,ArmPose rest,int side,f
     Vec out=sub(toLocal(r,world(&base,add(p.point,p.out))),hit);
     out=unit(sub(out,mul(up,dot(up,out))));
     *target=(ContactPatch){hit,out,up};
-    for(int i=0;i<4;i++)for(int j=0;j<3;j++)
+    for(int i=0;i<5;i++)for(int j=0;j<3;j++)
         target->pads[i][j]=toLocal(r,world(&base,p.pads[i][j]));
-    float gap=table?0:clamp((rear?.137f:.158f)-q->travel+q->back,0,.14f);
-    Vec wrist=add(hit,sub(mul(out,.017f+gap-q->pad.palm*u),mul(up,.049f)));
+    float gap=table||(!rear&&directed(&r->route->brace))?0:clamp((rear?.137f:.158f)-q->travel+q->back,0,.14f);
+    Vec wrist=add(hit,sub(mul(out,.017f+gap-cloth->palm*u),mul(up,.049f)));
     Vec goal=mixV(rest.wrist,wrist,u);
     goal.x+=side*.056f*(4*u*(1-u));
     Vec pole=mixV(sub(rest.elbow,socket),vec(side*.17f,-.17f,-.31f),u);
+    if(x){
+        const float *angles=x->body[1].angle;
+        pole=turn(pole,u*(angles[ELBOW_L+(side>0)]-angles[THORAX])/DEG);
+    }
     return reachWrist(socket,goal,pole,angle);
 }
 // Solve before cutting the jacket: the armhole, lapel, skin and visible
@@ -547,7 +570,12 @@ static ArmPose solveArm(const Rig *r,Anatomy *body,const BodyMotion *motion,
     Shoulder *q=body->shoulder+(side>0);
     float flare=0;
     if(r->action&&r->action->action==STUMBLE&&!r->helping){
-        flare=clamp(r->brace.travel*4.2f,0,1);
+        const Exchange *x=exchangeAt(&r->route->brace,r->brace.time);
+        float recoil=clamp(x->hand[side>0].normal/110,0,1);
+        flare=directed(&r->route->brace)?clamp(.61f*recoil+.65f*motion->effort,0,1):clamp(r->brace.travel*4.2f,0,1);
+        arm-=.23f*recoil;
+        fore+=.52f*recoil;
+        velocity+=x->body[0].momentum[SHOULDER_L+(side>0)]*3;
         arm+=(.115f+r->lean-arm)*flare;
         fore+=(.58f+r->lean-fore)*flare;
     }

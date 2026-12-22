@@ -527,16 +527,19 @@ static void edit(int id){
             localLift(p,o,LIFT_CUP+id-LOCAL_CUP);break;
         case LOCAL_SKID:case LOCAL_ALONE:
         case CARRY_SET:case LOCAL_HAUL:localHaul(p,o,id);break;
-        case LOCAL_BRACE:case LOCAL_RECOVER:{
+        case LOCAL_PUSH:case LOCAL_PULL:case LOCAL_HIT:case LOCAL_BRACE:case LOCAL_RECOVER:{
             int n=p->drama.count;
             int first=n?maxI(app.frame,p->drama.beats[n-1].last+1):app.frame;
             WCHAR msg[200]={0};
-            if(!planBrace(p,app.selected,0,first,id==LOCAL_BRACE,msg)){tell(msg);break;}
+            int event=id==LOCAL_PUSH?PARTNER_PUSH:id==LOCAL_PULL?PARTNER_PULL:id==LOCAL_HIT?OFF_AXIS_HIT:STEADY;
+            int mirror=event&&GetKeyState(VK_SHIFT)<0;
+            if(!planExchange(p,app.selected,0,first,id!=LOCAL_RECOVER,event,mirror,msg)){tell(msg);break;}
             BOOL slick=id==LOCAL_BRACE&&GetKeyState(VK_SHIFT)<0;
             p->routes[n+2].brace.slick=slick;
             app.frame=first;
             wsprintfW(app.notice,L"第 %d 帧就位，%s  空格播放，Ctrl+Z 撤销整次动作。",
-                p->drama.beats[n+2].first,slick?L"袖料光滑，留意掌心滑动。":id==LOCAL_BRACE?L"同伴伸手扶稳。":L"演员自己跨步站稳。");
+                p->drama.beats[n+2].first,event==PARTNER_PUSH?L"同伴推肩，演员后撤。":event==PARTNER_PULL?
+                L"同伴抓袖牵拉。":event==OFF_AXIS_HIT?L"演员偏身撞入同伴手中。":slick?L"袖料光滑，留意掌心滑动。":id==LOCAL_BRACE?L"同伴伸手扶稳。":L"演员自己跨步站稳。");
             break;
         }
         case LOCAL_TEAM:case LOCAL_YIELD:{
@@ -823,6 +826,9 @@ static int shortcut(WPARAM key,BOOL control){
             case '0':return LOCAL_RECOVER;
             case 'G':return LOCAL_SKID;
             case 'J':return LOCAL_ALONE;
+            case 'U':return LOCAL_PUSH;
+            case 'L':return LOCAL_PULL;
+            case 'I':return LOCAL_HIT;
             case 'O':return OPEN;
             case 'N':return NEW_PROJECT;
             case 'S':return SAVE;
@@ -965,11 +971,11 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             else action((short)HIWORD(wp)>0?LESS+FOV:MORE+FOV,0,0);
             return 0;
         case WM_KEYUP:
-            if(wp==VK_SHIFT)InvalidateRect(hwnd,NULL,FALSE);
+            if(wp==VK_SHIFT||wp==VK_CONTROL)InvalidateRect(hwnd,NULL,FALSE);
             return 0;
         case WM_KEYDOWN:
             if(modal)return 0;
-            if(wp==VK_SHIFT){if(!(lp&(1L<<30)))InvalidateRect(hwnd,NULL,FALSE);return 0;}
+            if(wp==VK_SHIFT||wp==VK_CONTROL){if(!(lp&(1L<<30)))InvalidateRect(hwnd,NULL,FALSE);return 0;}
             if(!(lp&(1L<<30))||wp==VK_LEFT||wp==VK_RIGHT)action(shortcut(wp,GetKeyState(VK_CONTROL)&0x8000),0,0);
             return 0;
         case WM_CLOSE:
@@ -1156,6 +1162,14 @@ static BOOL localHaulTest(HWND w){
     resetEditor();dispatch(CHOOSE,0,0);paint();
     if(shortcut('9',TRUE)!=LOCAL_BRACE||shortcut('0',TRUE)!=LOCAL_RECOVER)return FALSE;
     U32 start=digest(p,sizeof *p);
+    for(int i=0;i<3;i++){
+        int id=shortcut("ULI"[i],TRUE);
+        if(id!=LOCAL_PUSH+i)return FALSE;
+        dispatch(id,0,0);
+        if(p->drama.count!=3||!validProject(p)||p->routes[2].brace.event!=PARTNER_PUSH+i)return FALSE;
+        dispatch(UNDO,0,0);
+        if(digest(p,sizeof *p)!=start)return FALSE;
+    }
     if(!clickControl(w,LOCAL_BRACE)||p->drama.count!=3||!p->routes[2].brace.assist)return FALSE;
     dispatch(UNDO,0,0);paint();
     if(digest(p,sizeof *p)!=start||!clickControl(w,LOCAL_RECOVER)||p->drama.count!=3||p->routes[2].brace.assist)return FALSE;

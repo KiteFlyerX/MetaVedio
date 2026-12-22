@@ -214,7 +214,7 @@ BOOL braceClear(const Project *p,int j){
         Pose start=walk->to;
         Vec forward=turn(vec(0,1,0),start.angle);
         Vec end=add(start.position,mul(forward,k?.59f:.55f));
-        if(k)start.position=sub(start.position,mul(forward,.32f));
+        if(k||p->routes[j].brace.event)start.position=sub(start.position,mul(forward,.32f));
         if(!teamPassage(p,b,NULL,actor,0,k?b->actor:b->target,start,end,4))return FALSE;
     }
     return TRUE;

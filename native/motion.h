@@ -11,7 +11,7 @@ typedef struct {
 typedef struct {
     LegPose leg[2];
     Vec center;
-    float twist,lean,swing,effort,bank;
+    float twist,lean,swing,effort,bank,pelvis,kneeTurn[2];
     LoadPose load;
     Vec pressure;
     float rightSupport;

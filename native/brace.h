@@ -14,6 +14,21 @@ typedef struct {
 } BraceState;
 #define BRACE_GAP .79f
 #define BRACE_SECONDS 4
+enum { STEADY, PARTNER_PUSH, PARTNER_PULL, OFF_AXIS_HIT };
+static inline BOOL directed(const Brace *b){return b->event==PARTNER_PUSH||b->event==PARTNER_PULL;}
+static inline float handGap(const Brace *b){return directed(b)?.67f:BRACE_GAP;}
+typedef struct {
+    BraceState state;
+    LinkSystem body[2];
+    HandLoad hand[2]; // indexed by the recipient's left/right sleeve
+    PadState sleeve[2];
+    float force,torque,defect;
+    int swing[2];
+} Exchange;
+// Relative time starts at the disturbance, .60 s after taking marks.
+// A returned entry is only borrowed until the next evaluation.
+const Exchange *exchangeAt(const Brace *pair,float time);
+BOOL planExchange(Project *p,int subject,int partnerId,int frame,BOOL assist,int event,int mirror,WCHAR *error);
 BraceState braceAt(const Brace *pair,float seconds);
 void bracePosture(BodyMotion *body,const BraceState *s,const Brace *p,int helper);
 BOOL braceDynamicsTests(void);
