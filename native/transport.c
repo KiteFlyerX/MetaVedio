@@ -428,6 +428,37 @@ static __declspec(noinline) BOOL tandemReadings(const Project *p,const WCHAR *pa
     if(ok)return finishFile(h,part,path,TRUE);
     CloseHandle(h);DeleteFileW(part);return FALSE;
 }
+// Contact readings for the two camera angles are evaluated on the same
+// trajectory as the actor rig. A planted hand need not be bearing weight.
+static __declspec(noinline) BOOL protectionReadings(const Project *p,const WCHAR *path){
+    WCHAR part[64];wsprintfW(part,L"%s.part",path);
+    HANDLE h=CreateFileW(part,GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
+    if(h==INVALID_HANDLE_VALUE)return FALSE;
+    const char header[]="frame,knee0,palm0,knee1,palm1,assist,base,state\r\n";
+    BOOL ok=writeAll(h,header,sizeof header-1);
+    const Beat *b=p->drama.beats+2;
+    const Route *r=p->routes+2;
+    const TeamLift *t=&r->team;
+    for(int f=0;ok&&f<p->frames;f++){
+        float phase=beatPhase(b,f),time=phase*t->seconds;
+        TeamState q=teamSample(t,phase);
+        Protection a=teamLoad(b,r,0,phase).protect,c=teamLoad(b,r,1,phase).protect;
+        int state=time<t->crossing.onset?0:!q.motion.lower?1:q.support==0?2:3;
+        if(q.motion.settled){
+            float age=time-q.motion.settled;
+            state=t->seconds-time<.14f?8:age>1.6f&&!a.kneeForce&&!c.kneeForce?7:
+                a.shared?6:a.kneeForce||c.kneeForce?5:4;
+        }
+        WCHAR wide[128];char row[128];
+        int n=wsprintfW(wide,L"%d,%d,%d,%d,%d,%d,%d,%d\r\n",f,rounded(a.kneeForce),
+            rounded(a.palmForce),rounded(c.kneeForce),rounded(c.palmForce),
+            rounded(a.shared>0?a.shared:c.shared),rounded(q.bottom*1000),state);
+        for(int j=0;j<n;j++)row[j]=(char)wide[j];
+        ok=writeAll(h,row,(U32)n);
+    }
+    if(ok)return finishFile(h,part,path,TRUE);
+    CloseHandle(h);DeleteFileW(part);return FALSE;
+}
 BOOL tandemFilm(Surface *s,BOOL stills){
     static Project p;
     static const WCHAR *ordinary[]={L"Tandem-dry",L"Tandem-catch",L"Tandem-lower",L"Tandem-careful"};
@@ -449,14 +480,26 @@ BOOL tandemFilm(Surface *s,BOOL stills){
             p.obj[a].size=vec(extended?.50f:.28f,.53f,1);
             p.obj[a].color=0x968b7e;p.obj[a].appearance=i<patches;
         }
-        panel(&p,vec(0,0,-.10f),vec(16,12,.10f),0x968b7e);
-        panel(&p,vec(0,-3.6f,0),vec(14,.10f,5),0x728486);
+        panel(&p,vec(0,0,-.10f),vec(guard?18.f:16.f,12,.10f),0x968b7e);
+        panel(&p,vec(0,-3.6f,0),vec(guard?18.f:14.f,.10f,5),0x728486);
+        int wall=p.count;
         workshop(&p);p.lightAngle=-38;
+        if(guard){
+            if(p.count>OBJECTS-10)return FALSE;
+            for(int j=0;j<4;j++)p.obj[wall+j].size.x=18;
+            panel(&p,vec(8.8f,0,0),vec(.14f,11,2.90f),0xb6b3a6);
+            panel(&p,vec(8.69f,0,0),vec(.10f,11,1.08f),0x536e70);
+            panel(&p,vec(8.61f,0,1.08f),vec(.07f,11,.052f),0x4c5b5c);
+            panel(&p,vec(8.8f,0,5.55f),vec(.14f,11,1.8f),0xb6b3a6);
+            panel(&p,vec(8.72f,0,2.90f),vec(.11f,11,.12f),0x4c5b5c);
+            for(int j=0;j<5;j++)
+                panel(&p,vec(8.72f,4.51f-1.89f*j,2.90f),vec(.11f,.12f,2.66f),0x4c5b5c);
+        }
         lstrcpyW(p.drama.direction,L"林舟和林夏合抬木箱，准备放上工作台，留意脚下。");
         lstrcpyW(p.drama.roles[0].goal,L"搬到左侧工作台，失衡时先护住同伴和箱子。");
         p.cam[0]=(Camera){.eye={4.02f,-2.55f,1.70f},.yaw=57,.pitch=-10,.fov=30};
         p.cam[1]=(Camera){.eye={2.67f,1.34f,1.20f},.yaw=117,.pitch=-7,.fov=32};
-        if(guard)p.cam[1]=(Camera){.eye={-1.98f,-.93f,.57f},.yaw=-65,.pitch=-4,.fov=31};
+        if(guard)p.cam[1]=(Camera){.eye={-1.19f,-1.66f,1.07f},.yaw=-53,.pitch=-6,.fov=68};
         static WCHAR msg[224],file[48],csv[48],avi[48];
         if(guard&&!k&&!saveProject(L"Protect-stage.ehp",&p))return FALSE;
         if(!guard&&k==1&&!saveProject(L"Tandem-stage.ehp",&p))return FALSE;
@@ -475,11 +518,22 @@ BOOL tandemFilm(Surface *s,BOOL stills){
             start=p.drama.beats[2].first+rounded(teamSample(t,1).motion.settled*p.fps);
             wsprintfW(msg,L"Protect mask %d, resting frame %d\r\n",t->crossing.knees,start);logLine(msg);
             if(t->crossing.knees!=(k==2?3:1))return FALSE;
+            Pose close={vec(2.83f,-1.92f,1.16f),57,-11.5f};
+            Camera *reverse=cam+1;
+            Pose wide={reverse->eye,reverse->yaw,reverse->pitch};
+            Pose ground={vec(-.994f,-.524f,.367f),-63,-6.8f};
+            if(setKey(reverse->keys,&reverse->count,start-68,wide,0)<0||
+               setKey(reverse->keys,&reverse->count,start+10,ground,0)<0||
+               setKey(reverse->keys,&reverse->count,start+50,ground,0)<0||
+               setKey(reverse->keys,&reverse->count,start+92,wide,0)<0)return FALSE;
+            if(setKey(cam->keys,&cam->count,start+16,close,0)<0||
+               setKey(cam->keys,&cam->count,start+42,close,0)<0||
+               setKey(cam->keys,&cam->count,start+83,(Pose){cam->eye,cam->yaw,cam->pitch},0)<0)return FALSE;
         }
         wsprintfW(msg,L"%s %d frames, stride %d, contact %d, floor %d\r\n",names[k],p.frames,
             t->crossing.stride,start,t->crossing.lower);logLine(msg);
         wsprintfW(file,L"%s.ehp",names[k]);wsprintfW(csv,L"%s.csv",names[k]);wsprintfW(avi,L"%s.avi",names[k]);
-        if(!saveProject(file,&p)||!tandemReadings(&p,csv))return FALSE;
+        if(!saveProject(file,&p)||!(guard?protectionReadings(&p,csv):tandemReadings(&p,csv)))return FALSE;
         if(stills&&guard){
             int shots[]={start,start+7,start+12,start+18,start+25,start+32,start+44,start+53,start+63,start+78,p.frames-1};
             if(!pairedStills(s,&p,names[k],shots,COUNT(shots)))return FALSE;
@@ -489,6 +543,7 @@ BOOL tandemFilm(Surface *s,BOOL stills){
         }else{
             if(!guard&&((t->crossing.stride>0)!=(k>0)||t->crossing.lower!=(k>=2)))return FALSE;
             if(!film(s,&p,file,avi,0))return FALSE;
+            if(guard&&!k&&!film(s,&p,file,L"Protect-detail.avi",1))return FALSE;
             logLine(L"Tandem project, force traces, AVI index and reverse seeks PASS\r\n");
         }
     }

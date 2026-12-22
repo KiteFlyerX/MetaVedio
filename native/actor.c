@@ -73,7 +73,15 @@ static void hand(Rig *r,Vec wrist,float k,float pendulum,float effort,U32 skin,A
     const Protection *guard=&r->load.protect;
     float open=patch?r->brace.reach:0;
     if(guard->side&&patch)open=k==guard->side?guard->plant:guard->join;
-    if(open){
+    if(open&&guard->side){
+        // Start palm down, matching the released crate grip. Rotate the
+        // receiving hand about the forearm without flipping the fingers.
+        float u=clamp(1.42f*open,0,1);
+        u=u*u*(3-2*u);
+        down=unit(mixV(vec(0,1,0),patch->up,u));
+        float angle=patch->out.z<0?PI*u:0;
+        side=add(mul(cross(down,vec(0,0,1)),-k*cosine(angle)),vec(0,0,sine(angle)));
+    }else if(open){
         float u=clamp(1.52f*open,0,1);
         float turn=tilt+(PI-tilt)*u;
         down=unit(mixV(vec(0,sine(turn),-cosine(turn)),patch->up,u*u));
@@ -382,6 +390,15 @@ static ArmPose carry(Rig *r,Rig *base,Anatomy *body,ArmPose rest,int side,float 
     Shoulder *q=body->shoulder+(side>0);
     Vec idle=toLocal(base,world(r,rest.wrist));
     Vec target=loadWrist(p,side);
+    // After unloading, pull the free wrist outside the knee. The contact
+    // solver overrides this path only while planted or holding a partner.
+    if(p->protect.side){
+        float free=clamp((p->protect.age-.16f)/.70f,0,1);
+        free*=free*(3-2*free);
+        target.x+=side*.159f*free;
+        target.y-=.073f*free;
+        target.z+=.116f*free;
+    }
     if(p->haul)target.z/=base->scale.z;
     // Approach a handle from the outside, clearing the table and rim
     // before closing the fingers. Keep both endpoints fixed in flight.
@@ -402,6 +419,11 @@ static ArmPose carry(Rig *r,Rig *base,Anatomy *body,ArmPose rest,int side,float 
     // Swing the elbow outside the corresponding knee while squatting.
     // Keep the wrist and the two bone lengths fixed during that change.
     if(sharedGrip(p))pole.x+=side*(.59f+clamp(width-1,0,.2f))*p->squat*u;
+    if(p->protect.side){
+        Vec bend=sub(world(base,vec(side*.32f,-.42f,-.16f)),base->origin);
+        float relax=clamp((p->protect.age-.16f)/.70f,0,1);
+        pole=mixV(pole,sub(toLocal(r,add(world(r,socket),bend)),socket),relax*u);
+    }
     return reachWrist(socket,goal,pole,angle);
 }
 // A released hand has two possible surfaces. One catches the floor
@@ -416,13 +438,22 @@ static ArmPose protectArm(Rig *r,const Rig *stance,Anatomy *body,ArmPose rest,in
     float z=.522f+.072f*clamp((g->age-1.26f)/.76f,0,1);
     p->point=floor?vec(side*.405f,.307f,0):vec(side*.169f,TEAM_STAND,z);
     p->out=vec(0,0,!floor&&g->helper?-1.f:1.f);
-    p->up=vec(0,1,0);
+    p->up=floor?vec(0,1,0):unit(vec(-side*.53f,1,0));
     Vec across=mul(cross(p->up,p->out),-(float)side);
     static const float lengths[]={.071f,.078f,.073f,.061f};
     for(int i=0;i<4;i++)for(int j=0;j<3;j++){
         float f=j==2?1:j==1?.54f:0;
-        Vec axis=add(mul(across,(.027f-.018f*i)*(1+.23f*f)),mul(p->up,.017f+f*lengths[i]));
-        p->pads[i][j]=add(p->point,add(axis,mul(p->out,j==2?.0076f:.0089f)));
+        float height=j==2?.0076f:.0089f,along=.017f+f*lengths[i];
+        if(!floor){
+            // A diagonal palm contact leaves room for the distal joints
+            // to curl past the edge of the partner's hand under load.
+            float angle=(.21f+.053f*i+.65f*clamp(push/115,0,1))*u;
+            float span=lengths[i]*clamp(f-.54f,0,1);
+            along-=span*(1-cosine(angle));
+            height-=span*sine(angle);
+        }
+        Vec axis=add(mul(across,(.027f-.018f*i)*(1+.23f*f)),mul(p->up,along));
+        p->pads[i][j]=add(p->point,add(axis,mul(p->out,height)));
     }
     Shoulder *joint=body->shoulder+(side>0);
     joint->activation=clamp(joint->activation+push/340,0,1);
@@ -436,8 +467,14 @@ static ArmPose protectArm(Rig *r,const Rig *stance,Anatomy *body,ArmPose rest,in
     float arc=4*u*(1-u);
     goal.z+=arc*(floor?.105f:.163f);
     goal.y-=arc*(floor?.083f:.041f);
-    Vec bend=sub(world(&frame,vec(side*.31f,-.09f,-.34f)),frame.origin);
-    Vec pole=mixV(sub(rest.elbow,socket),sub(toLocal(r,add(world(r,socket),bend)),socket),u);
+    // Blend the desired elbow direction before projecting it onto the
+    // plane normal to the arm. Reusing a solved elbow as a pole becomes
+    // singular as the wrist arcs past the shoulder.
+    Vec dir=mixV(vec(side*.32f,-.42f,-.16f),vec(side*.31f,-.09f,-.34f),u);
+    Vec bend=sub(world(&frame,dir),frame.origin);
+    Vec pole=sub(toLocal(r,add(world(r,socket),bend)),socket);
+    float relax=clamp((g->age-.16f)/.70f,0,1);
+    pole=mixV(sub(rest.elbow,socket),pole,clamp(relax+u,0,1));
     return reachWrist(socket,toLocal(r,world(&frame,goal)),pole,rest.angle);
 }
 static ArmPose braceArm(Rig *r,Rig *stance,Anatomy *body,ArmPose rest,int side,float width,ContactPatch *target){

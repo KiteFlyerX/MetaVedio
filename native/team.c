@@ -239,11 +239,14 @@ LoadPose teamLoad(const Beat *b,const Route *r,int peer,float phase){
     p.pitch=peer?-q.angle:q.angle;
     p.prop=vec(0,TEAM_STAND,q.bottom);
     float lag=peer?.09f:0;
-    p.reach=window(s,.18f+lag,1.13f+lag)*window(left,.14f,1.01f);
+    // Use the remaining time for the rise after both palms have disengaged.
+    // Do not change the pickup, lowering or the load-bearing phase.
+    float extra=q.motion.settled?clamp(t->seconds-q.motion.settled-STAND_UP_TIME-1.01f,0,.45f):0;
+    p.reach=window(s,.18f+lag,1.13f+lag)*window(left,.14f,1.01f+extra);
     float relax=peer?yieldAt(t,s):0;
     p.grip=window(s,1.13f+lag,1.28f+lag)*window(left,1.02f,1.23f)*(1-.53f*relax);
     p.force=q.force[peer];
-    float held=window(s,.05f,1.02f)*window(left,.07f,.98f);
+    float held=window(s,.05f,1.02f)*window(left,.07f,.98f+extra);
     float height=clamp((q.bottom-RAIL_Y*sine(p.pitch))/.93f,0,1);
     p.lift=height*held;
     p.effort=clamp(.12f*p.grip+.88f*p.force/(gravity*t->capacity[peer]),0,1);

@@ -186,6 +186,7 @@ static void fingerSkin(Rig *r,const Palm *h,const Digit *d,int i,U32 skin){
             float a=2*PI*(n+.5f)/sides;
             Vec radial=add(mul(ext,cosine(a)),mul(wide,sine(a)));
             Vec at=add(center,mul(radial,d->pad*width[k]));
+            if(r->load.protect.plant&&at.z<0)at.z=0;
             Vec normal=add(radial,mul(tangent,k>9?(float)(k-9):k==2?-.18f:k==4?.22f:.07f));
             Vertex v=sample(r,at,normal,a*.019f,along[k]*.047f);
             float fold=k==2||k==6?.075f:k==0?.15f:.01f;
@@ -240,6 +241,12 @@ static void fingerBones(Rig *r,const Palm *h,const Digit *d,Vec elbow,int i){
 void loadHand(Rig *r,int side,Vec wrist,Vec elbow,int bones,U32 skin){
     LoadPose load=r->load;
     if(side>0)load.grip*=1-.68f*load.slip;
+    // The unoccupied hand relaxes as it clears the rail.
+    if(load.protect.side){
+        BOOL busy=side==load.protect.side?load.protect.down:teamAssisted(&load.track->team);
+        float rest=busy?STAND_UP_TIME:.16f;
+        load.reach*=1-.49f*clamp((load.protect.age-rest)/.65f,0,1);
+    }
     Palm h=handFrame(&load,side,wrist,elbow);
     Grip g=gripFor(r->load.kind,side);
     skin=mixColor(skin,0x562919,49)|SKIN;

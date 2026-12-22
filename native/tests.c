@@ -643,6 +643,9 @@ static int checkProtection(int fps,float yaw,int mask,BOOL solo,int tall,int sho
     const TeamLift *t=&r->team;
     CHECK(t->crossing.knees==mask&&t->crossing.lower&&validProject(&p));
     int floor=0,held=0,knee=0;
+    Vec prev[2][2][2]={0};
+    float fastest[2]={0};int peak[2]={0};
+    BOOL previous=FALSE;
     float worst=0,pair=0,low=0,high=0,minToe=0;
     for(int f=b->first;f<=b->last;f++){
         float phase=beatPhase(b,f);
@@ -661,6 +664,14 @@ static int checkProtection(int fps,float yaw,int mask,BOOL solo,int tall,int sho
             const Protection *g=&load->protect;
             int side=g->side>0;
             CHECK(g->side&&(g->down==((mask>>i)&1))&&g->feet>=0);
+            for(int hand=0;hand<2;hand++){
+                Vec joints[]={sampled->arm[hand].elbow,sampled->arm[hand].wrist};
+                for(int j=0;j<2;j++){
+                    Vec d=sub(joints[j],prev[i][hand][j]);
+                    if(previous&&dot(d,d)>fastest[j]){fastest[j]=dot(d,d);peak[j]=f;}
+                    prev[i][hand][j]=joints[j];
+                }
+            }
             float residual=g->feet+g->shared+g->kneeForce+g->palmForce-2.95f*t->capacity[i]*9.81f;
             CHECK(residual*residual<.001f);net+=g->shared;
             if(g->down){
@@ -691,6 +702,7 @@ static int checkProtection(int fps,float yaw,int mask,BOOL solo,int tall,int sho
             if(f==b->last)CHECK(!g->join&&!g->kneel&&!g->plant&&!g->shared);
         }
         CHECK(net==0);
+        previous=TRUE;
         if(pose[0].motion.load.protect.shared){
             Vec diff=sub(contact[0],contact[1]);held++;
             if(dot(diff,diff)>pair)pair=dot(diff,diff);
@@ -700,6 +712,9 @@ static int checkProtection(int fps,float yaw,int mask,BOOL solo,int tall,int sho
         tall,shortCm,mask,solo,floor,knee,held,(int)(1e6f*root(worst)),(int)(1e6f*root(pair)),
         (int)(low*1e6f),(int)(high*1e6f),(int)(minToe*1e6f));logLine(msg);
     CHECK(floor>fps/2&&knee>fps/2&&((held>0)==(mask!=3&&!solo)));
+    wsprintfW(msg,L"Protect peak elbow %d mm at %d, wrist %d mm at %d\r\n",
+        (int)(1000*root(fastest[0])),peak[0],(int)(1000*root(fastest[1])),peak[1]);logLine(msg);
+    CHECK(fastest[0]*fps*fps<2.35f*2.35f&&fastest[1]*fps*fps<2.2f*2.2f);
     CHECK(worst<.0002f*.0002f&&pair<.0002f*.0002f&&low>-.005f&&high<.0002f&&minToe>-.0002f);
     observeScene(&p,1,p.frames,&seen);
     CHECK(makeRequest(&p,&seen,L"test",request)&&contains(request,L"\\\"back_on_feet\\\":true"));
