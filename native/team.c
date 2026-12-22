@@ -147,11 +147,8 @@ TeamState teamSample(const TeamLift *t,float phase){
     if(seconds>22||InterlockedCompareExchange(&busy,1,0))return solve(t,seconds,NULL);
     if(!through||key.seconds!=t->seconds||key.challenge!=t->challenge||key.mass!=t->mass||
        key.capacity[0]!=t->capacity[0]||key.capacity[1]!=t->capacity[1]||teamStrides(&key)!=teamStrides(t)||
-       key.crossing.stride!=t->crossing.stride||(t->crossing.stride&&
-       (key.crossing.lower!=t->crossing.lower||key.crossing.onset!=t->crossing.onset||
-        key.crossing.speed!=t->crossing.speed||key.crossing.walk!=t->crossing.walk||
-        key.crossing.friction[0]!=t->crossing.friction[0]||key.crossing.friction[1]!=t->crossing.friction[1]||
-        distance(sub(key.end,key.start))!=distance(sub(t->end,t->start))))){
+       !sameFooting(&key.crossing,&t->crossing)||
+       (t->crossing.stride&&distance(sub(key.end,key.start))!=distance(sub(t->end,t->start)))){
         key=*t;through=HZ;trace[HZ]=(TeamState){.support=t->mass*gravity};
     }
     float step=1.f/HZ;
@@ -251,19 +248,19 @@ LoadPose teamLoad(const Beat *b,const Route *r,int peer,float phase){
     float yaw=b->from.angle+t->alignment*teamProgress(t,phase);
     Vec path=turn(sub(t->end,t->start),-yaw),bow=turn(t->bow,-yaw);
     if(peer){path=mul(path,-1);bow=mul(bow,-1);}
-    float start=startWalk,duration=t->seconds-endMargin-startWalk;
+    float start=startWalk,duration=t->seconds-endMargin-startWalk,fraction=1;
     if(t->crossing.stride){
         duration=t->crossing.walk;
         if(s>=t->crossing.onset+REBALANCE){
             start=t->crossing.onset+REBALANCE;
             duration=t->seconds-endMargin-start;
-            path=mul(path,duration>.1f?1-teamProgress(t,start/t->seconds):0);
+            fraction=duration>.1f?1-teamProgress(t,start/t->seconds):0;
             if(duration<.1f)duration=1;
         }
     }
     float u=clamp((s-start)/duration,0,1);
     float acceleration=60*u*(1-u)*(1-2*u)/(duration*duration);
-    p.reaction=mul(path,-.5f*t->mass*acceleration);
+    p.reaction=mul(path,-.5f*t->mass*acceleration*fraction);
     if(t->alignment){
         float speed=30*u*u*(1-u)*(1-u)/duration;
         float curve=(4-8*smooth(u))*acceleration-8*speed*speed;
@@ -272,11 +269,7 @@ LoadPose teamLoad(const Beat *b,const Route *r,int peer,float phase){
     p.reaction.z=-p.force;
     if(t->crossing.stride&&s>=t->crossing.onset&&s<t->crossing.onset+REBALANCE)
         tandemPose(t,&q.motion,&p,path);
-    else{
-        if(t->crossing.stride&&s>=t->crossing.onset)
-            path=turn(sub(t->end,t->start),-yaw+(peer?180:0));
-        footwork(t,&p,path,bow);
-    }
+    else footwork(t,&p,path,bow);
     return p;
 }
 BOOL teamDynamicsTests(void){

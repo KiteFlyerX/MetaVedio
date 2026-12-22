@@ -433,13 +433,13 @@ BOOL tandemFilm(Surface *s,BOOL stills){
     static const WCHAR *names[]={L"Tandem-dry",L"Tandem-catch",L"Tandem-lower"};
     for(int k=0;k<COUNT(names);k++){
         if(!castZhou(&p)||!castLin(&p))return FALSE;
-        p.obj[0].base=(Pose){vec(-1,-TEAM_STAND,0),0};
-        p.obj[1].base=(Pose){vec(-1,TEAM_STAND,0),180};
-        int box=insertObject(&p,CARGO,vec(-1,0,0));
+        p.obj[0].base=(Pose){vec(1,-TEAM_STAND,0),0};
+        p.obj[1].base=(Pose){vec(1,TEAM_STAND,0),180};
+        int box=insertObject(&p,CARGO,vec(1,0,0));
         p.obj[box].base.pose=24;
-        insertObject(&p,WORKBENCH,vec(1.2f,0,0));
+        insertObject(&p,WORKBENCH,vec(-1.2f,0,0));
         for(int i=0;i<2;i++){
-            int a=insertObject(&p,GROUND,vec(0,i?.73f:-.61f,0));
+            int a=insertObject(&p,GROUND,vec(0,i?.62f:-.71f,-.001f));
             p.obj[a].size=vec(.28f,.53f,1);
             p.obj[a].color=0x968b7e;p.obj[a].appearance=i<k;
         }
@@ -447,16 +447,21 @@ BOOL tandemFilm(Surface *s,BOOL stills){
         panel(&p,vec(0,-3.6f,0),vec(14,.10f,5),0x728486);
         workshop(&p);p.lightAngle=-38;
         lstrcpyW(p.drama.direction,L"林舟和林夏合抬木箱，准备放上工作台，留意脚下。");
-        lstrcpyW(p.drama.roles[0].goal,L"搬到右侧工作台，失衡时先护住同伴和箱子。");
-        panel(&p,vec(4.55f,1,0),vec(.16f,11,5),0xb6b3a6);
-        panel(&p,vec(4.44f,1,0),vec(.05f,11,1.08f),0x536e70);
-        panel(&p,vec(4.4f,1,1.08f),vec(.06f,11,.05f),0x425254);
-        p.cam[0]=(Camera){.eye={-3.97f,-2.87f,1.93f},.yaw=-55,.pitch=-12,.fov=34};
-        p.cam[1]=(Camera){.eye={2.68f,2.21f,1.08f},.yaw=131,.pitch=-7,.fov=34};
+        lstrcpyW(p.drama.roles[0].goal,L"搬到左侧工作台，失衡时先护住同伴和箱子。");
+        p.cam[0]=(Camera){.eye={4.02f,-2.55f,1.70f},.yaw=57,.pitch=-10,.fov=30};
+        p.cam[1]=(Camera){.eye={2.67f,1.34f,1.20f},.yaw=117,.pitch=-7,.fov=32};
         WCHAR msg[224]={0},file[48],csv[48],avi[48];
         if(k==1&&!saveProject(L"Tandem-stage.ehp",&p))return FALSE;
         if(!planTeam(&p,0,0,0,0,FALSE,msg)){logLine(msg);return FALSE;}
         TeamLift *t=&p.routes[2].team;
+        Camera *cam=p.cam;
+        // Track the approach and departure, hold through the stumble.
+        for(int a=0;a<4;a++){
+            int f=a==0?105:a==1?186:a==2?239:p.frames-57;
+            Vec eye=cam->eye;
+            eye.x+=a==0?.87f:a==3&&!t->crossing.lower?-1.11f:0;
+            if(setKey(cam->keys,&cam->count,f,(Pose){eye,cam->yaw,cam->pitch},0)<0)return FALSE;
+        }
         int start=p.drama.beats[2].first+rounded((k?t->crossing.onset:(t->seconds+TEAM_START-TEAM_FINISH)*.5f)*p.fps);
         wsprintfW(msg,L"%s %d frames, stride %d, contact %d, floor %d\r\n",names[k],p.frames,
             t->crossing.stride,start,t->crossing.lower);logLine(msg);

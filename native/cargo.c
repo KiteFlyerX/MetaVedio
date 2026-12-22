@@ -385,11 +385,7 @@ BOOL validTeam(const Project *p,int j){
     }
     Route expected=*r;
     teamFooting(p,b,&expected);
-    const TeamLift *e=&expected.team;
-    if(e->crossing.stride!=t->crossing.stride||e->crossing.lower!=t->crossing.lower||
-       e->crossing.friction[0]!=t->crossing.friction[0]||e->crossing.friction[1]!=t->crossing.friction[1]||
-       e->crossing.onset!=t->crossing.onset||e->crossing.speed!=t->crossing.speed||
-       e->crossing.walk!=t->crossing.walk)return FALSE;
+    if(!sameFooting(&expected.team.crossing,&t->crossing))return FALSE;
     return closePose(b->from,teamActor(b,r,b->actor,0))&&closePose(b->to,teamActor(b,r,b->actor,1))&&
         t->seconds==(float)(b->last-b->first)/p->fps&&t->seconds==teamDuration(t,p->fps)&&teamPossible(t);
 }

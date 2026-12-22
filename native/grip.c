@@ -414,7 +414,7 @@ BOOL teamContact(const LoadPose *p,int side,Vec wrist,Vec elbow){
         for(int j=0;j<3;j++){
             float gap=gapAt(p,g,d,j);
             if(gap<-.00005f||(j==2&&p->grip>.9999f&&gap>.0006f))return FALSE;
-            float along=d.joint[j+1].x-RAIL_X*side;
+            float along=d.joint[j+1].x-p->prop.x-RAIL_X*side;
             if(along<-.051f||along>.051f)return FALSE;
         }
     }

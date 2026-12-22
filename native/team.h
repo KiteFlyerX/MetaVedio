@@ -23,6 +23,12 @@ typedef struct {
     float velocity,spin;
     Tandem motion;
 } TeamState;
+static inline BOOL sameFooting(const Crossing *a,const Crossing *b){
+    return a->stride==b->stride&&a->lower==b->lower&&a->walk==b->walk&&
+        a->onset==b->onset&&a->speed==b->speed&&
+        a->friction[0]==b->friction[0]&&a->friction[1]==b->friction[1]&&
+        a->plant[0]==b->plant[0]&&a->plant[1]==b->plant[1];
+}
 static inline BOOL teamMember(const Beat *b,const Route *r,int id){
     return b&&r&&b->action==TEAM_LIFT&&(b->actor==id||r->team.peer==id);
 }

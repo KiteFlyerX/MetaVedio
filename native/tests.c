@@ -547,6 +547,7 @@ static int checkTandem(int fps,float yaw,int wet,int stride){
                 planted[i][j]=leg->flight==0;previous[i][j]=foot;
                 if(load->reach<.99999f)continue;
                 Vec wrist=study.arm[j].wrist,elbow=study.arm[j].elbow;
+                if(load->reach==1)CHECK(teamContact(load,j?1:-1,wrist,elbow));
                 Vec miss=sub(wrist,loadWrist(load,j?1:-1));
                 if(dot(miss,miss)>worst)worst=dot(miss,miss);
                 Vec fore=sub(wrist,elbow),v=sub(leg->knee,elbow);

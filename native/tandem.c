@@ -34,8 +34,11 @@ void teamFooting(const Project *p,const Beat *b,Route *r){
     if(t->alignment||path.y*path.y>.01f*path.x*path.x)return;
     int n=teamStrides(t);
     float walk=teamDuration(t,p->fps)-TEAM_START-TEAM_FINISH;
-    float width[2];
+    float width[2],side[2];
+    Pose origin[2];
     for(int i=0;i<2;i++){
+        origin[i]=teamActor(b,r,i?t->peer:b->actor,0);
+        side[i]=(path.x>0)!=i?1.f:-1.f;
         int actor=findObject(p,i?t->peer:b->actor);
         int build=p->profiles[actor].shape.build;
         width[i]=build?.0096f*build:p->obj[actor].appearance?.91f:1;
@@ -44,10 +47,9 @@ void teamFooting(const Project *p,const Beat *b,Route *r){
         float x=(float)k/n;
         float mu[2];
         for(int i=0;i<2;i++){
-            Pose stand=teamActor(b,r,i?t->peer:b->actor,0);
+            Pose stand=origin[i];
             stand.position=add(stand.position,mul(sub(t->end,t->start),x));
-            float side=(path.x>0)!=i?1.f:-1.f;
-            mu[i]=traction(p,stand,side,width[i]);
+            mu[i]=traction(p,stand,side[i],width[i]);
         }
         if(mu[0]>=.70f&&mu[1]>=.70f)continue;
         // Invert the nominal quintic walk, preserving pre-contact velocity.
@@ -58,8 +60,18 @@ void teamFooting(const Project *p,const Beat *b,Route *r){
             else hi=u;
         }
         float v=30*hi*hi*(1-hi)*(1-hi)*lengthOf(path)/walk;
-        float worst=mu[0]<mu[1]?mu[0]:mu[1];
-        if(11*v<=worst*9.81f)continue;
+        // Partial contact may still supply enough friction for this load.
+        BOOL holds=TRUE;
+        for(int i=0;i<2;i++){
+            float body=2.95f*t->capacity[i];
+            if(11*v*body>mu[i]*9.81f*(body+.5f*t->mass))holds=FALSE;
+        }
+        if(holds)continue;
+        for(int i=0;i<2;i++){
+            Pose plant=origin[i];
+            plant.position=add(plant.position,mul(sub(t->end,t->start),(float)(k+1)/n));
+            t->crossing.plant[i]=traction(p,plant,side[i],width[i]);
+        }
         t->crossing.stride=k;
         t->crossing.friction[0]=mu[0];t->crossing.friction[1]=mu[1];
         t->crossing.speed=v;t->crossing.walk=walk;
@@ -100,11 +112,10 @@ void tandemStep(const TeamLift *t,TeamState *q,float time,float dt){
             a->step=age+(a->slide>.018f?.04f:.075f);
         float transfer=a->step?ramp(age,a->step+.055f,a->step+.235f):0;
         float demand=mass*(47*(step*transfer-a->travel)-11*a->speed);
-        // Coulomb bound on the loaded sole. A corrective plant restores
-        // braking authority progressively as weight comes off the slider.
-        float capacity=limit+transfer*(.72f*normal-limit);
+        // A long wet patch can also compromise the corrective foothold.
+        float capacity=limit+transfer*(t->crossing.plant[i]*normal-limit);
         float friction=clamp(demand,-capacity,capacity);
-        if(demand< -capacity&&a->speed>0&&transfer<1)
+        if(demand< -capacity&&a->speed>0&&(!a->step||age<a->step+.15f))
             a->slide+=dt*a->speed*(1+capacity/demand)*(1-transfer);
         a->speed+=(friction+pull)*dt/mass;
         a->travel+=dt*a->speed;
@@ -139,8 +150,9 @@ void tandemPose(const TeamLift *t,const Tandem *q,LoadPose *p,Vec path){
     for(int j=0;j<2;j++){
         // The leading shoe slips under load, then replants. The trailing
         // foot stays fixed in world space until weight is transferred.
-        float since=age-a->step-(j==lead?0:.34f);
-        float u=a->step?ramp(since,0,.282f):0;
+        float delay=a->slide>0?.15f:0;
+        float since=age-a->step-(j==lead?delay:.42f);
+        float u=a->step?ramp(since,0,j==lead&&delay?.218f:.282f):0;
         float travel=(j==lead?a->slide:0)*(1-u)+step*u;
         p->footShift[j]=mul(axis,travel-neutral);
         p->stance+=(j?-1:1)*4*u*(1-u);
@@ -148,10 +160,13 @@ void tandemPose(const TeamLift *t,const Tandem *q,LoadPose *p,Vec path){
     float strain=clamp(a->dip*5.3f,0,1)*fade;
     float alert=clamp(a->slide*10+a->impulse*.05f,0,1)*(1-ramp(age,.44f,1.29f));
     p->alarm=alert;
-    p->brace=-axis.x*(.158f*alert+.052f*strain)+.00042f*p->reaction.x;
+    // The sliding hip leads its rib cage. At the other rail the pull
+    // draws the shoulders forward before the planted foot can follow.
+    p->brace=clamp(axis.x*(.043f*strain-.112f*alert*clamp(a->slide/.096f,0,1))+
+        .00148f*p->reaction.x,-.188f,.188f);
     p->focus=clamp(p->focus+.65f*alert,0,1);
     p->effort=clamp(p->effort+.24f*alert,0,1);
-    p->gripBias=clamp(p->reaction.x*.0032f,-.34f,.34f);
+    p->gripBias=clamp(p->reaction.x*.064f,-7.f,7.f);
     p->squat+=.088f*strain;
     p->lean+=.105f*strain;
 }

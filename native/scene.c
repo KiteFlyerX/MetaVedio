@@ -36,6 +36,20 @@ void quad(Rig *r,Vec a,Vec b,Vec c,Vec d,U32 color,int mat,float u,float v){
     Vertex p={a,0,0,k},q={b,u,0,k},m={c,u,v,k},n={d,0,v,k};
     emit(r,p,q,m,color,mat);emit(r,p,m,n,color,mat);
 }
+static __declspec(noinline) void wetFilm(Rig *r,const Object *o){
+    // A thin, darker film with broken glints across the
+    // same rectangle used by the heel and forefoot probes.
+    float z=.002f/o->size.z;
+    U32 film=mixColor(o->color,0x3a585f,155)|METAL;
+    quad(r,vec(-.5f,-.5f,z),vec(.5f,-.5f,z),vec(.5f,.5f,z),vec(-.5f,.5f,z),film,STONE,1,1);
+    for(int j=0;j<14;j++){
+        float x=.37f*sine(43.f*j),y=.47f*cosine(19.41f*j);
+        float dx=.018f+.08f*sine(9.1f*j)*sine(9.1f*j),dy=.004f;
+        float top=z*1.12f;
+        quad(r,vec(x-dx,y,top),vec(x+dx,y-dy,top),vec(x+dx*.3f,y+dy,top),vec(x-dx*.8f,y+dy,top),
+            0x9caeae|METAL,SOLID,0,0);
+    }
+}
 void box(Rig *r,Vec center,Vec size,U32 color,int mat){
     Vec v[8];
     for(int i=0;i<8;i++)
@@ -522,10 +536,10 @@ static void drawScene(Surface *s,const Project *p,int frame,int which,int w,int 
             }
             case WORKBENCH:sceneProp(&r,WORKBENCH);break;
             case BOX:box(&r,vec(0,0,.5f),vec(1,1,1),o->color,PLASTER);break;
-        case GROUND:
-            box(&r,vec(0,0,-.025f),vec(1,1,.05f),o->color,STONE);
-            if(o->appearance)box(&r,vec(0,0,.0006f),vec(1,1,.0012f),0x627478|METAL,TILE);
-            break;
+            case GROUND:
+                box(&r,vec(0,0,-.025f),vec(1,1,.05f),o->color,STONE);
+                if(o->appearance)wetFilm(&r,o);
+                break;
             case COLUMN:rod(&r,vec(0,0,0),vec(0,0,1),.5f,.5f,o->color,PLASTER,32);break;
         }
         s->makeup=r.makeup;

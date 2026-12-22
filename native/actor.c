@@ -340,8 +340,13 @@ static Vec toLocal(const Rig *r,Vec point){
     float x=(d.x*r->cs+d.y*r->sn)*inv/r->scale.x;
     float y=(d.y*r->cs-d.x*r->sn)*inv/r->scale.y;
     float z=d.z/r->scale.z-.975f;
-    if(!r->lean)return vec(x,y,.975f+z);
-    return vec(x,(y-r->lean*z)*r->leanScale,.975f+(z+r->lean*y)*r->leanScale);
+    if(r->lean){
+        float h=(z+r->lean*y)*r->leanScale;
+        y=(y-r->lean*z)*r->leanScale;z=h;
+    }
+    // Undo the trunk roll about the pelvis before solving either wrist.
+    if(r->nodCos)return vec(x*r->tiltCos-z*r->tiltSin,y,.975f+z*r->tiltCos+x*r->tiltSin);
+    return vec(x,y,.975f+z);
 }
 // One two-link constraint for carrying a rigid grip or bracing a sleeve.
 static ArmPose reachWrist(Vec socket,Vec goal,Vec pole,float angle){
@@ -770,6 +775,13 @@ static void articulate(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyP
     float breath=(organs.breath-.5f)/.43f;
     r->lean=motion.lean+r->seated*((longHair?.067f:.115f)+.012f*breath+.009f*r->speech)-.022f*r->greeting;
     r->leanScale=1/root(1+sq(r->lean));
+    if(motion.load.brace){
+        // Carry the rib cage, both sockets and the coat together. The
+        // stance frame, feet and grip targets remain in world space.
+        r->pivot=vec(0,0,.975f);
+        r->nodSin=0;r->nodCos=1;
+        r->tiltSin=sine(motion.load.brace);r->tiltCos=cosine(motion.load.brace);
+    }
     float turnTo=organs.shoulderTurn+organs.cervicalTurn;
     float velocity=0;
     if(!r->action&&o->count>1){
@@ -821,6 +833,7 @@ static void articulate(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyP
         else hand(r,wrist,k,arm,motion.effort,skin,NULL,patch,NULL);
     }
     r->origin=world(r,vec(0,.032f,1.553f+.003f*breath+.0016f*r->expression.inhalation));
+    if(motion.load.brace)r->nodCos=0;
     r->lean=0;
     float gaze=(study?0:pose.angle*DEG)+twist*.27f+.045f*sine(time*1.81f)+turnTo;
     r->cs=cosine(gaze);r->sn=sine(gaze);
