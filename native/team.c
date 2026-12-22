@@ -30,7 +30,7 @@ float teamDuration(const TeamLift *t,int fps){
 // The helper's unloading pulse is independent of wetness of the short
 // solo handle. Fingers stay hooked as the grip yields, then take up load.
 static float yieldAt(const TeamLift *t,float s){
-    if(!t->challenge)return 0;
+    if(t->strategy!=TEAM_YIELD)return 0;
     float age=s-3.30f;
     return window(age,0,.056f)*(1-window(age,.082f,.178f));
 }
@@ -145,7 +145,7 @@ TeamState teamSample(const TeamLift *t,float phase){
     float seconds=clamp(phase,0,1)*t->seconds;
     if(seconds<=1)return (TeamState){.support=t->mass*gravity};
     if(seconds>22||InterlockedCompareExchange(&busy,1,0))return solve(t,seconds,NULL);
-    if(!through||key.seconds!=t->seconds||key.challenge!=t->challenge||key.mass!=t->mass||
+    if(!through||key.seconds!=t->seconds||key.strategy!=t->strategy||key.mass!=t->mass||
        key.capacity[0]!=t->capacity[0]||key.capacity[1]!=t->capacity[1]||teamStrides(&key)!=teamStrides(t)||
        !sameFooting(&key.crossing,&t->crossing)||
        (t->crossing.stride&&distance(sub(key.end,key.start))!=distance(sub(t->end,t->start)))){
@@ -277,7 +277,7 @@ BOOL teamDynamicsTests(void){
     t.seconds=teamDuration(&t,24);
     if(!teamPossible(&t))return FALSE;
     TeamState steady=teamSample(&t,3.38f/t.seconds);
-    t.challenge=1;
+    t.strategy=TEAM_YIELD;
     if(!teamPossible(&t))return FALSE;
     TeamState loss=teamSample(&t,3.38f/t.seconds);
     TeamState catchUp=teamSample(&t,3.48f/t.seconds);

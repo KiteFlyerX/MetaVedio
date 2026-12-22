@@ -496,7 +496,7 @@ static int checkTeam(int fps,float angle,BOOL challenge){
     logLine(L"Team pickup, paired wrists, planted feet, load transfer and shot continuity PASS\r\n");
     return 0;
 }
-static int checkTandem(int fps,float yaw,int wet,int stride){
+static int checkTandem(int fps,float yaw,int wet,int stride,int strategy){
     static StudyPose study;
     static Observation seen;
     static WCHAR request[REQUEST_CHARS];
@@ -513,12 +513,32 @@ static int checkTandem(int fps,float yaw,int wet,int stride){
         p.obj[patch].appearance=(wet>>i)&1;
         p.obj[patch].size=vec(.28f,.53f,1);p.obj[patch].base.angle=yaw+11;
     }
+    if(wet<2){
+        // Play the same invitation with a more conservative answer. A
+        // verbal preference cannot make the box stop on a dry route.
+        copy=p;
+        Decision invite={.action=OFFER_LIFT,.target=3,.line=L"一起搬吗？",.reaction={.next=1}};
+        Decision careful;
+        CHECK(readDecision(L"{\"choices\":[{\"message\":{\"content\":\"{\\\"action\\\":\\\"pair_lift_safe\\\",\\\"target\\\":3,\\\"line\\\":\\\"打滑就先放下。\\\",\\\"memory\\\":\\\"担心地面太滑\\\"}\"}}]}",&careful));
+        observeScene(&copy,0,0,&seen);CHECK(!planBeat(&copy,&seen,&careful));
+        CHECK(makeRequest(&copy,&seen,L"test",request));
+        CHECK(!!contains(request,L"\\\"wet_floor\\\":true")==wet);
+        observeScene(&copy,1,0,&seen);CHECK(planBeat(&copy,&seen,&invite));
+        observeScene(&copy,0,copy.drama.beats[0].last+1,&seen);
+        CHECK(planBeat(&copy,&seen,&careful)&&validProject(&copy));
+        CHECK(copy.drama.count==4&&copy.routes[3].team.strategy==TEAM_CAUTIOUS);
+        CHECK(copy.routes[3].team.crossing.lower==wet);
+        observeScene(&copy,1,copy.frames,&seen);
+        CHECK(makeRequest(&copy,&seen,L"test",request)&&!contains(request,L"担心地面太滑"));
+        CHECK(contains(request,wet?L"\\\"bench_id\\\":0":L"\\\"delivered\\\":true"));
+    }
     WCHAR msg[224]={0};
-    if(!planTeam(&p,0,0,0,0,FALSE,msg)){logLine(msg);return 1;}
+    if(!planTeam(&p,0,0,0,0,strategy,msg)){logLine(msg);return 1;}
     const Beat *b=p.drama.beats+2;
     const Route *r=p.routes+2;
     const TeamLift *t=&r->team;
-    CHECK(validProject(&p)&&t->crossing.stride==(wet?stride:0)&&t->crossing.lower==(wet==3));
+    CHECK(validProject(&p)&&t->crossing.stride==(wet?stride:0));
+    CHECK(t->crossing.lower==(wet==3||(wet&&strategy==TEAM_CAUTIOUS)));
     BOOL planted[2][2]={0};
     Vec previous[2][2]={0};
     float slip[2]={0},pull[2]={0},closest=1,worst=0;
@@ -568,6 +588,12 @@ static int checkTandem(int fps,float yaw,int wet,int stride){
     CHECK(nearPoint(copy.obj[2].base.position,end,.0001f));
     if(wet){
         CHECK(contains(copy.prior[0].notes,t->crossing.lower?L"放回地面":L"补步"));
+        if(t->crossing.lower){
+            CHECK(!benchOccupied(&copy,t->end,0));
+            CHECK(planTeam(&copy,0,0,0,0,TEAM_NORMAL,msg)&&validProject(&copy));
+            CHECK(nearPoint(copy.routes[2].team.start,end,.0001f)&&!copy.routes[2].team.crossing.stride);
+            CHECK(nearPoint(placedCargo(&copy,copy.obj+2,copy.frames-1).position,add(t->end,vec(0,0,.8f)),.0001f));
+        }
         observeScene(&p,1,p.frames,&seen);CHECK(makeRequest(&p,&seen,L"test",request));
         CHECK(contains(request,t->crossing.lower?L"\\\"delivered\\\":false":L"\\\"recovered\\\":true"));
         copy=p;copy.routes[2].team.crossing.lower^=1;CHECK(!validProject(&copy));
@@ -1350,10 +1376,12 @@ int tests(void){
     CHECK(checkTeam(24,0,TRUE)==0);
     CHECK(checkTeam(25,37,FALSE)==0);
     CHECK(checkTeam(30,-90,TRUE)==0);
-    CHECK(checkTandem(24,0,0,4)==0);
-    CHECK(checkTandem(24,0,1,4)==0);
-    CHECK(checkTandem(25,37,2,3)==0);
-    CHECK(checkTandem(30,-90,3,4)==0);
+    CHECK(checkTandem(24,0,0,4,TEAM_NORMAL)==0);
+    CHECK(checkTandem(24,0,1,4,TEAM_NORMAL)==0);
+    CHECK(checkTandem(25,37,2,3,TEAM_NORMAL)==0);
+    CHECK(checkTandem(30,-90,3,4,TEAM_NORMAL)==0);
+    CHECK(checkTandem(24,0,1,4,TEAM_CAUTIOUS)==0);
+    logLine(L"Tandem traction, two-way grip, cautious invitation, floor set-down and next pickup PASS\r\n");
     logLine(L"Wet grip, recovery, impact, planted retreat, final pose and continuity PASS\r\n");
     CHECK(checkHaul()==0);
     if(argument(L"--haul"))return haulFilm(&s)?0:1;

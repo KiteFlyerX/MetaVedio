@@ -165,7 +165,7 @@ static void guide(void){
         L"6   点击「+ 座椅」增加可交互的道具。镜头菜单中选「接续排演」，新镜头将继承站位、座位与每人的记忆。\n\n"
         L"7   选中站立的演员，在已有排演之后定位到空帧。按 Ctrl+1 拿空杯、Ctrl+2 拿瓶装水、Ctrl+3 搬重箱。每次追加 5 秒本地排演，无需联网。排演期间由排演层控制演员，原关键帧保留。\n\n"
         L"8   选中站立演员按 Ctrl+4 摆台放箱。选中箱子可调质量（1–40 kg）和右把手干湿。选回演员按 Ctrl+5 搬运。湿滑时可能补握成功，也可能失手落地，请在路线中段和身后留出空地。撤销动作或选中演员按 A 清空排演后可以重新布置。\n\n"
-        L"9   落箱后选中目击者按 Ctrl+6 追加反应。选中领抬演员按 Ctrl+7 合抬，Ctrl+8 试演同伴松力。直线横移时可先选中静态地面，切为湿滑并拖到落脚处，给补步和放箱留出空间。\n\n"
+        L"9   落箱后选中目击者按 Ctrl+6 追加反应。选中领抬演员按 Ctrl+7 合抬，Ctrl+Shift+7 在明显打滑时优先放箱，Ctrl+8 试演同伴松力。直线横移前可将静态地面打湿并拖到落脚处。\n\n"
         L"10  选中将要失衡的演员，按 Ctrl+9 让同伴上前搀扶，或 Ctrl+0 对照自己站稳。两人需同一平地、相距四米以内。\n\n"
         L"快捷键    左右键逐帧，Home 回到开头，Ctrl+Z 撤销，Ctrl+Y 重做，Ctrl+S 保存，Esc 停止导出。\n"
         L"资产文件包含所选对象和动画。发布时会写入 Windows 用户名，请只分享你有权分发的内容。",
@@ -537,7 +537,8 @@ static void edit(int id){
             int first=app.frame;
             if(p->drama.count)first=maxI(first,p->drama.beats[p->drama.count-1].last+1);
             WCHAR msg[200]={0};
-            if(!planTeam(p,app.selected,0,0,first,id==LOCAL_YIELD,msg)){tell(msg);break;}
+            int strategy=id==LOCAL_YIELD?TEAM_YIELD:GetKeyState(VK_SHIFT)<0?TEAM_CAUTIOUS:TEAM_NORMAL;
+            if(!planTeam(p,app.selected,0,0,first,strategy,msg)){tell(msg);break;}
             const Beat *b=&p->drama.beats[p->drama.count-1];
             app.frame=first;
             const TeamLift *t=&p->routes[p->drama.count-1].team;
@@ -1123,9 +1124,9 @@ static BOOL localHaulTest(HWND w){
     if(!clickControl(w,LOCAL_WITNESS)||p->drama.count!=2||p->drama.beats[1].action!=APPROACH)return FALSE;
     if(shortcut('7',TRUE)!=LOCAL_TEAM||shortcut('8',TRUE)!=LOCAL_YIELD)return FALSE;
     dispatch(CHOOSE,0,0);paint();
-    if(!clickControl(w,LOCAL_TEAM)||p->drama.count!=5||!validProject(p)||p->routes[4].team.challenge)return FALSE;
+    if(!clickControl(w,LOCAL_TEAM)||p->drama.count!=5||!validProject(p)||p->routes[4].team.strategy!=TEAM_NORMAL)return FALSE;
     dispatch(UNDO,0,0);paint();
-    if(p->drama.count!=2||!clickControl(w,LOCAL_YIELD)||p->drama.count!=5||!p->routes[4].team.challenge)return FALSE;
+    if(p->drama.count!=2||!clickControl(w,LOCAL_YIELD)||p->drama.count!=5||p->routes[4].team.strategy!=TEAM_YIELD)return FALSE;
     dispatch(UNDO,0,0);
     if(p->drama.count!=2)return FALSE;
     logLine(L"Team lift, partner load loss and atomic undo PASS\r\n");

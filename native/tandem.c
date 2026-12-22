@@ -126,8 +126,12 @@ void tandemStep(const TeamLift *t,TeamState *q,float time,float dt){
     m->speed+=dt*reaction/t->mass;
     m->box+=dt*m->speed;
     // Combined extrapolated COM overrun, after allowing each actor a
-    // support margin. A single overrun alone cannot force either ending.
-    if(age>.14f&&age<.30f&&beyond>.124f)m->lower=1;
+    // support margin. A cautious pair can also stop on a measurable
+    // slide of either sole, even if the partner could arrest the load.
+    if(age>.14f&&age<.30f){
+        BOOL sliding=m->carrier[0].slide>.045f||m->carrier[1].slide>.045f;
+        if(beyond>.124f||(t->strategy==TEAM_CAUTIOUS&&sliding))m->lower=1;
+    }
 }
 float tandemOffset(const TeamLift *t,const Tandem *q,float phase){
     float age=t->seconds*phase-t->crossing.onset;

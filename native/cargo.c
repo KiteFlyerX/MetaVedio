@@ -363,7 +363,7 @@ BOOL validTeam(const Project *p,int j){
     const Route *r=p->routes+j;
     const TeamLift *t=&r->team;
     int cargo=findObject(p,b->target),table=findObject(p,t->bench);
-    if(r->count||r->cushion||t->peer==b->actor||(U32)t->challenge>1||
+    if(r->count||r->cushion||t->peer==b->actor||(U32)t->strategy>TEAM_CAUTIOUS||
        t->approaches!=2||j<2||table<0||p->obj[table].type!=WORKBENCH||
        cargo<0||p->obj[cargo].type!=CARGO||p->obj[cargo].base.pose!=t->mass||
        !(t->mass>=1&&t->mass<=40)||t->start.z!=t->end.z||
@@ -389,7 +389,7 @@ BOOL validTeam(const Project *p,int j){
     return closePose(b->from,teamActor(b,r,b->actor,0))&&closePose(b->to,teamActor(b,r,b->actor,1))&&
         t->seconds==(float)(b->last-b->first)/p->fps&&t->seconds==teamDuration(t,p->fps)&&teamPossible(t);
 }
-static BOOL scheduleTeam(Project *p,int lead,int peerId,int cargoId,int frame,BOOL challenge,WCHAR *error){
+static BOOL scheduleTeam(Project *p,int lead,int peerId,int cargoId,int frame,int strategy,WCHAR *error){
     int n=p->drama.count;
     if(!actorReady(p,lead)||frame<0||frame>=60*p->fps||n>BEATS-3||
        (n&&p->drama.beats[n-1].last>=frame)||seatAt(p,p->obj[lead].id,frame))
@@ -418,7 +418,7 @@ static BOOL scheduleTeam(Project *p,int lead,int peerId,int cargoId,int frame,BO
     Beat b={.actor=p->obj[lead].id,.target=p->obj[cargo].id,.action=TEAM_LIFT};
     Route r={0};
     TeamLift *t=&r.team;
-    t->approaches=2;t->challenge=challenge;t->start=box.position;
+    t->approaches=2;t->strategy=strategy;t->start=box.position;
     t->peer=p->obj[peer].id;t->mass=box.pose;
     Vec d=turn(vec(0,TEAM_STAND,0),box.angle),a=add(box.position,d),c=sub(box.position,d);
     float forward=root(squared(self.position,c))+root(squared(other.position,a));
@@ -470,11 +470,11 @@ static BOOL scheduleTeam(Project *p,int lead,int peerId,int cargoId,int frame,BO
     if(!validProject(p))return fail(error,L"合抬路线或站位与已有排演冲突。");
     return TRUE;
 }
-BOOL planTeam(Project *p,int lead,int peerId,int cargoId,int frame,BOOL challenge,WCHAR *error){
+BOOL planTeam(Project *p,int lead,int peerId,int cargoId,int frame,int strategy,WCHAR *error){
     // Walking, reaching and lifting are one undo step. Never leave either
     // participant halfway through the approach on failure.
     Project *trial=allocate(sizeof *trial);*trial=*p;
-    BOOL ok=scheduleTeam(trial,lead,peerId,cargoId,frame,challenge,error);
+    BOOL ok=scheduleTeam(trial,lead,peerId,cargoId,frame,strategy,error);
     if(ok)*p=*trial;
     release(trial);return ok;
 }

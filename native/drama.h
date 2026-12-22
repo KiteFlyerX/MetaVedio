@@ -25,6 +25,7 @@ typedef struct {
     int action,target;
     WCHAR line[65],memory[128];
     Reaction reaction;
+    BOOL cautious;
 } Decision;
 typedef struct {
     Project project;

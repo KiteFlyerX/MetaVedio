@@ -382,7 +382,7 @@ static void see(const Project *p,Observation *s,int id,Vec point,const WCHAR *na
     Vec a=s->self.position,b=point;
     float distance=distanceTo(a,b);
     int obj=findObject(p,id);
-    float aim=obj>=0&&p->obj[obj].type==CARGO?.12f:.7f;
+    float aim=obj>=0&&p->obj[obj].type==CARGO?.12f:obj>=0&&p->obj[obj].type==GROUND?.008f:.7f;
     a.z+=s->seated?1.17f:1.55f;b.z+=actor?(seatAt(p,id,s->frame)?1.17f:1.55f):aim;
     if(distance>14||blocked(p,s->frame,a,b,id,0))return;
     s->targets[s->count++]=(Target){id,point,distance,name,actor};
@@ -406,7 +406,11 @@ void observeScene(const Project *p,int index,int frame,Observation *s){
     s->seated=seatAt(p,p->obj[index].id,frame);
     for(int i=0;i<p->count;i++){
         const Object *o=&p->obj[i];
-        if(i==index||o->type==GROUND)continue;
+        if(i==index)continue;
+        if(o->type==GROUND){
+            if(o->appearance&&!o->count)see(p,s,o->id,o->base.position,L"湿滑地面",FALSE);
+            continue;
+        }
         Pose a=stagePose(p,o,frame,NULL);
         if(o->type==STREET){
             static const Vec anchors[]={{-1.18f,1.8f,0},{1.92f,3.4f,0},{.12f,7.2f,0}};
@@ -527,7 +531,8 @@ BOOL planBeat(Project *p,const Observation *s,const Decision *d){
     }
     if(d->action==TEAM_LIFT){
         int peer=teamInvitation(p,s,d->target),first=dr->count;
-        if(!peer||!planTeam(p,s->index,peer,d->target,s->frame,FALSE,NULL))return FALSE;
+        int strategy=d->cautious?TEAM_CAUTIOUS:TEAM_NORMAL;
+        if(!peer||!planTeam(p,s->index,peer,d->target,s->frame,strategy,NULL))return FALSE;
         // Speak the answer while taking position, before hands meet rails.
         lstrcpyW(dr->beats[first].line,d->line);lstrcpyW(dr->beats[first].memory,d->memory);
         p->reactions[first]=d->reaction;

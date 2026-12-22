@@ -2,6 +2,7 @@
 #include "fit.h"
 #include "cargo.h"
 #include "slip.h"
+#include "team.h"
 
 // Keep roles and dialogue in a quoted scene snapshot, separate from instructions.
 typedef struct {WCHAR *p;int used;BOOL overflow;} Writer;
@@ -34,7 +35,9 @@ static const WCHAR instructions[]=
     L"{\"action\":\"wait\",\"target\":0,\"line\":\"你听见了吗？\",\"memory\":\"我听到了船笛。\"}。"
     L"常规 action 为 wait 原地、face 转向、approach 靠近、greet 抬手致意、sit 入座、stand 起身。"
     L"地面搬运箱 on_floor 为 true 时，可用 offer_lift 提议合抬，target 填箱子 id、next 填六米内可见的另一位站立演员 id、line 填邀请。"
-    L"只有刚收到邀请的角色可用 pair_lift 接受，target 填带有 invited_by 的箱子 id。也可用 wait 等其他行动拒绝。双方会各自绕行就位，再合力搬到同向空台。"
+    L"只有刚收到邀请的角色可用 pair_lift 接受，target 填带有 invited_by 的箱子 id。也可用 wait 拒绝或提醒同伴。"
+    L"wet_floor 表示可见的湿滑地面。合抬横移时可能打滑，pair_lift 会尝试补步稳住，改用 pair_lift_safe 接受则在明显打滑时先放箱。"
+    L"结果以 delivered 为准，set_down_on_floor 表示箱子仍在地上。"
     L"剧情中自己站立不稳时，可用 unsteady 出声求扶，target 和 next 同填同一平地两米内可见的站立同伴 id，line 填求助台词。"
     L"只有上一轮被点名、正看向求助者时才能用 steady，target 填带有 asks_for_support 的人物 id。也可以 wait 留在原地回应。"
     L"stumble 是已发生的动作，steadied_by 为搀扶者 id，0 表示自己站稳。"
@@ -104,6 +107,9 @@ BOOL makeRequest(const Project *p,const Observation *s,const WCHAR *model,WCHAR 
             append(&data,L",\"on_floor\":");append(&data,t->position.z==s->self.position.z?L"true":L"false");
             int peer=teamInvitation(p,s,t->id);
             if(peer){append(&data,L",\"invited_by\":");number(&data,peer);}
+        }else if(prop>=0&&p->obj[prop].type==GROUND){
+            append(&data,L",\"wet_floor\":true,\"size_cm\":");coordinates(&data,p->obj[prop].size);
+            append(&data,L",\"facing\":");number(&data,(int)p->obj[prop].base.angle);
         }else if(prop>=0&&p->obj[prop].type==WORKBENCH){
             append(&data,L",\"occupied\":");
             append(&data,benchOccupied(p,t->position,s->frame)?L"true":L"false");
@@ -153,7 +159,8 @@ BOOL makeRequest(const Project *p,const Observation *s,const WCHAR *model,WCHAR 
             if(b->action==TEAM_LIFT){
                 const TeamLift *t=&p->routes[i].team;
                 append(&data,L",\"partner\":");number(&data,t->peer);
-                append(&data,L",\"bench_id\":");number(&data,t->bench);
+                append(&data,L",\"bench_id\":");number(&data,t->crossing.lower?0:t->bench);
+                if(t->strategy==TEAM_CAUTIOUS)append(&data,L",\"cautious\":true");
                 if(t->crossing.stride){
                     append(&data,L",\"slippery_step\":");number(&data,t->crossing.stride);
                     append(&data,t->crossing.lower?L",\"set_down_on_floor\":true":L",\"recovered\":true");
@@ -325,6 +332,7 @@ static BOOL decision(Reader *r,Decision *d){
             else if(!lstrcmpW(kind,L"stand_clear"))d->action=STAND_CLEAR;
             else if(!lstrcmpW(kind,L"offer_lift"))d->action=OFFER_LIFT;
             else if(!lstrcmpW(kind,L"pair_lift"))d->action=TEAM_LIFT;
+            else if(!lstrcmpW(kind,L"pair_lift_safe")){d->action=TEAM_LIFT;d->cautious=TRUE;}
             else if(!lstrcmpW(kind,L"unsteady"))d->action=UNSTEADY;
             else if(!lstrcmpW(kind,L"steady"))d->action=STUMBLE;
             else return FALSE;

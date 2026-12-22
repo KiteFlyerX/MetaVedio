@@ -88,7 +88,7 @@ typedef struct {
 // A shared take occupies one ordinary route record. All contact samples
 // are reconstructed from these inputs, never stored in the project.
 typedef struct {
-    int peer,bench,challenge,approaches;
+    int peer,bench,strategy,approaches;
     Vec start,end;
     float mass,capacity[2],height[2],seconds;
     float alignment; // Small heading correction during a shared carry, in degrees.

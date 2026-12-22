@@ -328,7 +328,7 @@ static BOOL teamReadings(const Project *p,const WCHAR *path){
         TeamState q=teamSample(t,u);
         int state=f<b->first?0:time<1.22f?1:q.bottom<.001f?2:time<3.2f?3:
             left<=1.23f?9:q.support>0?8:left<2.85f?7:teamProgress(t,u)>0?6:
-            t->challenge&&time>3.33f&&time<3.48f?5:4;
+            t->strategy==TEAM_YIELD&&time>3.33f&&time<3.48f?5:4;
         WCHAR wide[112];char row[112];
         int n=wsprintfW(wide,L"%d,%d,%d,%d,%d,%d,%d,%d\r\n",f,rounded(t->mass),rounded(q.force[0]),
             rounded(q.force[1]),rounded(q.bottom*1000),rounded(q.angle*10/DEG),rounded(q.support),state);
@@ -430,8 +430,10 @@ static BOOL tandemReadings(const Project *p,const WCHAR *path){
 }
 BOOL tandemFilm(Surface *s,BOOL stills){
     static Project p;
-    static const WCHAR *names[]={L"Tandem-dry",L"Tandem-catch",L"Tandem-lower"};
+    static const WCHAR *names[]={L"Tandem-dry",L"Tandem-catch",L"Tandem-lower",L"Tandem-careful"};
     for(int k=0;k<COUNT(names);k++){
+        int patches=k==3?1:k;
+        int strategy=k==3?TEAM_CAUTIOUS:TEAM_NORMAL;
         if(!castZhou(&p)||!castLin(&p))return FALSE;
         p.obj[0].base=(Pose){vec(1,-TEAM_STAND,0),0};
         p.obj[1].base=(Pose){vec(1,TEAM_STAND,0),180};
@@ -441,7 +443,7 @@ BOOL tandemFilm(Surface *s,BOOL stills){
         for(int i=0;i<2;i++){
             int a=insertObject(&p,GROUND,vec(0,i?.62f:-.71f,-.001f));
             p.obj[a].size=vec(.28f,.53f,1);
-            p.obj[a].color=0x968b7e;p.obj[a].appearance=i<k;
+            p.obj[a].color=0x968b7e;p.obj[a].appearance=i<patches;
         }
         panel(&p,vec(0,0,-.10f),vec(16,12,.10f),0x968b7e);
         panel(&p,vec(0,-3.6f,0),vec(14,.10f,5),0x728486);
@@ -452,7 +454,7 @@ BOOL tandemFilm(Surface *s,BOOL stills){
         p.cam[1]=(Camera){.eye={2.67f,1.34f,1.20f},.yaw=117,.pitch=-7,.fov=32};
         WCHAR msg[224]={0},file[48],csv[48],avi[48];
         if(k==1&&!saveProject(L"Tandem-stage.ehp",&p))return FALSE;
-        if(!planTeam(&p,0,0,0,0,FALSE,msg)){logLine(msg);return FALSE;}
+        if(!planTeam(&p,0,0,0,0,strategy,msg)){logLine(msg);return FALSE;}
         TeamLift *t=&p.routes[2].team;
         Camera *cam=p.cam;
         // Track the approach and departure, hold through the stumble.
@@ -471,7 +473,7 @@ BOOL tandemFilm(Surface *s,BOOL stills){
             int shots[]={0,start,start+6,start+10,start+17,start+32,start+56,p.frames-1};
             if(!pairedStills(s,&p,names[k],shots,COUNT(shots)))return FALSE;
         }else{
-            if((t->crossing.stride>0)!=(k>0)||t->crossing.lower!=(k==2))return FALSE;
+            if((t->crossing.stride>0)!=(k>0)||t->crossing.lower!=(k>=2))return FALSE;
             if(!film(s,&p,file,avi,0))return FALSE;
             logLine(L"Tandem project, force traces, AVI index and reverse seeks PASS\r\n");
         }

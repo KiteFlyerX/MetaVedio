@@ -10,6 +10,7 @@
 #define TEAM_START 3.95f
 #define TEAM_FINISH 2.86f
 #define REBALANCE 1.70f
+enum { TEAM_NORMAL,TEAM_YIELD,TEAM_CAUTIOUS };
 typedef struct {
     float travel,speed,pull,slide,impulse,step,dip;
 } Carrier;
@@ -53,7 +54,7 @@ Vec teamBase(const TeamLift *t,float phase);
 LoadPose teamLoad(const Beat *b,const Route *r,int partner,float phase);
 BOOL teamPossible(const TeamLift *t);
 BOOL teamDynamicsTests(void);
-BOOL planTeam(Project *p,int lead,int peerId,int cargoId,int frame,BOOL challenge,WCHAR *error);
+BOOL planTeam(Project *p,int lead,int peerId,int cargoId,int frame,int strategy,WCHAR *error);
 BOOL validTeam(const Project *p,int j);
 BOOL teamWalk(const Project *p,int i,Pose goal,int frame,Beat *b,Route *r);
 BOOL teamClear(const Project *p,int j);
