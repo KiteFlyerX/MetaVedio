@@ -32,9 +32,15 @@ static void recovery(BraceState *q,const Brace *p,float t,float dt,int helper){
 // Four effective masses: one horizontal and one vertical per participant.
 // Only foot/leg reactions and the initial stumble change net momentum.
 // Apply one palm impulse to both bodies, with opposite signs on each axis.
-static void transfer(BraceState *q,float a,float b,float j,float lift){
-    q->velocity-=j/(a*.68f);q->recoil+=j/(b*.74f);
-    q->down-=lift/(a*.53f);q->giveRate+=lift/(b*.59f);
+static void transfer(BraceState *q,float a,float b,float j,float lift,BOOL recovering){
+    // With graded effort the recipient integrates both impulses with the
+    // ground and wall reactions in recoverStep. Apply them only once.
+    if(!recovering){
+        q->velocity-=j/(a*.68f);
+        q->down-=lift/(a*.53f);
+    }
+    q->recoil+=j/(b*.74f);
+    q->giveRate+=lift/(b*.59f);
     q->impulse+=j;q->liftImpulse+=lift;
 }
 static float swingPhase(const BraceState *q,int actor,float t){
@@ -205,11 +211,8 @@ static void advance(Exchange *x,const Brace *p,float t,float dt){
         q->giveRate-=dt*(49*q->give+10*q->giveRate);
     }
     couple(x,p,t,dt,request,.72f*dt*(q->down-q->giveRate));
-    transfer(q,a,b,dt*x->force,dt*q->friction);
-    if(p->level){
-        // The recovering actor uses a 2D centre-of-mass solve below.
-        q->down+=dt*q->friction/(a*.53f);
-    }else{
+    transfer(q,a,b,dt*x->force,dt*q->friction,p->level!=0);
+    if(!p->level){
         q->travel+=dt*q->velocity;
         q->drop+=dt*q->down;
     }
@@ -458,7 +461,7 @@ static BOOL matchedTrials(void){
 BOOL braceDynamicsTests(void){
     if(!responseTests()||!matchedTrials()||!recoveryTests())return FALSE;
     BraceState momentum={0};
-    transfer(&momentum,76,57,7.1f,2.5f);
+    transfer(&momentum,76,57,7.1f,2.5f,FALSE);
     float x=momentum.velocity*76*.68f+momentum.recoil*57*.74f;
     float y=momentum.down*76*.53f+momentum.giveRate*57*.59f;
     if(x*x+y*y>1e-10f||momentum.recoil<=0||momentum.down>=0)return FALSE;

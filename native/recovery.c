@@ -27,14 +27,17 @@ static void pressure(Recovery *f,const Brace *p,Vec demand,float weight,float t)
         float gain=smooth((t-f->land)/.072f);
         right=right*gain+(f->side?0:1-gain);
     }
+    // The load split already accounts for the stagger between the feet.
+    // Only the remaining offset should shift pressure within the shoes.
+    Vec residual=sub(demand,mixV(f->foot[0],f->foot[1],right));
     f->cop=vec(0,0,0);
     for(int k=0;k<2;k++){
         struct Sole *s=f->shoe+k;
-        Vec d=turn(sub(demand,f->foot[k]),-f->yaw[k]);
+        Vec d=turn(residual,-f->yaw[k]);
         float w=p->width[0],y=clamp(d.y/w,-.052f,.179f);
         float toes=.11f*clamp((y+.052f)/.146f,0,1)+.89f*clamp((y-.094f)/.085f,0,1);
         float heel=clamp((.094f+.085f*toes-y)/.146f,0,1-toes);
-        float inside=clamp(.5f+(k?-1:1)*(d.x+(k?1:-1)*.105f*w)/(.064f*w),0,1);
+        float inside=clamp(.5f+(k?-1:1)*d.x/(.064f*w),0,1);
         float front=clamp(1-heel-toes,0,1);
         float force=weight*(k?right:1-right);
         s->normal=force;s->heel=heel*force;s->toes=toes*force;
@@ -76,7 +79,10 @@ static void plantNext(Recovery *f,const Brace *p,Vec predict,float t){
     }else{
         foot=1-foot;
         float ahead=size(sub(predict,f->base));
-        if(f->steps>=3||t>1.88f||ahead<.094f||size(f->speed)<.17f)f->closing=1;
+        // Once the remaining velocity projects inside the forefoot of
+        // the new stance, gather the trailing foot instead of lunging.
+        float coast=size(f->speed)*root(.963f*p->height[0]/9.81f);
+        if(f->steps>=3||t>1.88f||ahead<.094f||coast<.088f*p->width[0])f->closing=1;
     }
     f->side=foot;f->active=1;
     f->start=f->foot[foot];f->takeYaw=f->yaw[foot];
@@ -147,7 +153,16 @@ void recoverStep(Exchange *x,const Brace *p,float t,float dt){
     Vec capture=add(f->center,add(mul(f->speed,pendulum),vec(.008f*spin.y,-.008f*spin.x,0)));
     plantNext(f,p,capture,t);
     Vec wall=wallReaction(x,p,capture,t,dt);
-    float weight=clamp(kg*(9.81f+2.6f*f->braking)-q->friction,kg*4,kg*14);
+    // Positive drop is down. Solve the normal force for the same moving
+    // mass used by the vertical hand impulse, then integrate its motion.
+    // Horizontal braking alone must never raise the resting weight.
+    float landing=f->land?smooth((t-f->land+.048f)/.085f)*(1-smooth((t-f->land)/.20f)):0;
+    float targetDip=clamp(.00019f*q->normal+.089f*size(f->speed)+.044f*landing+.018f*f->flight,0,.132f);
+    float down=137*(targetDip-q->drop)-20*q->down;
+    float weight=clamp(kg*(9.81f-.53f*down)-q->friction,kg*4,kg*16);
+    q->down+=dt*(kg*9.81f-q->friction-weight)/(.53f*kg);
+    q->drop+=dt*q->down;
+    f->dip=q->drop;
     Vec demand=add(f->center,mul(f->speed,.245f));
     pressure(f,p,demand,weight,t);
     Vec sole=sub(f->center,f->cop);
@@ -175,11 +190,6 @@ void recoverStep(Exchange *x,const Brace *p,float t,float dt){
     f->heading+=dt*(f->landYaw-f->heading)*(f->active?4.7f:8);
     if(t>=3.33f){f->heading=f->landYaw;f->center=target;f->speed=vec(0,0,0);}
     q->travel=f->center.y;q->velocity=f->speed.y;
-    float landing=f->land?smooth((t-f->land+.048f)/.085f)*(1-smooth((t-f->land)/.20f)):0;
-    float targetDip=clamp(.00019f*q->normal+.089f*speed+.044f*landing+.018f*f->flight,0,.132f);
-    q->down+=dt*(137*(targetDip-q->drop)-20*q->down);
-    q->drop+=dt*q->down;
-    f->dip=q->drop;
     f->lean+=dt*(clamp(-1.05f*f->speed.y,-.26f,.28f)-f->lean)*10;
     q->step[0]=size(f->base);
     q->capture[0]=size(capture);
@@ -187,6 +197,8 @@ void recoverStep(Exchange *x,const Brace *p,float t,float dt){
     x->sideShift[0]=f->center.x;
     for(int i=0;i<2;i++){
         float share=f->shoe[i].normal/weight;
+        Vec offset=sub(f->shoe[i].point,f->foot[i]);
+        s->plantar[i]=cross(offset,vec(0,0,f->shoe[i].normal));
         s->load[i]=share;
         float angle=clamp(3.45f*f->dip+.16f*share*speed+
             (i==f->side?.49f*f->flight:0),0,.79f);
@@ -242,18 +254,20 @@ BOOL recoveryTests(void){
     WCHAR msg[176];
     for(int event=PARTNER_PUSH;event<=OFF_AXIS_HIT;event++){
         float weak=0;
+        int medium=0;
         for(int level=1;level<=4;level++){
             Brace p={{1,.95f},{1,.91f},1,0,event,minI(level,3)==3, minI(level,3)};
             if(level==4){p.wallId=3;p.wall=-.69f;}
             Vec previous[2]={0};
             int held[2]={0},steps=0;
-            float tension=0,wall=0,angle=0;
+            float tension=0,wall=0,angle=0,vertical=0,lever=0,caught=0;
             Vec hand={0};
             for(int i=1;i<=816;i++){
                 const Exchange *x=exchangeAt(&p,i/240.f);
                 const Recovery *f=&x->balance;
                 if(x->defect>.0001f||f->steps<steps||f->steps>steps+1)return FALSE;
                 steps=f->steps;
+                if(steps==1&&!f->active)caught=size(f->speed);
                 float weight=0;
                 for(int j=0;j<2;j++){
                     const struct Sole *foot=f->shoe+j;
@@ -264,13 +278,18 @@ BOOL recoveryTests(void){
                         if(!(foot->pressure[pad]>=0&&foot->compression[pad]<.0065f)||
                             (!foot->normal&&foot->compression[pad]))return FALSE;
                     int flying=j==f->side&&f->flight>0;
-                    if(flying&&(foot->normal||size(x->body->ankle[j])))return FALSE;
+                    float moment=size(x->body->plantar[j]);
+                    if(flying&&(foot->normal||size(x->body->ankle[j])||moment))return FALSE;
+                    if(moment>lever)lever=moment;
                     if(!flying&&held[j]&&size(sub(f->foot[j],previous[j]))>.00001f)return FALSE;
                     previous[j]=f->foot[j];held[j]=!flying;
                     float force=x->body->muscle[TIBIA_L+j].path[0].tension;
                     if(force>tension)tension=force;
                 }
-                if(!(weight>300&&weight<1100)||magnitude(f->shear)>.54f*f->normal+.001f)return FALSE;
+                if(!(weight>=287.99f&&weight<=1152.01f)||magnitude(f->shear)>.54f*f->normal+.001f)return FALSE;
+                vertical+=(72*9.81f-x->state.friction-weight)/240;
+                if(magnitude(vertical-.53f*72*x->state.down)>.002f)return FALSE;
+                if(i==816&&(magnitude(weight-72*9.81f)>.15f||lever<1))return FALSE;
                 if(f->normal>0){
                     if(f->reach!=1||f->hand.x!=p.wall||(wall&&size(sub(hand,f->hand))>0))return FALSE;
                     hand=f->hand;
@@ -281,10 +300,12 @@ BOOL recoveryTests(void){
                     (steps&&!f->closing)||size(sub(f->center,f->base))>.00001f))return FALSE;
             }
             if(level==1){if(steps)return FALSE;weak=tension;}
+            if(level==2)medium=steps;
+            if(level==3&&steps<=medium)return FALSE;
             if(level>=3&&(steps<2||magnitude(angle)<5||tension<=weak))return FALSE;
             if((level==4)!=(wall>0))return FALSE;
-            wsprintfW(msg,L"Recovery event %d level %d steps %d knee %d N wall %d N turn %d.%d deg\r\n",
-                event,level,steps,(int)tension,(int)wall,(int)angle,(int)(10*magnitude(angle))%10);
+            wsprintfW(msg,L"Recovery event %d level %d steps %d knee %d N wall %d N turn %d.%d deg after catch %d mm/s\r\n",
+                event,level,steps,(int)tension,(int)wall,(int)angle,(int)(10*magnitude(angle))%10,(int)(caught*1000));
             logLine(msg);
         }
     }

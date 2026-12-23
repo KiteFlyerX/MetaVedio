@@ -168,6 +168,7 @@ static void plant(LinkSystem *s,int side,float load,Vec braking,float dt){
     request=add(mul(request,s->scale*clamp(2*fraction,0,1)),mul(add(braking,ankle->torque),fraction));
     float limit=fraction*72*s->scale;
     if(s->routed){
+        request=add(request,s->plantar[side]);
         float weight=72*s->breadth*s->breadth*s->stature*9.81f;
         limit+=fraction*s->prepare*.152f*weight;
     }
