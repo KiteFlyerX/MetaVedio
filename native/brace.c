@@ -352,7 +352,7 @@ void bracePosture(BodyMotion *m,const BraceState *s,const Brace *p,int helper){
         shift+=(directed(p)?.216f:p->event?.059f:.031f)*engage;
     }
     m->lean=helper?(directed(p)?.32f:.14f)*engage-.76f*s->back:1.36f*shift;
-    if(helper&&(oblique(p)||p->level)){
+    if(helper&&(oblique(p)||(p->level&&p->event!=PARTNER_PULL))){
         // Follow the receding side of the chest from the hips. The
         // pushing hand must stay within the reach of a flexed arm.
         float turn=absValue(x->body[0].angle[THORAX].z+x->body[1].angle[THORAX].z);
@@ -379,10 +379,13 @@ void bracePosture(BodyMotion *m,const BraceState *s,const Brace *p,int helper){
     if(p->level&&helper){
         // The struck shoulder recedes laterally during an oblique hit.
         // Move the helper's supporting trunk with the reach, not the bones.
-        float follow=engage*clamp(2.06f*absValue(x->balance.center.x),0,.185f);
+        float follow=engage*clamp(.93f*absValue(x->balance.center.x),0,.085f);
         m->center.x-=engage*clamp(x->balance.center.x+x->sideShift[helper],-.143f,.143f);
-        if(p->event==OFF_AXIS_HIT){
-            m->center.x-=clamp(.65f*x->balance.center.x,-.062f,.062f)*engage;
+        if(p->event==PARTNER_PULL){
+            float pull=ramp(.37f,.69f,t)*(1-ramp(.80f,1.29f,t));
+            shift-=.147f*pull;
+            m->lean-=.42f*pull;
+        }else if(p->event==OFF_AXIS_HIT){
             shift+=follow;
             m->lean+=1.72f*follow;
         }

@@ -141,6 +141,12 @@ static void transmit(LinkSystem *s,const Joint *j,Vec delta,float dt){
     Vec rate=sub(velocity(s,a),velocity(s,b));
     float co=clamp(peak(add(m->positive,m->negative))-peak(sub(m->positive,m->negative)),0,1);
     float k=j->spring*s->scale*(1+1.42f*co),c=j->damping*s->scale*(1+.62f*co)+dt*k;
+    if(s->routed){
+        // The actor initiating the push knows its timing. Bracing the
+        // trunk and shoulders engages additional stabilisers in advance.
+        float hold=s->prepare;
+        k*=1+hold*2.55f;c*=1+hold*.91f;
+    }
     float inv=1/(1+dt*c*(s->axial[a]+s->axial[b]));
     float side=1/(1+2.95f*dt*c*(s->transverse[a]+s->transverse[b]));
     Vec restoring=add(mul(delta,k),mul(rate,c));
@@ -161,6 +167,10 @@ static void plant(LinkSystem *s,int side,float load,Vec braking,float dt){
     Vec request=vec(-3.55f*passive.x,-3.55f*passive.y,-passive.z);
     request=add(mul(request,s->scale*clamp(2*fraction,0,1)),mul(add(braking,ankle->torque),fraction));
     float limit=fraction*72*s->scale;
+    if(s->routed){
+        float weight=72*s->breadth*s->breadth*s->stature*9.81f;
+        limit+=fraction*s->prepare*.152f*weight;
+    }
     float length=root(dot(request,request));
     Vec torque=length>limit?mul(request,limit/length):request;
     s->ankle[side]=torque;

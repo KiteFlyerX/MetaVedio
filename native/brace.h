@@ -25,7 +25,11 @@ typedef struct {
         float yaw[2],heading,takeYaw,landYaw,lift,land,next,flight,dip;
         float wallStart,reach,normal,shear,braking,lean,release;
         int active,steps,closing,side;
-        struct Sole {float heel,inner,outer,toes,normal;Vec point;} shoe[2];
+        struct Sole {
+            float heel,inner,outer,toes,normal;
+            float pressure[4],compression[4]; // kPa, metres
+            Vec point;
+        } shoe[2];
     } balance;
     LinkSystem body[2];
     HandLoad hand[2]; // indexed by the recipient's left/right sleeve

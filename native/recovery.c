@@ -31,13 +31,24 @@ static void pressure(Recovery *f,const Brace *p,Vec demand,float weight,float t)
     for(int k=0;k<2;k++){
         struct Sole *s=f->shoe+k;
         Vec d=turn(sub(demand,f->foot[k]),-f->yaw[k]);
-        float w=p->width[0],toes=clamp((d.y/w-.075f)/.104f,0,1);
-        float heel=clamp((.094f-d.y/w)/.146f,0,1)*(1-toes);
+        float w=p->width[0],y=clamp(d.y/w,-.052f,.179f);
+        float toes=.11f*clamp((y+.052f)/.146f,0,1)+.89f*clamp((y-.094f)/.085f,0,1);
+        float heel=clamp((.094f+.085f*toes-y)/.146f,0,1-toes);
         float inside=clamp(.5f+(k?-1:1)*(d.x+(k?1:-1)*.105f*w)/(.064f*w),0,1);
-        float front=1-heel-toes;
+        float front=clamp(1-heel-toes,0,1);
         float force=weight*(k?right:1-right);
         s->normal=force;s->heel=heel*force;s->toes=toes*force;
         s->inner=front*inside*force;s->outer=front*(1-inside)*force;
+        // Nominal contact areas (cm²) for heel, two metatarsal zones
+        // and the toes. The contact patch grows as the cushion yields.
+        static const float area[]={39,26,24,22};
+        const float n[]={s->heel,s->inner,s->outer,s->toes};
+        for(int j=0;j<4;j++){
+            float contact=area[j]*w*w*(.54f+.46f*clamp(n[j]/215,0,1));
+            float kPa=10*n[j]/contact;
+            s->pressure[j]=kPa;
+            s->compression[j]=.0065f*kPa/(118+kPa);
+        }
         Vec offset=vec((k?-1:1)*front*(2*inside-1)*.032f,
             -.052f*heel+.094f*front+.179f*toes,0);
         s->point=add(f->foot[k],turn(mul(offset,w),f->yaw[k]));
@@ -203,6 +214,10 @@ void recoverPose(BodyMotion *m,const Exchange *x,const Brace *p){
     for(int i=0;i<2;i++){
         LegPose *leg=m->leg+i;
         leg->sole=f->foot[i];leg->yaw=f->yaw[i];
+        float active=smooth(x->state.time/.21f)*settle;
+        const float *pad=f->shoe[i].compression;
+        leg->cushion[0]=active*pad[0];leg->cushion[3]=active*pad[3];
+        leg->cushion[1]=active*pad[1+i];leg->cushion[2]=active*pad[2-i];
         leg->flight=f->side==i?f->flight:0;
         leg->sole.z=.096f*leg->flight;
         leg->pitch=leg->flight*(1-2*clamp((x->state.time-f->lift)/clamp(f->land-f->lift,.1f,1),0,1))*.39f;
@@ -245,6 +260,9 @@ BOOL recoveryTests(void){
                     if(foot->heel<0||foot->inner<0||foot->outer<0||foot->toes<0||
                        magnitude(foot->normal-foot->heel-foot->inner-foot->outer-foot->toes)>.001f)return FALSE;
                     weight+=foot->normal;
+                    for(int pad=0;pad<4;pad++)
+                        if(!(foot->pressure[pad]>=0&&foot->compression[pad]<.0065f)||
+                            (!foot->normal&&foot->compression[pad]))return FALSE;
                     int flying=j==f->side&&f->flight>0;
                     if(flying&&(foot->normal||size(x->body->ankle[j])))return FALSE;
                     if(!flying&&held[j]&&size(sub(f->foot[j],previous[j]))>.00001f)return FALSE;

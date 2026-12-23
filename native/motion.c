@@ -95,7 +95,8 @@ static void rollFoot(LegPose *leg,float width){
     float edge=(a>0?-.069f:.201f)*width;
     Vec heel=vec(0,edge*(1-cs),-edge*sn);
     leg->sole=add(leg->sole,turn(heel,leg->yaw));
-    leg->ankle=add(leg->sole,turn(vec(0,-.092f*sn,.092f*cs),leg->yaw));
+    float height=.092f-.7f*leg->cushion[0]-.15f*(leg->cushion[1]+leg->cushion[2]);
+    leg->ankle=add(leg->sole,turn(vec(0,-height*sn,height*cs),leg->yaw));
 }
 static void step(const Path *path,Pose pose,int j,float width,float height,LegPose *leg){
     float s=path->progress*path->intervals,k=j?1.f:-1.f;

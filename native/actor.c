@@ -9,8 +9,8 @@
 // t is the distance along its axis; front is a shift in the sagittal plane.
 typedef struct {float t,width,depth,front;} Section;
 static float sq(float x){return x*x;}
-static void sweep(Rig *r,Vec from,Vec to,const Section *sections,int count,
-                  float width,U32 color,int material,int sides){
+static void surface(Rig *r,Vec from,Vec to,const Section *sections,int count,
+                  float width,U32 color,int material,int sides,const float *pad){
     Vec axis=sub(to,from);
     Vec dir=unit(axis);
     // Project the lateral axis onto the joint plane. A seated thigh can be
@@ -40,7 +40,18 @@ static void sweep(Rig *r,Vec from,Vec to,const Section *sections,int count,
                 slope+=.2f*fold/s.width;
             }
             Vec normal=sub(radial,mul(dir,slope));
-            Vertex p=sample(r,add(origin,mul(offset,width*(1+crease))),normal,u,material==RIB?s.t*.8f:s.t*length*2);
+            Vec point=add(origin,mul(offset,width*(1+crease)));
+            if(pad){
+                float y=point.y/width;
+                float mid=pad[1]*(.5f+.5f*cs)+pad[2]*(.5f-.5f*cs);
+                float local=mid+(pad[0]-mid)*clamp((.085f-y)/.13f,0,1)+
+                    (pad[3]-mid)*clamp((y-.089f)/.087f,0,1);
+                // Keep the outsole flat. The compressed welt spreads
+                // laterally and the leather follows the displaced ankle.
+                point.z-=local*clamp(s.t/.023f,0,1);
+                point.x+=.31f*local*cs*clamp(1-s.t/.060f,0,1);
+            }
+            Vertex p=sample(r,point,normal,u,material==RIB?s.t*.8f:s.t*length*2);
             if(material==NECK_MAP){p.u=cs;p.v=sn;p.bounce=s.t*1000;}
             if(k&&j){
                 emit(r,last,ring[j],p,color,material);
@@ -50,6 +61,10 @@ static void sweep(Rig *r,Vec from,Vec to,const Section *sections,int count,
             ring[j]=p;prev=p;
         }
     }
+}
+static void sweep(Rig *r,Vec from,Vec to,const Section *sections,int count,
+                  float width,U32 color,int material,int sides){
+    surface(r,from,to,sections,count,width,color,material,sides,NULL);
 }
 static void line(Rig *r,Vec a,Vec b,float radius,U32 color){
     rod(r,a,b,radius,radius*.83f,color,SOLID,5);
@@ -291,10 +306,10 @@ static void leg(Rig *r,const LegPose *pose,float width,U32 trousers,int sides){
     soleContact(&shoe,width);
     r=&shoe;
     Vec floor={0},up=vec(0,0,1);
-    sweep(r,floor,up,upper,COUNT(upper),width,0x513328,LEATHER,18);
-    sweep(r,floor,up,sole,COUNT(sole),width,0x251e1b,SOLID,18);
+    surface(r,floor,up,upper,COUNT(upper),width,0x513328,LEATHER,18,pose->cushion);
+    surface(r,floor,up,sole,COUNT(sole),width,0x251e1b,SOLID,18,pose->cushion);
     if(r->detail>0)for(int i=0;i<4;i++){
-        Vec lace=add(floor,vec(0,(.056f+.014f*i)*width,.105f-.008f*i));
+        Vec lace=add(floor,vec(0,(.056f+.014f*i)*width,.105f-.008f*i-.5f*(pose->cushion[1]+pose->cushion[2])));
         for(int j=-1;j<=1;j+=2)
             line(r,lace,add(lace,vec(j*.026f*width,.006f,-.017f)),.002f,0x997356);
     }
