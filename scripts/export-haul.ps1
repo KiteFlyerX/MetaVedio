@@ -24,6 +24,8 @@
     .\scripts\export-haul.ps1 -Torque -Current out\test-K -OutputFile out\Torque.html
 .EXAMPLE
     .\scripts\export-haul.ps1 -Muscle -Current out\test-L -OutputFile out\Muscle.html
+.EXAMPLE
+    .\scripts\export-haul.ps1 -Recovery -Current out\test-M -OutputFile out\Recovery.html
 #>
 [CmdletBinding()]
 param(
@@ -39,20 +41,23 @@ param(
     [switch]$Balance,
     [switch]$Torque,
     [switch]$Muscle,
+    [switch]$Recovery,
     [switch]$SkidReturn
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$modes = @($Team,$Slip,$Brace,$Skid,$SkidReturn,$Tandem,$Protect,$Contact,$Balance,$Torque,$Muscle)
+$modes = @($Team,$Slip,$Brace,$Skid,$SkidReturn,$Tandem,$Protect,$Contact,$Balance,$Torque,$Muscle,$Recovery)
 if (@($modes | Where-Object { $_.IsPresent }).Count -gt 1) { throw 'Select only one comparison.' }
 
 # Never embed an unchecked CSV cell in the page. The row index must be the
 # original frame index so missing rows cannot silently shift the graphs.
-function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States, [int]$WetSides=0, [switch]$Narrow, [int]$Cloth=0) {
+function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States, [int]$WetSides=0, [switch]$Narrow,
+                       [int]$Cloth=0, [int]$Action=0, [int]$Level=0, [int]$Wall=0) {
     $csv = Get-Item -LiteralPath $File
     if ($csv.Length -gt 1MB) { throw "Unexpected telemetry size: $File" }
     $lines = [IO.File]::ReadAllLines($csv.FullName)
     $header = if ($SkidReturn) { 'frame,mass,zhou,lin,base,state' }
+        elseif ($Recovery) { 'frame,event,level,wall,fx,fy,fz,heelL,insideL,outsideL,toesL,heelR,insideR,outsideR,toesR,kneeL,kneeR,armL,armR,stretchL,stretchR,torqueL,torqueR,steps,turn,normal,shear,x,y,speed,error,copX,copY,swing,kPaHeelL,kPaInsideL,kPaOutsideL,kPaToesL,kPaHeelR,kPaInsideR,kPaOutsideR,kPaToesR' }
         elseif ($Muscle) { 'frame,event,fx,fy,fz,pitch,roll,yaw,extensor,flexor,torque,hip,knee,step,drop,error,state' }
         elseif ($Torque) { 'frame,event,force,torque,chest,pelvis,partner,spinA,spinB,ground,error,stepA,stepB,thumb,index,middle,ring,little,palm,normal,other,state' }
         elseif ($Contact) { 'frame,shift0,shift1,pairBefore,pairAfter,selfBefore,selfAfter' }
@@ -79,7 +84,24 @@ function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States, [int]$
             throw "Invalid number or column count in row $i of $File"
         }
         $row = [int[]]($lines[$i] -split ',')
-        if ($Muscle) {
+        if ($Recovery) {
+            $support = ($row[7..14] | Measure-Object -Sum).Sum
+            if ($i -eq 1) { $resting = $support }
+            if ($row[0] -ne $i-1 -or $row[1] -ne $Action -or $row[2] -ne $Level -or $row[3] -ne $Wall -or
+                ($row[4..41] -gt 20000).Count -or ($row[4..41] -lt -20000).Count -or
+                ($row[7..20+34..41] -lt 0).Count -or ($row[34..41] -gt 1500).Count -or
+                $support -lt 30 -or $support -gt 2400 -or
+                $row[33] -lt 0 -or $row[33] -gt 2 -or
+                ($row[33] -eq 1 -and ($row[7..10+34..37] -ne 0).Count) -or
+                ($row[33] -eq 2 -and ($row[11..14+38..41] -ne 0).Count) -or
+                $row[23] -lt $stage -or $row[23] -gt $stage+1 -or $row[23] -gt 4 -or
+                $row[25] -lt 0 -or $row[25] -gt 1800*$Wall -or [math]::Abs($row[26]) -gt 1+.54*$row[25] -or
+                $row[29] -lt 0 -or $row[30] -lt 0 -or $row[30] -gt 100) {
+                throw "Invalid support or step in row $i of $File"
+            }
+            $stage = $row[23]
+            if ($row[25]) { $touched = 1 }
+        } elseif ($Muscle) {
             $force = [double]$row[2]*$row[2] + [double]$row[3]*$row[3]
             if ($row[0] -ne $i-1 -or $row[1] -ne $ExpectedMass -or
                 $row[2] -lt 0 -or $row[3] -gt 0 -or $force -gt 1361*1361 -or
@@ -217,6 +239,11 @@ function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States, [int]$
         '[' + ($row -join ',') + ']'
     }
     if ($States -and $stage -ne $States.Length) { throw "Incomplete grip sequence in $File" }
+    if ($Recovery -and ($Wall -ne $touched -or $row[33] -or $row[29] -or $row[25] -or
+        [math]::Abs($resting-$support) -gt 8 -or ($Level -eq 3 -and $stage -lt 2) -or
+        ($Level -eq 1 -and $stage -ne 0))) {
+        throw "Incomplete recovery in $File"
+    }
     if ($Narrow -and $touched -ne 7) { throw "Missing side step or contact in $File" }
     if ($Balance -and $Cloth -ne 2 -and (!$touched -or !$impulse -or !$slipDistance)) {
         throw "Incomplete palm contact in $File"
@@ -269,12 +296,37 @@ function Write-HaulVideo([IO.StreamWriter]$Writer, [string]$File, [int]$Frames) 
     } finally { $reader.Dispose() }
 }
 
-$page = if ($Muscle) { 'muscle.html' } else { 'haul.html' }
+$page = if ($Recovery) { 'recovery.html' } elseif ($Muscle) { 'muscle.html' } else { 'haul.html' }
 $template = [IO.File]::ReadAllText("$PSScriptRoot\..\docs\$page") -split '@@TAKES@@'
 if ($template.Length -ne 2) { throw "Expected a single data slot in $page" }
 $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputFile)
 if (Test-Path -LiteralPath $path) { throw "Output already exists: $path" }
-if ($Muscle) {
+if ($Recovery) {
+    $names = @('Step-push-light','Step-push-medium','Step-push',
+               'Step-pull-light','Step-pull-medium','Step-pull',
+               'Step-hit-light','Step-hit-medium','Step-hit','Step-wall','Step-hand')
+    $trials = @()
+    # The hand close-up is another camera on the same wall performance.
+    for ($i=0; $i -lt 10; $i++) {
+        $eventCode = [math]::Min(3,1+[math]::Floor($i/3))
+        $effort = if ($i -eq 9) { 3 } else { 1+$i%3 }
+        $trial = @(Read-HaulData (Join-Path $Current ($names[$i]+'.csv')) -Action $eventCode -Level $effort -Wall ([int]($i -eq 9)))
+        if ($i -and $trial.Count -ne $trials[0].Count) { throw 'Unequal recovery take lengths.' }
+        $trials += ,$trial
+    }
+    $haul = $trials[0]
+    $over = $trials[1]
+    for ($i=0; $i -lt $haul.Count; $i++) {
+        $a = $trials[8][$i].Split(',')
+        $b = $trials[9][$i].Split(',')
+        if (($a[4..6] -join ',') -cne ($b[4..6] -join ',')) {
+            throw "Different incoming collision force at frame $i"
+        }
+    }
+    $counts = @($haul.Count)*$names.Count
+    $tail = ''
+    for ($i=2; $i -lt $trials.Count; $i++) { $tail += ',[' + ($trials[$i] -join ',') + ']' }
+} elseif ($Muscle) {
     $names = @('Muscle-react','Muscle-ready','Muscle-react-angle','Muscle-ready-angle')
     $haul = @(Read-HaulData (Join-Path $Current 'Muscle-react.csv') 4 (0..6))
     $over = @(Read-HaulData (Join-Path $Current 'Muscle-ready.csv') 5 (0..6))

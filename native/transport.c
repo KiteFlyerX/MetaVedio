@@ -987,11 +987,14 @@ static BOOL recoveryReadings(const Project *p,const WCHAR *path){
 }
 BOOL recoveryFilm(Surface *s,BOOL stills){
     static Project p;
-    static const WCHAR *const names[]={L"Step-push-light",L"Step-push",L"Step-pull-light",
-        L"Step-pull",L"Step-hit-light",L"Step-hit",L"Step-wall"};
+    static const WCHAR *const names[]={
+        L"Step-push-light",L"Step-push-medium",L"Step-push",
+        L"Step-pull-light",L"Step-pull-medium",L"Step-pull",
+        L"Step-hit-light",L"Step-hit-medium",L"Step-hit",L"Step-wall"};
     for(int i=0;i<COUNT(names);i++){
         BOOL wall=i==COUNT(names)-1;
-        if(stills&&!(i&1)&&!wall)continue;
+        int level=wall?3:1+i%3;
+        if(stills&&level!=3)continue;
         if(!braceScene(&p))return FALSE;
         p.obj[1].base.position.y=p.obj[0].base.position.y+.67f;
         p.cam[0]=(Camera){.eye={2.76f,1.96f,1.38f},.yaw=126,.pitch=-7,.fov=36};
@@ -1000,9 +1003,9 @@ BOOL recoveryFilm(Surface *s,BOOL stills){
         lstrcpyW(p.drama.direction,L"同一工坊内，林舟应对轻重不同的推拉和偏撞，重新站稳。");
         lstrcpyW(p.drama.roles[1].goal,L"配合动作，及时放开对方的衣袖，给他留下恢复平衡的空间。");
         if((!i||wall)&&!saveProject(wall?L"Step-panel.ehp":L"Step-stage.ehp",&p))return FALSE;
-        int event=wall?OFF_AXIS_HIT:PARTNER_PUSH+i/2;
+        int event=wall?OFF_AXIS_HIT:PARTNER_PUSH+i/3;
         WCHAR msg[192]={0},file[64],path[76];
-        if(!planEffort(&p,0,0,0,TRUE,event,1,wall||(i&1)?3:1,msg)){logLine(msg);return FALSE;}
+        if(!planEffort(&p,0,0,0,TRUE,event,1,level,msg)){logLine(msg);return FALSE;}
         const Brace *pair=&p.routes[2].brace;
         const struct Recovery *end=&exchangeAt(pair,3.4f)->balance;
         if(wall!=!!end->release)return FALSE;
