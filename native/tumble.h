@@ -27,7 +27,6 @@ typedef struct {
     int contacts,blocks;
 } DropSample;
 
-typedef struct { int direction,level; } DropCue;
 typedef struct { Vec centre,half;float c,s; } SolidBox;
 typedef struct {
     float height,width,friction;
@@ -37,4 +36,18 @@ typedef struct {
 } DropScene;
 // Owned by the single-threaded sampling cache. Only valid until next query.
 const DropSample *dropAt(const DropScene *scene,int tick);
+typedef struct {
+    DropScene scene;
+    DropSample snapshot;
+    const DropSample *sample;
+    Vec origin;
+    float c,s;
+    int active[D_COUNT],count;
+} DropMap;
+void deformDrop(const DropMap *map,Vec *point,Vec *normal);
+const Beat *lastDrop(const Project *p,int actor,int frame);
+const DropSample *dropPose(const Project *p,int i,const Beat *b,int frame,DropMap *map);
+BOOL validDrop(const Project *p,int j,int index);
+BOOL planDrop(Project *p,int i,int first,int direction,int level);
+BOOL volumeDropTests(void);
 BOOL dropTests(void);

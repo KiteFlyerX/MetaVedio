@@ -151,12 +151,13 @@ static void reflex(Body *b,const Axes *a,float protect){
 
 // Resolve contacts concurrently with bone lengths. Project tangential
 // displacement using the same correction budget as the normal impulse.
-static void environment(Node *n,const DropScene *s){
+static void environment(Node *n,const DropScene *s,float indent){
+    float radius=n->radius-indent;
     n->count=1;
-    n->touch[0]=(Plane){{0,0,1},n->radius,0,0};
+    n->touch[0]=(Plane){{0,0,1},radius,0,0};
     for(int i=0;i<s->count&&n->count<COUNT(n->touch);i++){
         Plane plane;
-        if(sweep(s->box+i,n->old,n->p,n->radius+.012f,&plane)){
+        if(sweep(s->box+i,n->old,n->p,radius+.012f,&plane)){
             plane.level-=.012f;
             n->touch[n->count++]=plane;
         }
@@ -278,7 +279,7 @@ static void step(Body *b,const DropScene *s,DropSample *f,int tick){
         n->old=n->p;
         n->v.z-=9.81f*DT;
         n->p=add(n->old,mul(n->v,DT*.9993f));
-        environment(n,s);
+        environment(n,s,f->pad[i].skin);
     }
     for(int pass=0;pass<12;pass++){
         for(int j=0;j<b->count;j++){
@@ -340,7 +341,7 @@ BOOL dropTests(void){
             if(f->speed>speed)speed=f->speed;
             for(int j=0;j<D_COUNT;j++){
                 const Cushion *q=f->pad+j;
-                float gap=f->pos[j].z-q->radius;
+                float gap=f->pos[j].z-q->radius+(dropAt(&s,i-1)->pad[j].skin);
                 if(gap<min)min=gap;
                 if(q->skin>peak)peak=q->skin;
                 if(q->force>0)mask|=1<<j;
