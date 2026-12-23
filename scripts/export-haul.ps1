@@ -22,6 +22,8 @@
     .\scripts\export-haul.ps1 -Balance -Current out\test-J -OutputFile out\Balance.html
 .EXAMPLE
     .\scripts\export-haul.ps1 -Torque -Current out\test-K -OutputFile out\Torque.html
+.EXAMPLE
+    .\scripts\export-haul.ps1 -Muscle -Current out\test-L -OutputFile out\Muscle.html
 #>
 [CmdletBinding()]
 param(
@@ -36,11 +38,12 @@ param(
     [switch]$Contact,
     [switch]$Balance,
     [switch]$Torque,
+    [switch]$Muscle,
     [switch]$SkidReturn
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$modes = @($Team,$Slip,$Brace,$Skid,$SkidReturn,$Tandem,$Protect,$Contact,$Balance,$Torque)
+$modes = @($Team,$Slip,$Brace,$Skid,$SkidReturn,$Tandem,$Protect,$Contact,$Balance,$Torque,$Muscle)
 if (@($modes | Where-Object { $_.IsPresent }).Count -gt 1) { throw 'Select only one comparison.' }
 
 # Never embed an unchecked CSV cell in the page. The row index must be the
@@ -50,6 +53,7 @@ function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States, [int]$
     if ($csv.Length -gt 1MB) { throw "Unexpected telemetry size: $File" }
     $lines = [IO.File]::ReadAllLines($csv.FullName)
     $header = if ($SkidReturn) { 'frame,mass,zhou,lin,base,state' }
+        elseif ($Muscle) { 'frame,event,fx,fy,fz,pitch,roll,yaw,extensor,flexor,torque,hip,knee,step,drop,error,state' }
         elseif ($Torque) { 'frame,event,force,torque,chest,pelvis,partner,spinA,spinB,ground,error,stepA,stepB,thumb,index,middle,ring,little,palm,normal,other,state' }
         elseif ($Contact) { 'frame,shift0,shift1,pairBefore,pairAfter,selfBefore,selfAfter' }
         elseif ($Balance) { 'frame,cloth,normal,shear,indent,palm,slip,impulse,travel,drop,give,step,state' }
@@ -75,7 +79,21 @@ function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States, [int]$
             throw "Invalid number or column count in row $i of $File"
         }
         $row = [int[]]($lines[$i] -split ',')
-        if ($Torque) {
+        if ($Muscle) {
+            $force = [double]$row[2]*$row[2] + [double]$row[3]*$row[3]
+            if ($row[0] -ne $i-1 -or $row[1] -ne $ExpectedMass -or
+                $row[2] -lt 0 -or $row[3] -gt 0 -or $force -gt 1361*1361 -or
+                [math]::Abs([double]$row[4]) -gt 1+.55*[math]::Sqrt($force) -or
+                ($row[16] -ne 3 -and ($force -or $row[4])) -or
+                ($row[5..7] -lt -900).Count -or ($row[5..7] -gt 900).Count -or
+                ($row[8,9,11,12] -lt 0).Count -or ($row[8,9,11,12] -gt 1000).Count -or
+                [math]::Abs([double]$row[10]) -gt 820 -or
+                $row[13] -lt 0 -or $row[13] -gt 232 -or $row[14] -lt -5 -or $row[14] -gt 200 -or
+                $row[15] -lt $touched -or $row[15] -gt 100) {
+                throw "Invalid push or motor reading in row $i of $File"
+            }
+            $touched = $row[15]
+        } elseif ($Torque) {
             $sum = 0.0
             foreach ($k in 13..18) {
                 if ($row[$k] -lt 0 -or $row[$k] -gt 1020) { throw "Invalid pad in row $i of $File" }
@@ -251,11 +269,34 @@ function Write-HaulVideo([IO.StreamWriter]$Writer, [string]$File, [int]$Frames) 
     } finally { $reader.Dispose() }
 }
 
-$template = [IO.File]::ReadAllText("$PSScriptRoot\..\docs\haul.html") -split '@@TAKES@@'
-if ($template.Length -ne 2) { throw 'Expected a single data slot in haul.html' }
+$page = if ($Muscle) { 'muscle.html' } else { 'haul.html' }
+$template = [IO.File]::ReadAllText("$PSScriptRoot\..\docs\$page") -split '@@TAKES@@'
+if ($template.Length -ne 2) { throw "Expected a single data slot in $page" }
 $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputFile)
 if (Test-Path -LiteralPath $path) { throw "Output already exists: $path" }
-if ($Torque) {
+if ($Muscle) {
+    $names = @('Muscle-react','Muscle-ready','Muscle-react-angle','Muscle-ready-angle')
+    $haul = @(Read-HaulData (Join-Path $Current 'Muscle-react.csv') 4 (0..6))
+    $over = @(Read-HaulData (Join-Path $Current 'Muscle-ready.csv') 5 (0..6))
+    if ($haul.Count -ne $over.Count) { throw 'Expected equal duration push takes.' }
+    $prepared = $responded = $loaded = $false
+    for ($i=0; $i -lt $haul.Count; $i++) {
+        $a = [int[]]($haul[$i].Trim('[]') -split ',')
+        $b = [int[]]($over[$i].Trim('[]') -split ',')
+        if (($a[2,3,4,16] -join ',') -cne ($b[2,3,4,16] -join ',')) {
+            throw "Push force or contact time differs at frame $i"
+        }
+        if ($a[16] -lt 3) {
+            if ($a[8] -or $a[9] -or $b[8] -ne $b[9]) { throw "Unexpected activation at frame $i" }
+            if ($b[8] -gt 400) { $prepared = $true }
+        }
+        if ($a[3] -lt -1000) { $loaded = $true }
+        if ($loaded -and $a[9] -gt 0 -and $a[5] -gt 0) { $responded = $true }
+    }
+    if (!$prepared -or !$responded) { throw 'Missing preparation or response in push comparison.' }
+    $tail = ''
+    $counts = @($haul.Count,$over.Count,$haul.Count,$over.Count)
+} elseif ($Torque) {
     $names = @('Torque-push','Torque-pull','Torque-detail','Torque-hit','Torque-catch')
     $sequence = 0..6
     $haul = @(Read-HaulData (Join-Path $Current 'Torque-push.csv') 1 $sequence)

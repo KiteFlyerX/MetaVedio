@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+<title>同一记斜推 · 电子好莱坞</title>
+<style>
+:root{color-scheme:dark;--ink:#f1f3f4;--mute:#9aa7b0;--line:#30383e;--tile:#191f23;--a:#ffb86b;--b:#60e4c3}
+*{box-sizing:border-box}
+body{margin:0;background:#0e1215;color:var(--ink);font:14px/1.45 "Segoe UI","Microsoft YaHei UI",sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(96%,1520px,max(1020px,calc(355vh - 1280px)));margin:0 auto;padding:13px 0 22px}
+header,.tools,.rail,.views,.numbers,.title,.seg,.footer,nav,.readout,.info{display:flex;align-items:center;gap:10px}
+header,.rail,.tools,.footer,.numbers,.info{justify-content:space-between}
+header{margin-bottom:13px}
+h1{font-size:22px;letter-spacing:.5px;margin:0;font-weight:640}
+.title{gap:14px}
+.title:before{content:"";width:5px;height:26px;border-radius:2px;background:linear-gradient(var(--a) 47%,transparent 47%,transparent 53%,var(--b) 53%)}
+small,.footer,.info{color:var(--mute);font-size:12px}
+small{letter-spacing:.35px}
+button,select{color:#bdc8cf;background:transparent;font:inherit;font-size:13px;border:1px solid transparent;border-radius:5px;cursor:pointer;padding:5px 11px;white-space:nowrap}
+button:hover,select:hover{color:white;background:#293338}
+button:focus-visible,select:focus-visible,#chart:focus-visible{outline:2px solid #98d9ff;outline-offset:2px}
+.seg,select{background:var(--tile);border:1px solid var(--line);border-radius:7px}
+.seg{padding:3px;gap:1px}
+button[aria-pressed=true]{background:#374249;color:#fff}
+.views{gap:12px}
+article{background:var(--tile);width:calc(50% - 6px);border-radius:9px;overflow:hidden;position:relative;--tone:var(--a)}
+article+article{--tone:var(--b)}
+canvas{display:block;width:100%;height:auto}
+.tag{position:absolute;top:13px;left:13px;display:flex;align-items:center;gap:9px;background:#0e1215db;padding:5px 11px 5px 5px;border-radius:6px;font-size:14px;font-weight:600}
+.tag b{background:var(--tone);color:#11171b;font:bold 14px/22px "Segoe UI",sans-serif;width:23px;border-radius:3px;text-align:center}
+.numbers{gap:4px;padding:10px 14px}
+.numbers span{display:flex;align-items:baseline;gap:7px;color:var(--mute);font-size:12px}
+.numbers b{font-size:16px;font-weight:600;color:var(--ink)}
+.numbers span:first-child b{color:var(--tone)}
+.rail{padding:12px 0;gap:16px}
+nav{gap:6px}
+nav button{min-width:33px;padding:5px 9px;height:34px;border-color:var(--line);display:flex;align-items:center;justify-content:center}
+#play{background:var(--ink);color:#171d21;min-width:78px;font-weight:650;gap:7px}
+#play:before{content:"";border:6px solid transparent;border-left:9px solid currentColor;border-right:0}
+#play[data-running=true]:before{height:10px;width:3px;border-left:3px solid;border-right:3px solid;border-block:0}
+svg{display:block;width:14px;height:14px;fill:currentColor}
+time,#count{font:13px Consolas,monospace;white-space:nowrap}
+#count{min-width:98px}
+#count span{color:var(--mute)}
+#cues{display:flex;gap:4px;flex-wrap:wrap;justify-content:center}
+#cues button{padding:5px 10px;font-size:12px;border:1px solid var(--line);border-radius:14px}
+#cues button[aria-current=true]{border-color:#84959f;color:white;background:#283137}
+select{padding:6px 7px}
+.chartbox{background:var(--tile);border:1px solid var(--line);border-radius:9px;padding:10px 15px}
+#metrics{display:flex;flex-wrap:wrap;gap:3px}
+#metrics button{padding:4px 9px}
+.readout{font-weight:600;font-size:15px;gap:17px;white-space:nowrap}
+.readout span:first-child{color:var(--a)}
+.readout span+span{color:var(--b)}
+#chart{height:clamp(90px,14vh,166px);cursor:crosshair;touch-action:none;margin:6px 0 1px}
+.info{gap:15px;flex-wrap:wrap}
+#force{color:#dce5eb}
+.footer{gap:14px;padding:12px 2px 0}
+kbd{font:inherit;border:1px solid var(--line);padding:0 5px;border-radius:3px}
+#hint{min-width:0}
+#error{color:var(--a)}
+@media(max-width:1130px){
+ .numbers{padding:9px 12px}.numbers span{display:grid;gap:1px}.title small,.keys{display:none}
+ #cues button{padding-inline:7px}.rail,.tools{flex-wrap:wrap;gap:7px}
+ .tools{align-items:flex-start}#metrics button{padding:4px 6px}
+}
+@media(max-width:930px){
+ .rail #cues{width:100%;order:3;margin-top:3px}.numbers b{font-size:14px}
+ .tools{align-items:center}.info{gap:5px}.rail{gap:7px}
+}
+@media(max-width:680px){
+ main{padding-top:10px}.views{flex-direction:column;gap:8px}article{width:100%}
+ h1{font-size:17px}.title{gap:7px}.seg button{padding:4px 8px}
+ .tag{top:6px;left:6px;font-size:12px;padding:3px 6px 3px 3px}
+ .tag b{font-size:12px;line-height:18px;width:18px}
+ .numbers{padding:6px 9px}.numbers b{font-size:13px}#count{min-width:auto}
+ #count span,time{display:none}nav{gap:4px}.rail{padding:9px 0}
+ .chartbox{padding:8px}.footer{flex-wrap:wrap}#chart{height:118px}
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+ <div class="title"><h1>同一记斜推</h1><small>电子好莱坞　/　双人动作对照　·　24 fps</small></div>
+ <div class="seg" role="group" aria-label="同步切换机位">
+  <button id="wide" aria-pressed="true">全身</button><button id="close" aria-pressed="false">肩臂近景</button>
+ </div>
+</header>
+<section class="views" aria-label="同步画面">
+ <article><canvas width="960" height="540" aria-label="突然受力"></canvas>
+ <div class="tag"><b>A</b>突然受力</div><div class="numbers"></div></article>
+ <article><canvas width="960" height="540" aria-label="提前绷紧"></canvas>
+ <div class="tag"><b>B</b>提前绷紧</div><div class="numbers"></div></article>
+</section>
+<div class="rail">
+ <nav aria-label="回放">
+  <button id="prev" aria-label="前一帧"><svg viewBox="0 0 16 16"><path d="M1 2h2v12H1zM14 2v12L4 8z"/></svg></button>
+  <button id="play" title="从就位开始播放">回放</button>
+  <button id="next" aria-label="后一帧"><svg viewBox="0 0 16 16"><path d="M13 2h2v12h-2zM2 2v12l10-6z"/></svg></button>
+ </nav>
+ <div id="count"></div><time></time>
+ <div id="cues" role="group" aria-label="跳到动作节点"></div>
+ <select id="speed" aria-label="播放速度"><option value=".25">0.25 ×</option><option value=".5" selected>0.5 ×</option><option value="1">1.0 ×</option></select>
+</div>
+<section class="chartbox" aria-label="逐帧比较">
+ <div class="tools">
+  <div id="metrics" role="group" aria-label="曲线选择"></div>
+  <div class="readout"><span id="a"></span><span id="b"></span></div>
+ </div>
+ <canvas id="chart" role="slider" tabindex="0" aria-label="拖动查看数据和画面" aria-valuemin="0"></canvas>
+ <div class="info"><span id="hint"></span><span id="force"></span></div>
+</section>
+<div class="footer">
+ <span>橙色与青色曲线来自两次模拟。阴影标出施力时间，角度表示相对原姿势的胸廓旋转分量。</span>
+ <span class="keys"><kbd>空格</kbd> 播放 / 暂停　<kbd>←</kbd> <kbd>→</kbd> 逐帧　拖动曲线定位</span>
+</div>
+<div id="error" role="alert"></div>
+</main>
+@@TAKES@@
+<script>
+'use strict'
+const get = id=>document.getElementById(id)
+const [a,b] = JSON.parse(get('readings').textContent)
+const frames = [...document.querySelectorAll('script[type="application/octet-stream"]')]
+const photos = [...document.querySelectorAll('.views canvas')]
+const chart = get('chart'), speed = get('speed')
+const rate = 24, n = a.length, last = n-1
+const metrics = [
+  ['后仰','°','正值表示胸廓向后转。'],
+  ['侧倾','°','正值表示胸廓向演员右侧倾。'],
+  ['扭转','°','沿竖直轴旋转，从上方看逆时针为正。'],
+  ['伸肌','%','胸廓伸肌激活量。留意 B 在接触前就开始发力。'],
+  ['屈肌','%','胸廓屈肌激活量。观察 A 受力后的延迟响应。'],
+  ['主动力矩',' N·m','胸廓前后方向的肌肉力矩，负值抵抗后仰。'],
+  ['髋部','%','骨盆姿态控制各方向中最高的肌肉激活量。'],
+  ['支撑膝','%','留在原地的支撑腿膝部最高激活量。'],
+  ['后撤',' mm','补步脚相对原站位的后撤距离。'],
+  ['下沉',' mm','姿态控制给出的骨盆下沉量。']
+]
+const value = (r,k)=>r[k]/(k<13?10:1)
+const format = (r,k)=>value(r,k).toFixed(k<13?1:0)+metrics[k-5][1]
+const peak = (rows,k)=>rows.reduce((m,r)=>r[k]>m[k]?r:m)[0]
+const onset = a.findIndex(r=>r[16]===3)
+const end = a.findIndex(r=>r[16]===4)
+const cues = [
+  ['就位',a.findIndex(r=>r[16]===1),5],
+  ['预先绷紧',onset-1,8], ['接触',onset,8],
+  ['屈肌响应',a.findIndex(r=>r[9]>0),9],
+  ['开始补步',a.findIndex(r=>r[13]>0),13], ['后仰峰值',peak(a,5),5],
+  ['回正',a.findIndex(r=>r[16]===6),5]
+]
+let k = 5, camera = 0, frame = -1, target = peak(a,k), shown = -1
+let running = false, epoch = 0, start = 0, pending = false, preview = true
+const colors = ['#ffb86b','#60e4c3']
+function button(id,text,fn){
+  const el = document.createElement('button')
+  el.type='button'
+  el.textContent=text
+  el.onclick=fn
+  get(id).append(el)
+  return el
+}
+const stats = [...document.querySelectorAll('.numbers')].map(parent=>[5,6,7,13].map(j=>{
+  const item=document.createElement('span'), number=document.createElement('b')
+  item.textContent=metrics[j-5][0]
+  item.append(number)
+  parent.append(item)
+  return (r)=>{number.textContent=format(r,j)}
+}))
+const buttons=metrics.map(([label],i)=>button('metrics',label,()=>{
+  k=i+5
+  if(frame>=0)render()
+}))
+const marks=cues.map(([label,pos,col])=>{
+  const el=button('cues',label,()=>{k=col;seek(pos)})
+  el.title='第 '+pos+' 帧'
+  return el
+})
+const pad = f=>String(f).padStart(3,'0')
+chart.setAttribute('aria-valuemax',last)
+const left=44, right=12
+function plot(){
+  if(frame<0)return
+  const width=chart.clientWidth, height=chart.clientHeight, ratio=window.devicePixelRatio||1
+  chart.width=Math.round(width*ratio)
+  chart.height=Math.round(height*ratio)
+  const c=chart.getContext('2d')
+  c.scale(ratio,ratio)
+  const data=[a,b].map(rows=>rows.map(r=>value(r,k)))
+  const top=10, bottom=height-21
+  const lower=Math.floor(Math.min(0,...data[0],...data[1])), upper=Math.ceil(Math.max(0,...data[0],...data[1]))
+  const x=f=>left+f/last*(width-left-right)
+  const y=v=>top+(upper-v)/Math.max(.01,upper-lower)*(bottom-top)
+  function line(x0,y0,x1,y1,color){
+    c.beginPath()
+    c.strokeStyle=color
+    c.moveTo(x0,y0)
+    c.lineTo(x1,y1)
+    c.stroke()
+  }
+  c.fillStyle='#ffffff0c'
+  c.fillRect(x(onset),top,x(end)-x(onset),bottom-top)
+  c.font='11px "Segoe UI",sans-serif'
+  c.textBaseline='middle'
+  c.lineWidth=1
+  c.fillStyle='#a4b0ba'
+  c.textAlign='right'
+  for(const num of [upper,lower]){
+    c.fillText(num,left-10,y(num))
+    line(left,y(num),x(last),y(num),'#30383e')
+  }
+  if(upper>0&&lower<0)line(left,y(0),x(last),y(0),'#45515b')
+  c.textAlign='center'
+  for(let f=0;f<n;f+=rate){
+    line(x(f),top,x(f),bottom,'#30383e')
+    c.fillText(f/rate+' s',x(f),height-7)
+  }
+  c.lineWidth=2.2
+  c.lineJoin='round'
+  data.forEach((series,i)=>{
+    c.beginPath()
+    c.strokeStyle=colors[i]
+    series.forEach((v,f)=>c.lineTo(x(f),y(v)))
+    c.stroke()
+  })
+  c.lineWidth=1
+  line(x(frame),0,x(frame),bottom+4,'#eef2f6')
+  data.forEach((series,i)=>{
+    c.fillStyle=colors[i]
+    c.strokeStyle='#0d1316'
+    c.beginPath()
+    c.arc(x(frame),y(series[frame]),4.5,0,2*Math.PI)
+    c.fill()
+    c.stroke()
+  })
+}
+function render(){
+  const r=a[frame], s=b[frame]
+  stats[0].forEach(update=>update(r))
+  stats[1].forEach(update=>update(s))
+  get('a').textContent='A  '+format(r,k)
+  get('b').textContent='B  '+format(s,k)
+  get('hint').textContent=metrics[k-5][2]
+  get('count').innerHTML=pad(frame)+' <span>/ '+pad(last)+' 帧</span>'
+  document.querySelector('time').textContent=(frame/rate).toFixed(2)+' s'
+  get('force').textContent='两组推力相同　右向 '+(r[2]/10).toFixed(1)+'　后向 '+(-r[3]/10).toFixed(1)+'　上向 '+(r[4]/10).toFixed(1)+' N'
+  chart.setAttribute('aria-valuenow',frame)
+  chart.setAttribute('aria-valuetext','第 '+frame+' 帧')
+  buttons.forEach((el,i)=>el.setAttribute('aria-pressed',i+5===k))
+  marks.forEach((el,i)=>el.setAttribute('aria-current',frame===cues[i][1]))
+  get('wide').setAttribute('aria-pressed',shown===0)
+  get('close').setAttribute('aria-pressed',shown===1)
+  plot()
+}
+// Decode exactly one pair at a time. A late seek supersedes any pending
+// images. Publish both cameras and all measurements in the same paint.
+async function show(){
+  if(pending)return
+  pending=true
+  try{
+    while(target!==frame||shown!==camera){
+      const take=camera, f=target
+      const pair=await Promise.all([0,1].map(async i=>{
+        const image=new Image()
+        image.src='data:image/jpeg;base64,'+frames[(2*take+i)*n+f].textContent
+        await image.decode()
+        return image
+      }))
+      if(camera!==take||(!running&&f!==target))continue
+      photos.forEach((canvas,i)=>canvas.getContext('2d').drawImage(pair[i],0,0))
+      frame=f
+      shown=take
+      render()
+    }
+  }catch(e){
+    pause()
+    get('error').textContent='无法解码配对画面，请检查导出文件。'
+  }finally{pending=false}
+}
+function pause(){
+  running=false
+  get('play').textContent=target===last?'重播':'播放'
+  get('play').title=target===last?'从片头开始播放':'从当前帧播放'
+  get('play').dataset.running='false'
+  cancelAnimationFrame(tickId)
+}
+function seek(f){
+  preview=false
+  target=Math.max(0,Math.min(last,Math.round(f)))
+  pause()
+  if(target===frame&&camera===shown)render()
+  show()
+}
+let tickId=0
+function tick(now){
+  if(!running)return
+  target=Math.min(last,start+Math.floor(Math.max(now-epoch,0)*rate*Number(speed.value)/1000))
+  show()
+  if(target===last)pause()
+  else tickId=requestAnimationFrame(tick)
+}
+function play(){
+  if(running){seek(Math.max(frame,0));return}
+  start=preview?cues[0][1]:target===last?0:target
+  preview=false
+  epoch=performance.now()
+  running=true
+  get('play').textContent='暂停'
+  get('play').title='暂停回放'
+  get('play').dataset.running='true'
+  tick(epoch)
+}
+get('play').onclick=play
+get('prev').onclick=()=>seek(target-1)
+get('next').onclick=()=>seek(target+1)
+get('wide').onclick=()=>{camera=0;show()}
+get('close').onclick=()=>{camera=1;show()}
+speed.onchange=()=>{epoch=performance.now();start=target;speed.blur()}
+function drag(e){
+  const w=chart.getBoundingClientRect()
+  seek((e.clientX-w.x-left)/(w.width-left-right)*last)
+}
+chart.onpointerdown=e=>{chart.setPointerCapture(e.pointerId);drag(e)}
+chart.onpointermove=e=>{if(chart.hasPointerCapture(e.pointerId))drag(e)}
+document.addEventListener('keydown',e=>{
+  if(e.target===speed||e.ctrlKey||e.altKey||e.metaKey)return
+  if(e.code==='Space'){if(!e.repeat)play()}
+  else if(e.key==='ArrowRight')seek(target+1)
+  else if(e.key==='ArrowLeft')seek(target-1)
+  else if(e.key==='Home')seek(0)
+  else if(e.key==='End')seek(last)
+  else return
+  e.preventDefault()
+})
+window.addEventListener('resize',plot)
+if(frames.length===4*n&&n===b.length)show()
+else get('error').textContent='画面与记录的帧数不匹配。'
+</script>
+</body>
+</html>
