@@ -165,6 +165,18 @@ footer{border-top:1px solid var(--line);margin-top:10px;padding-top:9px}
 .tandem #readout div{padding-left:clamp(5px,1vw,12px)}
 .tandem #readout strong{font-size:clamp(15px,1.5vw,21px)}
 #legend button[data-graph]{color:var(--mint);padding:4px 8px;border:1px solid var(--line);border-radius:5px;background:transparent}
+.torque #readout div{gap:4px;padding-left:clamp(5px,.7vw,12px)}
+.torque #readout strong{color:var(--trace,var(--mint))}
+.torque #legend .row:first-child{flex-wrap:wrap}
+@media(min-width:761px){
+ .torque #readout{grid-template-columns:.8fr repeat(6,1fr)}
+}
+@media(max-width:1090px){
+ .torque #readout div{flex-wrap:wrap}
+ .torque #readout div small:first-child{width:100%}
+ .torque #readout strong{font-size:14px}
+ .torque #legend{gap:2px 14px}
+}
 .tandem #force{color:var(--mint)}
 .tandem #height{color:var(--amber)}
 .tandem .camera:not(.hero) span{top:4px;left:4px;padding:1px 6px 1px 2px;gap:4px;font-size:11px}
@@ -254,12 +266,12 @@ const frameLabel=frame=>String(frame).padStart(3,'0')+' 帧'
 
 function start() {
   const [haul,over,dry,mode,late]=JSON.parse(el('readings').textContent)
-  const sequence=mode==='sequence', contact=mode==='contact', balance=mode==='balance'
-  const protect=mode==='protect', tandem=mode==='tandem', skid=mode==='skid', slip=!!dry&&!balance&&!skid&&!tandem&&!protect
+  const torque=mode==='torque', sequence=mode==='sequence', contact=mode==='contact', balance=mode==='balance'
+  const protect=mode==='protect', tandem=mode==='tandem', skid=mode==='skid', slip=!!dry&&!torque&&!balance&&!skid&&!tandem&&!protect
   const brace=mode==='brace', paired=!protect&&haul[0].length===8, team=paired&&!brace
   const images=all('script[type="application/octet-stream"]')
   const raw=contact?haul.map(([f,,,pair,,self])=>[f,0,0,pair,pair,self,self]):null
-  const tracks=balance?[haul,haul,over,over,dry]:contact?[haul,raw,haul,over]:protect?[haul,haul,over,dry]:tandem?[haul,over,dry,late]:sequence?[haul]:skid?[haul,haul,over,dry,late]:slip?[haul,haul,over,dry]:[haul,haul,over]
+  const tracks=torque?[haul,over,over,dry,late]:balance?[haul,haul,over,over,dry]:contact?[haul,raw,haul,over]:protect?[haul,haul,over,dry]:tandem?[haul,over,dry,late]:sequence?[haul]:skid?[haul,haul,over,dry,late]:slip?[haul,haul,over,dry]:[haul,haul,over]
   const offsets=[]
   let count=0
   for(const track of tracks) {offsets.push(count);count+=track.length}
@@ -319,21 +331,25 @@ function start() {
     document.querySelector('footer span:last-child').textContent='承重只计双手对木箱的竖向作用力，数据来自模拟。'
   }
   let metric=0
-  const measures=['摩擦力','累计滑距','压缩回弹','前移量','下沉量']
+  const measures=torque?['转身','指力','角动量','补步']:['摩擦力','累计滑距','压缩回弹','前移量','下沉量']
   const balanceColumns=[2,3,4,5,6,7], postureColumns=[8,9,10,11,6,7]
   const captions=['','','按压力','摩擦力','袖面压入','掌心压缩','累计滑距','水平冲量','林舟前移','林舟下沉','林夏下沉','林夏撤步']
   const units=['','','N','N','mm','mm','mm','N·s','mm','mm','mm','mm']
   const reading=(value,col)=>[4,5,7].includes(col)?(value/10).toFixed(1):String(value)
-  if(skid||balance){
+  const exchangeLabels=['','','推拉力','力矩','胸廓','骨盆','同伴胸廓','林舟','林夏','地面','最大残差','林舟迈步','林夏迈步','拇指','食指','中指','无名指','小指','掌根','左手压力','右手压力']
+  const exchangeUnits=['','','N','N·m','°','°','°','N·m·s','N·m·s','N·m·s','μN·m·s','mm','mm',...Array(8).fill('N')]
+  const exchangeRead=(row,col)=>col<7||col>=13?(row[col]/10).toFixed(1):col<10?(row[col]/1000).toFixed(3):String(row[col])
+  const exchangeCols=[[4,5,6,2,3,11],[13,14,15,16,17,18],[7,8,9,10,3,2],[11,12,19,20,2,3]]
+  if(skid||balance||torque){
     document.body.classList.add('team','skid')
-    const heading=balance?'搀扶时的摩擦与平衡':'搬运打滑'
+    const heading=torque?'推拉、碰撞与搀扶':balance?'搀扶时的摩擦与平衡':'搬运打滑'
     document.title=heading+' · 林舟与林夏'
     document.querySelector('h1').textContent=heading
-    document.querySelector('header small').firstChild.textContent=balance?'林舟 · 林夏':'林舟 · 林夏　/　20 kg'
+    document.querySelector('header small').firstChild.textContent=balance||torque?'林舟 · 林夏':'林舟 · 林夏　/　20 kg'
     const stage=el('stage')
-    stage.setAttribute('aria-label',balance?'普通袖料与光滑袖料的全身和手部近景，以及自行站稳对照':'滑步后四种接应条件与上臂接触近景')
+    stage.setAttribute('aria-label',torque?'推肩、拉袖、拉袖近景、偏撞接应和居中搀扶':balance?'普通袖料与光滑袖料的全身和手部近景，以及自行站稳对照':'滑步后四种接应条件与上臂接触近景')
     while(stage.children.length<tracks.length)stage.append(stage.lastElementChild.cloneNode(true))
-    const titles=balance?['普通袖料 · 全身','普通袖料 · 近景','光滑袖料 · 近景','光滑袖料 · 全身','自行站稳']:['接应成功','扶臂近景','无人接应','把手湿滑','距离过远']
+    const titles=torque?['推肩后撤','抓袖牵拉','牵拉 · 手部','偏撞接应','居中搀扶']:balance?['普通袖料 · 全身','普通袖料 · 近景','光滑袖料 · 近景','光滑袖料 · 全身','自行站稳']:['接应成功','扶臂近景','无人接应','把手湿滑','距离过远']
     all('.camera').forEach((camera,i)=>{
       const key='ABCDE'[i]
       camera.setAttribute('aria-keyshortcuts',key)
@@ -355,13 +371,14 @@ function start() {
     document.querySelector('#plot svg').setAttribute('aria-label','实线为左手承重，虚线为右手承重')
     el('track').setAttribute('aria-label','拖动定位左右手承重变化')
     document.querySelector('footer .wide').textContent='空格播放或暂停　← → 逐帧　A – E 切换画面'
-    if(balance){
+    if(balance||torque){
+      if(torque)document.body.classList.add('torque')
       const toggle=document.createElement('button')
-      toggle.dataset.graph='balance'
+      toggle.dataset.graph=mode
       toggle.onclick=()=>{metric=(metric+1)%measures.length;plot();paint()}
       document.querySelector('#legend small').replaceWith(toggle)
-      el('track').setAttribute('aria-label','定位搀扶、滑动和撤步时刻')
-      document.querySelector('footer span:last-child').textContent='数字跟随主画面。摩擦力向上为正，冲量为双手合计，均为模拟值。'
+      el('track').setAttribute('aria-label',torque?'定位推拉、接撞和补步时刻':'定位搀扶、滑动和撤步时刻')
+      document.querySelector('footer span:last-child').textContent=torque?'数据为模拟值，点曲线标题可切换。推为正，拉为负。指力取林夏左手。':'数字跟随主画面。摩擦力向上为正，冲量为双手合计，均为模拟值。'
     }else document.querySelector('footer span:last-child').textContent='曲线跟随主画面。滑距为鞋底累计前滑量，力为模拟值。短片结束后定格。'
   }
   if (slip||paired) {
@@ -422,7 +439,7 @@ function start() {
   const heightMax=Math.max(...haul.map(row=>row[3]))
   const hold=haul.findIndex(row=>row[3]===heightMax)
   const land=haul.findIndex(row=>row[0]>mid&&row[4]>0&&row[3]<=0)
-  const locate=(rows,state)=>rows.findIndex(row=>row[balance?12:tandem?10:sequence?5:skid?8:paired||protect?7:6]===state)
+  const locate=(rows,state)=>rows.findIndex(row=>row[torque?21:balance?12:tandem?10:sequence?5:skid?8:paired||protect?7:6]===state)
   const release=locate(haul,5)
   const eventRows=team?haul.filter(row=>row[7]===5):[]
   const leastForce=team?eventRows.reduce((a,b)=>b[3]<a[3]?b:a)[0]:0
@@ -431,6 +448,8 @@ function start() {
   let target=brace?peak(haul,1)[0]:team?tilt:slip?Math.max(0,release+5):hold
   if(skid||contact)target=peak(haul,3)[0]
   if(balance)target=peak(haul,4)[0]
+  const magnitudePeak=(rows,col)=>rows.reduce((a,b)=>Math.abs(a[col])>=Math.abs(b[col])?a:b)
+  if(torque)target=magnitudePeak(haul,4)[0]
   if(sequence)target=locate(haul,7)+31
   if(tandem)target=peak(haul,9)[0]
   if(protect)target=peak(haul,5)[0]
@@ -461,6 +480,48 @@ function start() {
   // Both traces share the same time and value scales. A short trace
   // ends at its last sample even when the corresponding view holds still.
   function plot() {
+    if(torque){
+      const cols=exchangeCols[metric], rows=tracks[main]
+      const toggle=document.querySelector('[data-graph="torque"]')
+      toggle.textContent=measures[metric]+' ⇄'
+      toggle.title='切换到'+measures[(metric+1)%measures.length]
+      all('#readout div').forEach((cell,i)=>{
+        cell.firstElementChild.textContent=exchangeLabels[cols[i]]
+        cell.lastElementChild.textContent=exchangeUnits[cols[i]]
+      })
+      const traces=metric===1?cols.slice(0,5):cols.slice(0,2)
+      const values=rows.flatMap(row=>traces.map(col=>row[col]))
+      const lo=Math.min(0,...values),hi=Math.max(1,...values)
+      const chart=document.querySelector('#plot svg')
+      const colors=['var(--mint)','var(--amber)','#90bcff','#e9a1e5','#d6e686']
+      const cells=all('#readout div')
+      cells.forEach((cell,i)=>cell.style.setProperty('--trace',i<traces.length?colors[i]:'var(--ink)'))
+      chart.querySelectorAll('.finger').forEach(line=>line.remove())
+      if(lo<0){
+        const zero=document.createElementNS(chart.namespaceURI,'line')
+        const y=String(61+56*lo/(hi-lo))
+        for(const [key,value] of Object.entries({x1:0,x2:1000,y1:y,y2:y,stroke:'#597072',class:'finger'}))
+          zero.setAttribute(key,value)
+        chart.prepend(zero)
+      }
+      for(const [i,col] of traces.entries()){
+        const points=rows.map(row=>1000*percent(row[0])+','+(61-56*(row[col]-lo)/(hi-lo)))
+        const line=i<2?el(i?'over':'normal'):document.createElementNS(chart.namespaceURI,'polyline')
+        if(i>=2){
+          line.setAttribute('class','finger')
+          line.style.stroke=colors[i]
+          chart.append(line)
+        }
+        line.setAttribute('points',points.join(' '))
+        if(i<2)all('.peak')[i].textContent=(i?'┄ ':'━ ')+exchangeLabels[col]+' '+exchangeRead(magnitudePeak(rows,col),col)+' '+exchangeUnits[col]
+      }
+      if(metric===1){
+        all('.peak')[0].textContent='五指曲线与上方读数同色'
+        all('.peak')[1].textContent='掌根单列'
+      }
+      chart.setAttribute('aria-label',measures[metric]+'，'+traces.map(col=>exchangeLabels[col]).join('、'))
+      return
+    }
     if(balance){
       const current=tracks[main]
       const views=[
@@ -547,7 +608,12 @@ function start() {
       all('.peak')[i].textContent=(i===0?'━ ':'┄ ')+value
     }
   }
-  const cues=balance?[
+  const cues=torque?[
+    ['推肩',peak(haul)[0],0,0],['转身',magnitudePeak(haul,4)[0],0,0],
+    ['指力',peak(over,19)[0],2,1],['牵拉',magnitudePeak(over,2)[0],1,0],
+    ['补步',magnitudePeak(over,11)[0],1,3],['偏撞',magnitudePeak(dry,7)[0],3,2],
+    ['搀扶',peak(late)[0],4,3],['站稳',locate(dry,6),3,0]
+  ]:balance?[
     ['失衡',locate(haul,2),0],['触碰',locate(haul,4),1],['压入',peak(haul,4)[0],1],
     ['滑动',peak(haul,9)[0],2],['撤步',peak(haul,11)[0],3],['松手',locate(haul,5),1],
     ['独自',peak(dry,8)[0],4],['站稳',locate(haul,7),0]
@@ -585,12 +651,13 @@ function start() {
     ['退开',locate(haul,7),0],['询问',locate(haul,8)+20,0],
     ['补握',peak(over,4)[0],2],['送达',dry.findIndex(row=>row[6]===9&&row[3]===dry[0][3]),3]
   ]:[['起箱',lift,0],['绕行',mid,1],['落台',land,0],['超重峰值',peak(over)[0],2]]
-  for (const [title,frame,shot] of cues) {
+  for (const [title,frame,shot,graph] of cues) {
     if (frame<0) continue
     const button=document.createElement('button')
     button.textContent=title
     button.title='ABCDE'[shot]+' · '+frameLabel(frame)
     button.onclick=()=>{
+      if(torque)metric=graph
       if(balance)metric=({'失衡':3,'触碰':0,'压入':2,'滑动':1,'撤步':4,'松手':2,'独自':3,'站稳':4})[title]
       switchCamera(shot)
       if(balance)plot()
@@ -640,6 +707,11 @@ function start() {
       el('height').textContent=row[3]
       el('travel').textContent=row[4]
       el('grip').textContent=row[2]+row[3]
+    }else if(torque){
+      const states=['准备','就位','伸手','承力','松手','收步','站稳']
+      el('state').textContent='ABCDE'[main]+' · '+states[row[21]]
+      const cells=['force','height','travel','grip','support','desk']
+      exchangeCols[metric].forEach((col,i)=>{el(cells[i]).textContent=exchangeRead(row,col)})
     }else if(balance){
       const states=['走位','就位','失衡','伸手','承力','松手','收步','站稳']
       if(row[12]===4&&row[3]<0)states[4]='回弹'
@@ -700,7 +772,7 @@ function start() {
   }
   zooms.forEach(button=>button.onclick=()=>magnify(Number(button.dataset.zoom)))
   cameras.forEach((button,i)=>{
-    if(!sequence)button.querySelector('em').textContent=balance?'':contact?(i===3?'77 cm':'46 cm'):protect?'24 kg':skid?['0.94 m','0.94 m','0.94 m','0.94 m','1.62 m'][i]:brace?(i===1?'近景':'全景'):tracks[i][0][1]+' kg'
+    if(!sequence)button.querySelector('em').textContent=balance||torque?'':contact?(i===3?'77 cm':'46 cm'):protect?'24 kg':skid?['0.94 m','0.94 m','0.94 m','0.94 m','1.62 m'][i]:brace?(i===1?'近景':'全景'):tracks[i][0][1]+' kg'
     button.onclick=event=>{
       if (main!==i) return switchCamera(i)
       if (crops[i].zoom!==1) return

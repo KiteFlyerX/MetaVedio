@@ -20,6 +20,8 @@
     .\scripts\export-haul.ps1 -Contact -Current out\test-I -OutputFile out\Contact.html
 .EXAMPLE
     .\scripts\export-haul.ps1 -Balance -Current out\test-J -OutputFile out\Balance.html
+.EXAMPLE
+    .\scripts\export-haul.ps1 -Torque -Current out\test-K -OutputFile out\Torque.html
 #>
 [CmdletBinding()]
 param(
@@ -33,11 +35,12 @@ param(
     [switch]$Protect,
     [switch]$Contact,
     [switch]$Balance,
+    [switch]$Torque,
     [switch]$SkidReturn
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$modes = @($Team,$Slip,$Brace,$Skid,$SkidReturn,$Tandem,$Protect,$Contact,$Balance)
+$modes = @($Team,$Slip,$Brace,$Skid,$SkidReturn,$Tandem,$Protect,$Contact,$Balance,$Torque)
 if (@($modes | Where-Object { $_.IsPresent }).Count -gt 1) { throw 'Select only one comparison.' }
 
 # Never embed an unchecked CSV cell in the page. The row index must be the
@@ -47,6 +50,7 @@ function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States, [int]$
     if ($csv.Length -gt 1MB) { throw "Unexpected telemetry size: $File" }
     $lines = [IO.File]::ReadAllLines($csv.FullName)
     $header = if ($SkidReturn) { 'frame,mass,zhou,lin,base,state' }
+        elseif ($Torque) { 'frame,event,force,torque,chest,pelvis,partner,spinA,spinB,ground,error,stepA,stepB,thumb,index,middle,ring,little,palm,normal,other,state' }
         elseif ($Contact) { 'frame,shift0,shift1,pairBefore,pairAfter,selfBefore,selfAfter' }
         elseif ($Balance) { 'frame,cloth,normal,shear,indent,palm,slip,impulse,travel,drop,give,step,state' }
         elseif ($Protect) { 'frame,knee0,palm0,knee1,palm1,assist,base,state' }
@@ -71,7 +75,22 @@ function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States, [int]$
             throw "Invalid number or column count in row $i of $File"
         }
         $row = [int[]]($lines[$i] -split ',')
-        if ($Balance) {
+        if ($Torque) {
+            $sum = 0.0
+            foreach ($k in 13..18) {
+                if ($row[$k] -lt 0 -or $row[$k] -gt 1020) { throw "Invalid pad in row $i of $File" }
+                $sum += $row[$k]
+            }
+            if ($row[0] -ne $i-1 -or $row[1] -ne $ExpectedMass -or
+                [math]::Abs($sum-$row[19]) -gt 3 -or $row[19] -lt 0 -or $row[20] -lt 0 -or $row[20] -gt 2540 -or
+                [math]::Abs([double]$row[7]+$row[8]-$row[9]) -gt 2 -or
+                $row[10] -lt 0 -or $row[10] -gt 100 -or
+                ($row[21] -ne 3 -and ($row[19] -or $row[20] -or $row[2] -or $row[3])) -or
+                ($row[1] -eq 2 -and ($row[2] -gt 0 -or -$row[2] -gt .55*($row[19]+$row[20])+2)) -or
+                ($row[1] -ne 2 -and [math]::Abs($row[2]-$row[19]-$row[20]) -gt 1)) {
+                throw "Inconsistent torque or force in row $i of $File"
+            }
+        } elseif ($Balance) {
             $mu = if ($Cloth -eq 1) { .115 } else { .55 }
             if ($row[0] -ne $i-1 -or $row[1] -ne $Cloth -or
                 $row[2] -lt 0 -or $row[2] -gt 320 -or [math]::Abs([double]$row[3]) -gt 1+$mu*$row[2] -or
@@ -236,7 +255,19 @@ $template = [IO.File]::ReadAllText("$PSScriptRoot\..\docs\haul.html") -split '@@
 if ($template.Length -ne 2) { throw 'Expected a single data slot in haul.html' }
 $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputFile)
 if (Test-Path -LiteralPath $path) { throw "Output already exists: $path" }
-if ($Balance) {
+if ($Torque) {
+    $names = @('Torque-push','Torque-pull','Torque-detail','Torque-hit','Torque-catch')
+    $sequence = 0..6
+    $haul = @(Read-HaulData (Join-Path $Current 'Torque-push.csv') 1 $sequence)
+    $over = @(Read-HaulData (Join-Path $Current 'Torque-pull.csv') 2 $sequence)
+    $hit = @(Read-HaulData (Join-Path $Current 'Torque-hit.csv') 3 $sequence)
+    $steady = @(Read-HaulData (Join-Path $Current 'Torque-catch.csv') 0 $sequence)
+    if ($haul.Count -ne $over.Count -or $haul.Count -ne $hit.Count -or $haul.Count -ne $steady.Count) {
+        throw 'Expected synchronized torque takes.'
+    }
+    $tail = ',[' + ($hit -join ',') + '],"torque",[' + ($steady -join ',') + ']'
+    $counts = @($haul.Count,$over.Count,$over.Count,$hit.Count,$steady.Count)
+} elseif ($Balance) {
     $names = @('Balance-cloth','Balance-cloth-detail','Balance-slick-detail','Balance-slick','Balance-solo')
     $haul = @(Read-HaulData (Join-Path $Current 'Balance-cloth.csv') 0 @(0,1,2,3,4,5,6,7))
     $over = @(Read-HaulData (Join-Path $Current 'Balance-slick.csv') 0 @(0,1,2,3,4,5,6,7) -Cloth 1)
