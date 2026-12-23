@@ -287,7 +287,7 @@ BOOL validBrace(const Project *p,int j){
     int i=findObject(p,b->actor),other=findObject(p,b->target);
     if(j<2||!actorReady(p,i)||!actorReady(p,other)||i==other||r->count||r->cushion||
        (U32)r->brace.assist>1||(U32)r->brace.slick>(U32)r->brace.assist||
-       (U32)r->brace.event>OFF_AXIS_HIT||(U32)r->brace.mirror>1||
+       (U32)r->brace.event>PREPARED_PUSH||(U32)r->brace.mirror>1||
        (r->brace.event&&!r->brace.assist)||(r->brace.mirror&&!r->brace.event)||
        b->last-b->first!=BRACE_SECONDS*p->fps||
        b->from.pose||b->to.pose||!closePose(b->from,b->to))return FALSE;

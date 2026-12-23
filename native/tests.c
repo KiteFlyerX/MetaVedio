@@ -431,7 +431,7 @@ static int checkBrace(int fps,float yaw,int h0,int h1,BOOL assist,BOOL slick,int
     CHECK(continueShot(&p,&copy));
     CHECK(contains(copy.prior[1].notes,event==PARTNER_PUSH?L"推了":event==PARTNER_PULL?L"衣袖":
         event==OFF_AXIS_HIT?L"撞进":assist?L"扶住":L"自己跨步"));
-    copy=p;copy.routes[2].brace.event=4;CHECK(!validProject(&copy));
+    copy=p;copy.routes[2].brace.event=PREPARED_PUSH+1;CHECK(!validProject(&copy));
     copy=p;copy.routes[2].brace.mirror=2;CHECK(!validProject(&copy));
     copy=p;copy.routes[2].brace.assist=2;CHECK(!validProject(&copy));
     copy=p;copy.routes[2].brace.slick=2;CHECK(!validProject(&copy));
@@ -1666,7 +1666,7 @@ int tests(void){
     logLine(L"Free box rotation, swept floor contact, friction and rest PASS\r\n");
     CHECK(slipTests());
     CHECK(dynamicsTests());
-    logLine(L"Angular impulse, suspended and grounded links, five pad loads and grip limits PASS\r\n");
+    logLine(L"Spatial momentum, delayed antagonists, preparation, grounded recovery and finger force limits PASS\r\n");
     CHECK(braceDynamicsTests());
     for(int event=PARTNER_PUSH;event<=OFF_AXIS_HIT;event++){
         CHECK(checkBrace(24,0,180,170,TRUE,FALSE,event,0)==0);

@@ -3,6 +3,7 @@
 #include "cargo.h"
 #include "slip.h"
 #include "team.h"
+#include "brace.h"
 
 // Keep roles and dialogue in a quoted scene snapshot, separate from instructions.
 typedef struct {WCHAR *p;int used;BOOL overflow;} Writer;
@@ -157,7 +158,11 @@ BOOL makeRequest(const Project *p,const Observation *s,const WCHAR *model,WCHAR 
                 int event=p->routes[i].brace.event;
                 if(event){
                     append(&data,L",\"interaction\":");
-                    quoted(&data,((const WCHAR *[]){L"",L"push",L"pull",L"catch_impact"})[event]);
+                    quoted(&data,event==PARTNER_PULL?L"pull":event==OFF_AXIS_HIT?L"catch_impact":L"push");
+                    if(oblique(&p->routes[i].brace)){
+                        append(&data,L",\"diagonal\":true,\"prepared\":");
+                        append(&data,event==PREPARED_PUSH?L"true":L"false");
+                    }
                     append(&data,L",\"partner\":");number(&data,b->target);
                 }else{
                     append(&data,L",\"steadied_by\":");number(&data,p->routes[i].brace.assist?b->target:0);

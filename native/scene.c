@@ -258,7 +258,7 @@ void authoredCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int frame
         float effort=clamp(q->normal/145,0,1);
         if(!rear&&directed(&route->brace)&&!r->helping){
             alert=clamp(1.3f*effort+6*q->drop,0,1);
-            float turn=exchangeAt(&route->brace,q->time)->body[0].angle[THORAX];
+            float turn=exchangeAt(&route->brace,q->time)->body[0].angle[THORAX].z;
             e->roll-=.25f*turn;
             e->yaw-=.38f*turn;
         }

@@ -854,9 +854,9 @@ static BOOL torqueReadings(const Project *p,const WCHAR *path){
         const FingerPad *pad=x->hand[1].pad;
         WCHAR line[256];char row[256];
         int n=wsprintfW(line,L"%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\r\n",
-            f,pair->event,rounded(x->force*10),rounded(-x->torque*10),rounded(a->angle[THORAX]*10/DEG),
-            rounded(a->angle[HIP_RING]*10/DEG),rounded(peer->angle[THORAX]*10/DEG),
-            rounded(totalSpin(a)*1000),rounded(totalSpin(peer)*1000),rounded((a->ground+peer->ground)*1000),
+            f,pair->event,rounded(x->force*10),rounded(-x->torque*10),rounded(a->angle[THORAX].z*10/DEG),
+            rounded(a->angle[HIP_RING].z*10/DEG),rounded(peer->angle[THORAX].z*10/DEG),
+            rounded(totalSpin(a)*1000),rounded(totalSpin(peer)*1000),rounded((a->ground.z+peer->ground.z)*1000),
             rounded(x->defect*1.e6f),step[0],step[1],
             rounded(pad[0].pressure*10),rounded(pad[1].pressure*10),rounded(pad[2].pressure*10),
             rounded(pad[3].pressure*10),rounded(pad[4].pressure*10),rounded(pad[5].pressure*10),

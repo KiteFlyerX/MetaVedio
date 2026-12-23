@@ -1,23 +1,44 @@
 #pragma once
 #include "response.h"
 
-// Absolute rotations about the stage vertical, in radians. Keeping the
-// individual angular momenta makes each internal reaction a signed pair.
+// Right-handed coordinates at the actor's mark. X right, Y forward, Z up.
+// Momentum is stored in this fixed frame, not along a moving bone.
 enum { HIP_RING, LUMBAR, THORAX, SHOULDER_L, ELBOW_L=SHOULDER_L+2,
-    WRIST_L=ELBOW_L+2, FEMUR_L=WRIST_L+2, TIBIA_L=FEMUR_L+2, ROTORS=TIBIA_L+2 };
+    WRIST_L=ELBOW_L+2, FEMUR_L=WRIST_L+2, TIBIA_L=FEMUR_L+2, NECK=TIBIA_L+2, ROTORS };
+enum { REFLEX_TICKS=12 };
+typedef struct {Vec v;float w;} Rotation;
 typedef struct {
-    float angle[ROTORS],momentum[ROTORS],inverse[ROTORS];
-    float applied,ground,ankle[2],scale;
+    Vec positive,negative,torque;
+    Vec delay[REFLEX_TICKS];
+    float fatigue;
+} Motor;
+typedef struct {
+    Rotation pose[ROTORS];
+    Vec angle[ROTORS],momentum[ROTORS],axis[ROTORS];
+    float axial[ROTORS],transverse[ROTORS];
+    Vec applied,ground,ankle[2],rounding;
+    float scale,prepare;
+    Motor muscle[ROTORS];
+    int cursor;
 } LinkSystem;
+// Retain small braking impulses after a much larger contact impulse.
+static inline void sumImpulse(Vec *sum,Vec *rounding,Vec impulse){
+    Vec y=sub(impulse,*rounding),t=add(*sum,y);
+    *rounding=sub(sub(t,*sum),y);
+    *sum=t;
+}
 void setupLinks(LinkSystem *s,float width,float height);
-void applyMoment(LinkSystem *s,int part,float angularImpulse);
+void applyMoment(LinkSystem *s,int part,Vec angularImpulse);
 void turnLinks(LinkSystem *s,float leftSupport,float rightSupport,float dt);
-float totalSpin(const LinkSystem *s);
+Vec linkSpin(const LinkSystem *s);
+float motorLevel(const Motor *m);
+static inline float totalSpin(const LinkSystem *s){return linkSpin(s).z;}
+BOOL driveTests(void);
 
 enum { THUMB_PAD,INDEX_PAD,MIDDLE_PAD,RING_PAD,LITTLE_PAD,PALM_PAD,PATCHES };
 typedef struct {
     PadState surface;
-    float pressure,shear,traction,compression;
+    float pressure,shear,traction,compression,lateral;
 } FingerPad;
 typedef struct {
     FingerPad pad[PATCHES];

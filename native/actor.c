@@ -541,8 +541,11 @@ static ArmPose braceArm(Rig *r,Rig *stance,Anatomy *body,ArmPose rest,int side,f
     goal.x+=side*.056f*(4*u*(1-u));
     Vec pole=mixV(sub(rest.elbow,socket),vec(side*.17f,-.17f,-.31f),u);
     if(x){
-        const float *angles=x->body[1].angle;
-        pole=turn(pole,u*(angles[ELBOW_L+(side>0)]-angles[THORAX])/DEG);
+        const Vec *angles=x->body[1].angle;
+        Vec flex=sub(angles[ELBOW_L+(side>0)],angles[THORAX]);
+        pole=turn(pole,u*flex.z/DEG);
+        pole.y+=.13f*u*flex.x;
+        pole.x-=.13f*u*flex.y;
     }
     return reachWrist(socket,goal,pole,angle);
 }
@@ -575,7 +578,7 @@ static ArmPose solveArm(const Rig *r,Anatomy *body,const BodyMotion *motion,
         flare=directed(&r->route->brace)?clamp(.61f*recoil+.65f*motion->effort,0,1):clamp(r->brace.travel*4.2f,0,1);
         arm-=.23f*recoil;
         fore+=.52f*recoil;
-        velocity+=x->body[0].momentum[SHOULDER_L+(side>0)]*3;
+        velocity+=x->body[0].momentum[SHOULDER_L+(side>0)].z*3;
         arm+=(.115f+r->lean-arm)*flare;
         fore+=(.58f+r->lean-fore)*flare;
     }

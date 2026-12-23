@@ -228,7 +228,9 @@ BOOL continueShot(const Project *src,Project *dest){
             if(b->action==STUMBLE&&sawAction(src,o->id,b,listener)){
                 WCHAR note[90];
                 int event=src->routes[j].brace.event;
-                if(event)wsprintfW(note,event==PARTNER_PUSH?L"被%s推了一下肩膀，随后站稳。":
+                if(event)wsprintfW(note,event==PREPARED_PUSH?L"提前绷紧身体，接住%s从斜侧推来的一下。":
+                    event==OBLIQUE_PUSH?L"被%s从斜侧推了一下，踉跄后站稳。":
+                    event==PARTNER_PUSH?L"被%s推了一下肩膀，随后站稳。":
                     event==PARTNER_PULL?L"被%s抓住衣袖拉了一下，随后站稳。":L"偏身撞进%s伸出的双手，两人重新站稳。",
                     src->drama.roles[findObject(src,b->target)].name);
                 else if(src->routes[j].brace.assist)

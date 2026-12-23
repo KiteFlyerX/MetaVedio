@@ -480,7 +480,12 @@ static void applyCollision(Body *b,int part,Vec point,Vec kick){
     int rotor=part<HIPS?THORAX:part==HIPS?HIP_RING:
         (part<FORE?SHOULDER_L:part<HAND?ELBOW_L:part<THIGH?WRIST_L:
             part<SHIN?FEMUR_L:TIBIA_L)+(part&1);
-    applyMoment(&b->links,rotor,moment.z);
+    // The diagnostic moment is about the floor, the rotating system
+    // pivots about the pelvis. Translate the reference before rotation.
+    Vec arm=sub(point,location(b,add(b->pivot,b->shift)));
+    Vec torque=cross(arm,kick);
+    applyMoment(&b->links,rotor,vec(b->cs*torque.x+b->sn*torque.y,
+        b->cs*torque.y-b->sn*torque.x,torque.z));
     Vec d=localVector(b,mul(kick,b->weight*b->dt/72));
     d.z=-clamp(-d.z,0,.009f);b->step=add(b->step,d);
 }
@@ -491,7 +496,7 @@ static BOOL recoil(Body *b){
     LinkSystem *s=&b->links;
     int n=maxI(1,(int)(240*b->dt+.99f));
     for(int i=0;i<n;i++)turnLinks(s,b->support[0],b->support[1],b->dt/n);
-    float yaw=clamp(s->angle[THORAX],-.19f,.19f);
+    float yaw=clamp(s->angle[THORAX].z,-.19f,.19f);
     b->fix->yaw=yaw;
     Vec pivot=add(b->pivot,b->shift);
     Vec *points[]={&b->head,&b->chest,&b->waist};
@@ -503,10 +508,10 @@ static BOOL recoil(Body *b){
         Vec *arm[]={&a->base,&a->bend,&a->end,&a->tip};
         for(int j=0;j<COUNT(arm);j++)
             *arm[j]=add(pivot,turn(sub(*arm[j],pivot),yaw/DEG));
-        float swivel=s->angle[SHOULDER_L+i]-s->angle[THORAX];
+        float swivel=s->angle[SHOULDER_L+i].z-s->angle[THORAX].z;
         a->spin.z+=clamp(swivel,-.069f,.069f);
-        b->legs[i].swivel-=clamp(s->angle[FEMUR_L+i],-.045f,.045f);
-        if(swivel||s->angle[FEMUR_L+i])moved=TRUE;
+        b->legs[i].swivel-=clamp(s->angle[FEMUR_L+i].z,-.045f,.045f);
+        if(swivel||s->angle[FEMUR_L+i].z)moved=TRUE;
         if(yaw&&(b->fix->arms&(1<<i))){
             b->fix->elbow[i]=a->bend;b->fix->wrist[i]=a->end;
         }

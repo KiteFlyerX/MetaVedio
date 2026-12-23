@@ -74,35 +74,66 @@ static void stepToCatch(Exchange *x,const Brace *p,int i,float t,float dt){
     float target=clamp(.068f+ahead,.094f,sign<0?.132f:.232f);
     q->step[i]+=clamp(remaining*7,0,1)*dt*21*(target-q->step[i]);
 }
-// Contact coordinates share the axis through the two marks. The arms
-// meet at the same lateral point, so their yaw impulses cancel exactly.
+// The partner faces the subject. Flip both horizontal axes to express
+// vectors in their local frame, keeping Z vertical.
+static Vec oppositeFrame(Vec v){return vec(-v.x,-v.y,v.z);}
+static float absValue(float x){return x<0?-x:x;}
+static void exchangeForces(Exchange *x,const Brace *p,int arm,float dt){
+    const BraceState *q=&x->state;
+    const HandLoad *h=x->hand+arm;
+    float side=arm?1.f:-1.f;
+    Vec a=vec(0,0,.975f*p->height[0]);
+    Vec b=vec(0,handGap(p),.975f*p->height[1]);
+    Vec force={0},moment={0};
+    // Pad centres along the sleeve in the subject's standing frame.
+    static const float height[PATCHES]={.016f,.088f,.095f,.090f,.078f,0};
+    for(int k=0;k<PATCHES;k++){
+        const FingerPad *pad=h->pad+k;
+        float drive=p->event==PARTNER_PULL?-pad->traction:pad->pressure;
+        float across=oblique(p)?(p->mirror?-.25f:.25f):0;
+        Vec f=vec(across*drive,-drive*root(1-across*across),pad->shear);
+        Vec at=vec(side*(.196f*p->width[0]+pad->lateral),
+            .062f*p->width[0]+q->travel-h->closure,
+            (1.257f+height[k])*p->height[0]-q->drop-clamp(x->sleeve[arm].slip,-.046f,.094f));
+        force=add(force,f);
+        moment=add(moment,cross(sub(at,a),f));
+    }
+    // Transport the same wrench to the other pelvic reference. Account
+    // for the moment of linear impulses about the common stage origin.
+    Vec orbital=cross(sub(a,b),force);
+    Vec other=mul(add(moment,orbital),-1);
+    sumImpulse(&x->orbital,&x->rounding,mul(orbital,dt));
+    x->moment=add(x->moment,moment);
+    x->lateral+=force.x;x->force-=force.y;x->torque-=moment.z;
+    applyMoment(x->body,SHOULDER_L+arm,mul(moment,dt));
+    applyMoment(x->body+1,WRIST_L+1-arm,mul(oppositeFrame(other),dt));
+}
 // During a pull the grip is compressive and only friction transports
 // forward force. Opening the hand removes traction even under effort.
 static void couple(Exchange *x,const Brace *p,float t,float dt,float request,float slide){
     BraceState *q=&x->state;
     BOOL pull=p->event==PARTNER_PULL;
     float drive=p->event==OFF_AXIS_HIT?.58f*(1-ramp(.47f,.81f,t)):pull?.48f:.43f;
-    float angle=x->body[0].angle[THORAX]-x->body[1].angle[THORAX];
+    float angle=x->body[0].angle[THORAX].z-x->body[1].angle[THORAX].z;
+    // In the matched trials only the recipient's preparation differs.
+    if(oblique(p))angle=0;
     float bias=p->event?clamp((p->mirror?-drive:drive)+(pull?-.71f:.71f)*angle,-.76f,.76f):0;
     float traction=pull?.024f*ramp(.48f,.66f,t)*(1-ramp(.87f,1.08f,t)):0;
     q->normal=0;q->friction=0;x->torque=0;x->force=0;
+    x->moment=vec(0,0,0);x->lateral=0;
     for(int i=0;i<2;i++){
         float side=i?1.f:-1.f;
         int wrist=WRIST_L+1-i;
         LinkSystem *helper=x->body+1;
-        float twist=helper->angle[wrist]-helper->angle[ELBOW_L+1-i];
-        float tilt=.013f+.41f*side*twist;
+        float twist=helper->angle[wrist].z-helper->angle[ELBOW_L+1-i].z;
+        float tilt=.013f+(p->event==STEADY?0:.41f*side*twist);
         HandLoad *h=x->hand+i;
         float load=request*.5f*(1+side*bias);
         grasp(h,load,tilt,slide,p->slick?.115f:.55f,traction,dt);
         pressPad(x->sleeve+i,2*h->normal,slide,dt,p->slick?.115f:.55f);
         q->normal+=h->normal;
         q->friction+=h->shear;
-        float force=pull?-h->traction:h->normal;
-        float moment=side*(.196f*p->width[0]*force+(pull?-h->dragOffset:h->offset));
-        x->force+=force;x->torque+=moment;
-        applyMoment(x->body,SHOULDER_L+i,-moment*dt);
-        applyMoment(helper,wrist,moment*dt);
+        exchangeForces(x,p,i,dt);
     }
     pressPad(&q->pad,q->normal,slide,dt,p->slick?.115f:.55f);
     q->indent=q->pad.skin+q->pad.deep;
@@ -117,7 +148,9 @@ static void advance(Exchange *x,const Brace *p,float t,float dt){
         float effort=ramp(.391f,.535f,t)*(1-ramp(.78f,1.06f,t));
         q->reach=ramp(.034f,.38f,t)*(1-ramp(1.07f,1.49f,t));
         float extension=q->back-q->travel;
-        if(p->event==PARTNER_PUSH){
+        if(oblique(p)){
+            request=effort*clamp(136,0,3.4f*b);
+        }else if(p->event==PARTNER_PUSH){
             float closing=q->velocity-q->recoil;
             request=effort*clamp(176-1180*extension+95*closing,0,3.4f*b);
         }else request=effort*clamp(148+380*extension,0,3.1f*b);
@@ -154,16 +187,28 @@ static void advance(Exchange *x,const Brace *p,float t,float dt){
     transfer(q,a,b,dt*x->force,dt*q->friction);
     q->travel+=dt*q->velocity;q->back+=dt*q->recoil;
     q->drop+=dt*q->down;q->give+=dt*q->giveRate;
-    float residual=0;
+    x->body[0].prepare=p->event==PREPARED_PUSH?ramp(.012f,.255f,t)*(1-ramp(.79f,1.30f,t)):0;
+    x->body[1].prepare=.70f*q->reach;
+    Vec residual=x->orbital;
     for(int i=0;i<2;i++){
+        // The actors face opposite directions so positive local X
+        // motion on both sides carries equal and opposite world impulse.
+        float tone=motorLevel(x->body[i].muscle+HIP_RING);
+        x->sideVelocity[i]+=dt*(x->lateral/((i?b:a)*.63f)-
+            (34+44*tone)*x->sideShift[i]-(8+7*tone)*x->sideVelocity[i]);
+        x->sideShift[i]+=dt*x->sideVelocity[i];
         if(directed(p))stepToCatch(x,p,i,t,dt);
         else recovery(q,p,t,dt,i);
         support(x,i,t,dt);
         const LinkSystem *s=x->body+i;
-        residual+=totalSpin(s)-s->ground;
+        Vec spin=sub(linkSpin(s),s->ground);
+        residual=add(residual,i?oppositeFrame(spin):spin);
     }
-    if(residual<0)residual=-residual;
-    if(residual>x->defect)x->defect=residual;
+    if(absValue(residual.x)>x->errors.x)x->errors.x=absValue(residual.x);
+    if(absValue(residual.y)>x->errors.y)x->errors.y=absValue(residual.y);
+    if(absValue(residual.z)>x->errors.z)x->errors.z=absValue(residual.z);
+    float norm=root(dot(residual,residual));
+    if(norm>x->defect)x->defect=norm;
 }
 static void integrate(Exchange *x,const Brace *pair,float t){
     memset(x,0,sizeof *x);
@@ -181,7 +226,7 @@ static void integrate(Exchange *x,const Brace *pair,float t){
 // object address or traversal order. Misses always integrate from rest.
 const Exchange *exchangeAt(const Brace *p,float time){
     typedef struct {Brace pair;Exchange sample;int valid;} Entry;
-    static Entry cache[8];
+    static Entry cache[128];
     static int cursor;
     time=clamp(time,-.60f,BRACE_SECONDS-.60f);
     for(int i=0;i<COUNT(cache);i++){
@@ -205,9 +250,9 @@ void bracePosture(BodyMotion *m,const BraceState *s,const Brace *p,int helper){
     const Exchange *x=exchangeAt(p,t);
     const LinkSystem *links=x->body+helper;
     float settle=1-ramp(2.35f,3.15f,t);
-    m->twist=links->angle[THORAX]*settle;
-    m->pelvis=links->angle[HIP_RING]*settle;
-    for(int i=0;i<2;i++)m->kneeTurn[i]=(.63f*links->angle[FEMUR_L+i]+.37f*links->angle[TIBIA_L+i])*settle;
+    m->twist=links->angle[THORAX].z*settle;
+    m->pelvis=links->angle[HIP_RING].z*settle;
+    for(int i=0;i<2;i++)m->kneeTurn[i]=(.63f*links->angle[FEMUR_L+i].z+.37f*links->angle[TIBIA_L+i].z)*settle;
     float engage=helper?s->reach:directed(p)?clamp(6*s->drop+3.4f*(s->travel<0?-s->travel:s->travel),0,1):clamp(s->travel*3.6f,0,1);
     float stress=clamp(s->normal/150,0,1);
     float shift=helper?-s->back:s->travel;
@@ -266,18 +311,18 @@ BOOL braceDynamicsTests(void){
     Brace slippery=pull;slippery.slick=1;
     const Exchange *strike=exchangeAt(&push,.88f);
     int foot=strike->swing[0];
-    if(strike->body[0].angle[THORAX]>-.09f||strike->hand[1].normal<=strike->hand[0].normal||
+    if(strike->body[0].angle[THORAX].z>-.09f||strike->hand[1].normal<=strike->hand[0].normal||
         strike->state.travel>=0)return FALSE;
     strike=exchangeAt(&flipped,.88f);
-    if(strike->body[0].angle[THORAX]<.09f||foot==strike->swing[0]||
+    if(strike->body[0].angle[THORAX].z<.09f||foot==strike->swing[0]||
         strike->hand[1].normal>=strike->hand[0].normal)return FALSE;
     float weak=-exchangeAt(&slippery,.88f)->state.impulse;
     const Exchange *draw=exchangeAt(&pull,.88f);
-    if(draw->body[0].angle[THORAX]<.06f||draw->state.travel<=0||-draw->state.impulse<3*weak)return FALSE;
+    if(draw->body[0].angle[THORAX].z<.06f||draw->state.travel<=0||-draw->state.impulse<3*weak)return FALSE;
     for(int i=0;i<2;i++){
         const LinkSystem *s=exchangeAt(&pull,3.4f)->body+i;
         float spin=totalSpin(s);
-        if(spin*spin>.001f||s->angle[THORAX]*s->angle[THORAX]>.0001f)return FALSE;
+        if(spin*spin>.001f||dot(s->angle[THORAX],s->angle[THORAX])>.0001f)return FALSE;
     }
     float peak=0,unassisted=0,helped=0;
     float travel=0,slick=0,normalWork=0,step=0;

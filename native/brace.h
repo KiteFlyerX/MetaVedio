@@ -14,8 +14,9 @@ typedef struct {
 } BraceState;
 #define BRACE_GAP .79f
 #define BRACE_SECONDS 4
-enum { STEADY, PARTNER_PUSH, PARTNER_PULL, OFF_AXIS_HIT };
-static inline BOOL directed(const Brace *b){return b->event==PARTNER_PUSH||b->event==PARTNER_PULL;}
+enum { STEADY, PARTNER_PUSH, PARTNER_PULL, OFF_AXIS_HIT, OBLIQUE_PUSH, PREPARED_PUSH };
+static inline BOOL oblique(const Brace *b){return b->event==OBLIQUE_PUSH||b->event==PREPARED_PUSH;}
+static inline BOOL directed(const Brace *b){return b->event==PARTNER_PUSH||b->event==PARTNER_PULL||oblique(b);}
 static inline float handGap(const Brace *b){return directed(b)?.67f:BRACE_GAP;}
 typedef struct {
     BraceState state;
@@ -23,6 +24,8 @@ typedef struct {
     HandLoad hand[2]; // indexed by the recipient's left/right sleeve
     PadState sleeve[2];
     float force,torque,defect;
+    Vec moment,orbital,rounding,errors;
+    float lateral,sideVelocity[2],sideShift[2];
     int swing[2];
 } Exchange;
 // Relative time starts at the disturbance, .60 s after taking marks.

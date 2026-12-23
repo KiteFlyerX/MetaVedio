@@ -1,0 +1,204 @@
+#include "dynamics.h"
+
+// Reduced rotational dynamics about the authored pose. Each segment
+// carries a spatial angular momentum and a rotating principal axis.
+// Inertias (kg m^2) include part of the mass coupled to that segment.
+typedef struct {float axial,transverse;} Inertia;
+static const Inertia inertia[ROTORS]={
+    {.39f,.72f},{.21f,.44f},{.66f,1.58f},
+    {.135f,.19f},{.135f,.19f},{.090f,.129f},{.090f,.129f},
+    {.052f,.071f},{.052f,.071f},{.156f,.48f},{.156f,.48f},
+    {.095f,.24f},{.095f,.24f},{.052f,.10f}
+};
+void setupLinks(LinkSystem *s,float width,float height){
+    memset(s,0,sizeof *s);
+    s->scale=clamp(width*width*width*width*height,.43f,2.4f);
+    float pitchScale=clamp(width*width*height*height*height,.43f,2.4f);
+    for(int j=0;j<ROTORS;j++){
+        s->axial[j]=1/(inertia[j].axial*s->scale);
+        s->transverse[j]=1/(inertia[j].transverse*pitchScale);
+        s->pose[j].w=1;s->axis[j].z=1;
+    }
+}
+void applyMoment(LinkSystem *s,int part,Vec impulse){
+    s->momentum[part]=add(s->momentum[part],impulse);
+    s->applied=add(s->applied,impulse);
+}
+Vec linkSpin(const LinkSystem *s){
+    Vec sum={0};
+    for(int i=0;i<ROTORS;i++)sum=add(sum,s->momentum[i]);
+    return sum;
+}
+static Vec velocity(const LinkSystem *s,int i){
+    Vec a=s->axis[i],p=s->momentum[i];
+    return add(mul(p,s->transverse[i]),mul(a,dot(a,p)*(s->axial[i]-s->transverse[i])));
+}
+static Rotation product(Rotation q,Rotation r){
+    return (Rotation){add(add(mul(q.v,r.w),mul(r.v,q.w)),cross(q.v,r.v)),q.w*r.w-dot(q.v,r.v)};
+}
+// Shortest rotation vector. The rational approximation avoids acos and
+// has a well-defined derivative at rest. Only used for posture feedback.
+static Vec rotationVector(Rotation q){
+    float sign=q.w<0?-1.f:1.f;
+    float t=1-sign*q.w;
+    return mul(q.v,sign*(2+t*(.6666667f+t*(.2666667f+.16f*t))));
+}
+static void integrateLink(LinkSystem *s,int i,float dt){
+    Vec step=mul(velocity(s,i),dt*.5f);
+    Rotation q=product((Rotation){step,1},s->pose[i]);
+    float inv=1/root(q.w*q.w+dot(q.v,q.v));
+    q.v=mul(q.v,inv);q.w*=inv;
+    s->pose[i]=q;
+    s->angle[i]=rotationVector(q);
+    Vec z=vec(0,0,1),t=mul(cross(q.v,z),2);
+    s->axis[i]=add(z,add(mul(t,q.w),cross(q.v,t)));
+}
+
+// A child has one antagonist pair per axis, indexed by the child.
+// The hip entry is reserved for the stance controller at the floor.
+typedef struct {int child,parent;float spring,damping,strength;} Joint;
+static const Joint chain[]={
+    {WRIST_L,ELBOW_L,156,4.7f,12},{WRIST_L+1,ELBOW_L+1,156,4.7f,12},
+    {ELBOW_L,SHOULDER_L,174,6.3f,21},{ELBOW_L+1,SHOULDER_L+1,174,6.3f,21},
+    {SHOULDER_L,THORAX,222,9.5f,30},{SHOULDER_L+1,THORAX,222,9.5f,30},
+    {NECK,THORAX,56,3.2f,9},
+    {THORAX,LUMBAR,212,32,34},{LUMBAR,HIP_RING,244,34,42},
+    {FEMUR_L,HIP_RING,190,32,33},{FEMUR_L+1,HIP_RING,190,32,33},
+    {TIBIA_L,FEMUR_L,176,27,28},{TIBIA_L+1,FEMUR_L+1,176,27,28}
+};
+static float driveAbs(float x){return x<0?-x:x;}
+static float peak(Vec x){
+    float a=driveAbs(x.x),b=driveAbs(x.y),c=driveAbs(x.z);
+    if(a<b)a=b;
+    return a>c?a:c;
+}
+float motorLevel(const Motor *m){
+    float a=peak(m->positive),b=peak(m->negative);
+    return a>b?a:b;
+}
+static float activate(float a,float command,float dt){
+    float tau=command>a?.026f:.106f;
+    return a+(command-a)*dt/(tau+dt);
+}
+// One side shortens while the antagonist lengthens. Excitation is
+// delayed, mechanical length and shortening speed affect torque now.
+static float fibre(float *pos,float *neg,float reflex,float ready,float stretch,float speed,float dt){
+    *pos=activate(*pos,clamp(ready-reflex,0,1),dt);
+    *neg=activate(*neg,clamp(ready+reflex,0,1),dt);
+    float length=clamp(1-1.45f*stretch*stretch,.26f,1);
+    float slope=clamp(1.65f*stretch+.115f*speed,-.72f,.72f);
+    return length*(*pos*(1-slope)-*neg*(1+slope));
+}
+static void excite(LinkSystem *s,int i,Vec stretch,Vec speed,float capacity,float dt){
+    Motor *m=s->muscle+i;
+    Vec prior=m->delay[s->cursor];
+    m->delay[s->cursor]=add(mul(stretch,2.15f),mul(speed,.057f));
+    float ready=.52f*clamp(s->prepare,0,1);
+    Vec net;
+    net.x=fibre(&m->positive.x,&m->negative.x,prior.x,ready,stretch.x,speed.x,dt);
+    net.y=fibre(&m->positive.y,&m->negative.y,prior.y,ready,stretch.y,speed.y,dt);
+    net.z=fibre(&m->positive.z,&m->negative.z,prior.z,ready,stretch.z,speed.z,dt);
+    float work=clamp(motorLevel(m),0,1);
+    m->fatigue=clamp(m->fatigue+dt*(.085f*work*work-.24f*(1-work)*m->fatigue),0,.55f);
+    m->torque=mul(net,capacity*s->scale*(1-m->fatigue));
+}
+static Vec strain(const LinkSystem *s,const Joint *j){
+    Rotation q=s->pose[j->parent];
+    q.v=mul(q.v,-1);
+    return rotationVector(product(s->pose[j->child],q));
+}
+// Implicit passive tissue plus active muscle torque. Co-contraction
+// increases short-range stiffness even at zero net drive. Each impulse
+// is deposited once with opposite signs, including the motor component.
+static void transmit(LinkSystem *s,const Joint *j,Vec delta,float dt){
+    int a=j->child,b=j->parent;
+    const Motor *m=s->muscle+a;
+    Vec rate=sub(velocity(s,a),velocity(s,b));
+    float co=clamp(peak(add(m->positive,m->negative))-peak(sub(m->positive,m->negative)),0,1);
+    float k=j->spring*s->scale*(1+1.42f*co),c=j->damping*s->scale*(1+.62f*co)+dt*k;
+    float inv=1/(1+dt*c*(s->axial[a]+s->axial[b]));
+    float side=1/(1+2.95f*dt*c*(s->transverse[a]+s->transverse[b]));
+    Vec restoring=add(mul(delta,k),mul(rate,c));
+    Vec impulse=vec((2.95f*restoring.x-m->torque.x)*side*dt,
+        (2.95f*restoring.y-m->torque.y)*side*dt,(restoring.z-m->torque.z)*inv*dt);
+    s->momentum[a]=sub(s->momentum[a],impulse);
+    s->momentum[b]=add(s->momentum[b],impulse);
+}
+static void plant(LinkSystem *s,int side,float load,Vec braking,float dt){
+    int j=TIBIA_L+side;
+    float fraction=clamp(load,0,1);
+    s->ankle[side]=vec(0,0,0);
+    if(!fraction)return;
+    Vec angle=s->angle[j],rate=velocity(s,j);
+    Motor *ankle=s->muscle+HIP_RING;
+    float stiffness=1+1.75f*motorLevel(ankle);
+    Vec passive=add(mul(angle,stiffness*125),mul(rate,43));
+    Vec request=vec(-3.55f*passive.x,-3.55f*passive.y,-passive.z);
+    request=add(mul(request,s->scale*clamp(2*fraction,0,1)),mul(add(braking,ankle->torque),fraction));
+    float limit=fraction*72*s->scale;
+    float length=root(dot(request,request));
+    Vec torque=length>limit?mul(request,limit/length):request;
+    s->ankle[side]=torque;
+    Vec impulse=mul(torque,dt);
+    s->momentum[j]=add(s->momentum[j],impulse);
+    sumImpulse(&s->ground,&s->rounding,impulse);
+}
+void turnLinks(LinkSystem *s,float left,float right,float dt){
+    if(dt<=0)return;
+    Vec delta[COUNT(chain)];
+    for(int i=0;i<COUNT(chain);i++){
+        const Joint *j=chain+i;
+        delta[i]=strain(s,j);
+        Vec rate=sub(velocity(s,j->child),velocity(s,j->parent));
+        excite(s,j->child,delta[i],rate,j->strength,dt);
+    }
+    excite(s,HIP_RING,s->angle[HIP_RING],velocity(s,HIP_RING),38,dt);
+    s->cursor=(s->cursor+1)%REFLEX_TICKS;
+    for(int i=0;i<COUNT(chain);i++)transmit(s,chain+i,delta[i],dt*.5f);
+    // Dampen residual whole-body rotation through planted feet only.
+    Vec braking=mul(linkSpin(s),-4.1f);
+    plant(s,0,left,braking,dt);plant(s,1,right,braking,dt);
+    for(int i=COUNT(chain)-1;i>=0;i--)transmit(s,chain+i,delta[i],dt*.5f);
+    for(int i=0;i<ROTORS;i++)integrateLink(s,i,dt);
+}
+
+BOOL driveTests(void){
+    static LinkSystem a,b;
+    const float dt=1.f/240;
+    Vec impulse=vec(1.12f,-.64f,1.6f);
+    setupLinks(&a,1,1);setupLinks(&b,.91f,.95f);
+    applyMoment(&a,WRIST_L,impulse);applyMoment(&b,SHOULDER_L+1,mul(impulse,-1));
+    for(int k=0;k<240;k++){
+        turnLinks(&a,0,0,dt);turnLinks(&b,0,0,dt);
+        if(peak(sub(linkSpin(&a),impulse))>.00005f||peak(add(linkSpin(&a),linkSpin(&b)))>.00007f)return FALSE;
+        if(peak(a.ground)||peak(b.ground))return FALSE;
+        if(k<REFLEX_TICKS&&motorLevel(a.muscle+WRIST_L))return FALSE;
+        if(k==REFLEX_TICKS&&!motorLevel(a.muscle+WRIST_L))return FALSE;
+        if(k==24&&!(a.angle[ELBOW_L].z>a.angle[THORAX].z&&a.angle[THORAX].z>a.angle[HIP_RING].z&&
+            a.angle[HIP_RING].z>0&&a.angle[THORAX].x>0&&a.angle[THORAX].y<0))return FALSE;
+        for(int j=0;j<ROTORS;j++)if(driveAbs(dot(a.axis[j],a.axis[j])-1)>.00001f)return FALSE;
+    }
+    setupLinks(&a,1,1);setupLinks(&b,1,1);
+    b.prepare=1;
+    for(int i=0;i<72;i++)turnLinks(&b,.5f,.5f,dt);
+    if(peak(linkSpin(&b))||peak(b.ground)||motorLevel(b.muscle+THORAX)<.48f)return FALSE;
+    float passive=0,ready=0;
+    for(int i=0;i<840;i++){
+        if(i<56){
+            Vec j=mul(impulse,.035f);
+            applyMoment(&a,SHOULDER_L,j);applyMoment(&b,SHOULDER_L,j);
+        }
+        if(i==86)b.prepare=0;
+        for(int k=0;k<2;k++){
+            LinkSystem *s=k?&b:&a;
+            turnLinks(s,i<70?0:.5f,i<70?1:.5f,dt);
+            if(i<70&&peak(s->ankle[0]))return FALSE;
+            if(peak(sub(sub(linkSpin(s),s->applied),s->ground))>.0001f)return FALSE;
+            if(i==839&&(peak(linkSpin(s))>.021f||peak(s->angle[THORAX])>.007f||
+                motorLevel(s->muscle+THORAX)>.01f))return FALSE;
+        }
+        if(peak(a.angle[THORAX])>passive)passive=peak(a.angle[THORAX]);
+        if(peak(b.angle[THORAX])>ready)ready=peak(b.angle[THORAX]);
+    }
+    return ready<.85f*passive&&ready>.002f;
+}
