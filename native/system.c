@@ -60,5 +60,6 @@ __declspec(safebuffers) void entry(void){
     ExitProcess((UINT)(argument(L"--test")||argument(L"--study")||argument(L"--casting")||argument(L"--fit")||argument(L"--demo")||argument(L"--benchmark")||argument(L"--gallery")||argument(L"--locks")||
         argument(L"--contact")||argument(L"--contact-preview")||
         argument(L"--balance")||argument(L"--balance-preview")||argument(L"--torque")||argument(L"--torque-preview")||
+        argument(L"--muscle")||argument(L"--muscle-preview")||
         argument(L"--protect")||argument(L"--protect-preview")||argument(L"--tandem")||argument(L"--tandem-preview")||argument(L"--skid")||argument(L"--skid-preview")||argument(L"--brace")||argument(L"--brace-preview")||argument(L"--team")||argument(L"--team-preview")||argument(L"--slip")||argument(L"--haul")||argument(L"--loads")||argument(L"--reach")||argument(L"--movement")||argument(L"--cafe")?tests():studio()));
 }

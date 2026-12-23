@@ -828,6 +828,19 @@ BOOL balanceFilm(Surface *s,BOOL stills){
     return TRUE;
 }
 
+// Matched push measurements. Force, angle and active moment in tenths,
+// motor activity in thousandths, offsets in mm and residual in micro N m s.
+static int muscleRow(WCHAR *line,int frame,int state,const Exchange *x,const Brace *pair,int step,int drop){
+    const LinkSystem *s=x->body;
+    const Motor *m=s->muscle+THORAX;
+    Vec rot=mul(s->angle[THORAX],10/DEG);
+    return wsprintfW(line,L"%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\r\n",
+        frame,pair->event,rounded(x->lateral*10),rounded(-x->force*10),rounded(x->state.friction*10),
+        rounded(rot.x),rounded(rot.y),rounded(rot.z),rounded(m->positive.x*1000),rounded(m->negative.x*1000),
+        rounded(m->torque.x*10),rounded(motorLevel(s->muscle+HIP_RING)*1000),
+        rounded(motorLevel(s->muscle+TIBIA_L+1-x->swing[0])*1000),-step,drop,
+        rounded(x->defect*1.e6f),state);
+}
 // Per-frame SI measurements. Tenths for forces, degrees and torque,
 // milli N m s for the momentum budget and micro N m s for peak error.
 // The near hand of the partner holds the subject's right sleeve.
@@ -836,24 +849,27 @@ static BOOL torqueReadings(const Project *p,const WCHAR *path){
     HANDLE h=CreateFileW(part,GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
     if(h==INVALID_HANDLE_VALUE)return FALSE;
     static const char header[]="frame,event,force,torque,chest,pelvis,partner,spinA,spinB,ground,error,stepA,stepB,thumb,index,middle,ring,little,palm,normal,other,state\r\n";
-    BOOL ok=writeAll(h,header,sizeof header-1);
+    static const char muscle[]="frame,event,fx,fy,fz,pitch,roll,yaw,extensor,flexor,torque,hip,knee,step,drop,error,state\r\n";
     const Beat *b=p->drama.beats+2;
     const Brace *pair=&p->routes[2].brace;
+    BOOL ok=oblique(pair)?writeAll(h,muscle,sizeof muscle-1):writeAll(h,header,sizeof header-1);
     for(int f=0;ok&&f<p->frames;f++){
         const Exchange *x=exchangeAt(pair,(float)(f-b->first)/p->fps-.60f);
         const BraceState *q=&x->state;
         const LinkSystem *a=x->body,*peer=a+1;
         int state=f<b->first?0:q->time<0?1:q->time>=2.58f?6:q->normal>0?3:
             q->first&&q->reach>0?4:q->first?5:2;
-        int step[2];
+        int step[2],drop=0;
         for(int k=0;k<2;k++){
             BodyMotion stance={0};
             bracePosture(&stance,q,pair,k);
+            if(!k)drop=rounded(-stance.center.z*1000);
             step[k]=rounded(stance.leg[x->swing[k]].sole.y*1000);
         }
         const FingerPad *pad=x->hand[1].pad;
         WCHAR line[256];char row[256];
-        int n=wsprintfW(line,L"%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\r\n",
+        int n=oblique(pair)?muscleRow(line,f,state,x,pair,step[0],drop):
+            wsprintfW(line,L"%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\r\n",
             f,pair->event,rounded(x->force*10),rounded(-x->torque*10),rounded(a->angle[THORAX].z*10/DEG),
             rounded(a->angle[HIP_RING].z*10/DEG),rounded(peer->angle[THORAX].z*10/DEG),
             rounded(totalSpin(a)*1000),rounded(totalSpin(peer)*1000),rounded((a->ground.z+peer->ground.z)*1000),
@@ -897,5 +913,36 @@ BOOL torqueFilm(Surface *s,BOOL stills){
         logLine(path);
     }
     logLine(L"Torque, digit forces, foot plants and recovery PASS\r\n");
+    return TRUE;
+}
+BOOL muscleFilm(Surface *s,BOOL stills){
+    static Project p;
+    static const WCHAR *const names[]={L"Muscle-react",L"Muscle-ready"};
+    for(int mode=0;mode<COUNT(names);mode++){
+        if(!braceScene(&p))return FALSE;
+        Brace marks={.event=mode?PREPARED_PUSH:OBLIQUE_PUSH};
+        p.obj[1].base.position.y=p.obj[0].base.position.y+handGap(&marks);
+        p.cam[0].yaw=106;
+        p.cam[1]=(Camera){.eye={1.86f,.96f,1.60f},.yaw=122,.pitch=-8,.fov=32};
+        lstrcpyW(p.drama.direction,L"在工坊里排练同一记斜推，观察预先绷紧怎样影响回正和补步。");
+        lstrcpyW(p.drama.roles[1].goal,L"向斜后方推对方肩膀，收力后稳住自己的脚步。");
+        if(!mode&&!saveProject(L"Muscle-stage.ehp",&p))return FALSE;
+        if(!planExchange(&p,0,0,0,TRUE,marks.event,0,NULL))return FALSE;
+        WCHAR file[64],path[80];
+        wsprintfW(file,L"%s.ehp",names[mode]);
+        wsprintfW(path,L"%s.csv",names[mode]);
+        if(!validProject(&p)||!saveProject(file,&p)||!torqueReadings(&p,path))return FALSE;
+        int first=p.drama.beats[2].first;
+        if(stills){
+            int shots[]={first+22,first+27,first+35,first+44,first+75};
+            if(!pairedStills(s,&p,names[mode],shots,COUNT(shots)))return FALSE;
+        }else for(int lens=0;lens<2;lens++){
+            wsprintfW(path,lens?L"%s-angle.avi":L"%s.avi",names[mode]);
+            if(!film(s,&p,file,path,lens))return FALSE;
+        }
+        wsprintfW(path,L"%s %d frames, starts at %d\r\n",names[mode],p.frames,first);
+        logLine(path);
+    }
+    logLine(L"Oblique push, preactivation, reflex and recovery PASS\r\n");
     return TRUE;
 }
