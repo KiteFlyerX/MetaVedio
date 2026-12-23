@@ -401,6 +401,10 @@ static int checkDropTrack(int fps,int direction,int height,int level){
         CHECK(r.drop&&pose.hasField&&pose.trunk.basis);
         const DropSample *f=dropPose(&p,0,b,frame,&cache);
         CHECK(f&&f->speed<18&&f->energy<10000&&f->contacts<=D_COUNT);
+        for(int a=0;a<cache.count;a++){
+            const Gel *g=cache.gel+cache.active[a];
+            CHECK(g->minVolume>0&&g->maxVolume<1.45f&&g->volume>.98f&&g->volume<1.02f);
+        }
         if(f->contacts>4)contact++;
         for(int k=0;k<2;k++){
             CHECK(nearPoint(pose.arm[k].elbow,f->pos[D_ELBOW+k],.0001f));

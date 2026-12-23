@@ -36,6 +36,12 @@ typedef struct {
 } DropScene;
 // Owned by the single-threaded sampling cache. Only valid until next query.
 const DropSample *dropAt(const DropScene *scene,int tick);
+enum { GEL_EDGE=5, GEL_POINTS=GEL_EDGE*GEL_EDGE*GEL_EDGE, GEL_TETS=6*4*4*4 };
+typedef struct {
+    Axes basis;
+    Vec offset[GEL_POINTS];
+    float minVolume,maxVolume,volume,bulge;
+} Gel;
 typedef struct {
     DropScene scene;
     DropSample snapshot;
@@ -43,7 +49,10 @@ typedef struct {
     Vec origin;
     float c,s;
     int active[D_COUNT],count;
+    Gel gel[D_COUNT];
 } DropMap;
+void solveGel(Gel *g,const Cushion *q);
+void warpGel(const DropMap *map,Vec base,Vec *out,Vec *normal);
 void deformDrop(const DropMap *map,Vec *point,Vec *normal);
 const Beat *lastDrop(const Project *p,int actor,int frame);
 const DropSample *dropPose(const Project *p,int i,const Beat *b,int frame,DropMap *map);

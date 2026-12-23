@@ -2,17 +2,6 @@
 #include "team.h"
 #include "skid.h"
 
-// Deformation gradient of a compressed material element. The two
-// transverse stretches compensate axial shortening, including under
-// shear. F has determinant 1. Normals transform with inverse transpose.
-static void strain(Vec offset,Vec *change,Vec *normal,Vec n,float axial,Vec slide){
-    float radial=1/root(axial);
-    float z=dot(offset,n);
-    *change=add(mul(sub(offset,mul(n,z)),radial-1),mul(add(mul(n,axial-1),slide),z));
-    float push=dot(*normal,n);
-    Vec along=mul(sub(*normal,mul(n,push)),1/radial);
-    *normal=add(along,mul(n,(push-dot(along,slide))/axial));
-}
 static Vec local(const DropMap *m,Vec v){
     return vec(m->c*v.x+m->s*v.y,m->c*v.y-m->s*v.x,v.z);
 }
@@ -21,21 +10,7 @@ static Vec global(const DropMap *m,Vec v){
 }
 void deformDrop(const DropMap *m,Vec *point,Vec *normal){
     Vec base=local(m,sub(*point,m->origin)),out=base,dir=local(m,*normal);
-    const DropSample *f=m->sample;
-    for(int k=0;k<m->count;k++){
-        int i=m->active[k];
-        const Cushion *q=f->pad+i;
-        Vec d=sub(base,f->pos[i]);
-        float r2=dot(d,d)/(q->radius*q->radius);
-        if(r2>=3.24f)continue;
-        float w=clamp((3.24f-r2)/2.24f,0,1);
-        w=w*w*(3-2*w);
-        // Gradually anchor the far side of each tissue volume.
-        w*=clamp(.56f-.66f*dot(d,q->normal)/q->radius,0,1);
-        Vec delta;
-        strain(d,&delta,&dir,q->normal,1-w*q->skin/q->radius,mul(q->drag,-w/q->radius));
-        out=add(out,delta);
-    }
+    warpGel(m,base,&out,&dir);
     // Collision cores are smaller than local clothing, hair and digits.
     // Project the remaining envelope against the actual stage surfaces.
     for(int i=0;i<m->scene.count;i++){
@@ -94,7 +69,10 @@ const DropSample *dropPose(const Project *p,int i,const Beat *b,int frame,DropMa
     map->sample=f?&map->snapshot:NULL;
     map->count=0;
     map->c=cosine(b->from.angle*DEG);map->s=sine(b->from.angle*DEG);map->origin=b->from.position;
-    if(f)for(int j=0;j<D_COUNT;j++)if(f->pad[j].skin>.00001f)map->active[map->count++]=j;
+    if(f)for(int j=0;j<D_COUNT;j++)if(f->pad[j].skin>.00001f){
+        map->active[map->count++]=j;
+        solveGel(map->gel+j,f->pad+j);
+    }
     return map->sample;
 }
 BOOL validDrop(const Project *p,int j,int index){
@@ -132,20 +110,4 @@ BOOL planDrop(Project *p,int i,int first,int direction,int level){
     if(ok)*p=*trial;
     release(trial);
     return ok;
-}
-BOOL volumeDropTests(void){
-    Vec n=unit(vec(.36f,-.5f,.62f)),slide=mul(unit(cross(n,vec(0,1,0))),.065f);
-    for(int k=0;k<=18;k++){
-        Vec v[3];
-        for(int i=0;i<3;i++){
-            Vec axis=vec(i==0?1.f:0,i==1?1.f:0,i==2?1.f:0),shift,normal=axis;
-            strain(axis,&shift,&normal,n,1-.01f*k,slide);
-            v[i]=add(axis,shift);
-            float parallel=dot(v[i],normal);
-            if(!(parallel>.99999f&&parallel<1.00001f))return FALSE;
-        }
-        float volume=dot(v[0],cross(v[1],v[2]));
-        if(!(volume>.99999f&&volume<1.00001f))return FALSE;
-    }
-    return TRUE;
 }
