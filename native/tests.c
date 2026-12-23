@@ -1,4 +1,5 @@
 #include "contact.h"
+#include "tumble.h"
 #include "skid.h"
 #include "ui.h"
 #include "drama.h"
@@ -1828,6 +1829,8 @@ int tests(void){
     CHECK(GlobalMemoryStatusEx(&memory));
     wsprintfW(msg,L"Host physical %u MiB, available %u MiB\r\n",
         (U32)(memory.ullTotalPhys>>20),(U32)(memory.ullAvailPhys>>20));logLine(msg);
+    CHECK(dropTests());
+    if(argument(L"--drop-check"))return 0;
     CHECK(shoulderTestCases());
     CHECK(sleeveTestCases());
     CHECK(jacketTestCases());

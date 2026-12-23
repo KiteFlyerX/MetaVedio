@@ -1,0 +1,374 @@
+#include "tumble.h"
+
+#define DT (1.f/DROP_HZ)
+typedef struct {int a,b;float length;} Rod;
+typedef struct {Vec n;float level,impulse;int obstacle;} Plane;
+typedef struct {
+    Vec p,old,v,rest;
+    float inv,radius;
+    int count;
+    Plane touch[4];
+} Node;
+typedef struct {
+    Node node[D_COUNT];
+    Rod rod[48];
+    int count;
+    Vec aim;
+} Body;
+
+static float length(Vec p){return root(dot(p,p));}
+static float ease(float u){u=clamp(u,0,1);return u*u*(3-2*u);}
+static Vec mean(Vec a,Vec b){return mul(add(a,b),.5f);}
+static Vec fromBox(const SolidBox *b,Vec v){
+    return vec(v.x*b->c-v.y*b->s,v.x*b->s+v.y*b->c,v.z);
+}
+static Vec toBox(const SolidBox *b,Vec v){
+    Vec p=sub(v,b->centre);
+    return vec(p.x*b->c+p.y*b->s,p.y*b->c-p.x*b->s,p.z);
+}
+// Sweep a spherical joint against a rounded box, in local coordinates.
+// Distance to a convex box is 1-Lipschitz. Advancing by the separation
+// cannot skip its surface, even for a thin barrier crossed in one step.
+static BOOL sweep(const SolidBox *b,Vec a,Vec end,float radius,Plane *out){
+    Vec p=toBox(b,a),q=toBox(b,end),h=b->half;
+    Vec delta=sub(q,p);
+    float u=0;
+    for(int i=0;i<16;i++){
+        Vec x=add(p,mul(delta,u));
+        Vec nearPt=vec(clamp(x.x,-h.x,h.x),clamp(x.y,-h.y,h.y),clamp(x.z,-h.z,h.z));
+        Vec d=sub(x,nearPt);
+        float dist=length(d);
+        if(dist<.000001f){
+            float dx=h.x-(x.x<0?-x.x:x.x),dy=h.y-(x.y<0?-x.y:x.y),dz=h.z-(x.z<0?-x.z:x.z);
+            d=dx<dy&&dx<dz?vec(x.x<0?-1.f:1.f,0,0):dy<dz?vec(0,x.y<0?-1.f:1.f,0):vec(0,0,x.z<0?-1.f:1.f);
+            nearPt=add(x,mul(d,clamp(dx,0,dy<dz?dy:dz)));
+        }else d=mul(d,1/dist);
+        if(dist<=radius+.00001f){
+            Vec n=fromBox(b,d);
+            *out=(Plane){n,dot(add(b->centre,fromBox(b,nearPt)),n)+radius,0,1};
+            return TRUE;
+        }
+        // The tangent plane also bounds the rounded box from outside.
+        float closing=-dot(delta,d);
+        if(closing<=0)return FALSE;
+        u+=(dist-radius)/closing;
+        if(u>1)return FALSE;
+    }
+    return FALSE;
+}
+static void link(Body *b,int a,int c){
+    b->rod[b->count++]=(Rod){a,c,length(sub(b->node[a].p,b->node[c].p))};
+}
+static void particle(Body *b,int i,Vec p,float kg,float radius){
+    Node *n=b->node+i;
+    n->rest=n->p=p;n->inv=1/kg;n->radius=radius;
+}
+static void initBody(Body *b,const DropScene *s){
+    *b=(Body){0};
+    float w=s->width,h=s->height,m=w*w*h;
+    static const Vec aim[]={{0,1,0},{0,-1,0},{-1,0,0},{1,0,0}};
+    b->aim=aim[s->cue.direction];
+    particle(b,D_CHEST,vec(0,.064f*w,1.278f*h),10*m,.065f*w);
+    particle(b,D_BACK,vec(0,-.066f*w,1.278f*h),10*m,.066f*w);
+    particle(b,D_HEAD,vec(0,.015f*w,1.666f*h),5.1f*m,.133f*w);
+    for(int k=0;k<2;k++){
+        float sign=k?1.f:-1.f,x=sign*w;
+        particle(b,D_HIP+k,vec(.082f*x,0,.961f*h),8*m,.116f*w);
+        particle(b,D_SHOULDER+k,vec(.174f*x,0,1.394f*h),4.3f*m,.090f*w);
+        particle(b,D_ELBOW+k,vec(.233f*x,-.019f*h,1.091f*h),1.8f*m,.054f*w);
+        particle(b,D_WRIST+k,vec(.245f*x,.078f*h,.841f*h),.93f*m,.039f*w);
+        particle(b,D_HAND+k,vec(.254f*x,.120f*h,.745f*h),.48f*m,.033f*w);
+        float y=.045f*sign;
+        particle(b,D_KNEE+k,vec(.091f*x,y*.6f+.060f*h,.526f*h),6.7f*m,.066f*w);
+        particle(b,D_ANKLE+k,vec(.105f*x,y,.092f*h),1.9f*m,.092f*h);
+        particle(b,D_TOE+k,vec(.105f*x,y+.163f*w,.037f*h),.59f*m,.037f*h);
+        link(b,D_HEAD,D_SHOULDER+k);
+        link(b,D_SHOULDER+k,D_ELBOW+k);
+        link(b,D_ELBOW+k,D_WRIST+k);
+        link(b,D_WRIST+k,D_HAND+k);
+        link(b,D_HIP+k,D_KNEE+k);
+        link(b,D_KNEE+k,D_ANKLE+k);
+        link(b,D_ANKLE+k,D_TOE+k);
+    }
+    // A tetrahedral cage resists twisting the rib cage through itself.
+    for(int i=0;i<=D_BACK;i++)for(int j=0;j<i;j++)link(b,j,i);
+}
+static Axes frame(Vec right,Vec up){
+    Vec z=unit(up),y=cross(z,right);
+    if(dot(y,y)<.000001f)y=cross(z,z.y*z.y<.8f?vec(0,1,0):vec(1,0,0));
+    y=unit(y);
+    return (Axes){cross(y,z),y,z};
+}
+static Axes trunk(const Node *p){
+    Vec x=add(sub(p[3].p,p[2].p),sub(p[1].p,p[0].p));
+    Vec z=sub(mean(p[2].p,p[3].p),mean(p[0].p,p[1].p));
+    return frame(x,z);
+}
+static void constrain(Node *a,Node *b,float rest,float factor){
+    Vec v=sub(b->p,a->p);
+    float d=length(v);
+    if(d<.000001f)return;
+    Vec change=mul(v,factor*(d-rest)/(d*(a->inv+b->inv)));
+    a->p=add(a->p,mul(change,a->inv));
+    b->p=sub(b->p,mul(change,b->inv));
+}
+// Opposing muscle forces leave translation free. Torques act in the
+// instantaneous body frame, not in a prescribed world-space trajectory.
+static void recruit(Node *a,Node *b,Vec dir,float stiffness){
+    Vec d=sub(b->p,a->p),v=sub(b->v,a->v);
+    Vec correction=sub(mul(unit(dir),length(sub(b->rest,a->rest))),d);
+    Vec dv=mul(sub(mul(correction,stiffness),mul(v,1.28f*root(stiffness))),DT/(a->inv+b->inv));
+    a->v=sub(a->v,mul(dv,a->inv));
+    b->v=add(b->v,mul(dv,b->inv));
+}
+static void reflex(Body *b,const Axes *a,float protect){
+    Node *p=b->node;
+    Vec aim=projectAxes(a,b->aim);
+    float front=clamp(b->aim.y,0,1),back=clamp(-b->aim.y,0,1);
+    for(int k=0;k<2;k++){
+        float sign=k?1.f:-1.f;
+        float leading=clamp(sign*b->aim.x,0,1);
+        float brace=protect*(.42f+.58f*leading+.58f*(front+back));
+        Vec arm=vec(sign*(.21f+brace*.39f)+aim.x*.41f*brace,
+            -.065f+(.95f*front-.39f*back+.32f*leading)*brace,-1+brace*(1.07f*front+.35f));
+        Vec fore=vec(.05f*sign+.41f*aim.x*brace,.35f+(.7f-.82f*back)*brace,
+            -.92f+brace*(.9f+front*.53f));
+        recruit(p+D_SHOULDER+k,p+D_ELBOW+k,rotateAxes(a,arm),84+brace*166);
+        recruit(p+D_ELBOW+k,p+D_WRIST+k,rotateAxes(a,fore),98+brace*152);
+        Vec hand=unit(sub(p[D_WRIST+k].p,p[D_ELBOW+k].p));
+        float nearGround=ease((.23f-p[D_WRIST+k].p.z)/.18f);
+        hand.z+=(.09f-hand.z)*nearGround;
+        recruit(p+D_WRIST+k,p+D_HAND+k,hand,540);
+        float bend=protect*(.48f+.24f*sign+.22f*back);
+        recruit(p+D_HIP+k,p+D_KNEE+k,rotateAxes(a,vec(.074f*sign,.16f+bend,-1)),98);
+        recruit(p+D_KNEE+k,p+D_ANKLE+k,rotateAxes(a,vec(.083f*sign,-.15f-.86f*bend,-1)),122);
+        Vec shin=unit(sub(p[D_KNEE+k].p,p[D_ANKLE+k].p));
+        Vec toe=sub(cross(shin,a->right),mul(shin,.32f));
+        recruit(p+D_ANKLE+k,p+D_TOE+k,toe,620);
+        recruit(p+D_SHOULDER+k,p+D_HEAD,rotateAxes(a,vec(-.174f*sign,.015f+.048f*protect,.272f)),370);
+    }
+}
+
+// Resolve contacts concurrently with bone lengths. Project tangential
+// displacement using the same correction budget as the normal impulse.
+static void environment(Node *n,const DropScene *s){
+    n->count=1;
+    n->touch[0]=(Plane){{0,0,1},n->radius,0,0};
+    for(int i=0;i<s->count&&n->count<COUNT(n->touch);i++){
+        Plane plane;
+        if(sweep(s->box+i,n->old,n->p,n->radius+.012f,&plane)){
+            plane.level-=.012f;
+            n->touch[n->count++]=plane;
+        }
+    }
+}
+static void contact(Node *n,float mu){
+    for(int i=0;i<n->count;i++){
+        Plane *c=n->touch+i;
+        float depth=c->level-dot(n->p,c->n);
+        if(depth<=0)continue;
+        Vec d=sub(n->p,n->old),tangent=sub(d,mul(c->n,dot(d,c->n)));
+        float friction=c->obstacle?.54f:mu;
+        float slide=clamp(friction*depth/(length(tangent)+.0000001f),0,1);
+        n->p=add(n->p,sub(mul(c->n,depth),mul(tangent,slide)));
+        c->impulse+=depth/(n->inv*DT);
+    }
+}
+static void jointStops(Body *b){
+    Node *n=b->node;
+    for(int k=0;k<2;k++){
+        // Prevent hyperflexion and keep the hand on the forearm side.
+        static const int ends[][2]={{D_SHOULDER,D_WRIST},{D_HIP,D_ANKLE},{D_ELBOW,D_HAND}};
+        static const float ratios[]={.32f,.38f,.70f};
+        for(int i=0;i<COUNT(ends);i++){
+            Node *a=n+ends[i][0]+k,*c=n+ends[i][1]+k;
+            float lower=ratios[i]*length(sub(a->rest,c->rest));
+            if(length(sub(a->p,c->p))<lower)constrain(a,c,lower,1);
+        }
+    }
+    for(int i=D_ELBOW;i<D_COUNT;i++)for(int j=0;j<i;j++){
+        Node *a=n+i,*c=n+j;
+        float gap=a->radius+c->radius;
+        Vec d=sub(a->p,c->p);
+        if(dot(d,d)<gap*gap)constrain(a,c,gap,.86f);
+    }
+}
+static void compress(Cushion *q,const Node *n,DropSample *f){
+    Vec impulse={0};
+    float force=0;
+    for(int i=0;i<n->count;i++){
+        Plane p=n->touch[i];
+        impulse=add(impulse,mul(p.n,p.impulse));force+=p.impulse/DT;
+        if(p.impulse>0&&p.obstacle)f->blocks++;
+    }
+    if(force>0){
+        f->contacts++;q->normal=unit(impulse);
+        f->normal+=impulse.z/DT;
+    }
+    q->radius=n->radius;
+    q->force=force;
+    float max=.18f*n->radius;
+    // Effective compressive response, in metres. A damped core continues
+    // to relax after separation while fascia and skin lag behind it.
+    float target=max*force/(force+235);
+    q->rate+=DT*(6800*(target-q->depth)-111*q->rate);
+    q->depth=clamp(q->depth+DT*q->rate,0,max);
+    q->fascia+=(q->depth-q->fascia)*DT/(.012f+DT);
+    q->skin+=(q->fascia-q->skin)*DT/(.022f+DT);
+    Vec shear=sub(n->v,mul(q->normal,dot(q->normal,n->v)));
+    q->drag=mixV(q->drag,mul(shear,-.35f*q->skin/(.28f+length(shear))),DT/(.036f+DT));
+}
+static void finish(Body *b,const DropScene *s,DropSample *f){
+    Node *n=b->node;
+    f->contacts=f->blocks=0;f->speed=f->energy=f->normal=0;
+    for(int i=0;i<D_COUNT;i++){
+        Node *a=n+i;
+        a->v=mul(sub(a->p,a->old),1/DT);
+        float speed=length(a->v);
+        if(speed>f->speed)f->speed=speed;
+        f->energy+=.5f*speed*speed/a->inv;
+        f->pos[i]=a->p;compress(f->pad+i,a,f);
+    }
+    f->torso=trunk(n);
+    Vec hip=mean(n[0].p,n[1].p),shoulder=mean(n[2].p,n[3].p);
+    f->travel=dot(hip,b->aim);
+    Vec head=sub(n[D_HEAD].p,shoulder);
+    f->head=frame(f->torso.right,add(head,mul(f->torso.front,.058f*f->guard)));
+    for(int k=0;k<2;k++){
+        Vec leg=sub(n[D_KNEE+k].p,n[D_ANKLE+k].p);
+        Vec toe=unit(sub(n[D_TOE+k].p,n[D_ANKLE+k].p));
+        Vec x=cross(toe,leg);
+        if(dot(x,x)<.0001f)x=f->torso.right;
+        Vec z=add(unit(cross(x,toe)),mul(toe,.33f*s->height/s->width));
+        f->shoe[k]=frame(x,z);
+        // Recruit both sides from the actual joint rates and contact load.
+        static const int driver[]={D_ELBOW,D_WRIST,D_KNEE,D_ANKLE,D_HIP,D_SHOULDER};
+        FibreLayer target[FIBRE_REGIONS];
+        for(int i=0;i<FIBRE_REGIONS;i++){
+            int j=driver[i]+k;
+            float tone=clamp(.45f*f->guard+.12f*length(n[j].v)+f->pad[j].depth*35,0,1);
+            Vec v=projectAxes(&f->torso,n[j].v);
+            target[i]=(FibreLayer){vec((k?1:-1)*tone*.004f,clamp(v.y,-2,2)*.002f,tone*.014f),
+                .045f*clamp(v.x,-3,3)};
+        }
+        advanceBands(f->field.side[k],target,DT);
+    }
+}
+static void step(Body *b,const DropScene *s,DropSample *f,int tick){
+    const int start=DROP_HZ/4;
+    Node *p=b->node;
+    if(tick<=start){
+        for(int i=0;i<D_COUNT;i++)p[i].old=p[i].p;
+        finish(b,s,f);
+        return;
+    }
+    if(tick==start+1){
+        float speed=.94f+.51f*s->cue.level;
+        for(int i=0;i<D_COUNT;i++){
+            Node *n=p+i;
+            float z=n->p.z/s->height;
+            n->v=mul(b->aim,speed*z);
+        }
+    }
+    float tilt=clamp(1-f->torso.up.z,0,1);
+    f->guard=ease(tilt*7)*(1-ease((tilt-.74f)/.26f)*.85f);
+    reflex(b,&f->torso,f->guard);
+    for(int i=0;i<D_COUNT;i++){
+        Node *n=p+i;
+        n->old=n->p;
+        n->v.z-=9.81f*DT;
+        n->p=add(n->old,mul(n->v,DT*.9993f));
+        environment(n,s);
+    }
+    for(int pass=0;pass<12;pass++){
+        for(int j=0;j<b->count;j++){
+            Rod r=b->rod[pass&1?b->count-1-j:j];
+            constrain(p+r.a,p+r.b,r.length,1);
+        }
+        if(!(pass&1))jointStops(b);
+        for(int i=0;i<D_COUNT;i++)contact(p+i,s->friction);
+    }
+    finish(b,s,f);
+}
+
+// Cache the actual fixed-step solution rather than advancing one arbitrary
+// frame per call. Random seeks and the editor's alternate cameras agree.
+const DropSample *dropAt(const DropScene *s,int tick){
+    if(!s||(U32)s->count>OBJECTS||(U32)s->cue.direction>=DROP_DIRECTIONS||
+       s->cue.level<1||s->cue.level>3||!(s->height>0&&s->width>0))return NULL;
+    static DropScene key;
+    static DropSample samples[DROP_HZ*DROP_SECONDS+1];
+    static Body b;
+    static int last=-1;
+    int bytes=(int)(sizeof key-(OBJECTS-s->count)*sizeof(SolidBox));
+    BOOL same=last>=0;
+    for(int i=0;same&&i<bytes;i++)if(((const U8 *)&key)[i]!=((const U8 *)s)[i])same=FALSE;
+    if(!same){
+        key=*s;
+        initBody(&b,s);
+        last=-1;
+    }
+    tick=limit(tick,0,COUNT(samples)-1);
+    while(last<tick){
+        int i=++last;
+        if(i)samples[i]=samples[i-1];else memset(samples,0,sizeof *samples);
+        step(&b,s,samples+i,i);
+    }
+    return samples+tick;
+}
+
+BOOL dropTests(void){
+    static DropScene s;
+    s=(DropScene){.height=1,.width=1,.friction=.67f,.cue={0,3}};
+    Plane hit;
+    SolidBox obstacle={.half={.008f,.33f,.51f},.c=1};
+    if(!sweep(&obstacle,vec(-1,0,0),vec(1,0,0),.065f,&hit)||hit.n.x>-.999f)return FALSE;
+    if(sweep(&obstacle,vec(-1,.42f,0),vec(1,.42f,0),.065f,&hit))return FALSE;
+    BOOL ok=TRUE;
+    for(int d=0;d<5;d++){
+        s.cue.direction=d%4;
+        if(d==4){
+            s.count=1;s.box[0]=(SolidBox){.centre={0,1.04f,.48f},.half={.87f,.02f,.48f},.c=1};
+        }
+        float peak=0,min=1,speed=0,err=0;
+        int points=0,wall=0,mask=0;
+        const DropSample *rest=dropAt(&s,0),*f=rest;
+        for(int i=1;i<=DROP_SECONDS*DROP_HZ;i++){
+            f=dropAt(&s,i);
+            if(f->contacts>points)points=f->contacts;
+            if(f->blocks)wall++;
+            if(f->speed>speed)speed=f->speed;
+            for(int j=0;j<D_COUNT;j++){
+                const Cushion *q=f->pad+j;
+                float gap=f->pos[j].z-q->radius;
+                if(gap<min)min=gap;
+                if(q->skin>peak)peak=q->skin;
+                if(q->force>0)mask|=1<<j;
+                if(!(gap>=-.00001f&&gap<10&&q->skin>=0&&q->skin<.04f))ok=FALSE;
+            }
+            for(int k=0;k<2;k++){
+                float miss=length(sub(f->pos[D_KNEE+k],f->pos[D_HIP+k]))-
+                    length(sub(rest->pos[D_KNEE+k],rest->pos[D_HIP+k]));
+                if(miss<0)miss=-miss;
+                if(miss>err)err=miss;
+            }
+        }
+        WCHAR msg[220];
+        wsprintfW(msg,L"Drop %d: head %d hip %d travel %d peak/end speed %d/%d mm/s contacts %d bits %05X wall %d skin %d um gap %d um bone %d um\r\n",
+            d,(int)(f->pos[D_HEAD].z*1000),(int)(f->pos[0].z*1000),(int)(f->travel*1000),(int)(speed*1000),
+            (int)(f->speed*1000),points,mask,wall,(int)(peak*1000000),(int)(min*1000000),(int)(err*1000000));
+        logLine(msg);
+        if(d<4&&(f->pos[D_HEAD].z>.45f||f->travel<.45f||f->speed>.20f))ok=FALSE;
+        if(err>.002f||speed>14||min<-.00001f)ok=FALSE;
+        U32 stamp=digest(f,sizeof *f);
+        dropAt(&s,81);
+        if(digest(dropAt(&s,DROP_HZ*DROP_SECONDS),sizeof *f)!=stamp)ok=FALSE;
+        if(points<4||peak<.002f||(d==4&&!wall))ok=FALSE;
+        if(d==4){
+            s.count=0;
+            const DropSample *free=dropAt(&s,DROP_HZ*DROP_SECONDS);
+            if(free->pos[D_HEAD].z>.45f||free->blocks||digest(free,sizeof *free)==stamp)ok=FALSE;
+        }
+    }
+    return ok;
+}
