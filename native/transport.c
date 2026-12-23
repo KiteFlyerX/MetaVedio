@@ -5,6 +5,7 @@
 #include "slip.h"
 #include "team.h"
 #include "brace.h"
+#include "study.h"
 
 enum { WIDTH=960, HEIGHT=540, BOX_INDEX=3 };
 enum { PILLAR, DROP, CATCH_BOX, DRY };
@@ -134,6 +135,12 @@ static BOOL readings(const Project *p,int mass){
     CloseHandle(file);DeleteFileW(temp);return FALSE;
 }
 
+static void takeFrame(Surface *s,const Project *p,int frame,int lens){
+    if(lens==2){
+        Inspection view={BONES_MASK|(MUSCLE_MASK&~PART_BIT(FACE_MUSCLE)),-1,0,18,9,.91f,TRUE};
+        inspectBody(s,p,0,frame,view,WIDTH,HEIGHT);
+    }else loadFilmFrame(s,p,frame,lens);
+}
 static BOOL film(Surface *s,Project *p,const WCHAR *project,const WCHAR *path,int lens){
     static Movie movie;
     if(!openMovie(&movie,path,p,WIDTH,HEIGHT))return FALSE;
@@ -148,7 +155,7 @@ static BOOL film(Surface *s,Project *p,const WCHAR *project,const WCHAR *path,in
         int slot=-1;
         for(int j=0;j<COUNT(probe);j++)if(f==probe[j])slot=j;
         if(f<movie.next&&slot<0)continue;
-        loadFilmFrame(s,p,f,lens);
+        takeFrame(s,p,f,lens);
         if(slot>=0)hashes[slot]=digest(s->pixels,WIDTH*HEIGHT*sizeof(U32));
         if(f>=movie.next&&!appendMovie(&movie,s->pixels)){pauseMovie(&movie);return FALSE;}
     }
@@ -158,7 +165,7 @@ static BOOL film(Surface *s,Project *p,const WCHAR *project,const WCHAR *path,in
     if(!loadProject(project,p)||!validProject(p)||p->frames!=last+1||
        p->drama.count!=beats||(beats&&p->drama.beats[beats-1].action!=action))return FALSE;
     for(int j=0;j<COUNT(probe);j++){
-        loadFilmFrame(s,p,probe[j],lens);
+        takeFrame(s,p,probe[j],lens);
         if(hashes[j]!=digest(s->pixels,WIDTH*HEIGHT*sizeof(U32)))return FALSE;
     }
     return hashes[1]!=hashes[4];
@@ -339,10 +346,10 @@ static BOOL teamReadings(const Project *p,const WCHAR *path){
     if(ok)return finishFile(h,part,path,TRUE);
     CloseHandle(h);DeleteFileW(part);return FALSE;
 }
-static BOOL pairedStills(Surface *s,const Project *p,const WCHAR *name,const int *shots,int count){
+static BOOL takeStills(Surface *s,const Project *p,const WCHAR *name,const int *shots,int count,int lenses){
     static U8 jpeg[WIDTH*HEIGHT*4];
-    for(int i=0;i<count;i++)for(int lens=0;lens<2;lens++){
-        loadFilmFrame(s,p,shots[i],lens);
+    for(int i=0;i<count;i++)for(int lens=0;lens<lenses;lens++){
+        takeFrame(s,p,shots[i],lens);
         int n=jpegEncode(s->pixels,WIDTH,HEIGHT,jpeg,sizeof jpeg);
         if(n<=0)return FALSE;
         WCHAR path[40];wsprintfW(path,L"%s-%d-%d.jpg",name,i,lens);
@@ -352,6 +359,9 @@ static BOOL pairedStills(Surface *s,const Project *p,const WCHAR *name,const int
         if(!ok)return FALSE;
     }
     return TRUE;
+}
+static BOOL pairedStills(Surface *s,const Project *p,const WCHAR *name,const int *shots,int count){
+    return takeStills(s,p,name,shots,count,2);
 }
 // Displacements and capsule overlaps in integer millimetres. The two
 // views and the uncorrected control share the same source animation.
@@ -1025,4 +1035,74 @@ BOOL recoveryFilm(Surface *s,BOOL stills){
     }
     logLine(L"Graded effort, pressure, knee tendons, foot plants and wall support PASS\r\n");
     return TRUE;
+}
+
+static BOOL fallReadings(const Project *p,const WCHAR *path){
+    WCHAR part[80];wsprintfW(part,L"%s.part",path);
+    HANDLE file=CreateFileW(part,GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
+    if(file==INVALID_HANDLE_VALUE)return FALSE;
+    static const char header[]="frame,grip,force,x,y,hip,palmL,palmR,kneeL,kneeR,feet,guard,deep,fascia,skin,turn,step,fall,error\r\n";
+    BOOL ok=writeAll(file,header,sizeof header-1);
+    const Brace *pair=&p->routes[2].brace;
+    for(int i=0;ok&&i<p->frames;i++){
+        float t=clamp((float)(i-p->drama.beats[2].first)/p->fps-.6f,.00001f,3.4f);
+        const Exchange *x=exchangeAt(pair,t);
+        const struct Recovery *r=&x->balance;
+        const Fall *f=&r->fall;
+        const FibreBand *band=x->body->field.side[pair->mirror?0:1]+SOFT_UPPER;
+        // Material mark on the anterior surface of the leading upper arm.
+        float slide[3];
+        const FibreLayer *layers[]={&band->muscle,&band->fascia,&band->skin};
+        for(int j=0;j<3;j++)slide[j]=fibreOffset(layers[j],.24f,0,1,.05f).z*1000000;
+        const float values[]={(float)i,1000*pair->soleGrip,10*root(x->force*x->force+x->lateral*x->lateral),
+            r->center.x*1000,r->center.y*1000,(.994f-x->state.drop)*pair->height[0]*1000,
+            f->palm[0],f->palm[1],f->pad[0],f->pad[1],r->shoe[0].normal+r->shoe[1].normal,
+            f->guard*1000,slide[0],slide[1],slide[2],r->heading*10,(float)r->steps,
+            (float)(!f->start?0:!f->impact?1:f->rise>=1?4:f->rise>0?3:2),x->defect*1000000};
+        char row[256];int n=0;
+        for(int k=0;k<COUNT(values);k++){
+            WCHAR number[20];int len=wsprintfW(number,L"%d",rounded(values[k]));
+            if(k)row[n++]=',';
+            for(int j=0;j<len;j++)row[n++]=(char)number[j];
+        }
+        row[n++]='\r';row[n++]='\n';
+        ok=writeAll(file,row,(U32)n);
+    }
+    if(ok)return finishFile(file,part,path,TRUE);
+    CloseHandle(file);DeleteFileW(part);return FALSE;
+}
+BOOL fallFilm(Surface *s,BOOL stills){
+    static Project p;
+    for(int wet=stills?1:0;wet<=1;wet++){
+        if(!braceScene(&p))return FALSE;
+        p.obj[1].base.position.y=p.obj[0].base.position.y+.67f;
+        int patch=insertObject(&p,GROUND,vec(-.27f,-.58f,.001f));
+        if(patch<0)return FALSE;
+        p.obj[patch].size=vec(.59f,.67f,1);p.obj[patch].appearance=wet;
+        p.obj[patch].color=0x968b7e;
+        p.cam[0]=(Camera){.eye={-2.02f,2.73f,1.03f},.yaw=-153,.pitch=-3,.fov=36};
+        p.cam[1]=(Camera){.eye={-1.78f,-2.17f,.86f},.yaw=-30,.pitch=-18,.fov=40};
+        lstrcpyW(p.drama.direction,L"观察同一次偏撞后，落脚处的干湿如何影响林舟的保护动作。");
+        WCHAR msg[192]={0};
+        if(!saveProject(wet?L"Fall-stage.ehp":L"Fall-clear.ehp",&p))return FALSE;
+        if(!planEffort(&p,0,0,0,TRUE,OFF_AXIS_HIT,1,3,msg)){logLine(msg);return FALSE;}
+        const Brace *pair=&p.routes[2].brace;
+        const Fall *end=&exchangeAt(pair,3.4f)->balance.fall;
+        wsprintfW(msg,L"Fall grip %d, stop %d mm onset %d ms impact %d ms peak %d N\r\n",
+            rounded(pair->soleGrip*1000),rounded(end->stop*1000),rounded(end->start*1000),
+            rounded(end->impact*1000),rounded(end->peak));
+        logLine(msg);
+        const WCHAR *file=wet?L"Fall-wet.ehp":L"Fall-dry.ehp";
+        if(!validProject(&p)||!saveProject(file,&p)||!fallReadings(&p,wet?L"Fall-wet.csv":L"Fall-dry.csv"))return FALSE;
+        if(wet!=!!end->impact)return FALSE;
+        if(stills){
+            int frames[]={61,65,68,71,74,80,85,90,97,106,118};
+            if(!takeStills(s,&p,L"Fall",frames,COUNT(frames),3))return FALSE;
+        }else{
+            if(!film(s,&p,file,wet?L"Fall-wet.avi":L"Fall-dry.avi",0))return FALSE;
+            if(wet&&!film(s,&p,file,L"Fall-hands.avi",1))return FALSE;
+            if(wet&&!film(s,&p,file,L"Fall-muscles.avi",2))return FALSE;
+        }
+    }
+    logLine(L"Fall and protective contacts PASS\r\n");return TRUE;
 }

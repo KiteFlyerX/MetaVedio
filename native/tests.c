@@ -25,6 +25,7 @@ BOOL balanceFilm(Surface *s,BOOL stills);
 BOOL torqueFilm(Surface *s,BOOL stills);
 BOOL muscleFilm(Surface *s,BOOL stills);
 BOOL recoveryFilm(Surface *s,BOOL stills);
+BOOL fallFilm(Surface *s,BOOL stills);
 BOOL loadTests(void);
 int loadMovies(Surface *s);
 int reachTest(void);
@@ -366,6 +367,115 @@ static int checkSkid(int fps,float yaw,BOOL assist,BOOL wet,float range,int h0,i
     copy.obj[insertObject(&copy,BOX,turn(vec(0,.52f,0),yaw))].size=vec(.10f,.10f,.23f);
     U32 before=digest(&copy,sizeof copy);
     CHECK(!planSkid(&copy,0,0,0,0,FALSE,NULL)&&before==digest(&copy,sizeof copy));
+    return 0;
+}
+static float separation(Vec a,Vec b){
+    Vec d=sub(a,b);return root(dot(d,d));
+}
+static int checkFall(int fps,int mirror,int height,int level,BOOL expected){
+    static StudyPose pose;
+    setup(&p,0);p.fps=fps;
+    float yaw=fps==24?0.f:fps==25?-45.f:93.f;
+    insertObject(&p,ACTOR,vec(0,0,0));
+    insertObject(&p,ACTOR,turn(vec(0,1.4f,0),yaw));
+    for(int i=0;i<2;i++){
+        p.obj[i].base.angle=yaw+180*i;
+        p.obj[i].appearance=i;p.profiles[i].shape.height=i?170:height;
+    }
+    int patch=insertObject(&p,GROUND,vec(0,0,.001f));
+    p.obj[patch].appearance=1;p.obj[patch].size=vec(2,2,1);
+    WCHAR msg[200]={0};
+    CHECK(planEffort(&p,0,0,0,TRUE,OFF_AXIS_HIT,mirror,level,msg));
+    const Beat *b=p.drama.beats+2;
+    const Brace *pair=&p.routes[2].brace;
+    CHECK(validProject(&p)&&pair->soleGrip<.06f);
+    copy=p;copy.obj[patch].appearance=0;CHECK(!validProject(&copy));
+    Brace dry=*pair;dry.soleGrip=.72f;
+    CHECK(!exchangeAt(&dry,3.4f)->balance.fall.start);
+    // Sweep the substeps backwards, exercising the same history used by
+    // random seeks. Compare impulse against the change of vertical speed.
+    float h=pair->height[0],mass=72*pair->width[0]*pair->width[0]*h;
+    int palmStart[2]={0},kneeStart=0;
+    for(int i=816;i>0;i--){
+        const Exchange *x=exchangeAt(pair,i/240.f);
+        const Fall *f=&x->balance.fall;
+        if(!f->start)continue;
+        float error=f->impulse-mass*h*(f->initialDown-f->down);
+        CHECK(error*error<.0001f&&x->defect<.0001f&&f->height>.21f);
+        for(int k=0;k<2;k++){
+            CHECK(f->palm[k]>=0&&f->pad[k]>=0);
+            if(f->palm[k]){CHECK(f->open[k]==1);palmStart[k]=i;}
+            if(f->pad[k])kneeStart=i;
+            if(f->sole[k])CHECK(!x->balance.shoe[k].normal&&!dot(x->body->ankle[k],x->body->ankle[k]));
+        }
+    }
+    if(expected)CHECK(palmStart[!mirror]&&palmStart[!mirror]<palmStart[mirror]&&palmStart[mirror]<kneeStart);
+    else CHECK(!palmStart[0]&&!palmStart[1]&&!kneeStart);
+    float gap=0,low=1,kneeError=0,skin=0,peakSpeed=0;
+    int hands=0,knees=0,guard=0,handFrame=0;
+    Vec prior={0};
+    for(int frame=b->first;frame<=b->last;frame++){
+        Object o;
+        Pose mark=stagePose(&p,p.obj,frame,&o);
+        Rig r={.cs=1,.shape=&p.profiles[0].shape};
+        actorCues(&r,&p,0,&o,mark,frame);
+        capturePose(&r,&o,mark,frame,fps,&pose);
+        const Exchange *x=exchangeAt(pair,r.brace.time);
+        const struct Recovery *v=&x->balance;
+        const Fall *f=&v->fall;
+        CHECK(x->defect<.0001f);
+        if(!f->start)continue;
+        if(f->guard>.3f&&!f->impact)guard++;
+        if(f->palm[0]||f->palm[1])hands++;
+        if(f->pad[0]||f->pad[1])knees++;
+        if(f->age>.05f){
+            float speed=separation(v->center,prior)*fps;
+            if(speed>peakSpeed)peakSpeed=speed;
+        }
+        prior=v->center;
+        for(int k=0;k<2;k++){
+            ArmJoints *a=pose.arm+k;
+            LegPose *l=pose.motion.leg+k;
+            if(f->sole[k])CHECK(!v->shoe[k].normal);
+            if(f->palm[k]){
+                float error=separation(a->palm,f->hand[k]);
+                if(error>gap){gap=error;handFrame=frame;}
+            }
+            if(f->pad[k]){
+                Vec goal=f->knee[k];goal.z=.057f*pose.width*pose.height;
+                float error=separation(l->knee,goal);
+                if(error>kneeError){
+                    kneeError=error;
+                    if(error>.0005f){
+                        Vec d=mul(sub(l->knee,goal),1000000);
+                        wsprintfW(msg,L"Knee at %d time %d side %d delta %d %d %d um\r\n",
+                            frame,(int)(f->age*1000),k,(int)d.x,(int)d.y,(int)d.z);logLine(msg);
+                    }
+                }
+            }
+            if(l->knee.z<low)low=l->knee.z;
+            if(f->open[k])for(int i=0;i<5;i++)for(int j=0;j<3;j++){
+                float z=pose.patch[k].pads[i][j].z;
+                if(z<low)low=z;
+            }
+            FibreBand *band=&pose.field.side[k][SOFT_UPPER];
+            float slide=separation(band->skin.pull,band->fascia.pull);
+            if(slide>skin)skin=slide;
+            Vec thigh=sub(l->hip,l->knee),shin=sub(l->knee,l->ankle);
+            thigh.z/=pose.height;shin.z/=pose.height;
+            CHECK(dot(thigh,thigh)>.454f*.454f&&dot(thigh,thigh)<.456f*.456f);
+            CHECK(dot(shin,shin)>.454f*.454f&&dot(shin,shin)<.456f*.456f);
+        }
+        if(frame==b->last)CHECK(f->rise==1&&f->height>.99f&&!f->guard&&!f->palm[0]&&!f->pad[0]);
+    }
+    wsprintfW(msg,L"Fall %d fps h%d level %d hand frames %d knee %d palm %d um at %d knee %d um minZ %d um skin %d um speed %d mm/s\r\n",
+        fps,height,level,hands,knees,(int)(gap*1.e6f),handFrame,(int)(kneeError*1.e6f),
+        (int)(low*1.e6f),(int)(skin*1.e6f),(int)(peakSpeed*1000));
+    logLine(msg);
+    CHECK(expected?(hands>4&&knees>1&&guard>=3&&skin>.0001f):!hands);
+    CHECK(gap<.0005f&&kneeError<.0005f&&low>=0&&skin<.00401f&&peakSpeed<2.6f);
+    CHECK(continueShot(&p,&copy));
+    CHECK(nearPoint(copy.obj->base.position,b->to.position,.0001f)&&copy.obj->base.angle==b->to.angle);
     return 0;
 }
 static int checkEffort(int event,int level,int mirror,int fps,int wall,int h0,int h1){
@@ -1724,6 +1834,11 @@ int tests(void){
     logLine(L"Scapular glide, socket tracking, deltoid and neck stretch PASS\r\n");
     if(argument(L"--reach"))return reachTest();
     initSurface(&s);
+    CHECK(!checkFall(24,1,180,3,TRUE));
+    CHECK(!checkFall(25,0,165,3,TRUE));
+    CHECK(!checkFall(30,1,188,3,TRUE));
+    CHECK(!checkFall(24,0,180,2,FALSE));
+    if(argument(L"--fall-preview"))return fallFilm(&s,TRUE)?0:1;
     CHECK(motionTestCases());
     CHECK(contactGeometryTests());
     CHECK(!checkCrossing(24,0,.46f));
@@ -1799,6 +1914,7 @@ int tests(void){
     if(argument(L"--contact")||argument(L"--contact-preview"))return contactFilm(&s,argument(L"--contact-preview"))?0:1;
     if(argument(L"--torque")||argument(L"--torque-preview"))return torqueFilm(&s,argument(L"--torque-preview"))?0:1;
     if(argument(L"--muscle")||argument(L"--muscle-preview"))return muscleFilm(&s,argument(L"--muscle-preview"))?0:1;
+    if(argument(L"--fall"))return fallFilm(&s,FALSE)?0:1;
     if(argument(L"--recovery")||argument(L"--recovery-preview"))return recoveryFilm(&s,argument(L"--recovery-preview"))?0:1;
     if(argument(L"--balance")||argument(L"--balance-preview"))return balanceFilm(&s,argument(L"--balance-preview"))?0:1;
     if(argument(L"--slip"))return slipFilm(&s)?0:1;
