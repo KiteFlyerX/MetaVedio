@@ -946,3 +946,80 @@ BOOL muscleFilm(Surface *s,BOOL stills){
     logLine(L"Oblique push, preactivation, reflex and recovery PASS\r\n");
     return TRUE;
 }
+
+static BOOL recoveryReadings(const Project *p,const WCHAR *path){
+    WCHAR part[80];wsprintfW(part,L"%s.part",path);
+    HANDLE file=CreateFileW(part,GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
+    if(file==INVALID_HANDLE_VALUE)return FALSE;
+    static const char header[]="frame,event,level,wall,fx,fy,fz,heelL,insideL,outsideL,toesL,heelR,insideR,outsideR,toesR,kneeL,kneeR,armL,armR,stretchL,stretchR,torqueL,torqueR,steps,turn,normal,shear,x,y,speed,error,copX,copY,swing,kPaHeelL,kPaInsideL,kPaOutsideL,kPaToesL,kPaHeelR,kPaInsideR,kPaOutsideR,kPaToesR\r\n";
+    BOOL ok=writeAll(file,header,sizeof header-1);
+    const Brace *pair=&p->routes[2].brace;
+    for(int f=0;ok&&f<p->frames;f++){
+        float t=(float)(f-p->drama.beats[2].first)/p->fps-.6f;
+        const Exchange *x=exchangeAt(pair,clamp(t,.00001f,3.4f));
+        const struct Recovery *r=&x->balance;
+        const struct Sole *l=r->shoe,*h=l+1;
+        const Motor *k=x->body->muscle+TIBIA_L;
+        const struct Tendon *a=k[0].path,*b=k[1].path;
+        const float values[]={
+            (float)f,(float)pair->event,(float)pair->level,pair->wallId?1.f:0.f,
+            x->lateral*10,-x->force*10,x->state.friction*10,
+            l->heel,l->inner,l->outer,l->toes,h->heel,h->inner,h->outer,h->toes,
+            a->tension,b->tension,a->arm*10000,b->arm*10000,a->stretch*1000000,b->stretch*1000000,
+            k[0].torque.x*100,k[1].torque.x*100,(float)r->steps,r->heading*10,
+            r->normal*10,r->shear*10,r->center.x*1000,r->center.y*1000,
+            root(dot(r->speed,r->speed))*1000,x->defect*1000000,
+            r->cop.x*1000,r->cop.y*1000,r->flight>0?(float)(1+r->side):0,
+            l->pressure[0],l->pressure[1],l->pressure[2],l->pressure[3],
+            h->pressure[0],h->pressure[1],h->pressure[2],h->pressure[3]
+        };
+        char row[512];int n=0;
+        for(int i=0;i<COUNT(values);i++){
+            WCHAR number[20];int count=wsprintfW(number,L"%d",rounded(values[i]));
+            if(i)row[n++]=',';
+            for(int j=0;j<count;j++)row[n++]=(char)number[j];
+        }
+        row[n++]='\r';row[n++]='\n';
+        ok=writeAll(file,row,(U32)n);
+    }
+    if(ok)return finishFile(file,part,path,TRUE);
+    CloseHandle(file);DeleteFileW(part);return FALSE;
+}
+BOOL recoveryFilm(Surface *s,BOOL stills){
+    static Project p;
+    static const WCHAR *const names[]={L"Step-push-light",L"Step-push",L"Step-pull-light",
+        L"Step-pull",L"Step-hit-light",L"Step-hit",L"Step-wall"};
+    for(int i=0;i<COUNT(names);i++){
+        BOOL wall=i==COUNT(names)-1;
+        if(stills&&!(i&1)&&!wall)continue;
+        if(!braceScene(&p))return FALSE;
+        p.obj[1].base.position.y=p.obj[0].base.position.y+.67f;
+        p.cam[0]=(Camera){.eye={2.76f,1.96f,1.38f},.yaw=126,.pitch=-7,.fov=36};
+        p.cam[1]=(Camera){.eye={1.10f,-2.06f,1.79f},.yaw=43,.pitch=-14,.fov=38};
+        if(wall)panel(&p,vec(-.75f,-.42f,0),vec(.12f,3.8f,2.38f),0x94a8ae);
+        lstrcpyW(p.drama.direction,L"同一工坊内，林舟应对轻重不同的推拉和偏撞，重新站稳。");
+        lstrcpyW(p.drama.roles[1].goal,L"配合动作，及时放开对方的衣袖，给他留下恢复平衡的空间。");
+        if((!i||wall)&&!saveProject(wall?L"Step-panel.ehp":L"Step-stage.ehp",&p))return FALSE;
+        int event=wall?OFF_AXIS_HIT:PARTNER_PUSH+i/2;
+        WCHAR msg[192]={0},file[64],path[76];
+        if(!planEffort(&p,0,0,0,TRUE,event,1,wall||(i&1)?3:1,msg)){logLine(msg);return FALSE;}
+        const Brace *pair=&p.routes[2].brace;
+        const struct Recovery *end=&exchangeAt(pair,3.4f)->balance;
+        if(wall!=!!end->release)return FALSE;
+        wsprintfW(file,L"%s.ehp",names[i]);wsprintfW(path,L"%s.csv",names[i]);
+        if(!validProject(&p)||!saveProject(file,&p)||!recoveryReadings(&p,path))return FALSE;
+        int first=p.drama.beats[2].first;
+        if(stills){
+            int frames[]={first+28,first+34,first+40,first+46,first+54,first+78};
+            if(!pairedStills(s,&p,names[i],frames,COUNT(frames)))return FALSE;
+        }else{
+            wsprintfW(path,L"%s.avi",names[i]);
+            if(!film(s,&p,file,path,0))return FALSE;
+            if(wall&&!film(s,&p,file,L"Step-hand.avi",1))return FALSE;
+        }
+        wsprintfW(path,L"%s %d frames, starts at %d\r\n",names[i],p.frames,first);
+        logLine(path);
+    }
+    logLine(L"Graded effort, pressure, knee tendons, foot plants and wall support PASS\r\n");
+    return TRUE;
+}

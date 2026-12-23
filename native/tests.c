@@ -24,6 +24,7 @@ BOOL contactFilm(Surface *s,BOOL stills);
 BOOL balanceFilm(Surface *s,BOOL stills);
 BOOL torqueFilm(Surface *s,BOOL stills);
 BOOL muscleFilm(Surface *s,BOOL stills);
+BOOL recoveryFilm(Surface *s,BOOL stills);
 BOOL loadTests(void);
 int loadMovies(Surface *s);
 int reachTest(void);
@@ -1798,6 +1799,7 @@ int tests(void){
     if(argument(L"--contact")||argument(L"--contact-preview"))return contactFilm(&s,argument(L"--contact-preview"))?0:1;
     if(argument(L"--torque")||argument(L"--torque-preview"))return torqueFilm(&s,argument(L"--torque-preview"))?0:1;
     if(argument(L"--muscle")||argument(L"--muscle-preview"))return muscleFilm(&s,argument(L"--muscle-preview"))?0:1;
+    if(argument(L"--recovery")||argument(L"--recovery-preview"))return recoveryFilm(&s,argument(L"--recovery-preview"))?0:1;
     if(argument(L"--balance")||argument(L"--balance-preview"))return balanceFilm(&s,argument(L"--balance-preview"))?0:1;
     if(argument(L"--slip"))return slipFilm(&s)?0:1;
     if(argument(L"--team")||argument(L"--team-preview"))return teamFilm(&s,argument(L"--team-preview"))?0:1;
