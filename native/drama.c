@@ -229,7 +229,8 @@ BOOL continueShot(const Project *src,Project *dest){
                 retain(carry,L"心情",src->reactions[j].mood);
             }
             if(b->action==TUMBLE&&sawAction(src,o->id,b,listener))
-                retain(carry,src->drama.roles[findObject(src,b->actor)].name,L"失去平衡，摔倒在地。");
+                retain(carry,src->drama.roles[findObject(src,b->actor)].name,
+                    src->routes[j].drop.rise?L"跌倒后自己撑起身体，重新站稳。":L"失去平衡，摔倒在地。");
             if(b->action==STUMBLE&&sawAction(src,o->id,b,listener)){
                 WCHAR note[90];
                 int event=src->routes[j].brace.event;

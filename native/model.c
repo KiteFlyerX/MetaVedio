@@ -3,6 +3,7 @@
 #include "haul.h"
 #include "team.h"
 #include "brace.h"
+#include "tumble.h"
 
 const WCHAR *const typeName[TYPES]={L"方块",L"地面",L"圆柱",L"演员",L"海港街区",L"座椅",L"工作台",L"搬运箱"};
 float sine(float x){
@@ -235,6 +236,7 @@ BOOL validProject(const Project *p){
         if(b->action==HAUL&&!haulClear(p,findObject(p,b->actor),b,p->routes+j))return FALSE;
         if(b->action==TEAM_LIFT&&!teamClear(p,j))return FALSE;
         if(b->action==STUMBLE&&!braceClear(p,j))return FALSE;
+        if(b->action==TUMBLE&&p->routes[j].drop.rise&&!riseClear(p,j))return FALSE;
     }
     for(int i=0;i<2;i++){
         const Camera *c=&p->cam[i];

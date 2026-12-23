@@ -1115,7 +1115,10 @@ static BOOL dropReadings(const Project *p,const WCHAR *name){
     HANDLE file=CreateFileW(part,GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
     if(file==INVALID_HANDLE_VALUE)return FALSE;
     static const char header[]="frame,hip,head,travel,speed,energy,support,contacts,box,mask,guard,region,core,fascia,skin,spread,direction,level\r\n";
-    BOOL ok=writeAll(file,header,sizeof header-1);
+    static const char extra[]=",strategy,phase,tets,minJ,maxJ,volumeError,palms,feet\r\n";
+    BOOL rise=p->routes[0].drop.rise;
+    BOOL ok=writeAll(file,header,sizeof header-(rise?3:1));
+    if(ok&&rise)ok=writeAll(file,extra,sizeof extra-1);
     // Track one material sample throughout the take, including rebound.
     float peak=0;
     int region=0;
@@ -1145,16 +1148,37 @@ static BOOL dropReadings(const Project *p,const WCHAR *name){
             f->contacts,f->blocks,mask,rounded(f->guard*1000),region,rounded(q->depth*1000000),
             rounded(q->fascia*1000000),rounded(q->skin*1000000),rounded(swell*1000000),
             m.scene.cue.direction,m.scene.cue.level);
+        if(rise){
+            float minJ=1,maxJ=1,error=0;
+            for(int j=0;j<m.count;j++){
+                const Gel *g=m.gel+m.active[j];
+                if(g->minVolume<minJ)minJ=g->minVolume;
+                if(g->maxVolume>maxJ)maxJ=g->maxVolume;
+                float v=g->volume-1;
+                if(v*v>error)error=v*v;
+            }
+            float hand=0,feet=0;
+            for(int k=0;k<2;k++){
+                hand+=f->pad[D_HAND+k].force+f->pad[D_WRIST+k].force;
+                feet+=f->pad[D_ANKLE+k].force+f->pad[D_TOE+k].force;
+            }
+            n-=2;
+            n+=wsprintfW(data+n,L",%d,%d,%d,%d,%d,%d,%d,%d\r\n",f->strategy,f->phase,
+                m.count*GEL_TETS,rounded(minJ*10000),rounded(maxJ*10000),rounded(root(error)*1000000),
+                rounded(hand),rounded(feet));
+        }
         for(int i=0;i<n;i++)row[i]=(char)data[i];
         ok=writeAll(file,row,(U32)n);
     }
     if(ok)return finishFile(file,part,path,TRUE);
     CloseHandle(file);DeleteFileW(part);return FALSE;
 }
-BOOL tumbleFilm(Surface *s,BOOL stills){
+BOOL tumbleFilm(Surface *s,BOOL stills,BOOL rise){
     static Project p;
-    static const WCHAR *const names[]={L"Drop-front",L"Drop-back",L"Drop-left",L"Drop-right",L"Drop-panel"};
-    for(int i=0;i<COUNT(names);i++){
+    static const WCHAR *const dropNames[]={L"Drop-front",L"Drop-back",L"Drop-left",L"Drop-right",L"Drop-panel"};
+    static const WCHAR *const riseNames[]={L"Rise-front",L"Rise-back",L"Rise-left",L"Rise-right",L"Rise-panel"};
+    const WCHAR *const *names=rise?riseNames:dropNames;
+    for(int i=0;i<COUNT(dropNames);i++){
         if(!castZhou(&p))return FALSE;
         p.obj[0].base=(Pose){0};
         panel(&p,vec(0,0,-.1f),vec(24,24,.10f),0xa99b89);
@@ -1168,18 +1192,26 @@ BOOL tumbleFilm(Surface *s,BOOL stills){
         p.cam[0]=side?(Camera){.eye={0,3.65f,1.86f},.yaw=i==2?167.f:-167.f,.pitch=-16,.fov=34}:
             (Camera){.eye={3.72f,i==1?-1.64f:0,1.83f},.yaw=77,.pitch=-16,.fov=34};
         p.cam[1]=(Camera){.eye={2.10f,1.53f,.69f},.yaw=94,.pitch=-10,.fov=33};
-        if(!i&&!saveProject(L"Drop-stage.ehp",&p))return FALSE;
-        if(!planDrop(&p,0,0,i%4,3)||!validProject(&p))return FALSE;
+        if(rise){
+            Camera *close=p.cam+1;
+            setKey(close->keys,&close->count,85,(Pose){close->eye,close->yaw,close->pitch},0);
+            setKey(close->keys,&close->count,123,(Pose){vec(2.43f,1.72f,1.11f),105,-11},0);
+            setKey(close->keys,&close->count,156,(Pose){vec(2.51f,1.96f,1.58f),109,-7},0);
+        }
+        if(!i&&!saveProject(rise?L"Rise-stage.ehp":L"Drop-stage.ehp",&p))return FALSE;
+        if(!(rise?planRise(&p,0,0,i%4,3):planDrop(&p,0,0,i%4,3))||!validProject(&p))return FALSE;
         WCHAR project[64],video[64];
         wsprintfW(project,L"%s.ehp",names[i]);wsprintfW(video,L"%s.avi",names[i]);
         if(!saveProject(project,&p)||!dropReadings(&p,names[i]))return FALSE;
         logLine(names[i]);logLine(L"\r\n");
         if(stills){
             int frames[]={0,12,15,17,19,24,36,72};
-            if(!takeStills(s,&p,names[i],frames,COUNT(frames),i==0?3:1))return FALSE;
+            int poses[]={0,20,72,84,96,105,113,122,130,140,150,161,167,168};
+            if(!takeStills(s,&p,names[i],rise?poses:frames,rise?COUNT(poses):COUNT(frames),i==0?3:1))return FALSE;
         }else{
             if(!film(s,&p,project,video,0))return FALSE;
-            if(!i&&(!film(s,&p,project,L"Drop-detail.avi",1)||!film(s,&p,project,L"Drop-body.avi",2)))return FALSE;
+            if(!i&&(!film(s,&p,project,rise?L"Rise-detail.avi":L"Drop-detail.avi",1)||
+                    !film(s,&p,project,rise?L"Rise-body.avi":L"Drop-body.avi",2)))return FALSE;
         }
     }
     logLine(L"Free falls and obstacle footage PASS\r\n");

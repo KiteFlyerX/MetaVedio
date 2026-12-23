@@ -252,6 +252,7 @@ void authoredCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int frame
         // The inspector may solve another actor before consuming this pose.
         static DropMap maps[OBJECTS];
         const DropSample *f=dropPose(p,i,drop,frame,maps+i);
+        if(f&&frame>=drop->last&&maps[i].scene.cue.rise)rebaseRise(maps+i,drop->to);
         if(f){
             r->drop=maps+i;r->action=drop;r->route=p->routes+(drop-p->drama.beats);
             Expression *e=&r->expression;

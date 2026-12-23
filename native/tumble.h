@@ -57,10 +57,13 @@ typedef struct {
 void solveGel(Gel *g,const Cushion *q);
 void warpGel(const DropMap *map,Vec base,Vec *out,Vec *normal);
 void deformDrop(const DropMap *map,Vec *point,Vec *normal);
+void rebaseRise(DropMap *map,Pose mark);
 const Beat *lastDrop(const Project *p,int actor,int frame);
 const DropSample *dropPose(const Project *p,int i,const Beat *b,int frame,DropMap *map);
 BOOL validDrop(const Project *p,int j,int index);
 BOOL planDrop(Project *p,int i,int first,int direction,int level);
+BOOL planRise(Project *p,int i,int first,int direction,int level);
+BOOL riseClear(const Project *p,int j);
 BOOL volumeDropTests(void);
 BOOL dropTests(void);
 BOOL riseTests(void);

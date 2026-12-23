@@ -54,7 +54,10 @@ const Beat *lastDrop(const Project *p,int actor,int frame){
     for(int j=p->drama.count-1;j>=0;j--){
         const Beat *b=p->drama.beats+j;
         if(b->first>frame)continue;
-        if(b->actor==actor)return b->action==TUMBLE?b:NULL;
+        if(b->actor==actor){
+            if(b->action!=TUMBLE)return NULL;
+            return b;
+        }
         const Route *route=p->routes+j;
         if((b->target==actor&&b->action==STUMBLE)||teamMember(b,route,actor)||skidPeer(b,route,actor))return NULL;
     }
@@ -75,29 +78,90 @@ const DropSample *dropPose(const Project *p,int i,const Beat *b,int frame,DropMa
     }
     return map->sample;
 }
+static void reorient(Axes *a,float yaw){
+    a->right=turn(a->right,yaw);
+    a->front=turn(a->front,yaw);
+    a->up=turn(a->up,yaw);
+}
+// After the last tick the director and subsequent beats use the new
+// stage mark. Express the held pose in that frame too, without moving
+// the actor a second time or switching meshes on the last movie frame.
+void rebaseRise(DropMap *m,Pose mark){
+    DropSample *f=&m->snapshot;
+    float yaw=-f->stand.angle;
+    Vec translation=f->stand.position;
+    for(int i=0;i<D_COUNT;i++){
+        f->pos[i]=turn(sub(f->pos[i],translation),yaw);
+        f->pad[i].normal=turn(f->pad[i].normal,yaw);
+        f->pad[i].drag=turn(f->pad[i].drag,yaw);
+    }
+    for(int i=0;i<m->count;i++){
+        Gel *g=m->gel+m->active[i];
+        reorient(&g->basis,yaw);
+        for(int j=0;j<GEL_POINTS;j++)g->offset[j]=turn(g->offset[j],yaw);
+    }
+    reorient(&f->torso,yaw);reorient(&f->head,yaw);
+    for(int k=0;k<2;k++)reorient(f->shoe+k,yaw);
+    for(int i=0;i<m->scene.count;i++){
+        SolidBox *b=m->scene.box+i;
+        b->centre=turn(sub(b->centre,translation),yaw);
+        Vec axis=turn(vec(b->c,b->s,0),yaw);
+        b->c=axis.x;b->s=axis.y;
+    }
+    m->origin=mark.position;m->c=cosine(mark.angle*DEG);m->s=sine(mark.angle*DEG);
+}
 BOOL validDrop(const Project *p,int j,int index){
     const Beat *b=p->drama.beats+j;
     const Route *r=p->routes+j;
     const Object *o=p->obj+index;
+    if((U32)r->drop.rise>1||(r->drop.rise&&b->last>=p->frames))return FALSE;
     Vec delta=sub(b->from.position,b->to.position);
-    return !b->target&&!r->count&&!r->cushion&&b->last-b->first==DROP_SECONDS*p->fps&&
+    int seconds=DROP_SECONDS+RISE_SECONDS*r->drop.rise;
+    return !b->target&&!r->count&&!r->cushion&&b->last-b->first==seconds*p->fps&&
         (U32)r->drop.direction<DROP_DIRECTIONS&&r->drop.level>=1&&r->drop.level<=3&&
-        !dot(delta,delta)&&b->from.angle==b->to.angle&&!b->from.pose&&!b->to.pose&&
+        (r->drop.rise||(!dot(delta,delta)&&b->from.angle==b->to.angle))&&!b->from.pose&&!b->to.pose&&
         o->size.x==1&&o->size.y==1&&o->size.z==1;
 }
-BOOL planDrop(Project *p,int i,int first,int direction,int level){
+static BOOL standingMark(const Project *p,int i,const Beat *b,Pose *end){
+    static DropScene scene;
+    setupScene(&scene,p,i,b);
+    const DropSample *f=dropAt(&scene,DROP_HZ*(DROP_SECONDS+RISE_SECONDS));
+    if(!f||f->phase!=RISE_BALANCE||f->torso.up.z<.985f||f->speed>.26f||
+       f->pos[D_HEAD].z<1.58f*scene.height||f->blocks||
+       !(f->pad[D_ANKLE].force+f->pad[D_TOE].force>0)||
+       !(f->pad[D_ANKLE+1].force+f->pad[D_TOE+1].force>0))return FALSE;
+    *end=b->from;
+    end->position=add(end->position,turn(f->stand.position,b->from.angle));
+    end->angle+=f->stand.angle;
+    while(end->angle>180)end->angle-=360;
+    while(end->angle< -180)end->angle+=360;
+    return soleTraction(p,*end,-1,scene.width)>.13f&&soleTraction(p,*end,1,scene.width)>.13f;
+}
+// Test the recorded end only after object types, IDs and dimensions have
+// been validated. Replacing the floor or putting a wall in the standing
+// area cannot silently invalidate the mark of a subsequent action.
+BOOL riseClear(const Project *p,int j){
+    const Beat *b=p->drama.beats+j;
+    Pose end;
+    if(!standingMark(p,findObject(p,b->actor),b,&end))return FALSE;
+    Vec diff=sub(end.position,b->to.position);
+    return dot(diff,diff)<.000001f&&end.angle==b->to.angle;
+}
+static BOOL rehearse(Project *p,int i,int first,int direction,int level,int rise){
+    int seconds=DROP_SECONDS+RISE_SECONDS*rise;
     int n=p->drama.count;
     if((U32)i>=(U32)p->count||p->obj[i].type!=ACTOR||n>=BEATS||
-        first<0||first>=p->fps*60-DROP_SECONDS*p->fps||(n&&p->drama.beats[n-1].last>=first)||
+        first<0||first>=p->fps*60-seconds*p->fps||(n&&p->drama.beats[n-1].last>=first)||
         (U32)direction>=DROP_DIRECTIONS||level<1||level>3)return FALSE;
     int id=p->obj[i].id;
-    if(seatAt(p,id,first)||lastDrop(p,id,first))return FALSE;
+    const Beat *previous=lastDrop(p,id,first);
+    if(seatAt(p,id,first)||(previous&&!p->routes[previous-p->drama.beats].drop.rise))return FALSE;
     Pose mark=stagePose(p,p->obj+i,first,NULL);
     mark.pose=0;
-    int last=first+DROP_SECONDS*p->fps;
+    int last=first+seconds*p->fps;
     Project *trial=allocate(sizeof *trial);*trial=*p;
     trial->drama.beats[n]=(Beat){id,0,TUMBLE,first,last,mark,mark};
-    trial->routes[n]=(Route){.drop={direction,level}};
+    trial->routes[n]=(Route){.drop={direction,level,rise}};
     trial->reactions[n]=(Reaction){0};
     trial->drama.count++;
     if(last>=p->frames){
@@ -106,8 +170,15 @@ BOOL planDrop(Project *p,int i,int first,int direction,int level){
         if(p->fog==p->frames)trial->fog=last+1;
         trial->frames=last+1;
     }
-    BOOL ok=validProject(trial);
+    Beat *b=trial->drama.beats+n;
+    BOOL ok=(!rise||standingMark(trial,i,b,&b->to))&&validProject(trial);
     if(ok)*p=*trial;
     release(trial);
     return ok;
+}
+BOOL planDrop(Project *p,int i,int first,int direction,int level){
+    return rehearse(p,i,first,direction,level,0);
+}
+BOOL planRise(Project *p,int i,int first,int direction,int level){
+    return rehearse(p,i,first,direction,level,1);
 }

@@ -93,7 +93,7 @@ static void seekTo(int frame){
 }
 static void resetEditor(void){
     app.history=app.future=app.frame=app.first=app.playing=app.dirty=app.tab=0;
-    app.cam=-1;app.autoWidth=640;app.dropMenu=0;
+    app.cam=-1;app.autoWidth=640;app.dropMenu=app.holdDrop=0;
     selectRow(app.project.count?minI(1,app.project.count-1):-1);
     tell(L"点击画面选中对象，滚轮变焦。选择「按时间轴」播放完整镜头。");
     invalidate();
@@ -170,7 +170,7 @@ static void guide(void){
         L"10  选中受力演员，两人需同一平地、相距四米以内。Ctrl+9 搀扶，Ctrl+0 自己站稳。\n"
         L"     Ctrl+T 切换轻、中、重。Ctrl+U 推肩，Ctrl+L 抓袖牵拉，Ctrl+I 偏撞。受力侧靠墙时可伸手支撑。\n"
         L"     Ctrl+H 突然斜推，Ctrl+B 提前绷紧承受同一斜推。以上五项加按 Shift 可换侧。\n\n"
-        L"11  选中演员按 F3 打开自由跌倒。Ctrl+方向键按演员朝向施加冲击，Ctrl+T 切换力度。会与平地和静态长方体碰撞，落地后保持姿势。\n\n"
+        L"11  选中演员按 F3。Ctrl+方向键施加冲击，Ctrl+T 切换力度。Ctrl+R 可在自主起身（七秒）和保持落姿（三秒）间切换。\n\n"
         L"快捷键    左右键逐帧，Home 回到开头，Ctrl+Z 撤销，Ctrl+Y 重做，Ctrl+S 保存，Esc 停止导出。\n"
         L"资产文件包含所选对象和动画。发布时会写入 Windows 用户名，请只分享你有权分发的内容。",
         L"使用指南   /   电子好莱坞",MB_OK);
@@ -534,12 +534,16 @@ static void edit(int id){
         case DROP_FORWARD:case DROP_BACKWARD:case DROP_LATERAL:case DROP_OTHER:{
             int n=p->drama.count;
             int first=n?maxI(app.frame,p->drama.beats[n-1].last+1):app.frame;
-            if(!planDrop(p,app.selected,first,id-DROP_FORWARD,app.effort?app.effort:2)){
+            int level=app.effort?app.effort:2;
+            BOOL rise=!app.holdDrop&&planRise(p,app.selected,first,id-DROP_FORWARD,level);
+            if(!rise&&!planDrop(p,app.selected,first,id-DROP_FORWARD,level)){
                 tell(L"请选择原比例站立演员，给跌倒留出三秒。已有跌倒可先按 Ctrl+Z 撤销。");
                 break;
             }
             app.frame=first;
-            wsprintfW(app.notice,L"第 %d 帧起自由跌倒，按空格播放，F2 查看骨骼，Ctrl+Z 撤销。",first);
+            wsprintfW(app.notice,rise?L"第 %d 帧起跌倒并自主起身。按空格播放，F2 对照骨骼。":
+                app.holdDrop?L"第 %d 帧起自由跌倒，保留落姿。Ctrl+Z 撤销。":
+                L"第 %d 帧起保留落姿。请检查七秒时长、地面抓地力和起身空间。",first);
             break;
         }
         case LOCAL_SURPRISE:case LOCAL_PREPARE:
@@ -751,9 +755,14 @@ void dispatch(int id,int x,int y){
     }
     if(!id)return;
     if(studyAction(id,x,y))return;
+    if(id==DROP_ENDING){
+        app.holdDrop=!app.holdDrop;
+        tell(app.holdDrop?L"下一次跌倒保持落姿，需三秒。":L"下一次跌倒尝试自主起身，需七秒。");
+        invalidate();return;
+    }
     if(id==DROP_MENU){
         app.dropMenu=!app.dropMenu;
-        tell(app.dropMenu?L"自由跌倒   Ctrl+方向键选择冲击方向，Ctrl+T 切换力度。方向以演员为准。":L"返回动作面板。");
+        tell(app.dropMenu?L"自由跌倒   Ctrl+方向键选择方向，Ctrl+T 切换力度，Ctrl+R 切换起身或留地。":L"返回动作面板。");
         invalidate();return;
     }
     if(id==LOCAL_EFFORT){
@@ -857,6 +866,7 @@ static int shortcut(WPARAM key,BOOL control){
             case VK_DOWN:return DROP_BACKWARD;
             case VK_LEFT:return DROP_LATERAL;
             case VK_RIGHT:return DROP_OTHER;
+            case 'R':return DROP_ENDING;
             case '2':return LOCAL_BOTTLE;
             case '3':return LOCAL_CRATE;
             case '4':return CARRY_SET;
@@ -1214,7 +1224,10 @@ static BOOL localHaulTest(HWND w){
     dispatch(UNDO,0,0);
     if(digest(p,sizeof *p)!=idle)return FALSE;
     dispatch(REDO,0,0);
-    if(p->drama.count!=1||p->drama.beats[0].action!=TUMBLE)return FALSE;
+    if(p->drama.count!=1||p->drama.beats[0].action!=TUMBLE||!p->routes[0].drop.rise)return FALSE;
+    dispatch(UNDO,0,0);paint();
+    if(shortcut('R',TRUE)!=DROP_ENDING||!clickControl(w,DROP_ENDING)||!app.holdDrop)return FALSE;
+    if(!clickControl(w,DROP_FORWARD)||p->routes[0].drop.rise||p->drama.beats[0].last!=3*p->fps)return FALSE;
     dispatch(UNDO,0,0);dispatch(DROP_MENU,0,0);
     logLine(L"Free fall panel, direction keys and undo/redo PASS\r\n");
     setup(p,0);insertObject(p,ACTOR,vec(0,0,0));insertObject(p,ACTOR,vec(0,1.5f,0));

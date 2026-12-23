@@ -21,14 +21,15 @@ int main(int argc,char **argv){
     int muscle=argc==2&&!strcmp(argv[1],"--muscle");
     int recovery=argc==2&&!strcmp(argv[1],"--recovery");
     int tumble=argc==2&&!strcmp(argv[1],"--tumble");
+    int rise=argc==2&&!strcmp(argv[1],"--rise");
     int falling=argc==2&&!strcmp(argv[1],"--fall");
     int balance=argc==2&&!strcmp(argv[1],"--balance");
     int protect=argc==2&&!strcmp(argv[1],"--protect");
     int brace=argc==2&&!strcmp(argv[1],"--brace");
     int team=argc==2&&!strcmp(argv[1],"--team");
     int haul=argc==2&&!strcmp(argv[1],"--haul");
-    if(argc>1&&!movement&&!reach&&!loads&&!haul&&!slip&&!team&&!brace&&!skid&&!tandem&&!protect&&!contact&&!balance&&!torque&&!muscle&&!recovery&&!falling&&!tumble){
-        fprintf(stderr,"Usage: check-memory.exe [--movement | --reach | --loads | --haul | --slip | --team | --brace | --skid | --tandem | --protect | --contact | --balance | --torque | --muscle | --recovery | --fall | --tumble]\n");
+    if(argc>1&&!movement&&!reach&&!loads&&!haul&&!slip&&!team&&!brace&&!skid&&!tandem&&!protect&&!contact&&!balance&&!torque&&!muscle&&!recovery&&!falling&&!tumble&&!rise){
+        fprintf(stderr,"Usage: check-memory.exe [--movement | --reach | --loads | --haul | --slip | --team | --brace | --skid | --tandem | --protect | --contact | --balance | --torque | --muscle | --recovery | --fall | --tumble | --rise]\n");
         return 2;
     }
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits={0};
@@ -46,6 +47,7 @@ int main(int argc,char **argv){
     WCHAR pushTrials[]=L"ElectronicHollywood.exe --muscle";
     WCHAR stepTrials[]=L"ElectronicHollywood.exe --recovery";
     WCHAR dropTrials[]=L"ElectronicHollywood.exe --tumble";
+    WCHAR standTrials[]=L"ElectronicHollywood.exe --rise";
     WCHAR fallTrials[]=L"ElectronicHollywood.exe --fall";
     WCHAR reaction[]=L"ElectronicHollywood.exe --balance";
     WCHAR guarded[]=L"ElectronicHollywood.exe --protect";
@@ -65,7 +67,7 @@ int main(int argc,char **argv){
     startup.cb=sizeof startup;
     startup.dwFlags=STARTF_USESHOWWINDOW;
     startup.wShowWindow=SW_HIDE;
-    if(!CreateProcessW(L".\\ElectronicHollywood.exe",tumble?dropTrials:falling?fallTrials:recovery?stepTrials:muscle?pushTrials:torque?rotateActors:balance?reaction:contact?passage:protect?guarded:tandem?paired:skid?stumble:brace?steady:team?pair:slip?drop:haul?moveBox:loads?lift:reach?shoulder:movement?take:fit,NULL,NULL,TRUE,0,NULL,NULL,&startup,&child))
+    if(!CreateProcessW(L".\\ElectronicHollywood.exe",rise?standTrials:tumble?dropTrials:falling?fallTrials:recovery?stepTrials:muscle?pushTrials:torque?rotateActors:balance?reaction:contact?passage:protect?guarded:tandem?paired:skid?stumble:brace?steady:team?pair:slip?drop:haul?moveBox:loads?lift:reach?shoulder:movement?take:fit,NULL,NULL,TRUE,0,NULL,NULL,&startup,&child))
         return failed("CreateProcess");
     CloseHandle(child.hThread);
     if(WaitForSingleObject(child.hProcess,INFINITE)!=WAIT_OBJECT_0||
@@ -75,6 +77,6 @@ int main(int argc,char **argv){
         return failed("QueryInformationJobObject");
     CloseHandle(job);
     printf("%s exit %lu, per-process commit limit %zu bytes, largest process peak %zu bytes\n",
-        tumble?"tumble":falling?"fall":recovery?"recovery":muscle?"muscle":torque?"torque":balance?"balance":contact?"contact":protect?"protect":tandem?"tandem":skid?"skid":brace?"brace":team?"team":slip?"slip":haul?"haul":loads?"loads":reach?"reach":movement?"movement":"fit",status,limits.ProcessMemoryLimit,limits.PeakProcessMemoryUsed);
+        rise?"rise":tumble?"tumble":falling?"fall":recovery?"recovery":muscle?"muscle":torque?"torque":balance?"balance":contact?"contact":protect?"protect":tandem?"tandem":skid?"skid":brace?"brace":team?"team":slip?"slip":haul?"haul":loads?"loads":reach?"reach":movement?"movement":"fit",status,limits.ProcessMemoryLimit,limits.PeakProcessMemoryUsed);
     return status||!limits.PeakProcessMemoryUsed||limits.PeakProcessMemoryUsed>limits.ProcessMemoryLimit;
 }

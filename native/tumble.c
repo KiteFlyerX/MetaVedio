@@ -370,6 +370,7 @@ static void finish(Body *b,const DropScene *s,DropSample *f){
     // Turn the face away from a frontal floor impact. Let the neck
     // continue to support the head independently of the rib cage.
     float turnAway=ease((-f->torso.front.z-.31f)/.65f)*1.05f;
+    if(f->phase)turnAway*=1-ease((f->pos[D_HEAD].z/s->height-.15f)/.37f);
     Vec right=add(mul(f->head.right,cosine(turnAway)),mul(f->head.front,-sine(turnAway)));
     f->head.right=right;f->head.front=cross(f->head.up,right);
     for(int k=0;k<2;k++){
@@ -377,7 +378,9 @@ static void finish(Body *b,const DropScene *s,DropSample *f){
         Vec toe=unit(sub(n[D_TOE+k].p,n[D_ANKLE+k].p));
         Vec x=cross(toe,leg);
         if(dot(x,x)<.0001f)x=f->torso.right;
-        Vec z=add(unit(cross(x,toe)),mul(toe,.33f*s->height/s->width));
+        // The toe centre sits below the ankle. Undo its downward
+        // inclination to get the shoe normal, including during swing.
+        Vec z=sub(unit(cross(x,toe)),mul(toe,(.055f/.163f)*s->height/s->width));
         f->shoe[k]=frame(x,z);
         // Recruit both sides from the actual joint rates and contact load.
         static const int driver[]={D_ELBOW,D_WRIST,D_KNEE,D_ANKLE,D_HIP,D_SHOULDER};
@@ -423,6 +426,22 @@ static void driveRise(Body *b,const DropScene *s,const DropSample *f){
     for(int i=0;i<D_COUNT;i++){
         Node *n=b->node+i;
         n->v=sub(n->v,add(centre,mul(transfer,n->inv*support[i]/(weight+.000001f))));
+    }
+    // While curling up, actively extend through a planted palm. Transfer
+    // the same impulse to the shoulder and ease off before the hand swings.
+    if(b->rise.mode==RISE_PRONE||b->rise.mode==RISE_SEATED){
+        float t=b->rise.time;
+        float push=ease((t-.29f)/.34f)*(1-ease((t-1.26f)/.39f));
+        for(int k=0;k<2;k++){
+            Node *hand=b->node+D_HAND+k,*wrist=b->node+D_WRIST+k;
+            Node *shoulder=b->node+D_SHOULDER+k;
+            float arm=length(sub(shoulder->p,wrist->p))/s->height;
+            float force=mass*9.81f*(b->rise.mode==RISE_PRONE?.239f:.124f);
+            float impulse=force*push*ease((.608f-arm)/.064f)*DT;
+            wrist->v.z-=.45f*wrist->inv*impulse;
+            hand->v.z-=.55f*hand->inv*impulse;
+            shoulder->v.z+=shoulder->inv*impulse;
+        }
     }
 }
 static void step(Body *b,const DropScene *s,DropSample *f,int tick){

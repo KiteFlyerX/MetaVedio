@@ -347,7 +347,7 @@ static void timeline(int y){
         BOOL partner=FALSE;
         for(int i=0;i<p->count;i++)if(p->obj[i].type==ACTOR&&p->obj[i].id!=o->id)partner=TRUE;
         BOOL exchange=partner&&GetKeyState(VK_CONTROL)<0;
-        int slots=app.dropMenu?6:exchange?8:partner?7:5;
+        int slots=app.dropMenu?7:exchange?8:partner?7:5;
         int step=minI(146,(app.w-420-9)/slots),left=app.w-9-slots*step;
         BOOL compact=step<120;
         BOOL floorBox=FALSE,tableBox=FALSE;
@@ -362,7 +362,8 @@ static void timeline(int y){
             const WCHAR *directions[]={L"前扑 ↑",L"后仰 ↓",L"左倒 ←",L"右倒 →"};
             for(int k=0;k<4;k++)button(left+k*step,y+9,step-6,29,directions[k],DROP_FORWARD+k,1);
             button(left+4*step,y+9,step-6,29,app.effort==1?L"轻 T":app.effort==3?L"重 T":L"中 T",LOCAL_EFFORT,2);
-            button(left+5*step,y+9,step-6,29,L"返回 F3",DROP_MENU,0);
+            button(left+5*step,y+9,step-6,29,app.holdDrop?L"留地 R":L"起身 R",DROP_ENDING,app.holdDrop?0:2);
+            button(left+6*step,y+9,step-6,29,L"返回 F3",DROP_MENU,0);
         }else if(exchange){
             BOOL mirror=GetKeyState(VK_SHIFT)<0;
             const WCHAR *power=app.effort==1?L"轻 T":app.effort==3?L"重 T":L"中 T";
