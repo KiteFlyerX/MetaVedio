@@ -49,6 +49,11 @@ input{position:absolute;inset:0 -8px;appearance:none;background:none;cursor:poin
 input::-webkit-slider-thumb{appearance:none;border-radius:50%;background:white;box-shadow:0 0 0 3px #ffffff20;width:16px;height:16px}
 input::-moz-range-thumb{border-radius:50%;background:white;border:0;width:16px;height:16px}
 #valueA{color:var(--a)}#valueB{color:var(--b)}
+#valueC{color:#c3a2ff}
+.forces{display:flex;flex:1;justify-content:space-around;text-align:center}
+.forces span{display:block;color:var(--muted);font-size:12px}
+.forces b{display:block;color:#e7eef1;font-size:16px}
+.forces span:first-child b,.forces span:last-child b{color:var(--tone)}
 .scale{display:inline-block;width:64px;height:8px;border-radius:5px;margin:0 6px;background:linear-gradient(90deg,#303f4a,#489ea4,#ffce7e,#ff775e)}
 footer{padding:9px 2px;flex-wrap:wrap}
 #error{background:#402624;padding:13px}
@@ -82,7 +87,7 @@ footer{padding:9px 2px;flex-wrap:wrap}
 <div class="choices">
 <button id="impact">受力峰值</button><button id="landing">首次落脚</button><button id="touch">扶墙峰值</button>
 </div>
-<div class="choices"><b id="valueA"></b> / <b id="valueB"></b>
+<div class="choices"><b id="valueA"></b> / <b id="valueB"></b><b id="valueC" hidden></b>
 <select id="metric" aria-label="曲线指标"></select></div>
 </div>
 <div class="plot">
@@ -113,13 +118,34 @@ const $ = id => document.getElementById(id);
 const trials = JSON.parse($('readings').textContent);
 const films = document.querySelectorAll('script[type="application/octet-stream"]');
 const count = trials[0].length;
-const pairs = [[0,2],[3,5],[6,8],[8,9],[9,10]];
-const labels = ['轻度推肩','中度推肩','重度推肩','轻度牵拉','中度牵拉','重度牵拉','轻度偏撞','中度偏撞','重度偏撞 · 无墙','重度偏撞 · 扶墙','扶墙 · 反打近景'];
-const rows = take => trials[Math.min(take,9)];
+const falling=trials.length===2;
+const pairs = falling?[[0,1],[1,2],[1,3],[2,3]]:[[0,2],[3,5],[6,8],[8,9],[9,10]];
+const labels = falling?['干地 · 连续补步','湿地 · 保护性跌倒','湿地 · 手掌与膝盖','湿地 · 骨骼与肌束']:
+  ['轻度推肩','中度推肩','重度推肩','轻度牵拉','中度牵拉','重度牵拉','轻度偏撞','中度偏撞','重度偏撞 · 无墙','重度偏撞 · 扶墙','扶墙 · 反打近景'];
+const rows = take => trials[Math.min(take,trials.length-1)];
+if(falling){
+  document.title='跌倒与保护反射 · 电子好莱坞';
+  document.querySelector('h1').firstChild.textContent='跌倒与保护反射';
+  const menu=document.querySelector('nav');
+  menu.innerHTML='<button>干湿对照</button><button>撑地近景</button><button>肌肉骨骼</button><button>内外对照</button>';
+  $('landing').textContent='失衡';
+  $('touch').textContent='双掌承重';
+  document.querySelector('footer').innerHTML='<span>支撑力为模拟值　·　滑动量取左上臂同一位置的轴向位移</span><span>空格播放　← → 逐帧　Home / End 首尾</span>';
+  $('panel').content.querySelector('.info').innerHTML='<div class="forces">'+
+    ['髋部高度','双脚承重','左掌','右掌','双膝','保护反射'].map(name=>'<span>'+name+'<b></b></span>').join('')+'</div>';
+}
 const nav = [...document.querySelectorAll('nav button')];
-let mode = 3, frame = 0, playing = false, revision = 0, lastTick = 0, timer = 0, preview = true;
-const force = r => Math.hypot(r[4], r[5])/10;
-const metrics = [
+let mode = falling?0:3, frame = 0, playing = false, revision = 0, lastTick = 0, timer = 0, preview = true;
+const force = r => falling?r[2]/10:Math.hypot(r[4], r[5])/10;
+const palms = r => r[6]+r[7];
+const metrics = falling?[
+  ['髋部高度','mm',r=>r[5],0],['保护反射','%',r=>r[11]/10,1],
+  ['双掌支撑','N',palms,0],['左掌支撑','N',r=>r[6],0],['右掌支撑','N',r=>r[7],0],
+  ['双膝支撑','N',r=>r[8]+r[9],0],['双脚承重','N',r=>r[10],0],
+  ['水平外力','N',force,1],['支撑合力','N',r=>palms(r)+r[8]+r[9]+r[10],0],
+  ['转身角','°',r=>r[15]/10,1],['筋膜与皮肤相对滑动','mm',r=>(r[13]-r[14])/1000,2],
+  ['湿地 · 分层位移','mm',null,2]
+]:[
   ['水平外力','N',force,1], ['移速','m/s',r=>r[29]/1000,2],
   ['左膝张力','N',r=>r[15],0], ['右膝张力','N',r=>r[16],0],
   ['左膝力臂','mm',r=>r[17]/10,1], ['右膝力臂','mm',r=>r[18]/10,1],
@@ -134,7 +160,7 @@ $('seek').max=count-1;
 const panels=pairs[0].map(()=>{
   const card=$('panel').content.firstElementChild.cloneNode(true);
   document.querySelector('.grid').append(card);
-  const feet=['左脚','右脚'].map((name,k)=>{
+  const feet=falling?[]:['左脚','右脚'].map((name,k)=>{
     const box=document.createElement('div');
     box.className='zone';
     box.innerHTML='<svg viewBox="0 0 32 68" aria-hidden="true"><g transform="'+(k?'translate(32,0) scale(-1,1)':'')+'">'+
@@ -146,7 +172,7 @@ const panels=pairs[0].map(()=>{
     return {box,pads:box.querySelectorAll('path'),sum:box.querySelector('b')};
   });
   return {feet,ctx:card.querySelector('canvas').getContext('2d'),title:card.querySelector('.label b'),
-    phase:card.querySelector('small'),stats:card.querySelectorAll('.readout b')};
+    phase:card.querySelector('small'),stats:card.querySelectorAll('.readout b,.forces b')};
 });
 function heat(p){
   const colors=[[48,63,74],[72,158,164],[255,206,126],[255,119,94]];
@@ -156,6 +182,13 @@ function heat(p){
 function display(panel, take, image, r){
   panel.ctx.drawImage(image,0,0);
   panel.title.textContent=labels[take];
+  if(falling){
+    const names=['接触准备','滑步 · 伸手','着地缓冲','卸力起身','重新站稳'];
+    panel.phase.textContent=r[17]?names[r[17]]:r[16]?'补步 '+r[16]+' 次':r[2]?'偏撞受力':names[0];
+    const values=[r[5]+' mm',r[10]+' N',r[6]+' N',r[7]+' N',(r[8]+r[9])+' N',Math.round(r[11]/10)+'%'];
+    panel.stats.forEach((el,i)=>el.textContent=values[i]);
+    return;
+  }
   panel.phase.textContent=(r[25]?'掌撑 · ':'')+['双脚着地','左脚摆动','右脚摆动'][r[33]];
   const values=[r[23]+' 步',(r[24]/10).toFixed(1)+'°',Math.max(r[15],r[16])+' N',(r[25]/10).toFixed(1)+' N'];
   panel.stats.forEach((el,i)=>el.textContent=values[i]);
@@ -181,20 +214,22 @@ function plot(){
   g.setTransform(ratio,0,0,ratio,0,0);
   g.clearRect(0,0,w,h);
   const [,unit,read,decimals]=metrics[$('metric').selectedIndex];
-  const data=pairs[mode].map(t=>rows(t).map(read));
-  const lo=Math.min(...data[0],...data[1],0),hi=Math.max(...data[0],...data[1],0);
+  const data=read?pairs[mode].map(t=>rows(t).map(read)):[12,13,14].map(j=>rows(1).map(r=>r[j]/1000));
+  const all=data.flat(),lo=Math.min(...all,0),hi=Math.max(...all,0);
+  $('valueC').hidden=!!read;
   const x=i=>w*i/(count-1),y=v=>h-4-(h-8)*(v-lo)/(hi-lo||1);
   g.fillStyle='#303c44';
   for(let i=0;i<count;i+=24)g.fillRect(x(i),0,1,h);
   g.fillRect(0,y(0),w,1);
   data.forEach((series,k)=>{
-    g.strokeStyle=k?'#ffb271':'#6edcca';
+    g.strokeStyle=['#6edcca','#ffb271','#c3a2ff'][k];
     g.lineWidth=k?2:2.5;
-    g.setLineDash(k?[5,3]:[]);
+    g.setLineDash(k===1?[5,3]:[]);
     g.beginPath();
     series.forEach((v,i)=>g.lineTo(x(i),y(v)));
     g.stroke();
-    $(k?'valueB':'valueA').textContent=series[frame].toFixed(decimals)+' '+unit;
+    const prefix=read?'':['肌束 ','筋膜 ','皮肤 '][k];
+    $(['valueA','valueB','valueC'][k]).textContent=prefix+series[frame].toFixed(decimals)+' '+unit;
   });
   g.fillStyle='#edf6f8';
   g.fillRect(x(frame)-.5,0,1,h);
@@ -243,12 +278,18 @@ function tick(time){
 function seek(n){preview=false;stop();show(n)}
 function switchMode(i){
   mode=i;
+  nav.forEach((b,k)=>b.setAttribute('aria-pressed',String(k===i)));
+  if(falling){
+    $('metric').selectedIndex=i===0?0:i===1?2:metrics.length-1;
+    stop();
+    show(preview?peak(1,palms)+3:frame);
+    return;
+  }
   $('effort').hidden=i>=3;
   if(i<3){
     const levels=[[0,2],[0,1],[1,2]][$('effort').selectedIndex];
     pairs[i]=levels.map(level=>3*i+level);
   }
-  nav.forEach((b,k)=>b.setAttribute('aria-pressed',String(k===i)));
   $('touch').hidden=i<3;
   $('landing').hidden=!rows(pairs[i][1]).some(r=>r[23]>0);
   $('metric').selectedIndex=i<3?3:11;
@@ -257,12 +298,12 @@ function switchMode(i){
   show(i<3?peak(pairs[i][1],r=>r[16]):peak(9,r=>r[25]));
 }
 nav.forEach((b,i)=>b.onclick=()=>switchMode(i));
-$('effort').onchange=()=>switchMode(mode);
+if(!falling)$('effort').onchange=()=>switchMode(mode);
 $('seek').oninput=e=>seek(Number(e.target.value));
 $('metric').onchange=plot;
 $('impact').onclick=()=>seek(peak(pairs[mode][1],force));
-$('touch').onclick=()=>seek(peak(9,r=>r[25]));
-$('landing').onclick=()=>seek(rows(pairs[mode][1]).findIndex(r=>r[23]>0));
+$('touch').onclick=()=>seek(falling?peak(1,palms):peak(9,r=>r[25]));
+$('landing').onclick=()=>seek(rows(pairs[mode][1]).findIndex(r=>falling?r[17]>0:r[23]>0));
 $('prev').onclick=()=>seek(frame-1);
 $('next').onclick=()=>seek(frame+1);
 $('play').onclick=()=>{
