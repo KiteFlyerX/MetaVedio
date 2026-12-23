@@ -1,5 +1,6 @@
 #pragma once
 #include "response.h"
+#include "fibre.h"
 
 // Right-handed coordinates at the actor's mark. X right, Y forward, Z up.
 // Momentum is stored in this fixed frame, not along a moving bone.
@@ -24,8 +25,10 @@ typedef struct {
     Vec plantar[2]; // moment of the sole normal load about each ankle, N m
     float scale,prepare;
     Motor muscle[ROTORS];
+    FibreField field;
     int cursor;
 } LinkSystem;
+void advanceFibres(LinkSystem *s,float dt);
 // Retain small braking impulses after a much larger contact impulse.
 static inline void sumImpulse(Vec *sum,Vec *rounding,Vec impulse){
     Vec y=sub(impulse,*rounding),t=add(*sum,y);

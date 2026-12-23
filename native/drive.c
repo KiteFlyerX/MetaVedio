@@ -197,10 +197,11 @@ void turnLinks(LinkSystem *s,float left,float right,float dt){
     plant(s,0,left,braking,dt);plant(s,1,right,braking,dt);
     for(int i=COUNT(chain)-1;i>=0;i--)transmit(s,chain+i,delta[i],dt*.5f);
     for(int i=0;i<ROTORS;i++)integrateLink(s,i,dt);
+    if(s->routed)advanceFibres(s,dt);
 }
 
 BOOL driveTests(void){
-    if(!tendonTests())return FALSE;
+    if(!tendonTests()||!fibreTests())return FALSE;
     static LinkSystem a,b;
     const float dt=1.f/240;
     // Initially there is no local stretch at either arm. The first

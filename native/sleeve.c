@@ -18,6 +18,7 @@ typedef struct {
     Vec elbow,upper,lower,lateral;
     float rounding,side;
     const Shoulder *joint;
+    const FibreBand *bands;
     const Fabric *panel;
     PadMark tips[5];
     const HandLoad *hand;
@@ -80,6 +81,13 @@ static Vec skinEnvelope(const Sleeve *s,const Ring *r,float c,float d,float *str
     Vec normal=add(mul(r->x,c*across),mul(r->y,d*deep));
     Vec slide=mul(cross(r->y,r->x),coverage*(.0035f*q->activation*bell(t-.16f,.38f)
         -.004f*bend*d*bell(t-.88f,.33f)));
+    if(s->bands){
+        int region=t<1?SOFT_UPPER:SOFT_FOREARM;
+        float v=t<1?t:(r->s-.316f)/.271f;
+        Vec drift=fibreOffset(&s->bands[region].skin,v,c,d,.5f*(r->w+r->d)*q->width);
+        normal=add(normal,add(mul(r->x,drift.x),mul(r->y,drift.y)));
+        slide=add(slide,mul(cross(r->y,r->x),drift.z));
+    }
     return add(add(r->centre,slide),mul(normal,q->width*transverse));
 }
 static Vec sleeveVertex(const Sleeve *s,const Ring *r,float c,float d,int folds){
@@ -188,9 +196,12 @@ static PadMark padMark(const Sleeve *s,int i,float u){
 }
 static void fingerContact(Sleeve *s,const Rig *r){
     s->cs=1;
-    if(!r->action||r->action->action!=STUMBLE||r->helping)return;
+    if(!r->action||r->action->action!=STUMBLE)return;
     const Brace *p=&r->route->brace;
-    s->hand=exchangeAt(p,r->brace.time)->hand+(s->side>0);
+    const Exchange *x=exchangeAt(p,r->brace.time);
+    if(p->level)s->bands=x->body[r->helping!=0].field.side[s->side>0];
+    if(r->helping)return;
+    s->hand=x->hand+(s->side>0);
     if(p->event==PARTNER_PULL){
         float roll=.88f*r->brace.reach+clamp(45*s->hand->closure,0,.23f);
         s->cs=cosine(roll);s->sn=sine(roll);

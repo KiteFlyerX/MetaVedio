@@ -1,7 +1,7 @@
 #pragma once
 #include "anatomy.h"
 
-enum { SOFT_UPPER, SOFT_FOREARM, SOFT_THIGH, SOFT_CALF, SOFT_COAT, SOFT_TRAP };
+#include "fibre.h"
 float recruitment(const LoadPose *p,int region,float side);
 float fibreStation(float drive,float t);
 void balanceVolume(const Vec *rest,const Vec *posed,const float *profile,float *radius,int count);

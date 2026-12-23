@@ -10,7 +10,7 @@
 typedef struct {float t,width,depth,front;} Section;
 static float sq(float x){return x*x;}
 static void surface(Rig *r,Vec from,Vec to,const Section *sections,int count,
-                  float width,U32 color,int material,int sides,const float *pad){
+                  float width,U32 color,int material,int sides,const float *pad,const FibreBand *band){
     Vec axis=sub(to,from);
     Vec dir=unit(axis);
     // Project the lateral axis onto the joint plane. A seated thigh can be
@@ -41,6 +41,10 @@ static void surface(Rig *r,Vec from,Vec to,const Section *sections,int count,
             }
             Vec normal=sub(radial,mul(dir,slope));
             Vec point=add(origin,mul(offset,width*(1+crease)));
+            if(band){
+                Vec drift=fibreOffset(&band->skin,s.t,cs,sn,.5f*(s.width+s.depth)*width);
+                point=add(point,add(mul(across,drift.x),add(mul(front,drift.y),mul(dir,drift.z))));
+            }
             if(pad){
                 float y=point.y/width;
                 float mid=pad[1]*(.5f+.5f*cs)+pad[2]*(.5f-.5f*cs);
@@ -64,7 +68,7 @@ static void surface(Rig *r,Vec from,Vec to,const Section *sections,int count,
 }
 static void sweep(Rig *r,Vec from,Vec to,const Section *sections,int count,
                   float width,U32 color,int material,int sides){
-    surface(r,from,to,sections,count,width,color,material,sides,NULL);
+    surface(r,from,to,sections,count,width,color,material,sides,NULL,NULL);
 }
 static void line(Rig *r,Vec a,Vec b,float radius,U32 color){
     rod(r,a,b,radius,radius*.83f,color,SOLID,5);
@@ -249,8 +253,8 @@ static void trouser(Rig *r,const Fabric *panel,Vec a,Vec b,const Section *path,
         }
     }
 }
-static void legSection(Rig *r,Vec a,Vec b,const Section *rest,int count,float width,U32 color,int sides,float drive){
-    if(!drive){sweep(r,a,b,rest,count,width,color,CLOTH,sides);return;}
+static void legSection(Rig *r,Vec a,Vec b,const Section *rest,int count,float width,U32 color,int sides,float drive,const FibreBand *band){
+    if(!drive&&!band){sweep(r,a,b,rest,count,width,color,CLOTH,sides);return;}
     Section path[12];
     for(int i=0;i<count;i++){
         path[i]=rest[i];
@@ -260,9 +264,9 @@ static void legSection(Rig *r,Vec a,Vec b,const Section *rest,int count,float wi
         path[i].width/=factor;
         path[i].front+=.004f*belly;
     }
-    sweep(r,a,b,path,count,width,color,CLOTH,sides);
+    surface(r,a,b,path,count,width,color,CLOTH,sides,NULL,band);
 }
-static void leg(Rig *r,const LegPose *pose,float width,U32 trousers,int sides){
+static void leg(Rig *r,const LegPose *pose,float width,U32 trousers,int sides,const FibreBand *bands){
     static const Section thigh[]={
         {-.112f,.025f,.037f,0},{0,.071f,.082f,-.004f},{.17f,.079f,.09f,-.005f},
         {.36f,.076f,.082f,-.001f},{.67f,.065f,.073f,.002f},{.9f,.056f,.061f,.004f},
@@ -283,8 +287,8 @@ static void leg(Rig *r,const LegPose *pose,float width,U32 trousers,int sides){
         trouser(r,&panel,hip,knee,thigh,COUNT(thigh),0,width,trousers,sides);
         trouser(r,&panel,knee,ankle,shin,COUNT(shin),1,width,trousers,sides);
     }else{
-        legSection(r,hip,knee,thigh,COUNT(thigh),width,trousers,sides,pose->thighDrive);
-        legSection(r,knee,ankle,shin,COUNT(shin),width,trousers,sides,pose->calfDrive);
+        legSection(r,hip,knee,thigh,COUNT(thigh),width,trousers,sides,pose->thighDrive,bands?bands+SOFT_THIGH:NULL);
+        legSection(r,knee,ankle,shin,COUNT(shin),width,trousers,sides,pose->calfDrive,bands?bands+SOFT_CALF:NULL);
     }
     // The welt is flat on the ground. The vamp falls towards the toe box.
     static const Section upper[]={
@@ -306,8 +310,8 @@ static void leg(Rig *r,const LegPose *pose,float width,U32 trousers,int sides){
     soleContact(&shoe,width);
     r=&shoe;
     Vec floor={0},up=vec(0,0,1);
-    surface(r,floor,up,upper,COUNT(upper),width,0x513328,LEATHER,18,pose->cushion);
-    surface(r,floor,up,sole,COUNT(sole),width,0x251e1b,SOLID,18,pose->cushion);
+    surface(r,floor,up,upper,COUNT(upper),width,0x513328,LEATHER,18,pose->cushion,NULL);
+    surface(r,floor,up,sole,COUNT(sole),width,0x251e1b,SOLID,18,pose->cushion,NULL);
     if(r->detail>0)for(int i=0;i<4;i++){
         Vec lace=add(floor,vec(0,(.056f+.014f*i)*width,.105f-.008f*i-.5f*(pose->cushion[1]+pose->cushion[2])));
         for(int j=-1;j<=1;j+=2)
@@ -360,6 +364,16 @@ static Vec coatOffset(const Anatomy *body,float c,float d,float z,float width){
     move.x+=width*c*folds;
     move.y+=width*d*folds*slackSide;
     move.z+=.014f*stretch*flank+.006f*slack*stretch;
+    if(body->field){
+        Vec drift={0};
+        for(int j=0;j<2;j++){
+            const FibreBand *b=body->field->side[j];
+            Vec chest=fibreOffset(&b[SOFT_COAT].skin,(1.44f-z)/.395f,c,d,.113f);
+            Vec trapSlide=fibreOffset(&b[SOFT_TRAP].skin,(1.51f-z)/.22f,c,d,.067f);
+            drift=add(drift,mul(add(chest,trapSlide),clamp(.5f+(j?1:-1)*c*2,0,1)));
+        }
+        move=add(move,vec(drift.x,drift.y,-drift.z));
+    }
     return add(move,coatMotion(body->coat,c,d,z,width));
 }
 // Sample the actual coat profile so trim stays on the fabric when the
@@ -996,7 +1010,13 @@ static void articulate(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyP
     r->load=motion.load;
     Rig stance=*r;
     if(r->load.kind&&!study&&!r->load.haul)loadProps(&stance);
+    const FibreField *field=NULL;
+    if(braceMember(r->action,o->id)&&r->route->brace.level)
+        field=&exchangeAt(&r->route->brace,r->brace.time)->body[r->helping!=0].field;
     if(study){
+        // The anatomical inspector can outlive the exchange cache slot.
+        if(field)study->field=*field;
+        else memset(&study->field,0,sizeof study->field);
         study->motion=motion;
         study->width=width;study->height=height;
         for(int j=0;j<2;j++){
@@ -1004,9 +1024,10 @@ static void articulate(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyP
             q->hip=world(r,q->hip);q->knee=world(r,q->knee);
             q->ankle=world(r,q->ankle);q->sole=world(r,q->sole);
         }
-    }else for(int j=0;j<2;j++)leg(r,motion.leg+j,width,trousers,sides);
+    }else for(int j=0;j<2;j++)leg(r,motion.leg+j,width,trousers,sides,field?field->side[j]:NULL);
     r->origin=world(r,sub(motion.center,vec(0,0,.975f)));
     Anatomy organs=anatomyAt(&r->expression,frame,fps,longHair);
+    organs.field=field;
     float twist=motion.twist+.067f*r->greeting,chestTurn=twist+organs.shoulderTurn;
     float cs=cosine(chestTurn),sn=sine(chestTurn);
     float original=r->cs;

@@ -7,6 +7,7 @@
 typedef struct { Vec shoulder,elbow,wrist,palm; } ArmJoints;
 typedef struct {
     BodyMotion motion;
+    FibreField field;
     ArmJoints arm[2];
     ContactPatch patch[2];
     float width,height;
@@ -38,6 +39,7 @@ typedef struct {
     float opening;
     Shoulder shoulder[2];
     const StudyPose *follow;
+    const FibreField *field;
     const struct Fabric *coat;
 } Anatomy;
 Anatomy anatomyAt(const Expression *e,int frame,int fps,int appearance);

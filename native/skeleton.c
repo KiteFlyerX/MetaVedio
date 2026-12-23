@@ -7,7 +7,7 @@ enum {
     IVORY=0xeddcb7, JOINT=0xd8c69f, CARTILAGE=0xaec5c5,
     FASCIA=0xeab99e, RED=0xae493d, DARK_RED=0x80342f, LIGHT_RED=0xbe5944
 };
-typedef struct {Vec p;float w,d;} Ring;
+typedef struct {Vec p;float w,d,twist;} Ring;
 static Vec metres(Vec p){return mul(p,.001f);}
 static Ring ring(Vec p,float w,float d){return (Ring){p,w,d};}
 static void bulge(Rig *r,Vec p,float x,float y,float z,U32 c){
@@ -32,7 +32,7 @@ static void sweep(Rig *r,const Ring *path,int n,Vec wide,int sides,U32 color,BOO
         Vec thin=cross(axis,wide);
         Vertex last={0},diagonal={0};
         for(int i=0;i<=sides;i++){
-            float angle=2*PI*i/sides,u=cosine(angle),v=sine(angle);
+            float angle=2*PI*i/sides+q.twist,u=cosine(angle),v=sine(angle);
             Vec p=add(q.p,add(mul(wide,q.w*u),mul(thin,q.d*v)));
             Vec radial=add(mul(wide,u/q.w),mul(thin,v/q.d));
             float slope=((b.w-a.w)*u*u/q.w+(b.d-a.d)*v*v/q.d)/length;
@@ -79,6 +79,7 @@ static void muscleBelly(Rig *r,Vec a,Vec mid,Vec b,float width,float depth,U32 c
         int region=leg?(mid.z>531?SOFT_THIGH:SOFT_CALF):
             group==ARM_MUSCLE?(mid.z>1086?SOFT_UPPER:SOFT_FOREARM):
             group==NECK_MUSCLE?SOFT_TRAP:SOFT_COAT;
+        const FibreLayer *deep=&bundle->pose->field.side[bundle->side>0][region].muscle;
         float drive=recruitment(&r->load,region,bundle->side);
         if(bundle->pose->motion.driven&&region<=SOFT_CALF){
             MusclePair pair=bundle->pose->motion.limb[bundle->side>0][region];
@@ -86,19 +87,28 @@ static void muscleBelly(Rig *r,Vec a,Vec mid,Vec b,float width,float depth,U32 c
         }
         if(joint)drive=clamp(.70f*drive+.30f*joint->activation*(1+anterior*.25f),0,1);
         if((leg||group==ARM_MUSCLE)&&mid.y<0&&!joint)drive*=.6f;
+        if(region>SOFT_CALF)drive=clamp(drive+46*deep->pull.z,0,1);
         Vec rest[COUNT(profile)],posed[COUNT(profile)];
         float radius[COUNT(profile)];
+        Vec axis=unit(sub(b,a)),across=lateral(a,b),forward=cross(across,axis);
         for(int i=0;i<COUNT(profile);i++){
             float t=i*.125f,u=fibreStation(drive,t);
             rest[i]=centreline(a,sub(mid,bundle->midDelta),sub(b,bundle->endDelta),t);
             Vec p=centreline(a,mid,b,u);
+            // Each anatomical path has its own local frame. Transverse
+            // bow and longitudinal slip leave both tendons attached.
+            Vec drift=fibreOffset(deep,t,0,mid.y<0?-1.f:1.f,0);
+            p=add(p,add(mul(across,1000*drift.x),add(mul(forward,1000*drift.y),mul(axis,1000*drift.z))));
             if(leg||group==ARM_MUSCLE)
                 p=bundlePoint(bundle->pose,joint?6:5,bundle->side,leg,p,u);
             posed[i]=p;
         }
         balanceVolume(rest,posed,profile,radius,COUNT(profile));
-        for(int i=0;i<COUNT(profile);i++)
+        for(int i=0;i<COUNT(profile);i++){
             path[i]=ring(posed[i],width*radius[i],depth*radius[i]);
+            float t=i*.125f;
+            path[i].twist=deep->twist*16*t*t*(1-t)*(1-t);
+        }
         sweep(r,path,COUNT(path),lateral(posed[0],posed[COUNT(posed)-1]),10,color,TRUE);
         return;
     }
