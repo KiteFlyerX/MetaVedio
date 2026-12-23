@@ -8,11 +8,15 @@ enum { HIP_RING, LUMBAR, THORAX, SHOULDER_L, ELBOW_L=SHOULDER_L+2,
 enum { REFLEX_TICKS=12 };
 typedef struct {Vec v;float w;} Rotation;
 typedef struct {
+    struct Tendon {float length,arm,stretch,tension,belly;} path[2];
     Vec positive,negative,torque;
     Vec delay[REFLEX_TICKS];
     float fatigue;
 } Motor;
 typedef struct {
+    float breadth,stature;
+    int routed;
+    float load[2],flexion[2],rate[2]; // stance, load-induced knee flexion and speed
     Rotation pose[ROTORS];
     Vec angle[ROTORS],momentum[ROTORS],axis[ROTORS];
     float axial[ROTORS],transverse[ROTORS];
@@ -34,6 +38,8 @@ Vec linkSpin(const LinkSystem *s);
 float motorLevel(const Motor *m);
 static inline float totalSpin(const LinkSystem *s){return linkSpin(s).z;}
 BOOL driveTests(void);
+float tendonMoment(LinkSystem *s,int link,float angle,float speed,float capacity,float dt);
+BOOL tendonTests(void);
 
 enum { THUMB_PAD,INDEX_PAD,MIDDLE_PAD,RING_PAD,LITTLE_PAD,PALM_PAD,PATCHES };
 typedef struct {

@@ -671,7 +671,10 @@ ContactFrame *solveContacts(const Project *p,int frame){
                 }
             }
             if(b->swept&&prev->canShift&&b->canShift)b->links=prev->links;
-            else setupLinks(&b->links,b->width,b->scale.z);
+            else{
+                setupLinks(&b->links,b->width,b->scale.z);
+                b->links.routed=TRUE;
+            }
         }
         if(at==frame)for(int i=0;i<count;i++)for(int j=i;j<count;j++)
             contacts(actors+i,actors+j,-1,&out->report);

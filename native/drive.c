@@ -12,6 +12,7 @@ static const Inertia inertia[ROTORS]={
 };
 void setupLinks(LinkSystem *s,float width,float height){
     memset(s,0,sizeof *s);
+    s->breadth=width;s->stature=height;
     s->scale=clamp(width*width*width*width*height,.43f,2.4f);
     float pitchScale=clamp(width*width*height*height*height,.43f,2.4f);
     for(int j=0;j<ROTORS;j++){
@@ -110,6 +111,12 @@ static void excite(LinkSystem *s,int i,Vec stretch,Vec speed,Vec balance,float c
     if(i==ELBOW_L||i==ELBOW_L+1)correction.x-=1.52f*driveAbs(balance.x);
     m->delay[s->cursor]=correction;
     float ready=.52f*clamp(s->prepare,0,1);
+    if(s->routed&&i>=FEMUR_L&&i<NECK){
+        int foot=(i-FEMUR_L)&1;
+        float load=s->load[foot];
+        ready=clamp(ready+load*(.06f+.33f*s->flexion[foot]),0,.85f);
+        if(i>=TIBIA_L)prior.x-=load*(.055f+.29f*s->flexion[foot]);
+    }
     Vec net;
     net.x=fibre(&m->positive.x,&m->negative.x,prior.x,ready,stretch.x,speed.x,dt);
     net.y=fibre(&m->positive.y,&m->negative.y,prior.y,ready,stretch.y,speed.y,dt);
@@ -117,6 +124,8 @@ static void excite(LinkSystem *s,int i,Vec stretch,Vec speed,Vec balance,float c
     float work=clamp(motorLevel(m),0,1);
     m->fatigue=clamp(m->fatigue+dt*(.085f*work*work-.24f*(1-work)*m->fatigue),0,.55f);
     m->torque=mul(net,capacity*s->scale*(1-m->fatigue));
+    if(s->routed&&i>=SHOULDER_L&&i<NECK)
+        m->torque.x=tendonMoment(s,i,stretch.x,speed.x,capacity,dt);
 }
 static Vec strain(const LinkSystem *s,const Joint *j){
     Rotation q=s->pose[j->parent];
@@ -180,6 +189,7 @@ void turnLinks(LinkSystem *s,float left,float right,float dt){
 }
 
 BOOL driveTests(void){
+    if(!tendonTests())return FALSE;
     static LinkSystem a,b;
     const float dt=1.f/240;
     // Initially there is no local stretch at either arm. The first
