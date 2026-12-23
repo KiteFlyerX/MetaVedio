@@ -4,7 +4,7 @@
 #include "dynamics.h"
 
 // Positions in metres along the line joining the two standing actors.
-// Positive travel is toward the helper. The hand pair shares one resultant.
+// Positive travel is toward the helper. Normal and shear sum both hands.
 typedef struct {
     float travel,back,drop,velocity,recoil,down;
     float normal,friction,reach,indent,first,step[2],time;

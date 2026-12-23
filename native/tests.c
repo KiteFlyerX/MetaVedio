@@ -22,6 +22,7 @@ BOOL skidFilm(Surface *s,BOOL stills);
 BOOL tandemFilm(Surface *s,BOOL stills);
 BOOL contactFilm(Surface *s,BOOL stills);
 BOOL balanceFilm(Surface *s,BOOL stills);
+BOOL torqueFilm(Surface *s,BOOL stills);
 BOOL loadTests(void);
 int loadMovies(Surface *s);
 int reachTest(void);
@@ -722,9 +723,21 @@ static int checkRestingContact(void){
     Vec j=impact->pressure[1].impulse;
     CHECK(dot(j,j)>.01f&&j.x>0&&j.y<0);
     CHECK(nearPoint(add(j,impact->pressure[0].impulse),vec(0,0,0),.00001f));
+    Vec spin=add(impact->pressure[0].angularImpulse,impact->pressure[1].angularImpulse);
+    Vec orbit=cross(other->base.position,j);
+    CHECK(nearPoint(add(spin,orbit),vec(0,0,0),.00001f));
+    CHECK(impact->actor[0].yaw||impact->actor[1].yaw);
     CHECK(impact->pressure[0].count&&impact->pressure[1].count);
     CHECK(dot(impact->actor[0].shift,impact->actor[0].shift)>0);
     release(impact);
+    ContactFrame *follow=solveContacts(&p,2);
+    CHECK(follow->actor[0].yaw||follow->actor[1].yaw);
+    U32 signature=digest(follow,sizeof *follow);
+    release(follow);
+    release(solveContacts(&p,0));
+    follow=solveContacts(&p,2);
+    CHECK(digest(follow,sizeof *follow)==signature);
+    release(follow);
     other->count=0;
     // A held key is an instantaneous edit, not a path through the actor.
     CHECK(setKey(other->keys,&other->count,0,(Pose){vec(-1,0,0)},1)>=0);
@@ -732,6 +745,7 @@ static int checkRestingContact(void){
     ContactFrame *cut=solveContacts(&p,12);
     CHECK(!cut->report.pair&&!cut->report.pairAfter);
     CHECK(!dot(cut->pressure[0].impulse,cut->pressure[0].impulse));
+    CHECK(!cut->actor[1].yaw);
     CHECK(!cut->actor[0].legs&&!cut->actor[1].legs);
     CHECK(!dot(cut->actor[0].shift,cut->actor[0].shift)&&!dot(cut->actor[1].shift,cut->actor[1].shift));
     release(cut);
@@ -1694,6 +1708,7 @@ int tests(void){
     if(argument(L"--tandem")||argument(L"--tandem-preview"))return tandemFilm(&s,argument(L"--tandem-preview"))?0:1;
     if(argument(L"--protect")||argument(L"--protect-preview"))return tandemFilm(&s,argument(L"--protect-preview"))?0:1;
     if(argument(L"--contact")||argument(L"--contact-preview"))return contactFilm(&s,argument(L"--contact-preview"))?0:1;
+    if(argument(L"--torque")||argument(L"--torque-preview"))return torqueFilm(&s,argument(L"--torque-preview"))?0:1;
     if(argument(L"--balance")||argument(L"--balance-preview"))return balanceFilm(&s,argument(L"--balance-preview"))?0:1;
     if(argument(L"--slip"))return slipFilm(&s)?0:1;
     if(argument(L"--team")||argument(L"--team-preview"))return teamFilm(&s,argument(L"--team-preview"))?0:1;

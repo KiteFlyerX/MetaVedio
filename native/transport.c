@@ -827,3 +827,75 @@ BOOL balanceFilm(Surface *s,BOOL stills){
     logLine(L"Balance matched takes, pressure, slip, impulse and recovery PASS\r\n");
     return TRUE;
 }
+
+// Per-frame SI measurements. Tenths for forces, degrees and torque,
+// milli N m s for the momentum budget and micro N m s for peak error.
+// The near hand of the partner holds the subject's right sleeve.
+static BOOL torqueReadings(const Project *p,const WCHAR *path){
+    WCHAR part[80];wsprintfW(part,L"%s.part",path);
+    HANDLE h=CreateFileW(part,GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
+    if(h==INVALID_HANDLE_VALUE)return FALSE;
+    static const char header[]="frame,event,force,torque,chest,pelvis,partner,spinA,spinB,ground,error,stepA,stepB,thumb,index,middle,ring,little,palm,normal,other,state\r\n";
+    BOOL ok=writeAll(h,header,sizeof header-1);
+    const Beat *b=p->drama.beats+2;
+    const Brace *pair=&p->routes[2].brace;
+    for(int f=0;ok&&f<p->frames;f++){
+        const Exchange *x=exchangeAt(pair,(float)(f-b->first)/p->fps-.60f);
+        const BraceState *q=&x->state;
+        const LinkSystem *a=x->body,*peer=a+1;
+        int state=f<b->first?0:q->time<0?1:q->time>=2.58f?6:q->normal>0?3:
+            q->first&&q->reach>0?4:q->first?5:2;
+        int step[2];
+        for(int k=0;k<2;k++){
+            BodyMotion stance={0};
+            bracePosture(&stance,q,pair,k);
+            step[k]=rounded(stance.leg[x->swing[k]].sole.y*1000);
+        }
+        const FingerPad *pad=x->hand[1].pad;
+        WCHAR line[256];char row[256];
+        int n=wsprintfW(line,L"%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\r\n",
+            f,pair->event,rounded(x->force*10),rounded(-x->torque*10),rounded(a->angle[THORAX]*10/DEG),
+            rounded(a->angle[HIP_RING]*10/DEG),rounded(peer->angle[THORAX]*10/DEG),
+            rounded(totalSpin(a)*1000),rounded(totalSpin(peer)*1000),rounded((a->ground+peer->ground)*1000),
+            rounded(x->defect*1.e6f),step[0],step[1],
+            rounded(pad[0].pressure*10),rounded(pad[1].pressure*10),rounded(pad[2].pressure*10),
+            rounded(pad[3].pressure*10),rounded(pad[4].pressure*10),rounded(pad[5].pressure*10),
+            rounded(x->hand[1].normal*10),rounded(x->hand[0].normal*10),state);
+        for(int k=0;k<n;k++)row[k]=(char)line[k];
+        ok=writeAll(h,row,(U32)n);
+    }
+    if(ok)return finishFile(h,part,path,TRUE);
+    CloseHandle(h);DeleteFileW(part);return FALSE;
+}
+BOOL torqueFilm(Surface *s,BOOL stills){
+    static Project p;
+    static const WCHAR *const names[]={L"Torque-catch",L"Torque-push",L"Torque-pull",L"Torque-hit"};
+    for(int mode=0;mode<COUNT(names);mode++){
+        if(!braceScene(&p))return FALSE;
+        if(!mode&&!saveProject(L"Torque-stage.ehp",&p))return FALSE;
+        Brace marks={.event=mode};
+        // Begin at the marks so all four efforts share a time origin.
+        p.obj[1].base.position.y=p.obj[0].base.position.y+handGap(&marks);
+        p.cam[1]=(Camera){.eye={.98f,.15f,1.37f},.yaw=116,.pitch=-6,.fov=27};
+        lstrcpyW(p.drama.direction,L"工坊里，两人排练施力、接力和站稳。");
+        lstrcpyW(p.drama.roles[1].goal,L"配合对方的动作，收力后恢复平衡。");
+        if(!planExchange(&p,0,0,0,TRUE,mode,0,NULL))return FALSE;
+        WCHAR file[68],path[80];
+        wsprintfW(file,L"%s.ehp",names[mode]);
+        wsprintfW(path,L"%s.csv",names[mode]);
+        if(!validProject(&p)||!saveProject(file,&p)||!torqueReadings(&p,path))return FALSE;
+        int first=p.drama.beats[2].first;
+        if(stills){
+            int shots[]={first+25,first+30,first+35,first+41,first+48};
+            if(!pairedStills(s,&p,names[mode],shots,COUNT(shots)))return FALSE;
+        }else{
+            wsprintfW(path,L"%s.avi",names[mode]);
+            if(!film(s,&p,file,path,0))return FALSE;
+            if(mode==PARTNER_PULL&&!film(s,&p,file,L"Torque-detail.avi",1))return FALSE;
+        }
+        wsprintfW(path,L"%s %d frames, starts at %d\r\n",names[mode],p.frames,first);
+        logLine(path);
+    }
+    logLine(L"Torque, digit forces, foot plants and recovery PASS\r\n");
+    return TRUE;
+}

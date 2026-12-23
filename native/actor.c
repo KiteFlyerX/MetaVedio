@@ -887,6 +887,7 @@ static void articulate(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyP
     BodyMotion motion=bodyMotion(o,pose,r->action,r->route,frame,fps,width,height,r->seated,r->cushion);
     const PoseCorrection *fix=&r->correction;
     motion.lean-=fix->straighten;
+    motion.twist+=fix->yaw;
     if(fix->legs){
         motion.center=add(motion.center,fix->shift);
         for(int k=0;k<2;k++){

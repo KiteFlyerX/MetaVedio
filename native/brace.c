@@ -168,7 +168,8 @@ static void advance(Exchange *x,const Brace *p,float t,float dt){
 static void integrate(Exchange *x,const Brace *pair,float t){
     memset(x,0,sizeof *x);
     for(int i=0;i<2;i++)setupLinks(x->body+i,pair->width[i],pair->height[i]);
-    x->swing[0]=1;
+    x->swing[0]=!pair->mirror;
+    x->swing[1]=pair->mirror;
     const float dt=1.f/240;
     for(int k=0;k*dt<t;k++)advance(x,pair,k*dt,clamp(t-k*dt,0,dt));
     float end=1-ramp(2.35f,3.15f,t);
@@ -219,6 +220,12 @@ void bracePosture(BodyMotion *m,const BraceState *s,const Brace *p,int helper){
         shift+=(directed(p)?.216f:p->event?.059f:.031f)*engage;
     }
     m->lean=helper?(directed(p)?.32f:.14f)*engage-.76f*s->back:1.36f*shift;
+    if(p->event==PARTNER_PULL){
+        float draw=ramp(.49f,.91f,t)*(1-ramp(1.1f,1.53f,t));
+        if(!helper)draw*=clamp(-s->impulse/15,0,1);
+        shift+=(helper?-.086f:.038f)*draw;
+        m->lean+=(helper?-.19f:.13f)*draw;
+    }
     m->center.y=shift-.419f*m->lean/root(1+m->lean*m->lean);
     m->center.z-=squat;
     m->effort=clamp(.68f*engage+.32f*stress,0,1);
@@ -253,6 +260,25 @@ BOOL braceDynamicsTests(void){
     if(x*x+y*y>1e-10f||momentum.recoil<=0||momentum.down>=0)return FALSE;
     Brace pair={{1,.95f},{1,.91f},1},solo=pair;solo.assist=0;
     Brace satin=pair;satin.slick=1;
+    Brace push=pair;push.event=PARTNER_PUSH;
+    Brace flipped=push;flipped.mirror=1;
+    Brace pull=pair;pull.event=PARTNER_PULL;
+    Brace slippery=pull;slippery.slick=1;
+    const Exchange *strike=exchangeAt(&push,.88f);
+    int foot=strike->swing[0];
+    if(strike->body[0].angle[THORAX]>-.09f||strike->hand[1].normal<=strike->hand[0].normal||
+        strike->state.travel>=0)return FALSE;
+    strike=exchangeAt(&flipped,.88f);
+    if(strike->body[0].angle[THORAX]<.09f||foot==strike->swing[0]||
+        strike->hand[1].normal>=strike->hand[0].normal)return FALSE;
+    float weak=-exchangeAt(&slippery,.88f)->state.impulse;
+    const Exchange *draw=exchangeAt(&pull,.88f);
+    if(draw->body[0].angle[THORAX]<.06f||draw->state.travel<=0||-draw->state.impulse<3*weak)return FALSE;
+    for(int i=0;i<2;i++){
+        const LinkSystem *s=exchangeAt(&pull,3.4f)->body+i;
+        float spin=totalSpin(s);
+        if(spin*spin>.001f||s->angle[THORAX]*s->angle[THORAX]>.0001f)return FALSE;
+    }
     float peak=0,unassisted=0,helped=0;
     float travel=0,slick=0,normalWork=0,step=0;
     BOOL reversed=FALSE;

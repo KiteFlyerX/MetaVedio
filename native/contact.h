@@ -12,7 +12,7 @@ BOOL contactGeometryTests(void);
 // is written to a beat, the undo stack or the project file.
 typedef struct {
     Vec shift,knee[2],elbow[2],wrist[2];
-    float straighten;
+    float straighten,yaw;
     int legs,arms;
 } PoseCorrection;
 typedef struct {
@@ -24,7 +24,7 @@ typedef struct {
 enum { PRESSURE_SITES=4 };
 typedef struct {Vec centre,inward,shear;float depth,radius;} PressureSite;
 typedef struct {
-    Vec impulse;
+    Vec impulse,angularImpulse; // about the actor's floor mark, N m s
     PressureSite site[PRESSURE_SITES];
     int count;
 } PressureField;

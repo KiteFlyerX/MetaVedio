@@ -13,11 +13,15 @@ static const Cut pattern[]={
     {.551f,.039f,.042f},{.557f,.038f,.041f},{.581f,.036f,.038f},
     {.587f,.034f,.036f},{.587f,.023f,.024f}
 };
+typedef struct {float station,c,d,depth;} PadMark;
 typedef struct {
     Vec elbow,upper,lower,lateral;
     float rounding,side;
     const Shoulder *joint;
     const Fabric *panel;
+    PadMark tips[5];
+    const HandLoad *hand;
+    float cs,sn;
 } Sleeve;
 typedef struct {Vec centre,x,y;float s,w,d;} Ring;
 static float bell(float d,float span){
@@ -133,6 +137,18 @@ static Vec sleeveVertex(const Sleeve *s,const Ring *r,float c,float d,int folds)
             gap+=q->indent*(.30f*rim*bell(across,.92f)-.33f*patch)/q->width;
         }
     }
+    // Resolve smaller fingertip dimples on top of the broad palm patch.
+    // A shallow rim returns part of the displaced volume to the cloth.
+    if(s->hand&&r->s<.29f){
+        float depth=0;
+        for(int i=0;i<5;i++){
+            const PadMark *tip=s->tips+i;
+            float axial=(r->s-tip->station)/.023f;
+            float dist=axial*axial+17*((c-tip->c)*(c-tip->c)+(d-tip->d)*(d-tip->d));
+            if(dist<2)depth+=tip->depth*(bell(dist,1)-.21f*bell(dist-1.2f,.8f));
+        }
+        skin=sub(skin,mul(add(mul(r->x,c),mul(r->y,d)),depth));
+    }
     return add(skin,mul(add(mul(r->x,c),mul(r->y,d)),gap*q->width));
 }
 static Ring sleeveAt(const Sleeve *s,float at){
@@ -143,10 +159,42 @@ static Ring sleeveAt(const Sleeve *s,float at){
     }
     return station(s,pattern[COUNT(pattern)-1]);
 }
-// Fingers follow the compressed garment from either side of the arm.
+// The rendered cloth and the hand solver must use the same surface
+// coordinates. Index four is the opposed thumb on the legacy patch.
+static PadMark padMark(const Sleeve *s,int i,float u){
+    static const float finger[]={.071f,.078f,.073f,.061f};
+    const Shoulder *q=s->joint;
+    float face=q->rear?-1.f:1.f,at=q->station?q->station:.096f;
+    float side=s->side,cs=s->cs,sn=s->sn;
+    const FingerPad *pad=s->hand?s->hand->pad+(i==4?THUMB_PAD:i+1):NULL;
+    float wrap=pad?clamp(pad->compression*51,0,.32f):0;
+    float slide=pad?clamp(pad->surface.shear+.25f*pad->surface.slip,-.005f,.005f):0;
+    float along=i==4?-.020f+.040f*u:.017f+finger[i]*u;
+    float gap=i==4?.040f+.027f*u:(.027f-.018f*i)*(1+(.23f-.21f*sn)*u);
+    float pos=at-along*cs-gap*sn-slide*u;
+    Ring ring=sleeveAt(s,pos);
+    float radius=.060f*q->width+sn*(.5f*(ring.w+ring.d)+.006f-.060f*q->width);
+    float angle=face*((side>0?PI/3:2*PI/3)+side*(gap*cs-along*sn)/radius);
+    if(i==4)angle+=side*(wrap+.35f*sn)*u;
+    else angle+=side*wrap*u*((i<2?.40f:-.40f)*(1-sn)-sn*.69f);
+    float depth=pad?pad->surface.skin+.20f*pad->surface.deep:0;
+    return (PadMark){pos,cosine(angle),sine(angle),depth};
+}
+static void fingerContact(Sleeve *s,const Rig *r){
+    s->cs=1;
+    if(!r->action||r->action->action!=STUMBLE||r->helping)return;
+    const Brace *p=&r->route->brace;
+    s->hand=exchangeAt(p,r->brace.time)->hand+(s->side>0);
+    if(p->event==PARTNER_PULL){
+        float roll=.88f*r->brace.reach+clamp(45*s->hand->closure,0,.23f);
+        s->cs=cosine(roll);s->sn=sine(roll);
+    }
+    for(int i=0;i<5;i++)s->tips[i]=padMark(s,i,1);
+}
 
 ContactPatch sleevePatch(Rig *r,Vec socket,Vec elbow,Vec wrist,float side,const Shoulder *q){
     Sleeve s=sleeveFrame(socket,elbow,wrist,side,q);
+    fingerContact(&s,r);
     Fabric *panel=NULL;
     if(r->load.kind){
         panel=allocate(sizeof *panel);
@@ -156,27 +204,24 @@ ContactPatch sleevePatch(Rig *r,Vec socket,Vec elbow,Vec wrist,float side,const 
     float face=q->rear?-1.f:1.f;
     float at=q->station?q->station:.096f;
     Ring mid=sleeveAt(&s,at);
-    float azimuth=face*(side>0?PI/3:2*PI/3);
     Vec point=sleeveVertex(&s,&mid,.5f*side,face*.8660254f,1);
     Vec radial=add(mul(mid.x,.5f*side),mul(mid.y,face*.8660254f));
     Vec up=unit(sub(world(r,socket),world(r,elbow)));
     Vec out=unit(sub(world(r,add(point,radial)),world(r,point)));
     ContactPatch contact={world(r,point),out,up};
-    static const float finger[]={.071f,.078f,.073f,.061f};
-    const HandLoad *h=r->action&&r->action->action==STUMBLE?
-        exchangeAt(&r->route->brace,r->brace.time)->hand+(side>0):NULL;
+    const HandLoad *h=s.hand;
+    // For traction the wrist turns across the upper arm before loading.
+    // Lay the fingers along arcs of the actual sleeve, opposite the thumb.
+    if(s.sn){
+        Vec across=mul(unit(cross(up,out)),side);
+        contact.up=unit(sub(mul(up,s.cs),mul(across,s.sn)));
+    }
     for(int i=0;i<(h?5:4);i++)for(int j=0;j<3;j++){
         float u=j==2?1:j==1?.54f:0;
         const FingerPad *pad=h?h->pad+(i==4?THUMB_PAD:i+1):NULL;
-        float wrap=pad?clamp(pad->compression*51,0,.32f):0;
-        float slide=pad?clamp(pad->surface.shear+.25f*pad->surface.slip,-.005f,.005f):0;
-        float station=i==4?at+.020f-.040f*u:at-.017f-finger[i]*u;
-        Ring ring=sleeveAt(&s,station-slide*u);
-        float angle=azimuth+face*side*(.027f-.018f*i)*(1+.23f*u)/(.060f*q->width);
-        // Oppose the thumb across the inside of the sleeve.
-        if(i==4)angle=azimuth+side*(.66f+(.46f+wrap)*u);
-        else angle+=side*wrap*u*(i<2?.48f:-.48f);
-        float c=cosine(angle),d=sine(angle);
+        PadMark mark=padMark(&s,i,u);
+        Ring ring=sleeveAt(&s,mark.station);
+        float c=mark.c,d=mark.d;
         Vec outer=add(mul(ring.x,c),mul(ring.y,d));
         float offset=(i==4?.010f:j==2?.0076f:.0089f)*digitThickness(pad?.5f*pad->compression:q->palm);
         contact.pads[i][j]=world(r,add(sleeveVertex(&s,&ring,c,d,1),mul(outer,offset)));
@@ -217,6 +262,7 @@ BOOL sleeveTestCases(void){
 enum { SIDES=24 };
 void dressArm(Rig *r,Vec socket,Vec elbow,Vec wrist,float side,const Shoulder *q,U32 coat,U32 trim){
     Sleeve s=sleeveFrame(socket,elbow,wrist,side,q);
+    fingerContact(&s,r);
     Fabric *panel=NULL;
     if(r->load.kind){
         panel=allocate(sizeof *panel);

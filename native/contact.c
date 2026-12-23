@@ -3,6 +3,7 @@
 #include "team.h"
 #include "skid.h"
 #include "response.h"
+#include "dynamics.h"
 
 static float sizeOf(Vec v){return root(dot(v,v));}
 static float greater(float x,float y){return x>y?x:y;}
@@ -114,7 +115,9 @@ typedef struct Body {
     SkinMark marks[PRESSURE_SITES];
     int count;
     float dt;
-    Vec impulse;
+    Vec impulse,angularImpulse,pivot;
+    float support[2];
+    LinkSystem links;
 } Body;
 typedef struct {Rig rig;Object object;StudyPose pose;} Sample;
 static Vec unscaled(Vec p,float h){p.z/=h;return p;}
@@ -170,6 +173,10 @@ static void sampleBody(Body *b,Sample *tmp,const Project *p,int frame,BOOL adjus
     b->brace=braceMember(r->action,o->id)||(r->action&&r->action->action==HAUL&&skidding(r->route));
     b->link=g->join>0?-g->side:0;
     b->canShift=!r->seated&&!b->brace&&!load->kind;
+    b->pivot=s->motion.center;
+    BOOL left=s->motion.leg[0].flight<=0,right=s->motion.leg[1].flight<=0;
+    b->support[0]=left?(right?.5f:1.f):0;
+    b->support[1]=right?(left?.5f:1.f):0;
     for(int k=0;k<2;k++){
         const ArmJoints *joint=s->arm+k;
         const LegPose *leg=s->motion.leg+k;
@@ -430,6 +437,7 @@ static void mark(Body *b,int part,int peer,float u,Vec normal,Vec tangent,float 
 }
 static void imprint(Body *b,PressureField *out){
     out->impulse=b->impulse;
+    out->angularImpulse=b->angularImpulse;
     for(int i=0;i<b->count;i++){
         SkinMark *m=b->marks+i;
         if(!m->active)pressPad(&m->pad,0,0,b->dt,.48f);
@@ -464,6 +472,47 @@ void compressSurface(const PressureField *field,Vec *point,Vec *normal){
     }
     *point=moved;*normal=unit(shade);
 }
+static void applyCollision(Body *b,int part,Vec point,Vec kick){
+    Vec moment=cross(sub(point,b->origin),kick);
+    b->impulse=add(b->impulse,kick);
+    b->angularImpulse=add(b->angularImpulse,moment);
+    if(!b->canShift)return;
+    int rotor=part<HIPS?THORAX:part==HIPS?HIP_RING:
+        (part<FORE?SHOULDER_L:part<HAND?ELBOW_L:part<THIGH?WRIST_L:
+            part<SHIN?FEMUR_L:TIBIA_L)+(part&1);
+    applyMoment(&b->links,rotor,moment.z);
+    Vec d=localVector(b,mul(kick,b->weight*b->dt/72));
+    d.z=-clamp(-d.z,0,.009f);b->step=add(b->step,d);
+}
+// Keep the artist's marks and planted soles. Turn the free upper body
+// around the same pelvis pivot as the renderer, before the limb solve.
+static BOOL recoil(Body *b){
+    if(!b->canShift)return FALSE;
+    LinkSystem *s=&b->links;
+    int n=maxI(1,(int)(240*b->dt+.99f));
+    for(int i=0;i<n;i++)turnLinks(s,b->support[0],b->support[1],b->dt/n);
+    float yaw=clamp(s->angle[THORAX],-.19f,.19f);
+    b->fix->yaw=yaw;
+    Vec pivot=add(b->pivot,b->shift);
+    Vec *points[]={&b->head,&b->chest,&b->waist};
+    for(int i=0;i<COUNT(points);i++)
+        *points[i]=add(b->pivot,turn(sub(*points[i],b->pivot),yaw/DEG));
+    BOOL moved=yaw!=0;
+    for(int i=0;i<2;i++){
+        Chain *a=b->arms+i;
+        Vec *arm[]={&a->base,&a->bend,&a->end,&a->tip};
+        for(int j=0;j<COUNT(arm);j++)
+            *arm[j]=add(pivot,turn(sub(*arm[j],pivot),yaw/DEG));
+        float swivel=s->angle[SHOULDER_L+i]-s->angle[THORAX];
+        a->spin.z+=clamp(swivel,-.069f,.069f);
+        b->legs[i].swivel-=clamp(s->angle[FEMUR_L+i],-.045f,.045f);
+        if(swivel||s->angle[FEMUR_L+i])moved=TRUE;
+        if(yaw&&(b->fix->arms&(1<<i))){
+            b->fix->elbow[i]=a->bend;b->fix->wrist[i]=a->end;
+        }
+    }
+    return moved;
+}
 static void respond(Body *a,Body *b,const Manifold *m){
     int i=m->i,j=m->j;
     Touch hit=m->hit;
@@ -489,18 +538,15 @@ static void respond(Body *a,Body *b,const Manifold *m){
     if(a==b)return;
     float drag=lesser(.48f*load*dt,mass*distance/dt);
     Vec kick=sub(mul(n,impulse),mul(tangent,drag));
-    a->impulse=add(a->impulse,kick);
-    b->impulse=sub(b->impulse,kick);
-    // Recoil of a planted subject is limited by the existing leg reach
-    // projection. For a locked stance the supports take the reaction.
-    if(a->canShift){
-        Vec d=localVector(a,mul(kick,a->weight*dt/72));
-        d.z=-clamp(-d.z,0,.009f);a->step=add(a->step,d);
-    }
-    if(b->canShift){
-        Vec d=localVector(b,mul(kick,-b->weight*dt/72));
-        d.z=-clamp(-d.z,0,.009f);b->step=add(b->step,d);
-    }
+    // A single point for both impulses also cancels the orbital moment
+    // of tangential friction when the two soft surfaces overlap.
+    Capsule ca=interpolate(a->previous[i],a->current[i],hit.time);
+    Capsule cb=interpolate(b->previous[j],b->current[j],hit.time);
+    Vec pa=sub(along(ca,hit.u),mul(n,ca.radius));
+    Vec pb=add(along(cb,hit.v),mul(n,cb.radius));
+    Vec point=mixV(pa,pb,.5f);
+    applyCollision(a,i,point,kick);
+    applyCollision(b,j,point,mul(kick,-1));
 }
 static BOOL contact(Body *a,int i,Body *b,int j,int pass,ContactReport *report,Manifold *best){
     Capsule x=pass<0?a->raw[i]:a->current[i],y=pass<0?b->raw[j]:b->current[j];
@@ -555,6 +601,7 @@ static void resolve(Body *actors,int count,ContactReport *report){
         BOOL changed=FALSE;
         for(int i=0;i<count;i++)for(int j=i;j<count;j++)
             if(contacts(actors+i,actors+j,pass,report))changed=TRUE;
+        if(!pass)for(int i=0;i<count;i++)if(recoil(actors+i))changed=TRUE;
         if(!changed)break;
         for(int i=0;i<count;i++)project(actors+i,FALSE);
     }
@@ -564,43 +611,52 @@ ContactFrame *solveContacts(const Project *p,int frame){
     int count=0;
     for(int i=0;i<p->count;i++)if(p->obj[i].type==ACTOR)count++;
     if(!count)return out;
-    Body *actors=allocate(count*2*sizeof *actors),*prior=actors+count;
+    Body *pool=allocate(count*2*sizeof *pool),*actors=pool,*prior=pool+count;
     Sample *tmp=allocate(sizeof *tmp);
     int n=0;
+    BOOL keyed=FALSE;
     for(int i=0;i<p->count;i++)if(p->obj[i].type==ACTOR){
-        Body *b=actors+n,*prev=prior+n++;
-        b->index=i;b->fix=out->actor+i;
-        if(frame>0){
-            prev->index=i;prev->fix=b->fix;
-            prepare(prev,tmp,p,frame-1);
-            prev->swept=FALSE;
-        }
+        actors[n++].index=i;
+        if(p->obj[i].count>1)keyed=TRUE;
     }
-    // Sweep from the previous constrained pose, including elbow and knee
-    // corrections. Rebuild just that endpoint without a recursive history,
-    // so a jump in the timeline costs the same as one forward step.
-    if(frame>0)resolve(prior,count,&out->report);
-    memset(out,0,sizeof *out);
-    for(int i=0;i<count;i++){
-        Body *b=actors+i;
-        if(frame>0)memcpy(b->previous,prior[i].current,sizeof b->previous);
-        prepare(b,tmp,p,frame);
-        if(b->swept){
-            b->prior=prior+i;
-            b->count=prior[i].count;
-            memcpy(b->marks,prior[i].marks,sizeof b->marks);
-            for(int k=0;k<b->count;k++){
-                b->marks[k].active=0;
-            }
+    // Keyframed crossings can contain an off-centre strike followed by
+    // separation. Reconstruct a short impulse history on arbitrary seeks,
+    // reusing two pose buffers. Authored grasps have their own history.
+    int history=keyed&&count>1?(p->fps*2+2)/3:1;
+    int start=maxI(0,frame-history);
+    for(int at=start;at<=frame;at++){
+        memset(out,0,sizeof *out);
+        if(at!=start){
+            Body *swap=prior;prior=actors;actors=swap;
+            memset(actors,0,count*sizeof *actors);
         }
+        for(int i=0;i<count;i++){
+            Body *b=actors+i,*prev=prior+i;
+            if(at!=start){
+                b->index=prev->index;
+                memcpy(b->previous,prev->current,sizeof b->previous);
+            }
+            b->fix=out->actor+b->index;
+            prepare(b,tmp,p,at);
+            if(at==start)b->swept=FALSE;
+            if(b->swept){
+                b->prior=prev;
+                for(int k=0;k<prev->count;k++)if(prev->marks[k].active){
+                    b->marks[b->count]=prev->marks[k];
+                    b->marks[b->count++].active=0;
+                }
+            }
+            if(b->swept&&prev->canShift&&b->canShift)b->links=prev->links;
+            else setupLinks(&b->links,b->width,b->scale.z);
+        }
+        if(at==frame)for(int i=0;i<count;i++)for(int j=i;j<count;j++)
+            contacts(actors+i,actors+j,-1,&out->report);
+        resolve(actors,count,&out->report);
     }
     release(tmp);
-    for(int i=0;i<count;i++)for(int j=i;j<count;j++)
-        contacts(actors+i,actors+j,-1,&out->report);
-    resolve(actors,count,&out->report);
     for(int i=0;i<count;i++)imprint(actors+i,out->pressure+actors[i].index);
     for(int i=0;i<count;i++)for(int j=i;j<count;j++)
         contacts(actors+i,actors+j,ITERATIONS,&out->report);
-    release(actors);
+    release(pool);
     return out;
 }
