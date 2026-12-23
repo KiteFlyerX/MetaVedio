@@ -12,7 +12,7 @@ BOOL contactGeometryTests(void);
 // is written to a beat, the undo stack or the project file.
 typedef struct {
     Vec shift,knee[2],elbow[2],wrist[2];
-    float straighten,yaw;
+    float straighten,yaw,pitch,roll;
     int legs,arms;
 } PoseCorrection;
 typedef struct {

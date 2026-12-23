@@ -167,7 +167,8 @@ static void guide(void){
         L"8   选中站立演员按 Ctrl+4 摆台放箱。选中箱子可调质量（1–40 kg）和右把手干湿。选回演员按 Ctrl+5 搬运。湿滑时可能补握成功，也可能失手落地，请在路线中段和身后留出空地。撤销动作或选中演员按 A 清空排演后可以重新布置。\n\n"
         L"9   落箱后选中目击者按 Ctrl+6 追加反应。选中领抬演员按 Ctrl+7 合抬，Ctrl+Shift+7 在明显打滑时优先放箱，Ctrl+8 试演同伴松力。直线横移前可将静态地面打湿并拖到落脚处。\n\n"
         L"10  选中受力演员，两人需同一平地、相距四米以内。Ctrl+9 搀扶，Ctrl+0 自己站稳。\n"
-        L"     Ctrl+U 推肩，Ctrl+L 抓袖牵拉，Ctrl+I 偏撞接应。后三项加按 Shift 可换侧。\n\n"
+        L"     Ctrl+U 推肩，Ctrl+L 抓袖牵拉，Ctrl+I 偏撞接应。\n"
+        L"     Ctrl+H 突然斜推，Ctrl+B 提前绷紧承受同一斜推。以上五项加按 Shift 可换侧。\n\n"
         L"快捷键    左右键逐帧，Home 回到开头，Ctrl+Z 撤销，Ctrl+Y 重做，Ctrl+S 保存，Esc 停止导出。\n"
         L"资产文件包含所选对象和动画。发布时会写入 Windows 用户名，请只分享你有权分发的内容。",
         L"使用指南   /   电子好莱坞",MB_OK);
@@ -528,18 +529,21 @@ static void edit(int id){
             localLift(p,o,LIFT_CUP+id-LOCAL_CUP);break;
         case LOCAL_SKID:case LOCAL_ALONE:
         case CARRY_SET:case LOCAL_HAUL:localHaul(p,o,id);break;
+        case LOCAL_SURPRISE:case LOCAL_PREPARE:
         case LOCAL_PUSH:case LOCAL_PULL:case LOCAL_HIT:case LOCAL_BRACE:case LOCAL_RECOVER:{
             int n=p->drama.count;
             int first=n?maxI(app.frame,p->drama.beats[n-1].last+1):app.frame;
             WCHAR msg[200]={0};
-            int event=id==LOCAL_PUSH?PARTNER_PUSH:id==LOCAL_PULL?PARTNER_PULL:id==LOCAL_HIT?OFF_AXIS_HIT:STEADY;
+            int event=id==LOCAL_SURPRISE?OBLIQUE_PUSH:id==LOCAL_PREPARE?PREPARED_PUSH:
+                id==LOCAL_PUSH?PARTNER_PUSH:id==LOCAL_PULL?PARTNER_PULL:id==LOCAL_HIT?OFF_AXIS_HIT:STEADY;
             int mirror=event&&GetKeyState(VK_SHIFT)<0;
             if(!planExchange(p,app.selected,0,first,id!=LOCAL_RECOVER,event,mirror,msg)){tell(msg);break;}
             BOOL slick=id==LOCAL_BRACE&&GetKeyState(VK_SHIFT)<0;
             p->routes[n+2].brace.slick=slick;
             app.frame=first;
             wsprintfW(app.notice,L"第 %d 帧就位，%s  空格播放，Ctrl+Z 撤销整次动作。",
-                p->drama.beats[n+2].first,event==PARTNER_PUSH?L"同伴推肩，演员后撤。":event==PARTNER_PULL?
+                p->drama.beats[n+2].first,event==OBLIQUE_PUSH?L"突受斜推，观察身体回正。":
+                event==PREPARED_PUSH?L"提前绷紧，承受相同斜推。":event==PARTNER_PUSH?L"同伴推肩，演员后撤。":event==PARTNER_PULL?
                 L"同伴抓袖牵拉。":event==OFF_AXIS_HIT?L"演员偏身撞入同伴手中。":slick?L"袖料光滑，留意掌心滑动。":id==LOCAL_BRACE?L"同伴伸手扶稳。":L"演员自己跨步站稳。");
             break;
         }
@@ -830,6 +834,8 @@ static int shortcut(WPARAM key,BOOL control){
             case 'U':return LOCAL_PUSH;
             case 'L':return LOCAL_PULL;
             case 'I':return LOCAL_HIT;
+            case 'H':return LOCAL_SURPRISE;
+            case 'B':return LOCAL_PREPARE;
             case 'O':return OPEN;
             case 'N':return NEW_PROJECT;
             case 'S':return SAVE;
@@ -1163,9 +1169,9 @@ static BOOL localHaulTest(HWND w){
     resetEditor();dispatch(CHOOSE,0,0);paint();
     if(shortcut('9',TRUE)!=LOCAL_BRACE||shortcut('0',TRUE)!=LOCAL_RECOVER)return FALSE;
     U32 start=digest(p,sizeof *p);
-    for(int i=0;i<3;i++){
-        int id=shortcut("ULI"[i],TRUE);
-        if(id!=LOCAL_PUSH+i)return FALSE;
+    for(int i=0;i<5;i++){
+        int id=shortcut("ULIHB"[i],TRUE);
+        if(id!=(i<3?LOCAL_PUSH+i:LOCAL_SURPRISE+i-3))return FALSE;
         dispatch(id,0,0);
         if(p->drama.count!=3||!validProject(p)||p->routes[2].brace.event!=PARTNER_PUSH+i)return FALSE;
         dispatch(UNDO,0,0);

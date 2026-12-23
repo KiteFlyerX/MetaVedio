@@ -6,12 +6,17 @@
 // in world space, with its ankle derived from the sole and pitch.
 typedef struct {
     Vec hip,knee,ankle,sole;
-    float yaw,pitch,flight;
+    float yaw,pitch,flight,thighDrive,calfDrive;
 } LegPose;
+// Runtime muscle activity on the front and back of each limb.
+typedef struct {float front,back;} MusclePair;
 typedef struct {
     LegPose leg[2];
     Vec center;
     float twist,lean,swing,effort,bank,pelvis,kneeTurn[2];
+    float roll,pelvicRoll,headPitch,neckYaw;
+    int driven;
+    MusclePair limb[2][4];
     LoadPose load;
     Vec pressure;
     float rightSupport;

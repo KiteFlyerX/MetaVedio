@@ -151,11 +151,14 @@ static Vec hairPivot(const Project *p,int i,int f,const Object *o,Pose pose,floa
     float breath=sine(1.64f*time+o->appearance);
     lean+=seat*((o->appearance?.067f:.115f)+.012f*breath);
     float scale=1/root(1+lean*lean);
-    float forward=(.032f+lean*(.578f+.003f*breath))*scale;
-    *gaitTwist=.27f*twist;
-    return vec((center.x-forward*sine(twist))*o->size.x,
-        (center.y+forward*cosine(twist))*o->size.y,
-        (center.z+(.578f+.003f*breath-.032f*lean)*scale)*zScale);
+    float neck=.578f+.003f*breath;
+    float lateral=neck*sine(move.roll);
+    neck*=cosine(move.roll);
+    float forward=(.032f+lean*neck)*scale;
+    *gaitTwist=.27f*twist+move.neckYaw;
+    return vec((center.x+lateral*cosine(twist)-forward*sine(twist))*o->size.x,
+        (center.y+lateral*sine(twist)+forward*cosine(twist))*o->size.y,
+        (center.z+(neck-.032f*lean)*scale)*zScale);
 }
 // Bounded replay, with two coupled modes per guide. The part near the
 // ear is stiff and moves first. The free ends follow and settle later.

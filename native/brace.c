@@ -58,15 +58,20 @@ static void stepToCatch(Exchange *x,const Brace *p,int i,float t,float dt){
     float position=sign*(i?q->back:-q->travel);
     float velocity=sign*(i?q->recoil:-q->velocity);
     const LinkSystem *s=x->body+i;
-    float spin=totalSpin(s)/s->scale;
+    Vec momentum=mul(linkSpin(s),1/s->scale);
+    float spin=momentum.z;
     // Add tangential velocity of the outside hip to forward capture.
     float ahead=position+(velocity+.052f*(spin<0?-spin:spin))*root(.97f*p->height[i]/9.81f);
+    float ready=motorLevel(s->muscle+HIP_RING);
+    ahead+=.11f*sign*s->angle[HIP_RING].x+.010f*sign*momentum.x;
+    float sideways=x->sideShift[i]+.29f*x->sideVelocity[i]+.11f*s->angle[HIP_RING].y;
+    if(oblique(p))ahead=root(ahead*ahead+sideways*sideways);
     q->capture[i]=ahead;
     if(!q->liftOff[i]){
-        if(ahead<.052f||!q->first)return;
+        if(ahead<.052f+.027f*ready||!q->first)return;
         q->liftOff[i]=t+.074f;
         q->plant[i]=q->liftOff[i]+.326f;
-        x->swing[i]=(spin>0)^(sign<0);
+        x->swing[i]=oblique(p)?sideways>0:(spin>0)^(sign<0);
         q->step[i]=.094f;
     }
     float remaining=q->plant[i]-t;
@@ -126,7 +131,7 @@ static void couple(Exchange *x,const Brace *p,float t,float dt,float request,flo
         int wrist=WRIST_L+1-i;
         LinkSystem *helper=x->body+1;
         float twist=helper->angle[wrist].z-helper->angle[ELBOW_L+1-i].z;
-        float tilt=.013f+(p->event==STEADY?0:.41f*side*twist);
+        float tilt=.013f+(p->event==STEADY||oblique(p)?0:.41f*side*twist);
         HandLoad *h=x->hand+i;
         float load=request*.5f*(1+side*bias);
         grasp(h,load,tilt,slide,p->slick?.115f:.55f,traction,dt);
@@ -157,7 +162,8 @@ static void advance(Exchange *x,const Brace *p,float t,float dt){
         if(request>0&&!q->first)q->first=t;
         float forward=q->plant[0]?ramp(q->plant[0]-.10f,q->plant[0]+.06f,t):0;
         float rear=q->plant[1]?ramp(q->plant[1]-.1f,q->plant[1]+.08f,t):0;
-        q->velocity-=dt*((38+20*forward)*q->travel+(8+3*forward)*q->velocity);
+        float tension=motorLevel(x->body[0].muscle+HIP_RING);
+        q->velocity-=dt*((38+20*forward+46*tension)*q->travel+(8+3*forward+6*tension)*q->velocity);
         q->recoil-=dt*((48+19*rear)*q->back+(9+2*rear)*q->recoil);
         float load=clamp(q->normal/157,0,1);
         q->down+=dt*(68*(.058f*load-q->drop)-13*q->down);
@@ -245,6 +251,11 @@ const Exchange *exchangeAt(const Brace *p,float time){
 BraceState braceAt(const Brace *pair,float seconds){
     return exchangeAt(pair,seconds-.60f)->state;
 }
+static MusclePair activity(const Motor *motor,float fade){
+    float spill=.18f*(absValue(motor->positive.y-motor->negative.y)+
+        absValue(motor->positive.z-motor->negative.z));
+    return (MusclePair){fade*clamp(motor->positive.x+spill,0,1),fade*clamp(motor->negative.x+spill,0,1)};
+}
 void bracePosture(BodyMotion *m,const BraceState *s,const Brace *p,int helper){
     float t=s->time;
     const Exchange *x=exchangeAt(p,t);
@@ -252,7 +263,21 @@ void bracePosture(BodyMotion *m,const BraceState *s,const Brace *p,int helper){
     float settle=1-ramp(2.35f,3.15f,t);
     m->twist=links->angle[THORAX].z*settle;
     m->pelvis=links->angle[HIP_RING].z*settle;
-    for(int i=0;i<2;i++)m->kneeTurn[i]=(.63f*links->angle[FEMUR_L+i].z+.37f*links->angle[TIBIA_L+i].z)*settle;
+    m->driven=p->assist;
+    m->pelvicRoll=clamp(links->angle[HIP_RING].y,-.14f,.14f)*settle;
+    m->roll=clamp(links->angle[THORAX].y,-.24f,.24f)*settle;
+    m->headPitch=.43f*links->angle[NECK].x*settle;
+    m->neckYaw=.58f*(links->angle[NECK].z-links->angle[THORAX].z)*settle;
+    for(int i=0;i<2;i++){
+        Vec thigh=links->angle[FEMUR_L+i],shin=links->angle[TIBIA_L+i];
+        m->kneeTurn[i]=(.63f*thigh.z+.37f*shin.z-.45f*(thigh.y-shin.y))*settle;
+        m->limb[i][0]=activity(links->muscle+SHOULDER_L+i,settle);
+        m->limb[i][1]=activity(links->muscle+ELBOW_L+i,settle);
+        m->limb[i][2]=activity(links->muscle+FEMUR_L+i,settle);
+        m->limb[i][3]=activity(links->muscle+TIBIA_L+i,settle);
+        m->leg[i].thighDrive=motorLevel(links->muscle+FEMUR_L+i)*settle;
+        m->leg[i].calfDrive=motorLevel(links->muscle+TIBIA_L+i)*settle;
+    }
     float engage=helper?s->reach:directed(p)?clamp(6*s->drop+3.4f*(s->travel<0?-s->travel:s->travel),0,1):clamp(s->travel*3.6f,0,1);
     float stress=clamp(s->normal/150,0,1);
     float shift=helper?-s->back:s->travel;
@@ -265,16 +290,36 @@ void bracePosture(BodyMotion *m,const BraceState *s,const Brace *p,int helper){
         shift+=(directed(p)?.216f:p->event?.059f:.031f)*engage;
     }
     m->lean=helper?(directed(p)?.32f:.14f)*engage-.76f*s->back:1.36f*shift;
+    if(helper&&oblique(p)){
+        // Follow the receding side of the chest from the hips. The
+        // pushing hand must stay within the reach of a flexed arm.
+        float turn=absValue(x->body[0].angle[THORAX].z+x->body[1].angle[THORAX].z);
+        float reach=engage*clamp(.18f*turn+.57f*(s->back-s->travel),0,.144f);
+        shift+=reach;
+        m->lean+=1.82f*reach;
+    }
     if(p->event==PARTNER_PULL){
         float draw=ramp(.49f,.91f,t)*(1-ramp(1.1f,1.53f,t));
         if(!helper)draw*=clamp(-s->impulse/15,0,1);
         shift+=(helper?-.086f:.038f)*draw;
         m->lean+=(helper?-.19f:.13f)*draw;
     }
-    m->center.y=shift-.419f*m->lean/root(1+m->lean*m->lean);
+    // The dynamic joint angles describe deviations from the intended
+    // stance. Shift the pelvis under the shoulder line during recovery.
+    float pitch=clamp(links->angle[THORAX].x,-.35f,.35f)*settle;
+    float preload=motorLevel(links->muscle+HIP_RING)*settle;
+    m->lean-=pitch;
+    if(!helper&&directed(p)){
+        squat+=.083f*preload;
+        m->lean+=.12f*preload;
+    }
+    m->center.x+=settle*x->sideShift[helper]-.26f*m->roll;
+    m->center.y=shift-.419f*m->lean/root(1+m->lean*m->lean)-.074f*pitch;
     m->center.z-=squat;
-    m->effort=clamp(.68f*engage+.32f*stress,0,1);
-    m->bank=(helper?-.044f:.086f)*engage;
+    m->effort=clamp(.68f*engage+.32f*stress+.55f*preload,0,1);
+    m->bank=(helper?-.044f:.086f)*engage+.44f*links->angle[NECK].y*settle;
+    m->rightSupport=.5f;
+    m->pressure=mixV(m->leg[0].sole,m->leg[1].sole,.5f);
     if(!s->liftOff[helper])return;
     int foot=x->swing[helper];
     float stepSide=foot?1.f:-1.f;
@@ -285,7 +330,7 @@ void bracePosture(BodyMotion *m,const BraceState *s,const Brace *p,int helper){
     LegPose *leg=&m->leg[foot];
     leg->flight=4*u*(1-u);
     leg->sole.y+=direction*s->step[helper]*u;
-    leg->sole.x+=stepSide*.046f*u;
+    leg->sole.x+=stepSide*(.046f+(oblique(p)?.32f*s->step[helper]:0))*u;
     if(p->event)leg->yaw-=stepSide*7*u;
     leg->sole.z=.083f*leg->flight;
     m->center.x-=stepSide*(.041f*leg->flight-.026f*u);
@@ -296,8 +341,46 @@ void bracePosture(BodyMotion *m,const BraceState *s,const Brace *p,int helper){
     m->pressure=mixV(m->leg[0].sole,m->leg[1].sole,m->rightSupport);
 }
 
+// Compare every substep, including the interval between output frames.
+// Both takes receive the same force. Its lever arm can change with posture.
+static BOOL matchedTrials(void){
+    static Exchange trial[2];
+    Brace pair={{1,.95f},{1,.91f},1};
+    Vec high[2]={0};
+    BOOL lifted[2]={0};
+    const float dt=1.f/240;
+    for(int i=0;i<2;i++)integrate(trial+i,&pair,0);
+    for(int k=0;k<816;k++){
+        float t=k*dt;
+        for(int i=0;i<2;i++){
+            Exchange *x=trial+i;
+            pair.event=i?PREPARED_PUSH:OBLIQUE_PUSH;
+            advance(x,&pair,t,dt);
+            const LinkSystem *s=x->body;
+            Vec a=s->angle[THORAX];
+            if(a.x>high[i].x)high[i].x=a.x;
+            if(a.y>high[i].y)high[i].y=a.y;
+            if(-a.z>high[i].z)high[i].z=-a.z;
+            float drive=motorLevel(s->muscle+THORAX);
+            if(k==99&&(i?drive<.4f:drive!=0))return FALSE;
+            if(k==136&&drive<=0)return FALSE;
+            if(x->defect>.0001f)return FALSE;
+            float u=swingPhase(&x->state,0,t);
+            if(u>0&&u<1){
+                Vec sole=s->ankle[x->swing[0]];
+                if(dot(sole,sole)>0)return FALSE;
+                lifted[i]=TRUE;
+            }
+            if(k==815&&(!lifted[i]||dot(a,a)>.0001f||drive>.01f))return FALSE;
+        }
+        const Exchange *a=trial,*b=a+1;
+        if(a->force!=b->force||a->lateral!=b->lateral||a->state.friction!=b->state.friction)return FALSE;
+    }
+    return high[0].x>.18f&&high[0].y>.04f&&high[0].z>.12f&&
+        high[1].x<.8f*high[0].x&&high[1].y<.8f*high[0].y&&high[1].z<.8f*high[0].z;
+}
 BOOL braceDynamicsTests(void){
-    if(!responseTests())return FALSE;
+    if(!responseTests()||!matchedTrials())return FALSE;
     BraceState momentum={0};
     transfer(&momentum,76,57,7.1f,2.5f);
     float x=momentum.velocity*76*.68f+momentum.recoil*57*.74f;

@@ -128,14 +128,16 @@ static void solveLegs(BodyMotion *m,float width,float rotation){
         float k=j?1.f:-1.f;
         LegPose *leg=m->leg+j;
         rollFoot(leg,width);
-        leg->hip=add(m->center,turn(vec(.084f*k*width,.084f*k*width*rotation,0),m->pelvis/DEG));
+        float offset=.084f*k*width;
+        Vec joint=vec(offset*cosine(m->pelvicRoll),offset*rotation,-offset*sine(m->pelvicRoll));
+        leg->hip=add(m->center,turn(joint,m->pelvis/DEG));
         float span=horizontal(leg->hip,leg->ankle);
-        float cap=leg->ankle.z+root(clamp(reach*reach-span*span,.04f,1));
+        float cap=leg->ankle.z+root(clamp(reach*reach-span*span,.04f,1))-joint.z;
         if(m->center.z>cap)m->center.z=cap;
     }
     for(int j=0;j<2;j++){
         LegPose *leg=m->leg+j;
-        leg->hip.z=m->center.z;
+        leg->hip.z=m->center.z-.084f*(j?1:-1)*width*sine(m->pelvicRoll);
         Vec axis=sub(leg->ankle,leg->hip),n=unit(axis);
         Vec pole=turn(vec(0,1,0),.42f*leg->yaw+m->kneeTurn[j]/DEG);
         Vec bend=unit(sub(pole,mul(n,dot(pole,n))));
@@ -374,7 +376,8 @@ static BOOL grounded(const Object *o,const Beat *beat,const Route *route,int fra
     return steps[0]>=2&&steps[1]>=2&&support[0]&&support[1];
 }
 BOOL motionTestCases(void){
-    Object o={0};
+    static Object o;
+    memset(&o,0,sizeof o);
     o.type=ACTOR;o.id=1;o.size=vec(1,1,1);
     Pose start={0},last={vec(0,3,0),0,0};
     Route route={0};

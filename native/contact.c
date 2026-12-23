@@ -105,7 +105,7 @@ typedef struct {
 } SkinMark;
 typedef struct Body {
     int index,canShift,swept,link,brace;
-    float cs,sn,width,weight;
+    float cs,sn,width,weight,trunkCos,trunkSin,lean;
     Vec origin,scale,shift,step,head,chest,waist,path;
     Chain arms[2],legs[2];
     Capsule previous[SEGMENTS],current[SEGMENTS],raw[SEGMENTS];
@@ -174,6 +174,7 @@ static void sampleBody(Body *b,Sample *tmp,const Project *p,int frame,BOOL adjus
     b->link=g->join>0?-g->side:0;
     b->canShift=!r->seated&&!b->brace&&!load->kind;
     b->pivot=s->motion.center;
+    b->trunkCos=s->trunk.cs;b->trunkSin=s->trunk.sn;b->lean=s->trunk.lean;
     BOOL left=s->motion.leg[0].flight<=0,right=s->motion.leg[1].flight<=0;
     b->support[0]=left?(right?.5f:1.f):0;
     b->support[1]=right?(left?.5f:1.f):0;
@@ -489,8 +490,24 @@ static void applyCollision(Body *b,int part,Vec point,Vec kick){
     Vec d=localVector(b,mul(kick,b->weight*b->dt/72));
     d.z=-clamp(-d.z,0,.009f);b->step=add(b->step,d);
 }
-// Keep the artist's marks and planted soles. Turn the free upper body
-// around the same pelvis pivot as the renderer, before the limb solve.
+// Undo the sampled upper-body rotation and apply its post-impact frame.
+// Use the same roll, slope and yaw order as mesh.h and the wrist solver.
+static Vec bendTrunk(const Body *b,Vec p,Vec pivot){
+    Vec d=sub(p,pivot);
+    const PoseCorrection *fix=b->fix;
+    float c=b->trunkCos,s=b->trunkSin;
+    float x=c*d.x+s*d.y,y=c*d.y-s*d.x;
+    float inv=1/root(1+b->lean*b->lean);
+    float h=(d.z+b->lean*y)*inv;
+    y=(y-b->lean*d.z)*inv;
+    float u=cosine(fix->roll),v=sine(fix->roll);
+    float r=u*x+v*h,z=u*h-v*x;
+    float lean=b->lean-fix->pitch;
+    inv=1/root(1+lean*lean);
+    float f=(y+lean*z)*inv;
+    Vec world=vec(c*r-s*f,s*r+c*f,(z-lean*y)*inv);
+    return add(pivot,turn(world,fix->yaw/DEG));
+}
 static BOOL recoil(Body *b){
     if(!b->canShift)return FALSE;
     LinkSystem *s=&b->links;
@@ -498,25 +515,27 @@ static BOOL recoil(Body *b){
     for(int i=0;i<n;i++)turnLinks(s,b->support[0],b->support[1],b->dt/n);
     float yaw=clamp(s->angle[THORAX].z,-.19f,.19f);
     b->fix->yaw=yaw;
+    b->fix->pitch=clamp(s->angle[THORAX].x,-.20f,.20f);
+    b->fix->roll=clamp(s->angle[THORAX].y,-.18f,.18f);
+    if(!yaw&&!b->fix->pitch&&!b->fix->roll&&!dot(s->applied,s->applied))return FALSE;
     Vec pivot=add(b->pivot,b->shift);
     Vec *points[]={&b->head,&b->chest,&b->waist};
     for(int i=0;i<COUNT(points);i++)
-        *points[i]=add(b->pivot,turn(sub(*points[i],b->pivot),yaw/DEG));
-    BOOL moved=yaw!=0;
+        *points[i]=bendTrunk(b,*points[i],b->pivot);
     for(int i=0;i<2;i++){
         Chain *a=b->arms+i;
         Vec *arm[]={&a->base,&a->bend,&a->end,&a->tip};
         for(int j=0;j<COUNT(arm);j++)
-            *arm[j]=add(pivot,turn(sub(*arm[j],pivot),yaw/DEG));
-        float swivel=s->angle[SHOULDER_L+i].z-s->angle[THORAX].z;
-        a->spin.z+=clamp(swivel,-.069f,.069f);
-        b->legs[i].swivel-=clamp(s->angle[FEMUR_L+i].z,-.045f,.045f);
-        if(swivel||s->angle[FEMUR_L+i].z)moved=TRUE;
-        if(yaw&&(b->fix->arms&(1<<i))){
+            *arm[j]=bendTrunk(b,*arm[j],pivot);
+        Vec swivel=sub(s->angle[SHOULDER_L+i],s->angle[THORAX]);
+        a->spin=add(a->spin,capped(swivel,.069f));
+        Vec thigh=s->angle[FEMUR_L+i];
+        b->legs[i].swivel-=clamp(thigh.z-.35f*thigh.y,-.045f,.045f);
+        if(b->fix->arms&(1<<i)){
             b->fix->elbow[i]=a->bend;b->fix->wrist[i]=a->end;
         }
     }
-    return moved;
+    return TRUE;
 }
 static void respond(Body *a,Body *b,const Manifold *m){
     int i=m->i,j=m->j;

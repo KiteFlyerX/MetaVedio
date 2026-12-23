@@ -397,6 +397,12 @@ static int checkBrace(int fps,float yaw,int h0,int h1,BOOL assist,BOOL slick,int
             capturePose(&rig,&body,marks[k],f,fps,pose+k);
             for(int hand=0;hand<2;hand++){
                 const LegPose *leg=&pose[k].motion.leg[hand];
+                if(oblique(&p.routes[2].brace)){
+                    Vec thigh=sub(leg->hip,leg->knee),calf=sub(leg->knee,leg->ankle);
+                    thigh.z/=pose[k].height;calf.z/=pose[k].height;
+                    CHECK(dot(thigh,thigh)>.4545f*.4545f&&dot(thigh,thigh)<.4555f*.4555f);
+                    CHECK(dot(calf,calf)>.4545f*.4545f&&dot(calf,calf)<.4555f*.4555f);
+                }
                 Vec foot=add(marks[k].position,turn(leg->sole,marks[k].angle));
                 if(planted[k][hand]&&leg->flight==0)CHECK(nearPoint(prev[k][hand],foot,.0002f));
                 planted[k][hand]=leg->flight==0;prev[k][hand]=foot;
@@ -429,7 +435,8 @@ static int checkBrace(int fps,float yaw,int h0,int h1,BOOL assist,BOOL slick,int
     else CHECK(assist?(count>fps/3&&peak>70&&retreat>.15f):(!count&&!peak&&retreat<.05f));
     CHECK(miss<.0005f);
     CHECK(continueShot(&p,&copy));
-    CHECK(contains(copy.prior[1].notes,event==PARTNER_PUSH?L"推了":event==PARTNER_PULL?L"衣袖":
+    CHECK(contains(copy.prior[1].notes,event==PREPARED_PUSH?L"提前绷紧":event==OBLIQUE_PUSH?L"斜侧":
+        event==PARTNER_PUSH?L"推了":event==PARTNER_PULL?L"衣袖":
         event==OFF_AXIS_HIT?L"撞进":assist?L"扶住":L"自己跨步"));
     copy=p;copy.routes[2].brace.event=PREPARED_PUSH+1;CHECK(!validProject(&copy));
     copy=p;copy.routes[2].brace.mirror=2;CHECK(!validProject(&copy));
@@ -727,6 +734,8 @@ static int checkRestingContact(void){
     Vec orbit=cross(other->base.position,j);
     CHECK(nearPoint(add(spin,orbit),vec(0,0,0),.00001f));
     CHECK(impact->actor[0].yaw||impact->actor[1].yaw);
+    CHECK(impact->actor[0].roll||impact->actor[1].roll);
+    CHECK(impact->actor[0].pitch||impact->actor[1].pitch);
     CHECK(impact->pressure[0].count&&impact->pressure[1].count);
     CHECK(dot(impact->actor[0].shift,impact->actor[0].shift)>0);
     release(impact);
@@ -745,7 +754,7 @@ static int checkRestingContact(void){
     ContactFrame *cut=solveContacts(&p,12);
     CHECK(!cut->report.pair&&!cut->report.pairAfter);
     CHECK(!dot(cut->pressure[0].impulse,cut->pressure[0].impulse));
-    CHECK(!cut->actor[1].yaw);
+    CHECK(!cut->actor[1].yaw&&!cut->actor[1].pitch&&!cut->actor[1].roll);
     CHECK(!cut->actor[0].legs&&!cut->actor[1].legs);
     CHECK(!dot(cut->actor[0].shift,cut->actor[0].shift)&&!dot(cut->actor[1].shift,cut->actor[1].shift));
     release(cut);
@@ -1668,7 +1677,7 @@ int tests(void){
     CHECK(dynamicsTests());
     logLine(L"Spatial momentum, delayed antagonists, preparation, grounded recovery and finger force limits PASS\r\n");
     CHECK(braceDynamicsTests());
-    for(int event=PARTNER_PUSH;event<=OFF_AXIS_HIT;event++){
+    for(int event=PARTNER_PUSH;event<=PREPARED_PUSH;event++){
         CHECK(checkBrace(24,0,180,170,TRUE,FALSE,event,0)==0);
         CHECK(checkBrace(30,112,165,193,TRUE,FALSE,event,1)==0);
         CHECK(checkBrace(25,-36,182,156,TRUE,TRUE,event,0)==0);

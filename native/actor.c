@@ -233,6 +233,19 @@ static void trouser(Rig *r,const Fabric *panel,Vec a,Vec b,const Section *path,
         }
     }
 }
+static void legSection(Rig *r,Vec a,Vec b,const Section *rest,int count,float width,U32 color,int sides,float drive){
+    if(!drive){sweep(r,a,b,rest,count,width,color,CLOTH,sides);return;}
+    Section path[12];
+    for(int i=0;i<count;i++){
+        path[i]=rest[i];
+        float belly=drive*mound(0,rest[i].t-.36f,1,.37f);
+        float factor=1+.085f*belly;
+        path[i].depth*=factor;
+        path[i].width/=factor;
+        path[i].front+=.004f*belly;
+    }
+    sweep(r,a,b,path,count,width,color,CLOTH,sides);
+}
 static void leg(Rig *r,const LegPose *pose,float width,U32 trousers,int sides){
     static const Section thigh[]={
         {-.112f,.025f,.037f,0},{0,.071f,.082f,-.004f},{.17f,.079f,.09f,-.005f},
@@ -254,8 +267,8 @@ static void leg(Rig *r,const LegPose *pose,float width,U32 trousers,int sides){
         trouser(r,&panel,hip,knee,thigh,COUNT(thigh),0,width,trousers,sides);
         trouser(r,&panel,knee,ankle,shin,COUNT(shin),1,width,trousers,sides);
     }else{
-        sweep(r,hip,knee,thigh,COUNT(thigh),width,trousers,CLOTH,sides);
-        sweep(r,knee,ankle,shin,COUNT(shin),width,trousers,CLOTH,sides);
+        legSection(r,hip,knee,thigh,COUNT(thigh),width,trousers,sides,pose->thighDrive);
+        legSection(r,knee,ankle,shin,COUNT(shin),width,trousers,sides,pose->calfDrive);
     }
     // The welt is flat on the ground. The vamp falls towards the toe box.
     static const Section upper[]={
@@ -523,6 +536,10 @@ static ArmPose braceArm(Rig *r,Rig *stance,Anatomy *body,ArmPose rest,int side,f
     joint->socket.y-=.021f*load;
     joint->socket.z-=.009f*load;
     joint->activation=clamp(joint->activation+.31f*load,0,1);
+    if(x){
+        const Motor *rotator=x->body[1].muscle+SHOULDER_L+(side>0);
+        joint->activation=clamp(joint->activation+.23f*motorLevel(rotator),0,1);
+    }
     Vec socket=add(vec(.174f*side*width,-.002f,1.394f),joint->socket);
     // Points supplied by the other actor are already in physical metres.
     // Convert them into this leaning trunk's material frame once.
@@ -537,6 +554,12 @@ static ArmPose braceArm(Rig *r,Rig *stance,Anatomy *body,ArmPose rest,int side,f
         target->pads[i][j]=toLocal(r,world(&base,p.pads[i][j]));
     float gap=table||(!rear&&directed(&r->route->brace))?0:clamp((rear?.137f:.158f)-q->travel+q->back,0,.14f);
     Vec wrist=add(hit,sub(mul(out,.017f+gap-cloth->palm*u),mul(up,.049f)));
+    if(x&&oblique(&r->route->brace)){
+        Vec span=sub(wrist,socket);
+        Vec glide=mul(unit(span),u*clamp(root(dot(span,span))-.562f,0,.037f));
+        joint->socket=add(joint->socket,glide);
+        socket=add(socket,glide);
+    }
     Vec goal=mixV(rest.wrist,wrist,u);
     goal.x+=side*.056f*(4*u*(1-u));
     Vec pole=mixV(sub(rest.elbow,socket),vec(side*.17f,-.17f,-.31f),u);
@@ -581,8 +604,18 @@ static ArmPose solveArm(const Rig *r,Anatomy *body,const BodyMotion *motion,
         velocity+=x->body[0].momentum[SHOULDER_L+(side>0)].z*3;
         arm+=(.115f+r->lean-arm)*flare;
         fore+=(.58f+r->lean-fore)*flare;
+        const Vec *angles=x->body[0].angle;
+        arm+=clamp(angles[SHOULDER_L+(side>0)].x-angles[THORAX].x,-.25f,.25f);
+        fore+=clamp(angles[ELBOW_L+(side>0)].x-angles[THORAX].x,-.32f,.32f);
     }
     *q=shoulderAt(restingSocket(r,body,side),width,side,arm,fore-arm,velocity*(1-lap));
+    if(motion->driven){
+        const MusclePair *tone=motion->limb[side>0];
+        float effort=.5f*(tone->front+tone->back);
+        q->activation=clamp(q->activation+.72f*effort,0,1);
+        q->socket.z+=.014f*effort;
+        q->compression=clamp(q->compression+.23f*(tone[1].front+tone[1].back),0,1);
+    }
     Vec socket=add(vec(side*.174f*width,-.002f,1.394f),q->socket);
     Vec humerus=vec(side*(.042f+.052f*gesture+.131f*flare)*width,.312f*sine(arm)-.036f,-.312f*cosine(arm));
     Vec elbow=add(socket,mul(unit(humerus),.316f));
@@ -922,14 +955,15 @@ static void articulate(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyP
     // Keep the head level and the feet planted as the upper body leans in.
     float time=(float)frame/fps;
     float breath=(organs.breath-.5f)/.43f;
-    r->lean=motion.lean+r->seated*((longHair?.067f:.115f)+.012f*breath+.009f*r->speech)-.022f*r->greeting;
+    r->lean=motion.lean-fix->pitch+r->seated*((longHair?.067f:.115f)+.012f*breath+.009f*r->speech)-.022f*r->greeting;
     r->leanScale=1/root(1+sq(r->lean));
-    if(motion.load.brace){
+    float trunkRoll=motion.load.brace+motion.roll+fix->roll;
+    if(trunkRoll){
         // Carry the rib cage, both sockets and the coat together. The
         // stance frame, feet and grip targets remain in world space.
         r->pivot=vec(0,0,.975f);
         r->nodSin=0;r->nodCos=1;
-        r->tiltSin=sine(motion.load.brace);r->tiltCos=cosine(motion.load.brace);
+        r->tiltSin=sine(trunkRoll);r->tiltCos=cosine(trunkRoll);
     }
     float turnTo=organs.shoulderTurn+organs.cervicalTurn;
     float velocity=0;
@@ -998,13 +1032,13 @@ static void articulate(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyP
         else hand(r,wrist,k,arm,motion.effort,skin,NULL,patch,NULL);
     }
     r->origin=world(r,vec(0,.032f,1.553f+.003f*breath+.0016f*r->expression.inhalation));
-    if(motion.load.brace)r->nodCos=0;
+    if(trunkRoll)r->nodCos=0;
     r->lean=0;
-    float gaze=(study?0:pose.angle*DEG)+twist*.27f+.045f*sine(time*1.81f)+turnTo;
+    float gaze=(study?0:pose.angle*DEG)+twist*.27f+.045f*sine(time*1.81f)+turnTo+motion.neckYaw;
     r->cs=cosine(gaze);r->sn=sine(gaze);
-    if((r->makeup||r->load.kind)&&(r->expression.pitch||r->expression.roll||motion.bank)){
+    if((r->makeup||r->load.kind||motion.driven)&&(r->expression.pitch||r->expression.roll||motion.bank||motion.headPitch)){
         r->pivot=vec(0,-.024f,.048f);
-        r->nodSin=sine(r->expression.pitch);r->nodCos=cosine(r->expression.pitch);
+        r->nodSin=sine(r->expression.pitch+motion.headPitch);r->nodCos=cosine(r->expression.pitch+motion.headPitch);
         r->tiltSin=sine(r->expression.roll+motion.bank);r->tiltCos=cosine(r->expression.roll+motion.bank);
     }
     if(study){
