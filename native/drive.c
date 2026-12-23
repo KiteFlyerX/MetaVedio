@@ -89,10 +89,26 @@ static float fibre(float *pos,float *neg,float reflex,float ready,float stretch,
     float slope=clamp(1.65f*stretch+.115f*speed,-.72f,.72f);
     return length*(*pos*(1-slope)-*neg*(1+slope));
 }
-static void excite(LinkSystem *s,int i,Vec stretch,Vec speed,float capacity,float dt){
+// A change in head orientation recruits both arms even if neither elbow
+// has been disturbed. The hand on the falling side opens out farther.
+// The head signal goes through the same latency and force limits as
+// local spindle feedback. It cannot directly rotate a link or add spin.
+static Vec balanceSignal(const LinkSystem *s){
+    Vec sensed=add(s->angle[NECK],mul(velocity(s,NECK),.085f));
+    return mul(sensed,clamp((root(dot(sensed,sensed))-.012f)*24,0,1));
+}
+static void excite(LinkSystem *s,int i,Vec stretch,Vec speed,Vec balance,float capacity,float dt){
     Motor *m=s->muscle+i;
     Vec prior=m->delay[s->cursor];
-    m->delay[s->cursor]=add(mul(stretch,2.15f),mul(speed,.057f));
+    Vec correction=add(mul(stretch,2.15f),mul(speed,.057f));
+    if(i==NECK)correction=add(correction,mul(balance,.82f));
+    if(i==SHOULDER_L||i==SHOULDER_L+1){
+        float side=i==SHOULDER_L?-1.f:1.f;
+        correction.x-=1.72f*balance.x-.42f*side*balance.z;
+        correction.y+=side*.79f*driveAbs(balance.x)+1.68f*balance.y;
+    }
+    if(i==ELBOW_L||i==ELBOW_L+1)correction.x-=1.52f*driveAbs(balance.x);
+    m->delay[s->cursor]=correction;
     float ready=.52f*clamp(s->prepare,0,1);
     Vec net;
     net.x=fibre(&m->positive.x,&m->negative.x,prior.x,ready,stretch.x,speed.x,dt);
@@ -146,13 +162,14 @@ static void plant(LinkSystem *s,int side,float load,Vec braking,float dt){
 void turnLinks(LinkSystem *s,float left,float right,float dt){
     if(dt<=0)return;
     Vec delta[COUNT(chain)];
+    Vec balance=balanceSignal(s);
     for(int i=0;i<COUNT(chain);i++){
         const Joint *j=chain+i;
         delta[i]=strain(s,j);
         Vec rate=sub(velocity(s,j->child),velocity(s,j->parent));
-        excite(s,j->child,delta[i],rate,j->strength,dt);
+        excite(s,j->child,delta[i],rate,balance,j->strength,dt);
     }
-    excite(s,HIP_RING,s->angle[HIP_RING],velocity(s,HIP_RING),38,dt);
+    excite(s,HIP_RING,s->angle[HIP_RING],velocity(s,HIP_RING),balance,38,dt);
     s->cursor=(s->cursor+1)%REFLEX_TICKS;
     for(int i=0;i<COUNT(chain);i++)transmit(s,chain+i,delta[i],dt*.5f);
     // Dampen residual whole-body rotation through planted feet only.
@@ -165,6 +182,18 @@ void turnLinks(LinkSystem *s,float left,float right,float dt){
 BOOL driveTests(void){
     static LinkSystem a,b;
     const float dt=1.f/240;
+    // Initially there is no local stretch at either arm. The first
+    // delayed elbow response must therefore come from the head cue.
+    setupLinks(&a,1,1);
+    applyMoment(&a,NECK,vec(.14f,.10f,0));
+    for(int i=0;i<=REFLEX_TICKS;i++){
+        turnLinks(&a,.5f,.5f,dt);
+        const Motor *left=a.muscle+SHOULDER_L,*right=left+1;
+        if(i<REFLEX_TICKS){
+            if(motorLevel(left)||motorLevel(right)||motorLevel(a.muscle+ELBOW_L))return FALSE;
+        }else if(a.muscle[ELBOW_L].positive.x<=0||left->positive.x<=0||
+            right->negative.y<=left->negative.y)return FALSE;
+    }
     Vec impulse=vec(1.12f,-.64f,1.6f);
     setupLinks(&a,1,1);setupLinks(&b,.91f,.95f);
     applyMoment(&a,WRIST_L,impulse);applyMoment(&b,SHOULDER_L+1,mul(impulse,-1));

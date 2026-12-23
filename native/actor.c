@@ -604,7 +604,16 @@ static ArmPose solveArm(const Rig *r,Anatomy *body,const BodyMotion *motion,
         velocity+=x->body[0].momentum[SHOULDER_L+(side>0)].z*3;
         arm+=(.115f+r->lean-arm)*flare;
         fore+=(.58f+r->lean-fore)*flare;
-        const Vec *angles=x->body[0].angle;
+        const LinkSystem *links=x->body;
+        const Vec *angles=links->angle;
+        // Shift the voluntary pose as the free arm is recruited. Equal
+        // activation on both sides stiffens the joint without raising it.
+        const Motor *lift=links->muscle+SHOULDER_L+(side>0);
+        const Motor *bend=links->muscle+ELBOW_L+(side>0);
+        float flex=lift->positive.x-lift->negative.x;
+        arm+=.66f*flex;
+        fore+=.50f*flex+.86f*(bend->positive.x-bend->negative.x);
+        flare=clamp(flare+.85f*side*(lift->negative.y-lift->positive.y),0,1.44f);
         arm+=clamp(angles[SHOULDER_L+(side>0)].x-angles[THORAX].x,-.25f,.25f);
         fore+=clamp(angles[ELBOW_L+(side>0)].x-angles[THORAX].x,-.32f,.32f);
     }
