@@ -303,6 +303,17 @@ static void findSideWall(const Project *p,Brace *pair,Pose mark){
         }
     }
 }
+// Sample the actual catch shoe. Its landing target is chosen before the
+// sole touches the floor so the material does not influence this query.
+static float landingGrip(const Project *p,Brace pair,Pose mark){
+    if(!pair.level||pair.event==PARTNER_PULL)return 0;
+    pair.soleGrip=0;
+    const struct Recovery *f=&exchangeAt(&pair,.65f)->balance;
+    if(!f->active)return .72f;
+    mark.position=add(mark.position,turn(f->goal,mark.angle));
+    mark.angle+=f->landYaw;
+    return soleTraction(p,mark,0,pair.width[0]);
+}
 BOOL validBrace(const Project *p,int j){
     const Beat *b=p->drama.beats+j;
     const Route *r=p->routes+j;
@@ -327,6 +338,7 @@ BOOL validBrace(const Project *p,int j){
     pair.mirror=r->brace.mirror;pair.level=r->brace.level;
     findSideWall(p,&pair,b->from);
     if(pair.wallId!=r->brace.wallId||pair.wall!=r->brace.wall)return FALSE;
+    if(r->brace.soleGrip&&landingGrip(p,pair,b->from)!=r->brace.soleGrip)return FALSE;
     return closePose(b->to,recoveredMark(b->from,&r->brace));
 }
 // Set the starting marks before the change of balance. The same three
@@ -359,6 +371,7 @@ BOOL planEffort(Project *p,int subject,int partnerId,int frame,BOOL assist,int e
     if(assist&&(diff<-.16f||diff>.16f))return fail(error,L"双手搀扶要求两位演员的身高差不超过 28 厘米。");
     mark.angle=stageHeading(mark.position,other.position,mark.angle);mark.pose=0;
     pair.level=level;findSideWall(p,&pair,mark);
+    pair.soleGrip=landingGrip(p,pair,mark);
     Project *trial=allocate(sizeof *trial);*trial=*p;
     BOOL ok=TRUE;
     for(int k=0;k<2&&ok;k++){

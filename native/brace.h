@@ -19,8 +19,15 @@ static inline BOOL oblique(const Brace *b){return b->event==OBLIQUE_PUSH||b->eve
 static inline BOOL directed(const Brace *b){return b->level||b->event==PARTNER_PUSH||b->event==PARTNER_PULL||oblique(b);}
 static inline float handGap(const Brace *b){return directed(b)?.67f:BRACE_GAP;}
 typedef struct {
+    Vec entry,velocity,feet[2],hand[2],knee[2];
+    float start,age,turn,heading,footYaw[2],travel,stop;
+    float height,down,pitch,guard,palm[2],pad[2],open[2],roll[2],rise;
+    float sole[2],impulse,peak,impact,initialDown;
+} Fall;
+typedef struct {
     BraceState state;
     struct Recovery {
+        Fall fall;
         Vec center,speed,foot[2],cop,start,goal,base,hand,wallSpin;
         float yaw[2],heading,takeYaw,landYaw,lift,land,next,flight,dip;
         float wallStart,reach,normal,shear,braking,lean,release;
@@ -45,7 +52,12 @@ const Exchange *exchangeAt(const Brace *pair,float time);
 BOOL planExchange(Project *p,int subject,int partnerId,int frame,BOOL assist,int event,int mirror,WCHAR *error);
 BOOL planEffort(Project *p,int subject,int peer,int frame,BOOL assist,int event,int mirror,int level,WCHAR *error);
 void recoverStep(Exchange *x,const Brace *pair,float t,float dt);
+void solePressure(struct Sole *s,float w);
 void recoverPose(BodyMotion *m,const Exchange *x,const Brace *pair);
+void loseFooting(Exchange *x,const Brace *pair,float t);
+void fallStep(Exchange *x,const Brace *pair,float t,float dt);
+void fallPose(BodyMotion *m,const Exchange *x);
+static inline float handLimit(const struct Recovery *r,int k){return k==r->side?.443f:.408f;}
 Pose recoveredMark(Pose mark,const Brace *pair);
 BOOL recoveryTests(void);
 BraceState braceAt(const Brace *pair,float seconds);

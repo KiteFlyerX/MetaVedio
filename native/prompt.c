@@ -165,6 +165,7 @@ BOOL makeRequest(const Project *p,const Observation *s,const WCHAR *model,WCHAR 
                         append(&data,L",\"effort\":");number(&data,pair->level);
                         append(&data,L",\"steps\":");number(&data,f->steps);
                         append(&data,f->release?L",\"wall_support\":true":L",\"wall_support\":false");
+                        if(f->fall.impact)append(&data,L",\"slipped\":true,\"protected_fall\":true,\"stood_up\":true");
                     }
                     if(oblique(&p->routes[i].brace)){
                         append(&data,L",\"diagonal\":true,\"prepared\":");

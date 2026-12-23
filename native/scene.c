@@ -271,6 +271,13 @@ void authoredCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int frame
         e->inhalation+=.25f*alert;e->brow+=.22f*alert;
         e->press=clamp(e->press+.32f*effort,0,1);
         e->squint=clamp(e->squint+.35f*effort,0,1);
+        if(!rear&&!r->helping&&route->brace.soleGrip){
+            const Fall *f=&exchangeAt(&route->brace,q->time)->balance.fall;
+            float close=clamp((f->palm[0]+f->palm[1])/510,0,1);
+            e->lidDrop+=close*(1-e->lidDrop);
+            e->press+=f->guard*(1-e->press)*.67f;
+            e->inhalation+=.28f*f->guard;
+        }
         if(r->helping&&q->reach>0){
             // Resolve the other actor in their own unscaled floor frame.
             // Only the helper reads the subject, never the converse.

@@ -239,7 +239,7 @@ BOOL continueShot(const Project *src,Project *dest){
                 const Brace *pair=&src->routes[j].brace;
                 if(pair->level){
                     const struct Recovery *f=&exchangeAt(pair,3.4f)->balance;
-                    lstrcpynW(note+minI(lstrlenW(note),69),f->release?L"扶墙后收步。":
+                    lstrcpynW(note+minI(lstrlenW(note),69),f->fall.impact?L"滑倒后用手撑地，重新起身。":f->release?L"扶墙后收步。":
                         f->steps?L"转身补步后站稳。":L"双脚原地稳住。",20);
                 }
                 retain(carry,src->drama.roles[findObject(src,b->actor)].name,note);

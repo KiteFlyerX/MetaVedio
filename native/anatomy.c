@@ -154,6 +154,15 @@ View studyCamera(const Inspection *v,float height,float width,int w,int h,StudyP
     else centre=vec(centre.x*width,centre.y*width,centre.z*height);
     float aspect=faceOnly&&!single?1:clamp((float)h/w,1,1.8f);
     float range=diameter*2.07f*aspect*clamp(height,.94f,1.17f)/v->zoom;
+    if(follow&&!single&&!faceOnly&&follow->motion.fold>0&&(v->visible&(BONES_MASK|MUSCLE_MASK))){
+        // Keep the head and hands visible when the whole torso lowers.
+        const BodyMotion *m=&follow->motion;
+        float fold=m->fold*clamp((1-m->center.z)/.60f,0,1);
+        Vec focus=add(m->center,turn(vec(0,.16f,0),m->pelvis/DEG));
+        focus.z=(focus.z+.089f)*height;
+        centre=mixV(centre,focus,fold);
+        range*=1-.48f*fold;
+    }
     float pitch=v->pitch*DEG;
     Vec ray=turn(vec(0,cosine(pitch),sine(pitch)),v->yaw);
     // Keep the nearest geometry in front of the renderer's 75 mm near

@@ -102,6 +102,7 @@ typedef struct {
     int event,mirror; // stored in unused EHP5 route space
     int level,wallId; // 0 keeps the original take. 1..3 enable reactive steps.
     float wall;       // Signed inner face of the side wall in mark space.
+    float soleGrip;   // First landing, zero preserves previously staged shots.
 } Brace;
 typedef struct {
     int peer,assist,wet;

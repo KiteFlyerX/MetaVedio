@@ -49,6 +49,7 @@ static inline Vec pitchPoint(Vec v,float a){
 float teamDuration(const TeamLift *t,int fps);
 int teamStrides(const TeamLift *t);
 void teamFooting(const Project *p,const Beat *b,Route *r,BOOL protection);
+float soleTraction(const Project *p,Pose stand,float side,float width);
 void tandemStep(const TeamLift *t,TeamState *q,float time,float dt);
 void tandemPose(const TeamLift *t,const Tandem *q,LoadPose *p,Vec path);
 float tandemOffset(const TeamLift *t,const Tandem *q,float phase);

@@ -7,7 +7,7 @@ static float ramp(float x,float a,float b){
     float u=clamp((x-a)/(b-a),0,1);
     return u*u*(3-2*u);
 }
-static float traction(const Project *p,Pose stand,float side,float width){
+float soleTraction(const Project *p,Pose stand,float side,float width){
     // A shoe can straddle the edge. Sample heel, midsole and ball on both
     // sides, counting each contact only once even on overlapping patches.
     int wet=0;
@@ -49,7 +49,7 @@ void teamFooting(const Project *p,const Beat *b,Route *r,BOOL protection){
         for(int i=0;i<2;i++){
             Pose stand=origin[i];
             stand.position=add(stand.position,mul(sub(t->end,t->start),x));
-            mu[i]=traction(p,stand,side[i],width[i]);
+            mu[i]=soleTraction(p,stand,side[i],width[i]);
         }
         if(mu[0]>=.70f&&mu[1]>=.70f)continue;
         // Invert the nominal quintic walk, preserving pre-contact velocity.
@@ -70,7 +70,7 @@ void teamFooting(const Project *p,const Beat *b,Route *r,BOOL protection){
         for(int i=0;i<2;i++){
             Pose plant=origin[i];
             plant.position=add(plant.position,mul(sub(t->end,t->start),(float)(k+1)/n));
-            t->crossing.plant[i]=traction(p,plant,side[i],width[i]);
+            t->crossing.plant[i]=soleTraction(p,plant,side[i],width[i]);
         }
         t->crossing.stride=k;
         t->crossing.friction[0]=mu[0];t->crossing.friction[1]=mu[1];

@@ -8,6 +8,7 @@ typedef struct {
     Vec hip,knee,ankle,sole;
     float yaw,pitch,flight,thighDrive,calfDrive;
     float cushion[4]; // heel, local +X forefoot, local -X forefoot, toes
+    float kneeLoad; // normal force in N on a planted patella
 } LegPose;
 // Runtime muscle activity on the front and back of each limb.
 typedef struct {float front,back;} MusclePair;
@@ -16,6 +17,7 @@ typedef struct {
     Vec center;
     float twist,lean,swing,effort,bank,pelvis,kneeTurn[2];
     float roll,pelvicRoll,headPitch,neckYaw;
+    float fold; // deep protective crouch
     int driven;
     MusclePair limb[2][4];
     LoadPose load;

@@ -247,7 +247,7 @@ static void advance(Exchange *x,const Brace *p,float t,float dt){
 }
 static BOOL sameTrial(const Brace *a,const Brace *b){
     return a->event==b->event&&a->mirror==b->mirror&&a->level==b->level&&
-        a->wallId==b->wallId&&a->wall==b->wall&&a->slick==b->slick&&a->assist==b->assist&&
+        a->wallId==b->wallId&&a->wall==b->wall&&a->soleGrip==b->soleGrip&&a->slick==b->slick&&a->assist==b->assist&&
         a->height[0]==b->height[0]&&a->height[1]==b->height[1]&&
         a->width[0]==b->width[0]&&a->width[1]==b->width[1];
 }

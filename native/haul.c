@@ -215,6 +215,11 @@ BOOL braceClear(const Project *p,int j){
         if(!k&&p->routes[j].brace.level){
             const Brace *pair=&p->routes[j].brace;
             if(!teamPassage(p,b,NULL,actor,pair->wallId,b->target,start,b->to.position,8))return FALSE;
+            const Fall *fall=&exchangeAt(pair,3.4f)->balance.fall;
+            if(fall->start)for(int i=0;i<2;i++){
+                Vec hand=add(start.position,turn(fall->hand[i],start.angle));
+                if(!teamPassage(p,b,NULL,actor,0,b->target,start,hand,12))return FALSE;
+            }
         }
         Vec forward=turn(vec(0,1,0),start.angle);
         Vec end=add(start.position,mul(forward,k?.59f:.55f));

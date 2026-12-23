@@ -24,6 +24,7 @@ typedef struct {
     Vec applied,ground,ankle[2],rounding;
     Vec plantar[2]; // moment of the sole normal load about each ankle, N m
     float scale,prepare;
+    float guard[2],cushion[2]; // anticipatory reach and compressive arm load
     Motor muscle[ROTORS];
     FibreField field;
     int cursor;

@@ -54,6 +54,16 @@ static Chain links(const StudyPose *pose,int j,BOOL leg){
         chain.upper=linkBetween(shoulder,elbow,a->shoulder,a->elbow,side,TRUE);
         chain.lower=linkBetween(elbow,wrist,a->elbow,a->wrist,side,TRUE);
         chain.end=linkBetween(wrist,sub(wrist,vec(0,0,.066f)),a->wrist,a->palm,side,FALSE);
+        if(pose->motion.fold&&pose->patch[j].out.z==1){
+            // The contact point is below the wrist. Recover the finger
+            // axis from the metacarpals instead of aiming through the floor.
+            const ContactPatch *p=pose->patch+j;
+            Vec handAxis=unit(sub(p->pads[1][2],p->pads[1][0]));
+            float t=clamp((.16f-a->wrist.z)*8,0,1);
+            Frame *end=&chain.end.posed;
+            Vec lateral=unit(add(mul(side,.47f),vec(0,0,-.88f*sign)));
+            *end=frameAt(a->wrist,mixV(end->z,handAxis,t),mixV(side,lateral,t));
+        }
         // The deltoid spans two frames. Its origin moves with the
         // thorax, not with the arm swinging under that shoulder.
         Rig trunk=pose->trunk;

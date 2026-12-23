@@ -197,7 +197,9 @@ static void sampleBody(Body *b,Sample *tmp,const Project *p,int frame,BOOL adjus
         l->end=unscaled(leg->ankle,h);
         Vec toe=vec(0,.146f*s->width*cosine(leg->pitch),.048f+.146f*s->width*sine(leg->pitch));
         l->tip=add(unscaled(leg->sole,h),turn(toe,leg->yaw));
-        l->hinge=side==g->side?1-g->kneel:1;
+        // The floor constraint has already selected the bend plane at
+        // a planted knee. A second self-contact pass must not swivel it.
+        l->hinge=leg->kneeLoad?0:side==g->side?1-g->kneel:1;
     }
     envelope(b);
 }

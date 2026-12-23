@@ -111,6 +111,12 @@ static void excite(LinkSystem *s,int i,Vec stretch,Vec speed,Vec balance,float c
     if(i==ELBOW_L||i==ELBOW_L+1)correction.x-=1.52f*driveAbs(balance.x);
     m->delay[s->cursor]=correction;
     float ready=.52f*clamp(s->prepare,0,1);
+    if(i>=SHOULDER_L&&i<FEMUR_L){
+        int side=(i-SHOULDER_L)&1;
+        float brace=s->guard[side],load=s->cushion[side];
+        prior.x+=i<ELBOW_L?-.45f*brace:i<WRIST_L?.24f*brace-.42f*load:.19f*brace;
+        ready=clamp(ready+.16f*brace+.47f*load,0,.89f);
+    }
     if(s->routed&&i>=FEMUR_L&&i<NECK){
         int foot=(i-FEMUR_L)&1;
         float load=s->load[foot];

@@ -15,6 +15,17 @@ static Vec limited(Vec v,float length){
 static Vec rest(const Brace *p,int foot,float yaw){
     return turn(mul(vec(.105f*p->width[0],.045f,0),foot?1.f:-1.f),yaw);
 }
+void solePressure(struct Sole *s,float w){
+    // Nominal contact areas (cm²). The patch grows as the cushion yields.
+    static const float area[]={39,26,24,22};
+    const float n[]={s->heel,s->inner,s->outer,s->toes};
+    for(int j=0;j<4;j++){
+        float contact=area[j]*w*w*(.54f+.46f*clamp(n[j]/215,0,1));
+        float kPa=10*n[j]/contact;
+        s->pressure[j]=kPa;
+        s->compression[j]=.0065f*kPa/(118+kPa);
+    }
+}
 // Four unilateral plantar regions per foot. The metatarsal split also
 // produces a lateral centre-of-pressure shift. Only grounded soles count.
 static void pressure(Recovery *f,const Brace *p,Vec demand,float weight,float t){
@@ -42,16 +53,7 @@ static void pressure(Recovery *f,const Brace *p,Vec demand,float weight,float t)
         float force=weight*(k?right:1-right);
         s->normal=force;s->heel=heel*force;s->toes=toes*force;
         s->inner=front*inside*force;s->outer=front*(1-inside)*force;
-        // Nominal contact areas (cm²) for heel, two metatarsal zones
-        // and the toes. The contact patch grows as the cushion yields.
-        static const float area[]={39,26,24,22};
-        const float n[]={s->heel,s->inner,s->outer,s->toes};
-        for(int j=0;j<4;j++){
-            float contact=area[j]*w*w*(.54f+.46f*clamp(n[j]/215,0,1));
-            float kPa=10*n[j]/contact;
-            s->pressure[j]=kPa;
-            s->compression[j]=.0065f*kPa/(118+kPa);
-        }
+        solePressure(s,w);
         Vec offset=vec((k?-1:1)*front*(2*inside-1)*.032f,
             -.052f*heel+.094f*front+.179f*toes,0);
         s->point=add(f->foot[k],turn(mul(offset,w),f->yaw[k]));
@@ -151,7 +153,12 @@ void recoverStep(Exchange *x,const Brace *p,float t,float dt){
     float pendulum=root(.963f*p->height[0]/9.81f);
     Vec spin=mul(linkSpin(s),1/s->scale);
     Vec capture=add(f->center,add(mul(f->speed,pendulum),vec(.008f*spin.y,-.008f*spin.x,0)));
-    plantNext(f,p,capture,t);
+    if(!f->fall.start){
+        int steps=f->steps;
+        plantNext(f,p,capture,t);
+        if(!steps&&f->steps)loseFooting(x,p,t);
+    }
+    if(f->fall.start){fallStep(x,p,t,dt);return;}
     Vec wall=wallReaction(x,p,capture,t,dt);
     // Positive drop is down. Solve the normal force for the same moving
     // mass used by the vertical hand impulse, then integrate its motion.
@@ -235,9 +242,11 @@ void recoverPose(BodyMotion *m,const Exchange *x,const Brace *p){
         leg->pitch=leg->flight*(1-2*clamp((x->state.time-f->lift)/clamp(f->land-f->lift,.1f,1),0,1))*.39f;
         m->kneeTurn[i]+=.58f*f->heading*DEG;
     }
+    if(f->fall.start)fallPose(m,x);
     if(x->state.time>=3.399f){
         for(int i=0;i<2;i++){m->leg[i].sole=rest(p,i,0);m->leg[i].yaw=0;m->kneeTurn[i]=0;}
         m->center.x=-.009f;m->center.y=0;m->pelvis=m->twist=0;
+        m->neckYaw=0;
     }
 }
 Pose recoveredMark(Pose mark,const Brace *pair){

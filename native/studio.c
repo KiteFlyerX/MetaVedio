@@ -550,7 +550,7 @@ static void edit(int id){
                 const struct Recovery *f=&exchangeAt(&p->routes[n+2].brace,3.4f)->balance;
                 wsprintfW(app.notice,L"第 %d 帧就位，%s力，%s，补步 %d 次。空格播放，Ctrl+Z 撤销。",
                     p->drama.beats[n+2].first,level==1?L"轻":level==2?L"中":L"重",
-                    f->release?L"扶墙支撑":f->steps?L"转身恢复":L"原地稳住",f->steps);
+                    f->fall.start?L"脚下打滑，双手撑地后起身":f->release?L"扶墙支撑":f->steps?L"转身恢复":L"原地稳住",f->steps);
             }
             break;
         }
