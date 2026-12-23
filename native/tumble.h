@@ -62,6 +62,7 @@ typedef struct {
 } DropMap;
 void solveGel(Gel *g,const Cushion *q);
 void warpGel(const DropMap *map,Vec base,Vec *out,Vec *normal);
+Vec clipDrop(const DropMap *m,Vec out);
 void deformDrop(const DropMap *map,Vec *point,Vec *normal);
 void rebaseRise(DropMap *map,Pose mark);
 const Beat *lastDrop(const Project *p,int actor,int frame);

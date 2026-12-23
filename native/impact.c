@@ -8,9 +8,7 @@ static Vec local(const DropMap *m,Vec v){
 static Vec global(const DropMap *m,Vec v){
     return vec(m->c*v.x-m->s*v.y,m->s*v.x+m->c*v.y,v.z);
 }
-void deformDrop(const DropMap *m,Vec *point,Vec *normal){
-    Vec base=local(m,sub(*point,m->origin)),out=base,dir=local(m,*normal);
-    warpGel(m,base,&out,&dir);
+Vec clipDrop(const DropMap *m,Vec out){
     // Collision cores are smaller than local clothing, hair and digits.
     // Project the remaining envelope against the actual stage surfaces.
     for(int i=0;i<m->scene.count;i++){
@@ -26,6 +24,12 @@ void deformDrop(const DropMap *m,Vec *point,Vec *normal){
         out=add(out,mul(axis,clamp(x,0,y<z?y:z)));
     }
     if(out.z<0)out.z=0;
+    return out;
+}
+void deformDrop(const DropMap *m,Vec *point,Vec *normal){
+    Vec base=local(m,sub(*point,m->origin)),out=base,dir=local(m,*normal);
+    warpGel(m,base,&out,&dir);
+    out=clipDrop(m,out);
     *point=add(m->origin,global(m,out));
     *normal=unit(global(m,dir));
 }
