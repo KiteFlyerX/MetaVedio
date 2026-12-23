@@ -96,6 +96,10 @@ static void exchangeForces(Exchange *x,const Brace *p,int arm,float dt){
         const FingerPad *pad=h->pad+k;
         float drive=p->event==PARTNER_PULL?-pad->traction:pad->pressure;
         float across=oblique(p)?(p->mirror?-.25f:.25f):0;
+        if(p->level){
+            float slope=p->event==OFF_AXIS_HIT?.64f:p->event==PARTNER_PULL?-.45f:.41f;
+            across=p->mirror?-slope:slope;
+        }
         Vec f=vec(across*drive,-drive*root(1-across*across),pad->shear);
         Vec at=vec(side*(.196f*p->width[0]+pad->lateral),
             .062f*p->width[0]+q->travel-h->closure,
@@ -124,6 +128,7 @@ static void couple(Exchange *x,const Brace *p,float t,float dt,float request,flo
     if(oblique(p))angle=0;
     float bias=p->event?clamp((p->mirror?-drive:drive)+(pull?-.71f:.71f)*angle,-.76f,.76f):0;
     float traction=pull?.024f*ramp(.48f,.66f,t)*(1-ramp(.87f,1.08f,t)):0;
+    if(p->level&&pull)traction=.032f*ramp(.35f,.435f,t)*(1-ramp(.59f,.684f,t));
     q->normal=0;q->friction=0;x->torque=0;x->force=0;
     x->moment=vec(0,0,0);x->lateral=0;
     for(int i=0;i<2;i++){
@@ -147,7 +152,17 @@ static void advance(Exchange *x,const Brace *p,float t,float dt){
     BraceState *q=&x->state;
     float a=mass(p,0),b=mass(p,1);
     float request=0;
-    if(directed(p)){
+    if(p->level){
+        BOOL hit=p->event==OFF_AXIS_HIT,pull=p->event==PARTNER_PULL;
+        float force=hit?243.f:pull?259.f:204.f;
+        float gain=p->level==1?.28f:p->level==2?.61f:1.f;
+        float u=ramp(.35f,hit?.397f:.43f,t)*(1-ramp(hit?.493f:.59f,hit?.635f:.69f,t));
+        q->reach=ramp(.045f,.348f,t)*(1-ramp(.69f,.983f,t));
+        request=force*gain*u;
+        if(request>0&&!q->first)q->first=t;
+        q->recoil-=dt*(106*q->back+19*q->recoil);
+        q->giveRate+=dt*(87*(.00021f*q->normal-q->give)-14*q->giveRate);
+    }else if(directed(p)){
         // A limited extension of the partner's arms supplies the effort.
         // Arm span, current separation and the recipient's speed feed back.
         float effort=ramp(.391f,.535f,t)*(1-ramp(.78f,1.06f,t));
@@ -191,12 +206,23 @@ static void advance(Exchange *x,const Brace *p,float t,float dt){
     }
     couple(x,p,t,dt,request,.72f*dt*(q->down-q->giveRate));
     transfer(q,a,b,dt*x->force,dt*q->friction);
-    q->travel+=dt*q->velocity;q->back+=dt*q->recoil;
-    q->drop+=dt*q->down;q->give+=dt*q->giveRate;
+    if(p->level){
+        // The recovering actor uses a 2D centre-of-mass solve below.
+        q->down+=dt*q->friction/(a*.53f);
+    }else{
+        q->travel+=dt*q->velocity;
+        q->drop+=dt*q->down;
+    }
+    q->back+=dt*q->recoil;q->give+=dt*q->giveRate;
     x->body[0].prepare=p->event==PREPARED_PUSH?ramp(.012f,.255f,t)*(1-ramp(.79f,1.30f,t)):0;
     x->body[1].prepare=.70f*q->reach;
     Vec residual=x->orbital;
     for(int i=0;i<2;i++){
+        if(!i&&p->level){
+            recoverStep(x,p,t,dt);
+            residual=add(residual,sub(sub(linkSpin(x->body),x->body->ground),x->balance.wallSpin));
+            continue;
+        }
         // The actors face opposite directions so positive local X
         // motion on both sides carries equal and opposite world impulse.
         float tone=motorLevel(x->body[i].muscle+HIP_RING);
@@ -216,20 +242,47 @@ static void advance(Exchange *x,const Brace *p,float t,float dt){
     float norm=root(dot(residual,residual));
     if(norm>x->defect)x->defect=norm;
 }
+static BOOL sameTrial(const Brace *a,const Brace *b){
+    return a->event==b->event&&a->mirror==b->mirror&&a->level==b->level&&
+        a->wallId==b->wallId&&a->wall==b->wall&&a->slick==b->slick&&a->assist==b->assist&&
+        a->height[0]==b->height[0]&&a->height[1]==b->height[1]&&
+        a->width[0]==b->width[0]&&a->width[1]==b->width[1];
+}
 static void integrate(Exchange *x,const Brace *pair,float t){
     memset(x,0,sizeof *x);
-    for(int i=0;i<2;i++)setupLinks(x->body+i,pair->width[i],pair->height[i]);
+    for(int i=0;i<2;i++){
+        setupLinks(x->body+i,pair->width[i],pair->height[i]);
+        x->body[i].routed=pair->level!=0;
+    }
     x->swing[0]=!pair->mirror;
     x->swing[1]=pair->mirror;
     const float dt=1.f/240;
-    for(int k=0;k*dt<t;k++)advance(x,pair,k*dt,clamp(t-k*dt,0,dt));
-    float end=1-ramp(2.35f,3.15f,t);
+    int first=0;
+    if(pair->level&&t>0){
+        // Keep only exact 24-tick boundaries. Partial video frames must
+        // never seed the next integration (especially at 25 fps).
+        static Exchange saved[35];
+        static Brace key;
+        static int last;
+        if(!sameTrial(pair,&key)){last=0;key=*pair;saved[0]=*x;}
+        int index=minI(34,(int)(t*10));
+        while(index>0&&index*24*dt>t)index--;
+        while(last<index){
+            *x=saved[last];
+            for(int k=last*24;k<(last+1)*24;k++)advance(x,pair,k*dt,dt);
+            saved[++last]=*x;
+        }
+        *x=saved[index];first=index*24;
+    }
+    for(int k=first;k*dt<t;k++)
+        advance(x,pair,k*dt,pair->level&&t>=(k+1)*dt?dt:clamp(t-k*dt,0,dt));
+    float end=pair->level?1:1-ramp(2.35f,3.15f,t);
     BraceState *q=&x->state;
     q->travel*=end;q->drop*=end;q->back*=end;q->give*=end;q->time=t;
 }
 // Pose capture, the two actors, the inspector and the renderer ask for
 // the same small set of samples. Cache values by all inputs, never by
-// object address or traversal order. Misses always integrate from rest.
+// object address or traversal order.
 const Exchange *exchangeAt(const Brace *p,float time){
     typedef struct {Brace pair;Exchange sample;int valid;} Entry;
     static Entry cache[128];
@@ -238,9 +291,7 @@ const Exchange *exchangeAt(const Brace *p,float time){
     for(int i=0;i<COUNT(cache);i++){
         const Entry *e=cache+i;
         const Brace *a=&e->pair;
-        if(e->valid&&time==e->sample.state.time&&a->event==p->event&&a->mirror==p->mirror&&
-            a->slick==p->slick&&a->assist==p->assist&&a->height[0]==p->height[0]&&
-            a->height[1]==p->height[1]&&a->width[0]==p->width[0]&&a->width[1]==p->width[1])
+        if(e->valid&&time==e->sample.state.time&&sameTrial(a,p))
             return &e->sample;
     }
     Entry *e=cache+cursor;cursor=(cursor+1)%COUNT(cache);
@@ -252,6 +303,8 @@ BraceState braceAt(const Brace *pair,float seconds){
     return exchangeAt(pair,seconds-.60f)->state;
 }
 static MusclePair activity(const Motor *motor,float fade){
+    if(motor->path[0].length)
+        return (MusclePair){motor->path[0].belly*fade,motor->path[1].belly*fade};
     float spill=.18f*(absValue(motor->positive.y-motor->negative.y)+
         absValue(motor->positive.z-motor->negative.z));
     return (MusclePair){fade*clamp(motor->positive.x+spill,0,1),fade*clamp(motor->negative.x+spill,0,1)};
@@ -277,7 +330,13 @@ void bracePosture(BodyMotion *m,const BraceState *s,const Brace *p,int helper){
         m->limb[i][3]=activity(links->muscle+TIBIA_L+i,settle);
         m->leg[i].thighDrive=motorLevel(links->muscle+FEMUR_L+i)*settle;
         m->leg[i].calfDrive=motorLevel(links->muscle+TIBIA_L+i)*settle;
+        if(p->level){
+            MusclePair a=m->limb[i][2],b=m->limb[i][3];
+            m->leg[i].thighDrive=.32f*(a.front+a.back)+.55f*b.front;
+            m->leg[i].calfDrive=.6f*b.back+.21f*b.front;
+        }
     }
+    if(!helper&&p->level){recoverPose(m,x,p);return;}
     float engage=helper?s->reach:directed(p)?clamp(6*s->drop+3.4f*(s->travel<0?-s->travel:s->travel),0,1):clamp(s->travel*3.6f,0,1);
     float stress=clamp(s->normal/150,0,1);
     float shift=helper?-s->back:s->travel;
@@ -290,7 +349,7 @@ void bracePosture(BodyMotion *m,const BraceState *s,const Brace *p,int helper){
         shift+=(directed(p)?.216f:p->event?.059f:.031f)*engage;
     }
     m->lean=helper?(directed(p)?.32f:.14f)*engage-.76f*s->back:1.36f*shift;
-    if(helper&&oblique(p)){
+    if(helper&&(oblique(p)||p->level)){
         // Follow the receding side of the chest from the hips. The
         // pushing hand must stay within the reach of a flexed arm.
         float turn=absValue(x->body[0].angle[THORAX].z+x->body[1].angle[THORAX].z);
@@ -298,7 +357,7 @@ void bracePosture(BodyMotion *m,const BraceState *s,const Brace *p,int helper){
         shift+=reach;
         m->lean+=1.82f*reach;
     }
-    if(p->event==PARTNER_PULL){
+    if(p->event==PARTNER_PULL&&!p->level){
         float draw=ramp(.49f,.91f,t)*(1-ramp(1.1f,1.53f,t));
         if(!helper)draw*=clamp(-s->impulse/15,0,1);
         shift+=(helper?-.086f:.038f)*draw;
@@ -380,7 +439,7 @@ static BOOL matchedTrials(void){
         high[1].x<.8f*high[0].x&&high[1].y<.8f*high[0].y&&high[1].z<.8f*high[0].z;
 }
 BOOL braceDynamicsTests(void){
-    if(!responseTests()||!matchedTrials())return FALSE;
+    if(!responseTests()||!matchedTrials()||!recoveryTests())return FALSE;
     BraceState momentum={0};
     transfer(&momentum,76,57,7.1f,2.5f);
     float x=momentum.velocity*76*.68f+momentum.recoil*57*.74f;

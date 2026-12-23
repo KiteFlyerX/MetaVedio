@@ -100,6 +100,8 @@ typedef struct {
     float height[2],width[2];
     int assist,slick; // zero keeps the normal cloth in existing EHP5 takes
     int event,mirror; // stored in unused EHP5 route space
+    int level,wallId; // 0 keeps the original take. 1..3 enable reactive steps.
+    float wall;       // Signed inner face of the side wall in mark space.
 } Brace;
 typedef struct {
     int peer,assist,wet;

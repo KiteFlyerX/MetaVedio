@@ -16,10 +16,17 @@ typedef struct {
 #define BRACE_SECONDS 4
 enum { STEADY, PARTNER_PUSH, PARTNER_PULL, OFF_AXIS_HIT, OBLIQUE_PUSH, PREPARED_PUSH };
 static inline BOOL oblique(const Brace *b){return b->event==OBLIQUE_PUSH||b->event==PREPARED_PUSH;}
-static inline BOOL directed(const Brace *b){return b->event==PARTNER_PUSH||b->event==PARTNER_PULL||oblique(b);}
+static inline BOOL directed(const Brace *b){return b->level||b->event==PARTNER_PUSH||b->event==PARTNER_PULL||oblique(b);}
 static inline float handGap(const Brace *b){return directed(b)?.67f:BRACE_GAP;}
 typedef struct {
     BraceState state;
+    struct Recovery {
+        Vec center,speed,foot[2],cop,start,goal,base,hand,wallSpin;
+        float yaw[2],heading,takeYaw,landYaw,lift,land,next,flight,dip;
+        float wallStart,reach,normal,shear,braking,lean,release;
+        int active,steps,closing,side;
+        struct Sole {float heel,inner,outer,toes,normal;Vec point;} shoe[2];
+    } balance;
     LinkSystem body[2];
     HandLoad hand[2]; // indexed by the recipient's left/right sleeve
     PadState sleeve[2];
@@ -32,6 +39,11 @@ typedef struct {
 // A returned entry is only borrowed until the next evaluation.
 const Exchange *exchangeAt(const Brace *pair,float time);
 BOOL planExchange(Project *p,int subject,int partnerId,int frame,BOOL assist,int event,int mirror,WCHAR *error);
+BOOL planEffort(Project *p,int subject,int peer,int frame,BOOL assist,int event,int mirror,int level,WCHAR *error);
+void recoverStep(Exchange *x,const Brace *pair,float t,float dt);
+void recoverPose(BodyMotion *m,const Exchange *x,const Brace *pair);
+Pose recoveredMark(Pose mark,const Brace *pair);
+BOOL recoveryTests(void);
 BraceState braceAt(const Brace *pair,float seconds);
 void bracePosture(BodyMotion *body,const BraceState *s,const Brace *p,int helper);
 BOOL braceDynamicsTests(void);
