@@ -27,6 +27,7 @@ BOOL torqueFilm(Surface *s,BOOL stills);
 BOOL muscleFilm(Surface *s,BOOL stills);
 BOOL recoveryFilm(Surface *s,BOOL stills);
 BOOL fallFilm(Surface *s,BOOL stills);
+BOOL tumbleFilm(Surface *s,BOOL stills);
 BOOL loadTests(void);
 int loadMovies(Surface *s);
 int reachTest(void);
@@ -372,6 +373,47 @@ static int checkSkid(int fps,float yaw,BOOL assist,BOOL wet,float range,int h0,i
 }
 static float separation(Vec a,Vec b){
     Vec d=sub(a,b);return root(dot(d,d));
+}
+static int checkDropTrack(int fps,int direction,int height,int level){
+    static StudyPose pose;
+    static DropMap cache;
+    static Object actor;
+    setup(&p,0);p.fps=fps;
+    CHECK(insertObject(&p,ACTOR,vec(.3f,-.7f,0))==0);
+    p.obj[0].base.angle=direction*43.f;
+    p.profiles[0].shape.height=height;
+    int floor=insertObject(&p,GROUND,vec(0,0,0));
+    p.obj[floor].appearance=direction==DROP_RIGHT;
+    CHECK(planDrop(&p,0,2,direction,level)&&validProject(&p));
+    const Beat *b=p.drama.beats;
+    CHECK(!lastDrop(&p,b->actor,1)&&lastDrop(&p,b->actor,b->last+16)==b);
+    copy=p;copy.routes[0].drop.direction=4;CHECK(!validProject(&copy));
+    copy=p;copy.routes[0].drop.level=0;CHECK(!validProject(&copy));
+    copy=p;copy.drama.beats[0].last--;CHECK(!validProject(&copy));
+    U32 stamp=digest(&p,sizeof p);
+    CHECK(!planDrop(&p,0,b->last+1,direction,level)&&stamp==digest(&p,sizeof p));
+    int contact=0;
+    for(int frame=b->last;frame>=b->first;frame--){
+        Pose mark=stagePose(&p,p.obj,frame,&actor);
+        Rig r={.cs=1,.shape=&p.profiles[0].shape};
+        authoredCues(&r,&p,0,&actor,mark,frame);
+        capturePose(&r,&actor,mark,frame,fps,&pose);
+        CHECK(r.drop&&pose.hasField&&pose.trunk.basis);
+        const DropSample *f=dropPose(&p,0,b,frame,&cache);
+        CHECK(f&&f->speed<18&&f->energy<10000&&f->contacts<=D_COUNT);
+        if(f->contacts>4)contact++;
+        for(int k=0;k<2;k++){
+            CHECK(nearPoint(pose.arm[k].elbow,f->pos[D_ELBOW+k],.0001f));
+            CHECK(nearPoint(pose.arm[k].wrist,f->pos[D_WRIST+k],.0001f));
+            CHECK(nearPoint(pose.motion.leg[k].knee,f->pos[D_KNEE+k],.0001f));
+        }
+        Vec point=add(mark.position,turn(f->pos[D_HIP],mark.angle)),normal=vec(0,0,-1);
+        point.z-=f->pad[D_HIP].radius;
+        deformDrop(&cache,&point,&normal);
+        CHECK(point.z>=0&&dot(normal,normal)>.99f);
+    }
+    CHECK(contact&&stamp==digest(&p,sizeof p));
+    return 0;
 }
 static int checkFall(int fps,int mirror,int height,int level,BOOL expected){
     static StudyPose pose;
@@ -1831,6 +1873,11 @@ int tests(void){
         (U32)(memory.ullTotalPhys>>20),(U32)(memory.ullAvailPhys>>20));logLine(msg);
     CHECK(volumeDropTests());
     CHECK(dropTests());
+    CHECK(!checkDropTrack(24,DROP_FRONT,180,3));
+    CHECK(!checkDropTrack(25,DROP_BACK,165,2));
+    CHECK(!checkDropTrack(30,DROP_LEFT,188,1));
+    CHECK(!checkDropTrack(24,DROP_RIGHT,174,3));
+    logLine(L"Directional falls, support, joint alignment, wet ground and reverse seeks PASS\r\n");
     if(argument(L"--drop-check"))return 0;
     CHECK(shoulderTestCases());
     CHECK(sleeveTestCases());
@@ -1838,6 +1885,7 @@ int tests(void){
     logLine(L"Scapular glide, socket tracking, deltoid and neck stretch PASS\r\n");
     if(argument(L"--reach"))return reachTest();
     initSurface(&s);
+    if(argument(L"--tumble-preview")||argument(L"--tumble"))return tumbleFilm(&s,argument(L"--tumble-preview"))?0:1;
     CHECK(!checkFall(24,1,180,3,TRUE));
     CHECK(!checkFall(25,0,165,3,TRUE));
     CHECK(!checkFall(30,1,188,3,TRUE));

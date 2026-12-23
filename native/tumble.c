@@ -5,13 +5,18 @@ typedef struct {int a,b;float length;} Rod;
 typedef struct {Vec n;float level,impulse;int obstacle;} Plane;
 typedef struct {
     Vec p,old,v,rest;
+    Vec transmitted;
+    int onBox;
     float inv,radius;
     int count;
     Plane touch[4];
 } Node;
+typedef struct {Node probe;int a,b;float u;} Span;
 typedef struct {
     Node node[D_COUNT];
     Rod rod[48];
+    Span span[64];
+    int spans;
     int count;
     Vec aim;
 } Body;
@@ -175,32 +180,103 @@ static void contact(Node *n,float mu){
         c->impulse+=depth/(n->inv*DT);
     }
 }
+// Sweep the lengths of the limbs too. A virtual sample adds no mass.
+// Its reaction is distributed to both joints preserving the lever arm.
+static void spanContacts(Body *b,const DropScene *s,const DropSample *f){
+    static const int pairs[][2]={{D_SHOULDER,D_ELBOW},{D_ELBOW,D_WRIST},{D_HIP,D_KNEE},
+        {D_KNEE,D_ANKLE},{D_ANKLE,D_TOE},{D_HIP,D_SHOULDER},{D_SHOULDER,D_HEAD}};
+    static const float radius[]={.055f,.044f,.070f,.052f,.039f,.085f,.059f};
+    _Static_assert(COUNT(pairs)*8<=64,"too many interior contacts");
+    b->spans=0;
+    for(int j=0;j<COUNT(pairs);j++)for(int k=0;k<2;k++){
+        int a=pairs[j][0]+k,c=pairs[j][1]==D_HEAD?D_HEAD:pairs[j][1]+k;
+        Node *l=b->node+a,*r=b->node+c;
+        int segments=j==4?2:5;
+        for(int i=1;i<segments;i++){
+            float u=(float)i/segments,v=1-u;
+            Span *sp=b->span+b->spans;
+            sp->a=a;sp->b=c;sp->u=u;
+            Node *sample=&sp->probe;
+            sample->inv=v*v*l->inv+u*u*r->inv;
+            sample->p=mixV(l->p,r->p,u);sample->old=mixV(l->old,r->old,u);
+            sample->radius=radius[j]*s->width;
+            environment(sample,s,v*f->pad[a].skin+u*f->pad[c].skin);
+            if(sample->p.z<sample->radius+.025f||sample->count>1)b->spans++;
+        }
+    }
+}
+static void solveSpan(Body *b,Span *span,float mu){
+    Node *a=b->node+span->a,*c=b->node+span->b,*q=&span->probe;
+    float u=span->u;
+    Vec point=q->p=mixV(a->p,c->p,u);
+    contact(q,mu);
+    Vec move=mul(sub(q->p,point),1/q->inv);
+    a->p=add(a->p,mul(move,(1-u)*a->inv));
+    c->p=add(c->p,mul(move,u*c->inv));
+    for(int i=0;i<q->count;i++){
+        Plane *p=q->touch+i;
+        if(!p->impulse)continue;
+        Vec impulse=mul(p->n,p->impulse);
+        a->transmitted=add(a->transmitted,mul(impulse,1-u));
+        c->transmitted=add(c->transmitted,mul(impulse,u));
+        if(p->obstacle)a->onBox=c->onBox=1;
+        p->impulse=0;
+    }
+}
 // Inequalities are projected between length iterations, so a blocked
 // knee can redirect the hips rather than bending through the torso.
-static void stopAxis(Node *a,Node *c,Vec axis,float minimum){
-    float gap=minimum-dot(sub(c->p,a->p),axis);
+// A limit is a constraint on two segments, not an external torque
+// about a frozen axis. The torso endpoints receive the counter-torque.
+// Merge gradients at shared endpoints before computing effective mass.
+static void stopAxis(Node *a,Node *c,Node *start,Node *end,float minimum){
+    Vec ref=sub(end->p,start->p),d=sub(c->p,a->p);
+    float size=length(ref);
+    if(size<.0001f)return;
+    Vec axis=mul(ref,1/size);
+    float distance=dot(d,axis),gap=minimum-distance;
     if(gap<=0)return;
-    Vec delta=mul(axis,.76f*gap/(a->inv+c->inv));
-    a->p=sub(a->p,mul(delta,a->inv));
-    c->p=add(c->p,mul(delta,c->inv));
+    Vec arm=mul(sub(d,mul(axis,distance)),1/size);
+    Node *p[]={a,c,start,end};
+    Vec g[]={mul(axis,-1),axis,mul(arm,-1),arm};
+    float inv=.00001f;
+    for(int i=3;i>=0;i--){
+        for(int j=0;j<i;j++)if(p[j]==p[i]){
+            g[j]=add(g[j],g[i]);g[i]=vec(0,0,0);break;
+        }
+        inv+=p[i]->inv*dot(g[i],g[i]);
+    }
+    for(int i=0;i<4;i++)p[i]->p=add(p[i]->p,mul(g[i],.73f*p[i]->inv*gap/inv));
+}
+// Differentiate the signed knee bend with respect to all three
+// positions. Moving only the lower leg creates artificial torque when
+// the hip is sliding sideways and the thigh is almost horizontal.
+static void hinge(Node *hip,Node *knee,Node *ankle,Vec right,float scale){
+    Vec a=sub(knee->p,hip->p),b=sub(ankle->p,knee->p);
+    Vec ga=cross(b,right),gc=cross(a,right),gb=mul(add(ga,gc),-1);
+    float gap=-.012f*scale*scale-dot(gc,b);
+    if(gap<=0)return;
+    float denom=hip->inv*dot(ga,ga)+knee->inv*dot(gb,gb)+ankle->inv*dot(gc,gc);
+    float lambda=.73f*gap/(denom+.00001f);
+    hip->p=add(hip->p,mul(ga,hip->inv*lambda));
+    knee->p=add(knee->p,mul(gb,knee->inv*lambda));
+    ankle->p=add(ankle->p,mul(gc,ankle->inv*lambda));
 }
 static void jointStops(Body *b){
     Node *n=b->node;
     Axes basis=trunk(n);
     float scale=length(sub(n[D_HIP].rest,n[D_KNEE].rest))/.44f;
     for(int k=0;k<2;k++){
-        float sign=k?1.f:-1.f;
         Node *hip=n+D_HIP+k,*knee=n+D_KNEE+k,*ankle=n+D_ANKLE+k;
-        stopAxis(hip,knee,basis.front,-.152f*scale);
-        stopAxis(knee,hip,basis.up,-.157f*scale);
-        stopAxis(hip,knee,mul(basis.right,sign),-.061f*scale);
-        Vec thigh=unit(sub(knee->p,hip->p));
-        Vec posterior=unit(cross(thigh,basis.right));
-        stopAxis(knee,ankle,posterior,-.028f*scale);
-        stopAxis(knee,ankle,basis.right,-.182f*scale);
-        stopAxis(ankle,knee,basis.right,-.182f*scale);
-        stopAxis(n+D_SHOULDER+k,n+D_HEAD,basis.up,.190f*scale);
-        stopAxis(n+D_SHOULDER+k,n+D_ELBOW+k,mul(basis.right,sign),-.108f*scale);
+        Node *other=n+D_HIP+1-k,*shoulder=n+D_SHOULDER+k;
+        stopAxis(hip,knee,n+D_BACK,n+D_CHEST,-.152f*scale);
+        stopAxis(knee,hip,hip,shoulder,-.157f*scale);
+        stopAxis(hip,knee,other,hip,-.061f*scale);
+        stopAxis(knee,hip,other,hip,-.285f*scale);
+        hinge(hip,knee,ankle,basis.right,scale);
+        stopAxis(knee,ankle,other,hip,-.182f*scale);
+        stopAxis(ankle,knee,other,hip,-.182f*scale);
+        stopAxis(shoulder,n+D_HEAD,hip,shoulder,.190f*scale);
+        stopAxis(shoulder,n+D_ELBOW+k,n+D_SHOULDER+1-k,shoulder,-.108f*scale);
     }
     for(int k=0;k<2;k++){
         // Prevent hyperflexion and keep the hand on the forearm side.
@@ -220,14 +296,16 @@ static void jointStops(Body *b){
     }
 }
 static void compress(Cushion *q,const Node *n,DropSample *f){
-    Vec impulse={0};
-    float force=0;
+    Vec impulse=n->transmitted;
+    int obstacle=n->onBox;
+    float force=length(impulse)/DT;
     for(int i=0;i<n->count;i++){
         Plane p=n->touch[i];
         impulse=add(impulse,mul(p.n,p.impulse));force+=p.impulse/DT;
-        if(p.impulse>0&&p.obstacle)f->blocks++;
+        if(p.impulse>0&&p.obstacle)obstacle=1;
     }
     if(force>0){
+        f->blocks+=obstacle;
         f->contacts++;q->normal=unit(impulse);
         f->normal+=impulse.z/DT;
     }
@@ -291,6 +369,13 @@ static void step(Body *b,const DropScene *s,DropSample *f,int tick){
     if(tick<=start){
         for(int i=0;i<D_COUNT;i++)p[i].old=p[i].p;
         finish(b,s,f);
+        // Before the disturbance both planted feet support the weight.
+        for(int i=0;i<D_COUNT;i++)f->normal+=9.81f/p[i].inv;
+        f->contacts=4;
+        for(int i=D_ANKLE;i<D_COUNT;i++){
+            f->pad[i].normal=vec(0,0,1);
+            f->pad[i].force=f->normal*(i<D_TOE?.34f:.16f);
+        }
         return;
     }
     if(tick==start+1){
@@ -306,17 +391,20 @@ static void step(Body *b,const DropScene *s,DropSample *f,int tick){
     reflex(b,&f->torso,f->guard);
     for(int i=0;i<D_COUNT;i++){
         Node *n=p+i;
+        n->transmitted=vec(0,0,0);n->onBox=0;
         n->old=n->p;
         n->v.z-=9.81f*DT;
         n->p=add(n->old,mul(n->v,DT*.9993f));
         environment(n,s,f->pad[i].skin);
     }
+    spanContacts(b,s,f);
     for(int pass=0;pass<18;pass++){
         for(int j=0;j<b->count;j++){
             Rod r=b->rod[pass&1?b->count-1-j:j];
             constrain(p+r.a,p+r.b,r.length,1);
         }
         if(!(pass&1))jointStops(b);
+        for(int j=0;j<b->spans;j++)solveSpan(b,b->span+j,s->friction);
         for(int i=0;i<D_COUNT;i++)contact(p+i,s->friction);
     }
     finish(b,s,f);
@@ -402,5 +490,23 @@ BOOL dropTests(void){
             if(free->pos[D_HEAD].z>.45f||free->blocks||digest(free,sizeof *free)==stamp)ok=FALSE;
         }
     }
+    float maxSpeed=0;
+    for(int d=0;d<4;d++)for(int grip=0;grip<2;grip++)for(int build=0;build<3;build++)for(int level=1;level<=3;level++){
+        s.cue=(DropCue){d,level};s.friction=grip?.058f:.72f;
+        s.width=.85f+.14f*build;s.height=1.07f-.08f*build;
+        for(int tick=0;tick<=720;tick++){
+            const DropSample *f=dropAt(&s,tick);
+            if(!(f->speed<16&&f->energy<3500)){
+                WCHAR warning[140];
+                wsprintfW(warning,L"Unstable fall direction %d grip %d build %d level %d tick %d velocity %d\r\n",
+                    d,grip,build,level,tick,(int)(1000*f->speed));logLine(warning);
+                ok=FALSE;break;
+            }
+            if(f->speed>maxSpeed)maxSpeed=f->speed;
+        }
+    }
+    WCHAR peakNote[100];
+    wsprintfW(peakNote,L"72 impact trials, peak speed %d mm/s\r\n",(int)(1000*maxSpeed));
+    logLine(peakNote);
     return ok;
 }
