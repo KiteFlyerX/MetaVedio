@@ -314,7 +314,7 @@ static void leg(Rig *r,const LegPose *pose,float width,U32 trousers,int sides,co
         solveFabric(&panel,&r->load,SOFT_THIGH,pose->sole.x>0?1.f:-1.f);
         trouser(r,&panel,hip,knee,thigh,COUNT(thigh),0,width,trousers,sides,bands?bands+SOFT_THIGH:NULL);
         trouser(r,&panel,knee,ankle,shin,COUNT(shin),1,width,trousers,sides,bands?bands+SOFT_CALF:NULL);
-    }else{
+    }else if(!r->drop){
         if(pose->kneeLoad)supportShadow(world(r,vec(knee.x,knee.y,0)),vec(-r->sn,r->cs,0),.055f*width,.061f*width);
         legSection(r,hip,knee,thigh,COUNT(thigh),width,trousers,sides,pose->thighDrive,bands?bands+SOFT_THIGH:NULL,pose->kneeLoad);
         legSection(r,knee,ankle,shin,COUNT(shin),width,trousers,sides,pose->calfDrive,bands?bands+SOFT_CALF:NULL,pose->kneeLoad);
@@ -1212,7 +1212,8 @@ static __declspec(noinline) void articulateBody(Rig *r,const Object *o,Pose pose
         memcpy(study->shoulder,organs.shoulder,sizeof study->shoulder);
         study->trunk=*r;
         study->trunk.scale.x=study->trunk.scale.y=width;
-    }else tailor(r,longHair,width,coat,trim,trousers,sides,
+    }else if(drop)continuousBody(&stance,breath,coat,trim,trousers,skin,longHair?0xc3ad92:0x323e48);
+    else tailor(r,longHair,width,coat,trim,trousers,sides,
         organs.cervicalTurn-.73f*twist+.045f*sine(time*1.81f),&organs,&stance,&motion);
     if(r->load.haul)stance.scale.z=1;
     for(int side=-1;side<=1;side+=2){
@@ -1247,7 +1248,7 @@ static __declspec(noinline) void articulateBody(Rig *r,const Object *o,Pose pose
             else hand(r,wrist,k,arm,motion.effort,skin,a,patch,study->patch+(side>0));
             continue;
         }
-        dressArm(r,shoulder,elbow,wrist,k,joint,coat,trim);
+        if(!drop)dressArm(r,shoulder,elbow,wrist,k,joint,coat,trim);
         if(anchored)hand(&stance,toLocal(&stance,world(r,wrist)),k,arm,motion.effort,skin,NULL,contacts+(side>0),NULL);
         else if(!patch&&liftingHand(&r->load,side))
             loadHand(&stance,side,toLocal(&stance,world(r,wrist)),toLocal(&stance,world(r,elbow)),0,skin);

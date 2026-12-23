@@ -1,0 +1,303 @@
+#include "mesh.h"
+
+// One indexed envelope. The bottom circle splits along a shared perineal
+// seam, the armholes are boundaries of the rib cage, and each limb uses
+// the same ring on both sides of its hinge. The high-detail face, fingers
+// and footwear fit over closed, recessed ends of this mesh.
+enum { RING=32, LIMB=24, PIT=14, TOP=PIT+4, SHELL_NODES=4608, FACES=2*SHELL_NODES };
+enum { COAT,CUFF,TROUSER,COLLAR,SKIN_TONE,SOLE,COLOURS };
+typedef struct {int a,b,c,cloth;} Patch;
+typedef struct {
+    Vec p[SHELL_NODES],normal[SHELL_NODES];
+    Vertex vertex[SHELL_NODES];
+    Patch face[FACES];
+    int nodes,faces,torso[32][RING],bridge[9];
+} Envelope;
+typedef struct {float along,x,y;} Cut;
+static const Cut chest[]={
+    {.905f,.157f,.107f},{.935f,.17f,.12f},{.943f,.18f,.131f},{.951f,.181f,.132f},
+    {.975f,.172f,.127f},{1.005f,.164f,.118f},{1.048f,.154f,.11f},{1.078f,.150f,.107f},
+    {1.095f,.15f,.105f},{1.117f,.152f,.108f},{1.163f,.154f,.109f},{1.19f,.157f,.113f},
+    {1.225f,.164f,.115f},{1.256f,.169f,.117f},{1.283f,.179f,.119f},
+    {1.32f,.183f,.121f},{1.37f,.193f,.115f},{1.412f,.198f,.104f},{1.453f,.168f,.087f},
+    {1.471f,.126f,.078f},{1.483f,.083f,.069f},{1.488f,.071f,.065f},
+    {1.517f,.063f,.061f},{1.526f,.062f,.061f},{1.53f,.047f,.051f},
+    {1.565f,.043f,.05f},{1.6f,.046f,.048f},{1.64f,.054f,.058f},
+    {1.686f,.063f,.062f},{1.726f,.051f,.049f}
+};
+static int point(Envelope *e,Vec p){
+    if(e->nodes>=SHELL_NODES)ExitProcess(ERROR_BUFFER_OVERFLOW);
+    int i=e->nodes++;e->p[i]=p;e->normal[i]=vec(0,0,0);
+    return i;
+}
+static void facetPatch(Envelope *e,int a,int b,int c,int cloth){
+    if(e->faces>=FACES)ExitProcess(ERROR_BUFFER_OVERFLOW);
+    Vec normal=cross(sub(e->p[b],e->p[a]),sub(e->p[c],e->p[a]));
+    e->normal[a]=add(e->normal[a],normal);
+    e->normal[b]=add(e->normal[b],normal);
+    e->normal[c]=add(e->normal[c],normal);
+    e->face[e->faces++]=(Patch){a,b,c,cloth};
+}
+static void strip(Envelope *e,const int *lo,const int *hi,int i,int n,int cloth){
+    int j=(i+1)%n;
+    facetPatch(e,lo[i],lo[j],hi[i],cloth);
+    facetPatch(e,hi[i],lo[j],hi[j],cloth);
+}
+static void closeTip(Envelope *e,const int *lo,int n,Vec top,int cloth){
+    int tip=point(e,top);
+    for(int i=0;i<n;i++)facetPatch(e,lo[i],lo[(i+1)%n],tip,cloth);
+}
+static Vec mid(const Vec *p){return mixV(p[0],p[1],.5f);}
+static void trunk(Envelope *e,const DropMap *map,float breath){
+    const DropSample *f=map->sample;
+    const Axes *a=&f->torso;
+    float w=map->scene.width,h=map->scene.height;
+    Vec hip=mid(f->pos),head=f->pos[D_HEAD];
+    _Static_assert(COUNT(chest)<=COUNT(e->torso),"insufficient chest rings");
+    for(int i=0;i<COUNT(chest);i++){
+        Cut v=chest[i];
+        int *row=e->torso[i];
+        float neck=clamp((v.along-1.486f)*7.4f,0,1);
+        neck=neck*neck*(3-2*neck);
+        for(int j=0;j<RING;j++){
+            int at=(j+4)%16;
+            if(i>PIT&&i<TOP&&at>0&&at<8)continue;
+            float angle=2*PI*j/RING;
+            // Two material edges follow the lapel all the way to the neck.
+            if(i>=10&&i<=21&&j>=5&&j<=11){
+                float open=clamp((v.along-1.19f)/.296f,0,1);
+                float span=.024f+.408f*open*open;
+                int d=j<8?8-j:j-8;
+                float off=d==3?.63f:d==2?.328f+.223f*open:d?span:0;
+                angle=PI*.5f+(j<8?-off:off);
+            }
+            float c=cosine(angle),s=sine(angle);
+            float side=c<0?-1.f:1.f;
+            Vec offset=vec(v.x*w*c,v.y*w*s,(v.along-.961f)*h);
+            if(i<20){
+                float t=clamp((v.along-.944f)*1.94f,0,1);
+                Vec shift=fibreOffset(&f->field.side[side>0][SOFT_COAT].skin,t,c,s,.144f*w);
+                float crease=.0032f*sine(71*v.along+3*s+side*c)*4*t*(1-t);
+                offset=add(offset,mul(shift,.66f));
+                offset.x+=crease*c;
+                offset.y+=s*crease+clamp(s,0,1)*.004f*breath*4*t*(1-t);
+                if(j==8&&i<12)offset.y+=.002f;
+                if((j==7||j==9)&&i>=11)offset.y+=.004f;
+            }
+            if(i>=PIT&&i<=TOP&&at<=8){
+                float fwd=at==0||at==8?1.f:0.f;
+                offset.x+=side*(.011f*(1-fwd)-.007f*fwd);
+                if(i==PIT)offset.z+=.019f*(1-c*c);
+                if(i==TOP)offset.z+=.009f*c*c;
+            }
+            Vec p=add(hip,rotateAxes(a,offset));
+            // Follow the head independently, keeping the lower collar on
+            // the chest even when the face turns away from the ground.
+            if(neck){
+                Vec vHead=vec(v.x*w*c,v.y*w*s-.018f,(v.along-1.666f)*h);
+                p=mixV(p,add(head,rotateAxes(&f->head,vHead)),neck);
+            }
+            row[j]=point(e,p);
+        }
+        if(i)for(int j=0;j<RING;j++){
+            if(i>PIT&&i<=TOP&&(j+4)%16<8)continue;
+            int cloth=i<2?TROUSER:i==2?CUFF:i<21?COAT:i<=24?COLLAR:SKIN_TONE;
+            if(i>=12&&i<21){
+                int d=j<8?7-j:j-8;
+                if(!d)cloth=COLLAR;
+                else if(d==1)cloth=CUFF;
+            }
+            strip(e,e->torso[i-1],row,j,RING,cloth);
+        }
+    }
+    closeTip(e,e->torso[COUNT(chest)-1],RING,add(head,mul(f->head.up,.083f*h)),SKIN_TONE);
+    for(int i=1;i<8;i++){
+        float t=(i-4)*.25f;
+        e->bridge[i]=point(e,add(hip,rotateAxes(a,vec(0,.104f*w*t,(-.106f+.046f*t*t)*h))));
+    }
+}
+// Carry a transverse direction by the shortest rotation between the
+// segments. This avoids choosing a world-up axis near a vertical limb.
+static Vec carry(Vec x,Vec a,Vec b){
+    float c=dot(a,b);
+    if(c<-.999f)return unit(sub(x,mul(b,dot(x,b))));
+    return unit(sub(x,mul(add(a,b),dot(x,b)/(1+c))));
+}
+static void outlet(const Envelope *e,int *ring,int arm,int k){
+    int base=k?0:16;
+    for(int i=0;i<LIMB;i++){
+        if(arm){
+            int row=i<2?2+i:i<10?4:i<14?14-i:i<22?0:i-22;
+            int col=i<2?4:i<10?6-i:i<14?-4:i<22?i-18:4;
+            ring[i]=e->torso[PIT+row][(base+col+RING)%RING];
+        }else if(i>8&&i<16)ring[i]=e->bridge[k?i-8:16-i];
+        else ring[i]=e->torso[0][(base+RING+(i<=8?-i:24-i))%RING];
+    }
+}
+static const Cut sleeve[]={
+    {.12f,.075f,.068f},{.20f,.077f,.070f},{.28f,.074f,.067f},{.39f,.07f,.062f},
+    {.49f,.066f,.058f},{.61f,.061f,.055f},{.74f,.058f,.053f},{.84f,.056f,.052f},
+    {.915f,.055f,.052f},{.972f,.053f,.05f},{1,.053f,.05f},{1.038f,.052f,.05f},
+    {1.096f,.052f,.049f},{1.18f,.053f,.048f},{1.29f,.052f,.048f},{1.41f,.05f,.046f},
+    {1.56f,.048f,.044f},{1.68f,.046f,.043f},{1.79f,.045f,.042f},{1.91f,.045f,.043f},
+    {1.921f,.046f,.044f},{1.992f,.044f,.042f},{2,.028f,.024f}
+};
+static const Cut pants[]={
+    {.21f,.078f,.092f},{.26f,.08f,.091f},{.31f,.079f,.088f},{.42f,.075f,.08f},
+    {.54f,.07f,.076f},{.66f,.065f,.072f},{.75f,.061f,.068f},{.85f,.058f,.064f},
+    {.907f,.056f,.062f},{.946f,.055f,.06f},{.981f,.055f,.058f},{1,.055f,.057f},
+    {1.04f,.054f,.055f},{1.095f,.054f,.056f},{1.17f,.057f,.061f},{1.27f,.059f,.065f},
+    {1.38f,.057f,.064f},{1.48f,.052f,.061f},{1.58f,.05f,.056f},{1.71f,.046f,.051f},
+    {1.79f,.045f,.05f},{1.85f,.047f,.052f},{1.91f,.046f,.049f},{1.95f,.048f,.052f},
+    {1.977f,.047f,.05f},{1.98f,.033f,.036f},{2,.028f,.031f}
+};
+static void limb(Envelope *e,const DropMap *map,int arm,int k){
+    const DropSample *f=map->sample;
+    float w=map->scene.width,side=k?1.f:-1.f;
+    int rows[2][LIMB];
+    outlet(e,rows[0],arm,k);
+    const Cut *path=arm?sleeve:pants;
+    int count=arm?COUNT(sleeve):COUNT(pants);
+    Vec start=f->pos[(arm?D_SHOULDER:D_HIP)+k],hinge=f->pos[(arm?D_ELBOW:D_KNEE)+k];
+    Vec end=f->pos[(arm?D_WRIST:D_ANKLE)+k];
+    Vec a=unit(sub(hinge,start)),b=unit(sub(end,hinge));
+    Vec axis=arm?mul(f->torso.right,side):mul(f->torso.up,-1);
+    Vec x=mul(arm?f->torso.front:f->torso.right,side);
+    float bend=clamp(.5f-.5f*dot(a,b),0,1);
+    for(int j=0;j<count;j++){
+        Cut cut=path[j];
+        float t=cut.along,u=t>1?t-1:t;
+        float flex=clamp(.5f+2.24f*(t-1),0,1);
+        Vec along=unit(mixV(a,b,flex));
+        Vec origin=t<=1?mixV(start,hinge,u):mixV(hinge,end,u);
+        // Round the crease with a quadratic transition. Keep the outside
+        // of the elbow/knee full while gathering material on the inside.
+        Vec fold=mul(sub(b,a),flex*(1-flex));
+        origin=add(origin,mul(fold,arm?.032f:.045f));
+        x=carry(x,axis,along);axis=along;
+        Vec y=cross(along,x);
+        const FibreBand *band=f->field.side[k]+(arm?SOFT_UPPER:SOFT_THIGH)+(t>1);
+        int *lo=rows[j&1],*hi=rows[1-(j&1)];
+        for(int i=0;i<LIMB;i++){
+            float angle=2*PI*i/LIMB,c=cosine(angle),s=sine(angle);
+            Vec radial=add(mul(x,c),mul(y,s));
+            float compression=clamp(dot(radial,fold)*2.7f,0,1);
+            float wave=sine(73*t+2*s+1.2f*c);
+            float crease=.0038f*wave*(.21f+compression)+.0016f*sine(42*t+3*c);
+            float stretch=(1-.19f*compression+.055f*bend*4*flex*(1-flex))*w;
+            Vec move=fibreOffset(&band->skin,u,c,s,cut.x);
+            Vec p=add(origin,mul(x,c*(cut.x*stretch+crease)+move.x));
+            p=add(p,mul(y,s*(cut.y*stretch+crease)+move.y));
+            p=add(p,mul(along,move.z));
+            // A short fabric transition follows the same vertices as the
+            // torso even when the upper arm is raised over the shoulder.
+            if(!j)p=mixV(e->p[lo[i]],p,arm?.67f:.78f);
+            hi[i]=point(e,p);
+        }
+        int cloth=arm?(t>1.91f?CUFF:COAT):TROUSER;
+        for(int i=0;i<LIMB;i++)strip(e,lo,hi,i,LIMB,cloth);
+    }
+    Vec tip=f->pos[(arm?D_HAND:D_TOE)+k];
+    Vec direction=unit(sub(tip,end));
+    x=carry(x,axis,direction);
+    Vec y=cross(direction,x);
+    for(int j=0;j<3;j++){
+        int *lo=rows[(count+j)&1],*hi=rows[1-((count+j)&1)];
+        Vec o=mixV(end,tip,(j+1)*(arm?.17f:.29f));
+        float r=arm?.013f:.02f;
+        for(int i=0;i<LIMB;i++){
+            float angle=2*PI*i/LIMB;
+            hi[i]=point(e,add(o,add(mul(x,r*cosine(angle)),mul(y,r*sine(angle)))));
+        }
+        for(int i=0;i<LIMB;i++)strip(e,lo,hi,i,LIMB,arm?SKIN_TONE:SOLE);
+    }
+    closeTip(e,rows[1-(count&1)],LIMB,mixV(end,tip,arm?.59f:.93f),arm?SKIN_TONE:SOLE);
+}
+static void build(Envelope *e,const DropMap *map,float breath){
+    e->nodes=e->faces=0;
+    trunk(e,map,breath);
+    for(int k=0;k<2;k++){
+        limb(e,map,0,k);
+        limb(e,map,1,k);
+    }
+}
+void continuousBody(Rig *stance,float breath,U32 coat,U32 trim,U32 trousers,U32 skin,U32 shirt){
+    static Envelope e;
+    U32 palette[COLOURS]={coat,trim,trousers,shirt,skin,0x513328};
+    build(&e,stance->drop,breath);
+    // Once per shared vertex, including the tetrahedral deformation and
+    // any external pressure field. UVs do not change topology at a seam.
+    Rig r=*stance;
+    r.scale.z=1;
+    for(int i=0;i<e.nodes;i++){
+        Vec p=e.p[i];
+        e.vertex[i]=sample(&r,p,unit(e.normal[i]),p.x*2+p.y,p.z*2);
+    }
+    for(int i=0;i<e.faces;i++){
+        Patch t=e.face[i];
+        emit(&r,e.vertex[t.a],e.vertex[t.b],e.vertex[t.c],palette[t.cloth],
+            t.cloth==SKIN_TONE?PORE:t.cloth==SOLE?LEATHER:CLOTH);
+    }
+    for(int i=3;i<=11;i++){
+        Vec a=e.p[e.torso[i-1][8]],b=e.p[e.torso[i][8]];
+        rod(&r,a,b,.0016f,.0016f,trim,SOLID,5);
+        if(i==4||i==7||i==10){
+            Vec p=add(b,mul(stance->drop->sample->torso.right,.012f));
+            oval(&r,p,vec(.005f,.005f,.005f),0xb98b54|METAL,SOLID,8,4);
+        }
+    }
+}
+
+// Each edge must be used exactly twice, with opposite winding. Walk the
+// actual adjacency as well: Euler characteristic alone misses loose parts.
+static BOOL topology(const Envelope *e){
+    static int edge[SHELL_NODES][40],count[SHELL_NODES],queue[SHELL_NODES];
+    static BOOL seen[SHELL_NODES];
+    memset(count,0,sizeof count);memset(seen,0,sizeof seen);
+    for(int j=0;j<e->faces;j++){
+        Patch face=e->face[j];
+        int id[]={face.a,face.b,face.c};
+        for(int k=0;k<3;k++){
+            int a=id[k],b=id[(k+1)%3];
+            if(a==b||count[a]>=COUNT(edge[a]))return FALSE;
+            for(int n=0;n<count[a];n++)if(edge[a][n]==b)return FALSE;
+            edge[a][count[a]++]=b;
+        }
+    }
+    int tail=1;
+    queue[0]=0;seen[0]=TRUE;
+    for(int head=0;head<tail;head++){
+        int a=queue[head];
+        for(int i=0;i<count[a];i++){
+            int b=edge[a][i],j=0;
+            while(j<count[b]&&edge[b][j]!=a)j++;
+            if(j==count[b])return FALSE;
+            if(!seen[b]){queue[tail++]=b;seen[b]=TRUE;}
+        }
+    }
+    return tail==e->nodes&&e->faces==2*e->nodes-4;
+}
+BOOL envelopeTests(void){
+    static Envelope e;
+    static DropMap m;
+    m.scene=(DropScene){.height=1,.width=.96f,.friction=.71f,.cue={0,3}};
+    for(int d=0;d<4;d++){
+        m.scene.cue.direction=d;
+        for(int i=0;i<=DROP_SECONDS*DROP_HZ;i+=10){
+            m.sample=dropAt(&m.scene,i);
+            build(&e,&m,.5f);
+            if(!i&&!topology(&e))return FALSE;
+            for(int j=0;j<e.faces;j++){
+                Patch t=e.face[j];Vec p=e.p[t.a];
+                Vec u=sub(e.p[t.b],p),v=sub(e.p[t.c],p);
+                Vec n=cross(u,v);
+                if(!(dot(n,n)>1.e-19f&&dot(u,u)<.16f&&dot(v,v)<.16f))return FALSE;
+            }
+        }
+    }
+    WCHAR msg[112];
+    wsprintfW(msg,L"Closed envelope: %d vertices, %d opposite edge pairs, %d triangles\r\n",
+        e.nodes,3*e.faces/2,e.faces);
+    logLine(msg);
+    return TRUE;
+}

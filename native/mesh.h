@@ -179,6 +179,8 @@ void oval(Rig *r,Vec center,Vec radii,U32 color,int mat,int sides,int rows);
 void buildCafe(Rig *r,int index);
 void buildChair(Rig *r,U32 wood);
 void buildHarbor(Rig *r,U32 wall,int season);
+void continuousBody(Rig *stance,float breath,U32 coat,U32 trim,U32 trousers,U32 skin,U32 shirt);
+BOOL envelopeTests(void);
 void buildActor(Rig *r,const Object *o,Pose pose,int frame,int fps);
 void faceDetails(Rig *r,int longHair,int detail,U32 skin,U32 hair,float opening);
 void shadowBegin(Surface *s,Vec center,BOOL changed);

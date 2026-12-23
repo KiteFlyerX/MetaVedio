@@ -1130,7 +1130,7 @@ static BOOL dropReadings(const Project *p,const WCHAR *name){
         int mask=0;
         for(int j=0;j<D_COUNT;j++)if(f->pad[j].force>0)mask|=1<<j;
         const Cushion *q=f->pad+region;
-        float swell=q->radius*(1/root(1-q->skin/q->radius)-1);
+        float swell=q->skin>.00001f?m.gel[region].bulge:0;
         WCHAR data[220];char row[220];
         // Integrate impulses over the displayed interval instead of
         // picking a single 240 Hz spike from a ten-tick window.

@@ -1877,6 +1877,7 @@ int tests(void){
         (U32)(memory.ullTotalPhys>>20),(U32)(memory.ullAvailPhys>>20));logLine(msg);
     CHECK(volumeDropTests());
     CHECK(dropTests());
+    CHECK(envelopeTests());
     CHECK(!checkDropTrack(24,DROP_FRONT,180,3));
     CHECK(!checkDropTrack(25,DROP_BACK,165,2));
     CHECK(!checkDropTrack(30,DROP_LEFT,188,1));
