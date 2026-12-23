@@ -310,10 +310,9 @@ static void leg(Rig *r,const LegPose *pose,float width,U32 trousers,int sides,co
     if(r->load.protect.kneel&&r->load.protect.side*knee.x>0)
         supportShadow(world(r,sub(knee,vec(0,0,.057f*width))),vec(-r->sn,r->cs,0),.049f*width,.059f*width);
     if(r->load.kind){
-        Fabric panel;
-        solveFabric(&panel,&r->load,SOFT_THIGH,pose->sole.x>0?1.f:-1.f);
-        trouser(r,&panel,hip,knee,thigh,COUNT(thigh),0,width,trousers,sides,bands?bands+SOFT_THIGH:NULL);
-        trouser(r,&panel,knee,ankle,shin,COUNT(shin),1,width,trousers,sides,bands?bands+SOFT_CALF:NULL);
+        const Fabric *panel=r->outfit+LEG_PANEL+index;
+        trouser(r,panel,hip,knee,thigh,COUNT(thigh),0,width,trousers,sides,bands?bands+SOFT_THIGH:NULL);
+        trouser(r,panel,knee,ankle,shin,COUNT(shin),1,width,trousers,sides,bands?bands+SOFT_CALF:NULL);
     }else if(!r->drop){
         if(pose->kneeLoad)supportShadow(world(r,vec(knee.x,knee.y,0)),vec(-r->sn,r->cs,0),.055f*width,.061f*width);
         legSection(r,hip,knee,thigh,COUNT(thigh),width,trousers,sides,pose->thighDrive,bands?bands+SOFT_THIGH:NULL,pose->kneeLoad);
@@ -934,7 +933,7 @@ static void tailor(Rig *r,int longHair,float width,U32 coat,U32 trim,U32 pants,i
     Fabric *panel=NULL;
     if(r->load.kind||motion->fold){
         panel=allocate(sizeof *panel);
-        if(r->load.kind)solveFabric(panel,&r->load,SOFT_COAT,1);
+        if(r->load.kind)*panel=r->outfit[JACKET_PANEL];
         else{
             memset(panel,0,sizeof *panel);
             panel->squat=motion->fold;
@@ -1134,6 +1133,12 @@ static __declspec(noinline) void articulateBody(Rig *r,const Object *o,Pose pose
     }
     if(drop)field=&drop->field;
     r->tissue=field;
+    Fabric *outfit=NULL;
+    if(!study&&r->load.kind){
+        outfit=allocate(GARMENT_PANELS*sizeof *outfit);
+        solveOutfit(outfit,&r->load,field,width,height);
+    }
+    r->outfit=outfit;
     if(study){
         // The anatomical inspector can outlive the exchange cache slot.
         study->hasField=field!=NULL;
@@ -1263,6 +1268,8 @@ static __declspec(noinline) void articulateBody(Rig *r,const Object *o,Pose pose
         else hand(r,wrist,k,arm,motion.effort,skin,NULL,patch,NULL);
     }
     r->tissue=NULL;
+    r->outfit=NULL;
+    release(outfit);
     release(scratch);
     r->origin=world(r,vec(0,.032f,1.553f+.003f*breath+.0016f*r->expression.inhalation));
     if(trunkRoll)r->nodCos=0;

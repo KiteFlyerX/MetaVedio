@@ -280,12 +280,7 @@ enum { SIDES=24 };
 void dressArm(Rig *r,Vec socket,Vec elbow,Vec wrist,float side,const Shoulder *q,U32 coat,U32 trim){
     Sleeve s=sleeveFrame(socket,elbow,wrist,side,q);
     fingerContact(&s,r);
-    Fabric *panel=NULL;
-    if(r->load.kind){
-        panel=allocate(sizeof *panel);
-        solveFabric(panel,&r->load,SOFT_UPPER,side);
-        s.panel=panel;
-    }
+    if(r->outfit)s.panel=r->outfit+ARM_PANEL+(side>0);
     int sides=r->detail==2?SIDES:r->detail?16:10;
     if(q->indent)sides=SIDES;
     Vec ring[3][SIDES];
@@ -335,5 +330,4 @@ void dressArm(Rig *r,Vec socket,Vec elbow,Vec wrist,float side,const Shoulder *q
             index++;
         }
     }
-    release(panel);
 }

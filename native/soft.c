@@ -1,6 +1,7 @@
 #include "soft.h"
 #include "cargo.h"
 #include "team.h"
+#include "solid.h"
 
 // Recruitment is shared by the inspection bundles and the film envelope.
 // A grasp recruits the forearm even before the load leaves its support.
@@ -96,6 +97,7 @@ void balanceVolume(const Vec *rest,const Vec *posed,const float *profile,float *
 typedef struct {
     Vec pos,prior;
     float fascia,fat,skin,bulge;
+    float pressure,traction;
 } Node;
 typedef struct {
     Node nodes[PANEL_Y][PANEL_X];
@@ -117,6 +119,8 @@ static void panelContact(Node *v,Vec radial,float radius,float height){
     float load=clamp(.0012f-g,0,.003f);
     float slip=v->pos.z-height-v->skin;
     float traction=clamp(slip,-.46f*load,.46f*load);
+    v->pressure+=load;
+    v->traction+=traction;
     v->bulge-=.24f*load;
     v->skin=clamp(v->skin+.28f*traction,-.015f,.015f);
     v->pos.z-=.72f*traction;
@@ -189,6 +193,7 @@ static void advance(Patch *panel,int region,float side,const LoadPose *p,
         for(int i=0;i<PANEL_X;i++){
             Vec r=panel->radial[i];
             Node *v=&panel->nodes[j][i];
+            v->pressure=v->traction=0;
             float centre=mound(t-joint,.29f);
             float shear=.012f*bend*centre*r.y;
             float pull,bulge;
@@ -255,13 +260,77 @@ void solveFabric(Fabric *out,const LoadPose *p,int region,float side){
         float carry=v->pos.z-panel->pitch*j-v->skin;
         float skew=dot(v->pos,vec(-r.y,r.x,0));
         out->grid[j][i]=(Swatch){v->bulge*fade,v->skin*fade,
-            panel->ease+fade*(gap-panel->ease),carry*fade,clamp(skew,-.012f,.012f)*fade};
+            panel->ease+fade*(gap-panel->ease),carry*fade,clamp(skew,-.012f,.012f)*fade,
+            v->pressure*fade,v->traction*fade};
     }
     release(panel);
 }
+// Unroll the pose-independent garment coordinates onto the same material
+// grid used for falls. X and Y are transverse; positive Z descends along
+// the panel. The anatomical rotations have already been factored out.
+static Binding swatchBinding(int panel,float t,float c,float d){
+    Axes basis={{1,0,0},{0,1,0},{0,0,-1}};
+    if(panel==JACKET_PANEL)return bindSolid(vec(3.92f*c,1.94f*d,28.9f-10.9f*t),basis);
+    if(panel>=LEG_PANEL){
+        float side=panel==LEG_PANEL?-1.f:1.f;
+        return bindSolid(vec(side*2.5f+1.44f*c,1.94f*d,18-17.94f*t),basis);
+    }
+    float side=panel==ARM_PANEL?-1.f:1.f;
+    basis.right=vec(0,0,-side);
+    basis.up=vec(side,0,0);
+    return bindSolid(vec(side*(4+12.93f*t),.97f*d,27-1.93f*side*c),basis);
+}
+void solveOutfit(Fabric *out,const LoadPose *p,const FibreField *field,float width,float height){
+    static DropMap map;
+    map.scene.width=width;map.scene.height=height;
+    map.sample=&map.snapshot;
+    map.snapshot.field=field?*field:(FibreField){0};
+    solveFabric(out,p,SOFT_COAT,1);
+    for(int k=0;k<2;k++){
+        float side=k?1.f:-1.f;
+        solveFabric(out+ARM_PANEL+k,p,SOFT_UPPER,side);
+        solveFabric(out+LEG_PANEL+k,p,SOFT_THIGH,side);
+        float arm=recruitment(p,SOFT_UPPER,side),leg=recruitment(p,SOFT_THIGH,side);
+        JointDrive *elbow=&map.snapshot.joint[1][k],*knee=&map.snapshot.joint[0][k];
+        elbow->shortening[0]=.14f*arm;
+        elbow->shortening[1]=.042f*arm;
+        knee->shortening[0]=.038f*leg;
+        knee->shortening[1]=.14f*leg;
+    }
+    BodySolid *solid=beginSolid(&map);
+    float fade=clamp(8*p->seconds*p->phase,0,1)*clamp(8*p->seconds*(1-p->phase),0,1);
+    for(int pass=0;pass<2;pass++){
+        if(pass){
+            commitTraction(solid);
+            relaxSolid(solid,6);
+        }
+        for(int k=0;k<GARMENT_PANELS;k++)for(int j=1;j<PANEL_Y-1;j++)for(int i=0;i<PANEL_X;i++){
+            float t=(float)j/(PANEL_Y-1);
+            float a=2*PI*i/PANEL_X,c=cosine(a),d=sine(a);
+            Binding b=swatchBinding(k,t,c,d);
+            Swatch *q=&out[k].grid[j][i];
+            if(!pass){
+                Vec pressure=vec(-c*q->pressure,-d*q->pressure,q->traction);
+                transmitSolid(solid,&b,mul(pressure,.29f));
+            }else{
+                // The analytic panel already accounts for local bulge.
+                // Transfer a share of the distributed response to the
+                // skin, and let a loose garment absorb it in its air gap.
+                Vec move=mul(readSolid(solid,&b),.47f*fade);
+                float radial=c*move.x+d*move.y;
+                q->skin+=radial;
+                q->gap=clamp(q->gap-.53f*radial,.0012f,.016f);
+                float slide=clamp(q->slide+move.z,-.015f,.015f);
+                q->carry-=.42f*(slide-q->slide);
+                q->slide=slide;
+            }
+        }
+    }
+}
 static Swatch blend(Swatch a,Swatch b,float u){
     return (Swatch){a.skin+u*(b.skin-a.skin),a.slide+u*(b.slide-a.slide),
-        a.gap+u*(b.gap-a.gap),a.carry+u*(b.carry-a.carry),a.skew+u*(b.skew-a.skew)};
+        a.gap+u*(b.gap-a.gap),a.carry+u*(b.carry-a.carry),a.skew+u*(b.skew-a.skew),
+        a.pressure+u*(b.pressure-a.pressure),a.traction+u*(b.traction-a.traction)};
 }
 Swatch clothAt(const Fabric *panel,float c,float d,float t){
     float x=c<0?-c:c,y=d<0?-d:d;
@@ -328,7 +397,36 @@ static __declspec(noinline) BOOL walkingFibres(void){
     }
     return TRUE;
 }
+static BOOL outfitTests(void){
+    static Fabric suit[GARMENT_PANELS];
+    U32 stamps[3]={0};
+    int sites[3]={0};
+    for(int sweep=0;sweep<2;sweep++)for(int j=0;j<3;j++){
+        int i=sweep?2-j:j;
+        LoadPose pose=sampleLoad(LIFT_CUP+i,.46f,5);
+        solveOutfit(suit,&pose,NULL,.96f,1);
+        U32 stamp=digest(suit,sizeof suit);
+        if(sweep){
+            if(stamp!=stamps[i])return FALSE;
+            continue;
+        }
+        stamps[i]=stamp;
+        for(int k=0;k<GARMENT_PANELS;k++)for(int y=0;y<PANEL_Y;y++)for(int x=0;x<PANEL_X;x++){
+            Swatch q=suit[k].grid[y][x];
+            if(!(q.gap>=.00119f&&q.gap<=.0161f&&q.slide>=-.015f&&q.slide<=.015f&&
+                q.pressure>=0&&q.pressure<=.0091f&&q.traction*q.traction<=.212f*q.pressure*q.pressure+.000000001f))return FALSE;
+            if(q.pressure>.000001f)sites[i]++;
+        }
+        if(!sites[i])return FALSE;
+    }
+    WCHAR msg[128];
+    wsprintfW(msg,L"Five garment panels: cup/bottle/crate %d/%d/%d loaded sites, reverse order identical\r\n",
+        sites[0],sites[1],sites[2]);
+    logLine(msg);
+    return stamps[0]!=stamps[1]&&stamps[1]!=stamps[2]&&stamps[0]!=stamps[2];
+}
 int softTests(void){
+    if(!outfitTests())return FALSE;
     if(!walkingFibres())return FALSE;
     static const float profile[]={.025f,.21f,.61f,.92f,1,.90f,.62f,.23f,.025f};
     Vec rest[COUNT(profile)],posed[COUNT(profile)];

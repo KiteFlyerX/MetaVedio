@@ -13,6 +13,7 @@ enum { PANEL_X=8, PANEL_Y=13 };
 typedef struct {
     float skin,slide;        // radial and axial displacement under the garment
     float gap,carry,skew;    // clearance, axial slip and circumferential slip
+    float pressure,traction; // contact corrections, in metres
 } Swatch;
 typedef struct Fabric {
     Swatch grid[PANEL_Y][PANEL_X];
@@ -20,6 +21,8 @@ typedef struct Fabric {
     float squat,lean;
 } Fabric;
 void solveFabric(Fabric *out,const LoadPose *p,int region,float side);
+enum { JACKET_PANEL, ARM_PANEL, LEG_PANEL=ARM_PANEL+2, GARMENT_PANELS=LEG_PANEL+2 };
+void solveOutfit(Fabric *out,const LoadPose *p,const FibreField *field,float width,float height);
 Swatch clothAt(const Fabric *panel,float c,float d,float t);
 Vec coatMotion(const Fabric *panel,float c,float d,float z,float width);
 Vec clearThighs(const Fabric *panel,Vec point,float d,float width);
