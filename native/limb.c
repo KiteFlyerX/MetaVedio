@@ -155,7 +155,7 @@ static int collect(Smooth *nodes,int *heads,int *used,Vec p,int link,Vec normal)
     return i;
 }
 void poseLimbs(Mesh *mesh,int id,const StudyPose *pose,Vec offset){
-    if((pose->motion.load.kind||pose->motion.driven)&&(id==ARM_MUSCLE||id==LEG_MUSCLE))return;
+    if((pose->motion.load.kind||pose->motion.driven||pose->hasField)&&(id==ARM_MUSCLE||id==LEG_MUSCLE))return;
     BOOL leg=id==LEG_BONES||id==LEG_MUSCLE;
     if((!leg&&id!=ARM_BONES&&id!=ARM_MUSCLE)||!mesh->count)return;
     Chain both[]={links(pose,0,leg),links(pose,1,leg)};

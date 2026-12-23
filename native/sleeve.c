@@ -196,10 +196,10 @@ static PadMark padMark(const Sleeve *s,int i,float u){
 }
 static void fingerContact(Sleeve *s,const Rig *r){
     s->cs=1;
+    if(r->tissue)s->bands=r->tissue->side[s->side>0];
     if(!r->action||r->action->action!=STUMBLE)return;
     const Brace *p=&r->route->brace;
     const Exchange *x=exchangeAt(p,r->brace.time);
-    if(p->level)s->bands=x->body[r->helping!=0].field.side[s->side>0];
     if(r->helping)return;
     s->hand=x->hand+(s->side>0);
     if(p->event==PARTNER_PULL){

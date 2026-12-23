@@ -58,18 +58,20 @@ void advanceFibres(LinkSystem *s,float dt){
         FibreLayer target[]={blend(shoulder,elbow,.64f),blend(wrist,elbow,.27f),
             blend(hip,knee,.58f),blend(knee,hip,.16f),blend(chest,shoulder,.34f),
             blend(neck,shoulder,.41f)};
-        static const int adjacent[]={1,0,3,2,5,4};
-        FibreBand *bands=s->field.side[k];
-        for(int i=0;i<FIBRE_REGIONS;i++){
-            FibreBand *b=bands+i;
-            b->muscle=blend(b->muscle,target[i],dt/(.012f+dt));
-        }
-        for(int i=0;i<FIBRE_REGIONS;i++){
-            FibreBand *b=bands+i;
-            FibreLayer driver=blend(b->muscle,bands[adjacent[i]].muscle,.12f);
-            b->fascia=follow(b->fascia,driver,.006f,.026f,dt);
-            b->skin=follow(b->skin,b->fascia,.004f,.062f,dt);
-        }
+        advanceBands(s->field.side[k],target,dt);
+    }
+}
+void advanceBands(FibreBand *bands,const FibreLayer *target,float dt){
+    static const int adjacent[]={1,0,3,2,5,4};
+    for(int i=0;i<FIBRE_REGIONS;i++){
+        FibreBand *b=bands+i;
+        b->muscle=blend(b->muscle,target[i],dt/(.012f+dt));
+    }
+    for(int i=0;i<FIBRE_REGIONS;i++){
+        FibreBand *b=bands+i;
+        FibreLayer driver=blend(b->muscle,bands[adjacent[i]].muscle,.12f);
+        b->fascia=follow(b->fascia,driver,.006f,.026f,dt);
+        b->skin=follow(b->skin,b->fascia,.004f,.062f,dt);
     }
 }
 BOOL fibreTests(void){

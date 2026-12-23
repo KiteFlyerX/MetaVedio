@@ -3,6 +3,7 @@
 
 #include "fibre.h"
 float recruitment(const LoadPose *p,int region,float side);
+void poseFibres(FibreField *field,const Rig *r,const Object *o,const BodyMotion *motion,int frame,int fps,float width,float height);
 float fibreStation(float drive,float t);
 void balanceVolume(const Vec *rest,const Vec *posed,const float *profile,float *radius,int count);
 

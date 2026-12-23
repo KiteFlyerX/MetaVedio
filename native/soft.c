@@ -26,6 +26,43 @@ float recruitment(const LoadPose *p,int region,float side){
 float fibreStation(float drive,float t){
     return t+.54f*drive*t*(1-t)*(1-2*t);
 }
+// Replay a short causal window from the actual authored joints. No
+// playback history is attached to the object, so a reverse seek, export
+// and the anatomical inspector all sample exactly the same material.
+void poseFibres(FibreField *field,const Rig *r,const Object *o,const BodyMotion *motion,int frame,int fps,float width,float height){
+    memset(field,0,sizeof *field);
+    const Beat *b=r->action;
+    int span=maxI(1,(fps+15)/30);
+    for(int i=6;i>=0;i--){
+        int at=maxI(b?b->first:0,frame-i*span);
+        Pose a=atFrame(o,at);
+        BodyMotion past;
+        const BodyMotion *m=motion;
+        if(i){
+            past=bodyMotion(o,a,b,r->route,at,fps,width,height,r->seated,r->cushion);
+            m=&past;
+        }
+        for(int k=0;k<2;k++){
+            const LegPose *l=m->leg+k;
+            float side=k?1.f:-1.f;
+            float arm=clamp(side*(.35f*m->swing+a.pose*DEG)+(k?reachAt(b,(float)at):0),-1,1);
+            Vec thigh=unit(sub(l->knee,l->hip)),shin=unit(sub(l->ankle,l->knee));
+            float knee=clamp(.54f*root(clamp(2-2*dot(thigh,shin),0,4))-.12f,0,1);
+            float twist=clamp(m->twist-m->pelvis,-.4f,.4f);
+            float leg=clamp(knee+.26f*l->flight,0,1);
+            FibreLayer target[FIBRE_REGIONS];
+            for(int j=0;j<FIBRE_REGIONS;j++){
+                float load=m->load.kind?recruitment(&m->load,j,side):0;
+                float signal=j<SOFT_THIGH?arm:j<=SOFT_CALF?leg:clamp(m->lean+side*twist+.22f*arm,-1,1);
+                float tone=clamp(load+.74f*(signal<0?-signal:signal),0,1);
+                float pitch=j==SOFT_CALF?-signal:signal;
+                target[j]=(FibreLayer){vec(side*.0021f*tone,.0045f*(pitch+.31f*load),.014f*tone),
+                    .136f*(side*tone+twist)};
+            }
+            for(int tick=0;tick<4;tick++)advanceBands(field->side[k],target,(float)span/(4*fps));
+        }
+    }
+}
 static float distance(Vec a,Vec b){
     Vec d=sub(a,b);return root(dot(d,d));
 }
@@ -255,7 +292,31 @@ Vec clearThighs(const Fabric *panel,Vec p,float d,float width){
     }
     return p;
 }
+static __declspec(noinline) BOOL walkingFibres(void){
+    static const Object walker={
+        .size={1,1,1},.walk=1,.count=2,
+        .keys={{0,0,{{0,0,0},0,0}},{48,0,{{.36f,1.5f,0},-13,0}}}
+    };
+    static const Rig rig={0};
+    FibreField field;
+    U32 first=0;
+    for(int i=0;i<3;i++){
+        int frame=i==1?37:16;
+        BodyMotion m=bodyMotion(&walker,atFrame(&walker,frame),NULL,NULL,frame,24,1,1,0,0);
+        poseFibres(&field,&rig,&walker,&m,frame,24,1,1);
+        for(int j=SOFT_UPPER;j<=SOFT_THIGH;j+=2){
+            const FibreBand *a=&field.side[0][j],*b=&field.side[1][j];
+            if(a->skin.pull.z+b->skin.pull.z<=0||
+                (a->skin.pull.z==a->fascia.pull.z&&b->skin.pull.z==b->fascia.pull.z))return FALSE;
+        }
+        U32 stamp=digest(&field,sizeof field);
+        if(i==0)first=stamp;
+        if((i==1&&stamp==first)||(i==2&&stamp!=first))return FALSE;
+    }
+    return TRUE;
+}
 int softTests(void){
+    if(!walkingFibres())return FALSE;
     static const float profile[]={.025f,.21f,.61f,.92f,1,.90f,.62f,.23f,.025f};
     Vec rest[COUNT(profile)],posed[COUNT(profile)];
     float radius[COUNT(profile)];

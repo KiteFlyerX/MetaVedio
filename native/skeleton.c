@@ -73,7 +73,7 @@ static void muscleBelly(Rig *r,Vec a,Vec mid,Vec b,float width,float depth,U32 c
     // Independent origin/insertion tendons and a curved belly.
     static const float profile[]={.025f,.21f,.61f,.92f,1,.90f,.62f,.23f,.025f};
     Ring path[COUNT(profile)];
-    if(bundle&&bundle->pose&&(r->load.kind||bundle->pose->motion.driven)){
+    if(bundle&&bundle->pose&&(r->load.kind||bundle->pose->motion.driven||bundle->pose->hasField)){
         int group=bundle->group;
         BOOL leg=group==LEG_MUSCLE;
         int region=leg?(mid.z>531?SOFT_THIGH:SOFT_CALF):
@@ -90,7 +90,7 @@ static void muscleBelly(Rig *r,Vec a,Vec mid,Vec b,float width,float depth,U32 c
         if(region>SOFT_CALF)drive=clamp(drive+46*deep->pull.z,0,1);
         Vec rest[COUNT(profile)],posed[COUNT(profile)];
         float radius[COUNT(profile)];
-        Vec axis=unit(sub(b,a)),across=lateral(a,b),forward=cross(across,axis);
+        Vec axis=unit(sub(b,a)),forward=unit(cross(lateral(a,b),axis)),across=cross(axis,forward);
         for(int i=0;i<COUNT(profile);i++){
             float t=i*.125f,u=fibreStation(drive,t);
             rest[i]=centreline(a,sub(mid,bundle->midDelta),sub(b,bundle->endDelta),t);
@@ -496,7 +496,7 @@ static void muscles(Rig *r,float s,int group,const Anatomy *body){
         contract(r,&f,vec(111*s,24,495),vec(115*s,32,340),vec(96*s,26,62),29,21,LIGHT_RED);
         contract(r,&f,vec(126*s,4,492),vec(141*s,-2,328),vec(136*s,-10,79),19,26,DARK_RED);
         Vec a=vec(s*110,-45,179),end=vec(s*110,-48,35);
-        if(f.pose&&(r->load.kind||f.pose->motion.driven)){
+        if(f.pose&&(r->load.kind||f.pose->motion.driven||f.pose->hasField)){
             a=bundlePoint(f.pose,5,s,TRUE,a,0);
             end=bundlePoint(f.pose,5,s,TRUE,end,1);
         }

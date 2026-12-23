@@ -8,6 +8,7 @@ typedef struct { Vec shoulder,elbow,wrist,palm; } ArmJoints;
 typedef struct {
     BodyMotion motion;
     FibreField field;
+    BOOL hasField;
     ArmJoints arm[2];
     ContactPatch patch[2];
     float width,height;

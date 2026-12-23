@@ -105,6 +105,7 @@ typedef struct {
     ContactPatch sleeves[2];
     PoseCorrection correction;
     const PressureField *pressure;
+    const FibreField *tissue; // borrowed only during articulation
 } Rig;
 Features headFeatures(const Rig *r);
 void prepareHead(Rig *r,int longHair,FacialFrame *frame);
