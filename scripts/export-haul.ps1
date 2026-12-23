@@ -30,6 +30,8 @@
     .\scripts\export-haul.ps1 -Fall -Current out\test-N -OutputFile out\Fall.html
 .EXAMPLE
     .\scripts\export-haul.ps1 -Tumble -Current out\test-O -OutputFile out\Tumble.html
+.EXAMPLE
+    .\scripts\export-haul.ps1 -Rise -Current out\test-P -OutputFile out\Rise.html
 #>
 [CmdletBinding()]
 param(
@@ -48,11 +50,12 @@ param(
     [switch]$Recovery,
     [switch]$Fall,
     [switch]$Tumble,
+    [switch]$Rise,
     [switch]$SkidReturn
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$modes = @($Team,$Slip,$Brace,$Skid,$SkidReturn,$Tandem,$Protect,$Contact,$Balance,$Torque,$Muscle,$Recovery,$Fall,$Tumble)
+$modes = @($Team,$Slip,$Brace,$Skid,$SkidReturn,$Tandem,$Protect,$Contact,$Balance,$Torque,$Muscle,$Recovery,$Fall,$Tumble,$Rise)
 if (@($modes | Where-Object { $_.IsPresent }).Count -gt 1) { throw 'Select only one comparison.' }
 
 # Never embed an unchecked CSV cell in the page. The row index must be the
@@ -63,6 +66,7 @@ function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States, [int]$
     if ($csv.Length -gt 1MB) { throw "Unexpected telemetry size: $File" }
     $lines = [IO.File]::ReadAllLines($csv.FullName)
     $header = if ($SkidReturn) { 'frame,mass,zhou,lin,base,state' }
+        elseif ($Rise) { 'frame,hip,head,travel,speed,energy,support,contacts,box,mask,guard,region,core,fascia,skin,spread,direction,level,strategy,phase,tets,minJ,maxJ,volumeError,palms,feet' }
         elseif ($Tumble) { 'frame,hip,head,travel,speed,energy,support,contacts,box,mask,guard,region,core,fascia,skin,spread,direction,level' }
         elseif ($Fall) { 'frame,grip,force,x,y,hip,palmL,palmR,kneeL,kneeR,feet,guard,deep,fascia,skin,turn,step,fall,error' }
         elseif ($Recovery) { 'frame,event,level,wall,fx,fy,fz,heelL,insideL,outsideL,toesL,heelR,insideR,outsideR,toesR,kneeL,kneeR,armL,armR,stretchL,stretchR,torqueL,torqueR,steps,turn,normal,shear,x,y,speed,error,copX,copY,swing,kPaHeelL,kPaInsideL,kPaOutsideL,kPaToesL,kPaHeelR,kPaInsideR,kPaOutsideR,kPaToesR' }
@@ -92,7 +96,20 @@ function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States, [int]$
             throw "Invalid number or column count in row $i of $File"
         }
         $row = [int[]]($lines[$i] -split ',')
-        if ($Tumble) {
+        if ($Tumble -or $Rise) {
+            if ($Rise) {
+                if ($i -eq 1) { $phase=0; $path=0 }
+                if ($i -eq 74) { $path=$row[18] }
+                if (($row[18..25] -lt 0).Count -or $row[18] -ne $path -or
+                    ($i -le 73 -and $row[19]) -or ($i -gt 73 -and ($path -lt 1 -or $path -gt 3)) -or
+                    $row[19] -lt $phase -or $row[19] -gt $phase+1 -or $row[19] -gt 5 -or
+                    $row[20] -gt 7296 -or ($row[20] % 384) -or $row[21] -le 0 -or
+                    $row[21] -gt 10000 -or $row[22] -lt 10000 -or $row[22] -gt 15000 -or
+                    $row[23] -gt 20000 -or ($row[24..25] -gt 100000).Count) {
+                    throw "Invalid righting stage, tetrahedra or load in row $i of $File"
+                }
+                $phase=$row[19]
+            }
             if ($i -eq 1) { $region=$row[11] }
             $bits=0
             for ($bit=0; $bit -lt 19; $bit++) { if ($row[9] -band (1 -shl $bit)) { $bits++ } }
@@ -276,6 +293,10 @@ function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States, [int]$
         '[' + ($row -join ',') + ']'
     }
     if ($States -and $stage -ne $States.Length) { throw "Incomplete grip sequence in $File" }
+    if ($Rise -and ($lines.Length -ne 170 -or $phase -ne 5 -or $row[2] -lt 1250 -or
+        $row[25] -le 0 -or $touched -ne $Wall -or !$stage)) {
+        throw "Incomplete rise or unsupported standing pose in $File"
+    }
     if ($Tumble -and ($touched -ne $Wall -or !$stage -or $lines.Length -ne 74)) {
         throw "Incomplete drop or incorrect obstacle in $File"
     }
@@ -339,13 +360,14 @@ function Write-HaulVideo([IO.StreamWriter]$Writer, [string]$File, [int]$Frames) 
     } finally { $reader.Dispose() }
 }
 
-$page = if ($Tumble) { 'tumble.html' } elseif ($Recovery -or $Fall) { 'recovery.html' } elseif ($Muscle) { 'muscle.html' } else { 'haul.html' }
+$page = if ($Tumble -or $Rise) { 'tumble.html' } elseif ($Recovery -or $Fall) { 'recovery.html' } elseif ($Muscle) { 'muscle.html' } else { 'haul.html' }
 $template = [IO.File]::ReadAllText("$PSScriptRoot\..\docs\$page") -split '@@TAKES@@'
 if ($template.Length -ne 2) { throw "Expected a single data slot in $page" }
 $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputFile)
 if (Test-Path -LiteralPath $path) { throw "Output already exists: $path" }
-if ($Tumble) {
+if ($Tumble -or $Rise) {
     $names = @('Drop-front','Drop-back','Drop-left','Drop-right','Drop-panel','Drop-detail','Drop-body')
+    if ($Rise) { $names = $names -replace '^Drop-', 'Rise-' }
     $trials = @()
     for ($i=0; $i -lt 5; $i++) {
         $trial = @(Read-HaulData (Join-Path $Current ($names[$i]+'.csv')) -Action ($i%4) -Wall ([int]($i -eq 4)))

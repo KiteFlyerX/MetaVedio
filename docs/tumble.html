@@ -29,6 +29,11 @@ canvas.frame{width:100%;height:auto;display:block;background:#10171e;aspect-rati
 .stats b{font-size:16px;color:var(--tone);font-weight:600;white-space:nowrap}
 svg{width:42px;height:58px;justify-self:end}svg path{fill:none;stroke:#526170;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
 circle{fill:#51606f;stroke:#12191e;stroke-width:.7}circle.hot{fill:var(--tone);stroke:var(--tone)}
+.bar,.tools,#path{flex-wrap:wrap}.bar{gap:8px}
+@media(min-width:971px) and (max-height:820px){main:has(#path:not([hidden])){width:clamp(948px,calc((100vh - 404px)*3.45),97%)}}
+#path{display:flex;gap:5px;margin:0 0 9px}#path[hidden]{display:none}
+#path button{flex:1;white-space:nowrap;padding:5px 4px;font-size:12px;background:#18242b;color:#a8bbc9}
+#path button[aria-current=true]{color:#0c1c22;background:var(--b);font-weight:600}
 .bar{padding:13px 0}.stamp{font:12px Consolas,monospace;letter-spacing:.02em;padding-left:6px}
 #time{color:white}input{display:block;accent-color:var(--a);width:100%;height:14px;margin:0;cursor:ew-resize}
 .deck{padding:10px 15px 9px}.legend b{font-size:13px;font-weight:600}
@@ -53,6 +58,8 @@ header{margin-bottom:10px}.filmHead{padding:7px 12px}.stats{padding:6px 12px}
 <div class="stamp"><b id="time"></b><span id="seconds"></span></div></div>
 <div class="tools"><span class="toolLabel">跳至</span><button id="touch">首次触板</button><button id="peak">支撑峰值</button><button id="soft">皮肤受压峰值</button></div>
 </div>
+<div id="path" hidden aria-label="按右侧起身阶段定位">
+</div>
 <div class="deck">
 <div class="graphHead"><div class="legend"></div>
 <select id="metric" aria-label="比较读数"></select></div>
@@ -70,6 +77,21 @@ const takes=JSON.parse($('readings').textContent);
 const films=document.querySelectorAll('script[type="application/octet-stream"]');
 const last=takes[0].length-1;
 const modes=[['前后对照',0,1],['左右侧摔',2,3],['挡板测试',0,4],['骨骼对照',0,6],['受压近景',5,6]];
+const rising=takes[0][0].length===26;
+const strategy=['','俯卧撑起','仰卧坐起','扶挡板','保持落姿'];
+const stages=['跌倒','找支撑','撑起上身','收脚移重心','伸髋伸膝','站稳'];
+if(rising){
+  document.title='倒地与起身 · 动作审片';
+  document.querySelector('h1').firstChild.nodeValue='倒地与起身';
+  modes[4][0]='组织形变';
+  $('path').hidden=false;
+  for(const [i,name] of stages.entries()){
+    const button=document.createElement('button');
+    button.onclick=()=>seek(right().findIndex(r=>r[19]===i));
+    button.textContent=name;
+    $('path').append(button);
+  }
+}
 const names=['前扑 · 空地','后仰 · 空地','向左侧摔','向右侧摔','前扑 · 固定挡板','前扑 · 衣物与皮肤','前扑 · 骨骼与肌束'];
 const body=['左髋','右髋','左肩','右肩','胸前','背部','头部','左肘','右肘','左腕','右腕','左手','右手','左膝','右膝','左踝','右踝','左前脚掌','右前脚掌'];
 const xy=[[16,31],[26,31],[13,14],[29,14],[20,19],[23,24],[21,6],[8,24],[34,24],[6,32],[36,32],[5,36],[37,36],[14,43],[28,43],[12,54],[30,54],[9,55],[33,55]];
@@ -83,8 +105,12 @@ const views=[...document.querySelectorAll('article')].map(article=>{
   return {canvas,ctx:canvas.getContext('2d'),title:article.querySelector('strong'),phase:article.querySelector('.filmHead span'),stats:article.querySelectorAll('.stats b'),nodes:article.querySelectorAll('circle')};
 });
 const metrics=[['髋部高度',1,'mm',1,0],['头部高度',2,'mm',1,0],['沿冲击方向位移',3,'mm',1,0],['最快关节速度',4,'m/s',1000,2],['全身平动动能',5,'J',10,1],['帧均竖向支撑',6,'N',1,0],['承重区域数',7,'处',1,0],['挡板承重区域',8,'处',1,0],['保护反射',10,'%',10,1],['皮肤压缩',14,'mm',1000,2],['局部横向膨胀',15,'mm',1000,2],['右侧 · 组织分层',0,'mm',1000,2]];
+if(rising)metrics.splice(-1,0,
+  ['手腕与手受力',24,'N',1,0],['脚踝与前脚掌受力',25,'N',1,0],
+  ['参与求解的四面体',20,'个',1,0],['单元最小体积比',21,'%',100,2],
+  ['单元最大体积比',22,'%',100,2],['受压区最大体积误差',23,'%',10000,3]);
 metrics.forEach(([label],i)=>$('metric').add(new Option(label,i)));
-let mode=2,frame=0,wanted=0,serial=0,playing=false,preview=true,timer=0,when=0;
+let mode=rising?0:2,frame=0,wanted=0,serial=0,playing=false,preview=true,timer=0,when=0;
 const pair=()=>modes[mode].slice(1);
 const rows=i=>takes[i>4?0:i];
 const right=()=>rows(pair()[1]);
@@ -95,15 +121,27 @@ function display(v,img,take,row){
   v.title.textContent=names[take];
   v.canvas.setAttribute('aria-label',names[take]+' 第 '+frame+' 帧');
   v.phase.textContent=row[8]?'触板 · '+row[8]+' 处':frame<=6?'准备':row[7]>4?(row[4]<160?'稳定支撑':'多点承重'):row[10]>400?'保护反射':'失衡';
+  if(rising&&row[18])v.phase.textContent=strategy[row[18]]+'  ·  '+stages[row[19]];
+  if(rising&&row[19]===5)v.phase.textContent='双脚承重  ·  站稳';
   const values=[row[1]+' mm',row[7]+' 处',row[6]+' N',(row[14]/1000).toFixed(2)+' mm'];
   v.stats.forEach((el,i)=>el.textContent=values[i]);
   v.stats[3].previousElementSibling.textContent=body[row[11]]+'皮肤压缩';
+  if(rising){
+    const detail=mode===4&&take===6;
+    const labels=detail?['单元最小体积比','单元最大体积比','深层压缩','筋膜压缩']:
+      mode===4?['四面体','最大体积误差','横向鼓起',body[row[11]]+'皮肤压缩']:['髋部高度','手与手腕受力','脚与脚踝受力','帧均竖向支撑'];
+    const data=detail?[(row[21]/100).toFixed(2)+' %',(row[22]/100).toFixed(2)+' %',(row[12]/1000).toFixed(2)+' mm',(row[13]/1000).toFixed(2)+' mm']:
+      mode===4?[row[20]+' 个',(row[23]/10000).toFixed(3)+' %',(row[15]/1000).toFixed(2)+' mm',values[3]]:
+      [values[0],row[24]+' N',row[25]+' N',values[2]];
+    v.stats.forEach((el,i)=>{el.previousElementSibling.textContent=labels[i];el.textContent=data[i]});
+  }
   v.nodes.forEach((el,i)=>el.classList.toggle('hot',!!(row[9]&(1<<i))));
 }
 function plot(){
   const [_,column,unit,scale,digits]=metrics[$('metric').selectedIndex];
-  const data=column?pair().map(i=>rows(i).map(r=>r[column]/scale)):[12,13,14].map(j=>right().map(r=>r[j]/scale));
-  const labels=column?pair().map(i=>names[i]):['深层组织','筋膜','皮肤'].map(label=>body[right()[0][11]]+' · '+label);
+  const series=mode>=3?[pair()[0]]:pair();
+  const data=column?series.map(i=>rows(i).map(r=>r[column]/scale)):[12,13,14].map(j=>right().map(r=>r[j]/scale));
+  const labels=column?series.map(i=>names[i]):['深层组织','筋膜','皮肤'].map(label=>body[right()[0][11]]+' · '+label);
   const legend=document.querySelector('.legend');
   legend.replaceChildren(...data.map((seq,k)=>{
     const text=document.createElement('b');
@@ -153,6 +191,7 @@ async function show(i){
     }));
     if(request!==serial)return;
     frame=next;
+    if(rising)[...$('path').children].forEach((el,k)=>el.setAttribute('aria-current',String(k===right()[frame][19])));
     views.forEach((v,k)=>display(v,imgs[k],indices[k],rows(indices[k])[frame]));
     $('error').hidden=true;
     $('seek').value=frame;$('time').textContent=label(frame)+' / '+label(last);
@@ -183,7 +222,13 @@ function switchMode(i){
   nav.forEach((el,k)=>el.setAttribute('aria-pressed',String(k===mode)));
   $('metric').selectedIndex=i>=3?metrics.length-1:0;
   $('touch').textContent=i===2?'首次触板':'身体触地';
-  show(preview?18:frame);
+  if(rising){
+    [...$('path').children].forEach((el,k)=>{
+      const start=right().findIndex(r=>r[19]===k);
+      el.textContent=stages[k]+'　'+(start/24).toFixed(2)+' s';
+    });
+  }
+  show(preview?(rising?96:18):frame);
 }
 $('seek').max=last;
 $('seek').oninput=e=>seek(+e.target.value);
