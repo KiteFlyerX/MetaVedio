@@ -25,12 +25,14 @@ typedef struct {
 typedef struct {
     float bend,activation[2],force[2],shortening[2],moment;
 } JointDrive;
+typedef struct { Vec drift,rate,velocity; } Drape;
 typedef struct {
     Vec pos[D_COUNT];
     Axes torso,shoe[2],head;
     Cushion pad[D_COUNT];
     FibreField field;
     JointDrive joint[2][2];
+    Drape cloth[D_COUNT];
     float guard,normal,travel,energy,speed;
     int contacts,blocks,strategy,phase;
     Pose stand;

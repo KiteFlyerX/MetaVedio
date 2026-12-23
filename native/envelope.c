@@ -9,8 +9,13 @@ enum { RING=32, LIMB=24, PIT=14, TOP=PIT+4, SHELL_NODES=4608, FACES=2*SHELL_NODE
 enum { COAT,CUFF,TROUSER,COLLAR,SKIN_TONE,SOLE,COLOURS };
 typedef struct {int a,b,c,cloth;} Patch;
 typedef struct {
+    Vec cut,sheet,drift;
+    float ease,fold,indent;
+} Garment;
+typedef struct {
     Vec p[SHELL_NODES],normal[SHELL_NODES];
     Binding binding[SHELL_NODES];
+    Garment cloth[SHELL_NODES];
     Vertex vertex[SHELL_NODES];
     Patch face[FACES];
     int nodes,faces,torso[32][RING],bridge[9];
@@ -31,6 +36,7 @@ static int point(Envelope *e,Vec p,Binding b){
     if(e->nodes>=SHELL_NODES)ExitProcess(ERROR_BUFFER_OVERFLOW);
     int i=e->nodes++;e->p[i]=p;e->normal[i]=vec(0,0,0);
     e->binding[i]=b;
+    e->cloth[i]=(Garment){.cut=p};
     return i;
 }
 static void accumulate(Envelope *e,int a,int b,int c){
@@ -80,13 +86,13 @@ static void trunk(Envelope *e,const DropMap *map,float breath){
             float c=cosine(angle),s=sine(angle);
             float side=c<0?-1.f:1.f;
             Vec offset=vec(v.x*w*c,v.y*w*s,(v.along-.961f)*h);
+            float crease=0;
             if(i<20){
                 float t=clamp((v.along-.944f)*1.94f,0,1);
                 Vec shift=fibreOffset(&f->field.side[side>0][SOFT_COAT].skin,t,c,s,.144f*w);
-                float crease=.0032f*sine(71*v.along+3*s+side*c)*4*t*(1-t);
+                crease=.0032f*sine(71*v.along+3*s+side*c)*4*t*(1-t);
                 offset=add(offset,mul(shift,.66f));
-                offset.x+=crease*c;
-                offset.y+=s*crease+clamp(s,0,1)*.004f*breath*4*t*(1-t);
+                offset.y+=clamp(s,0,1)*.004f*breath*4*t*(1-t);
                 if(j==8&&i<12)offset.y+=.002f;
                 if((j==7||j==9)&&i>=11)offset.y+=.004f;
             }
@@ -106,6 +112,14 @@ static void trunk(Envelope *e,const DropMap *map,float breath){
             float level=clamp(18+(v.along-.905f)*19,18,34.95f);
             float span=level>=29?1.93f:3.92f;
             row[j]=point(e,p,bindSolid(vec(span*c,1.94f*s,level),neck>.5f?f->head:*a));
+            if(i<24){
+                Garment *g=e->cloth+row[j];
+                float levelOnCoat=clamp((v.along-.96f)*2.22f,0,1);
+                int k=side>0;
+                g->drift=mixV(f->cloth[D_HIP+k].drift,f->cloth[D_SHOULDER+k].drift,levelOnCoat);
+                g->fold=crease;
+                g->ease=i<3||i>=20?.0024f:.0051f;
+            }
         }
         if(i)for(int j=0;j<RING;j++){
             if(i>PIT&&i<=TOP&&(j+4)%16<8)continue;
@@ -123,6 +137,7 @@ static void trunk(Envelope *e,const DropMap *map,float breath){
         float t=(i-4)*.25f;
         e->bridge[i]=point(e,add(hip,rotateAxes(a,vec(0,.104f*w*t,(-.106f+.046f*t*t)*h))),
             bindSolid(vec(0,1.94f*t,18),*a));
+        e->cloth[e->bridge[i]].ease=.003f;
     }
 }
 // Carry a transverse direction by the shortest rotation between the
@@ -145,17 +160,19 @@ static void outlet(const Envelope *e,int *ring,int arm,int k){
 }
 static const Cut sleeve[]={
     {.12f,.075f,.068f},{.20f,.077f,.070f},{.28f,.074f,.067f},{.39f,.07f,.062f},
-    {.49f,.066f,.058f},{.61f,.061f,.055f},{.74f,.058f,.053f},{.84f,.056f,.052f},
-    {.915f,.055f,.052f},{.972f,.053f,.05f},{1,.053f,.05f},{1.038f,.052f,.05f},
-    {1.096f,.052f,.049f},{1.18f,.053f,.048f},{1.29f,.052f,.048f},{1.41f,.05f,.046f},
+    {.49f,.066f,.058f},{.61f,.061f,.055f},{.74f,.058f,.053f},{.795f,.057f,.052f},{.84f,.056f,.052f},
+    {.88f,.055f,.052f},{.915f,.055f,.052f},{.945f,.054f,.051f},{.972f,.053f,.05f},{1,.053f,.05f},
+    {1.038f,.052f,.05f},{1.068f,.052f,.05f},{1.096f,.052f,.049f},{1.139f,.053f,.049f},
+    {1.18f,.053f,.048f},{1.23f,.053f,.048f},{1.29f,.052f,.048f},{1.41f,.05f,.046f},
     {1.56f,.048f,.044f},{1.68f,.046f,.043f},{1.79f,.045f,.042f},{1.91f,.045f,.043f},
     {1.921f,.046f,.044f},{1.992f,.044f,.042f},{2,.028f,.024f}
 };
 static const Cut pants[]={
     {.21f,.078f,.092f},{.26f,.08f,.091f},{.31f,.079f,.088f},{.42f,.075f,.08f},
     {.54f,.07f,.076f},{.66f,.065f,.072f},{.75f,.061f,.068f},{.85f,.058f,.064f},
-    {.907f,.056f,.062f},{.946f,.055f,.06f},{.981f,.055f,.058f},{1,.055f,.057f},
-    {1.04f,.054f,.055f},{1.095f,.054f,.056f},{1.17f,.057f,.061f},{1.27f,.059f,.065f},
+    {.878f,.057f,.063f},{.907f,.056f,.062f},{.946f,.055f,.06f},{.981f,.055f,.058f},{1,.055f,.057f},
+    {1.04f,.054f,.055f},{1.068f,.054f,.055f},{1.095f,.054f,.056f},{1.13f,.055f,.059f},
+    {1.17f,.057f,.061f},{1.215f,.058f,.063f},{1.27f,.059f,.065f},
     {1.38f,.057f,.064f},{1.48f,.052f,.061f},{1.58f,.05f,.056f},{1.71f,.046f,.051f},
     {1.79f,.045f,.05f},{1.85f,.047f,.052f},{1.91f,.046f,.049f},{1.95f,.048f,.052f},
     {1.977f,.047f,.05f},{1.98f,.033f,.036f},{2,.028f,.031f}
@@ -231,17 +248,28 @@ static void limb(Envelope *e,const DropMap *map,int arm,int k){
             float contraction=drive->activation[anterior>0?0:1];
             if(t<1)detail+=.005f*contraction*anterior*anterior*4*t*(1-t);
             float compression=clamp(dot(radial,fold)*2.7f,0,1);
-            float wave=sine(73*t+2*s+1.2f*c);
-            float crease=.0038f*wave*(.21f+compression)+.0016f*sine(42*t+3*c);
+            float foldZone=1/(1+37*(t-1)*(t-1));
+            float wave=sine((arm?63.f:72.f)*(t-1)+2.3f*s+1.6f*c);
+            float crease=.0018f*sine(32*t+3*c)+foldZone*(.0016f+compression*.006f+
+                bend*.0023f)*wave;
             float stretch=(1-.19f*compression+.055f*bend*4*flex*(1-flex))*w;
             Vec move=fibreOffset(&band->skin,u,c,s,cut.x);
-            Vec p=add(origin,mul(x,c*(cut.x*stretch+crease)+move.x));
-            p=add(p,mul(y,s*(cut.y*stretch+crease)+move.y));
+            Vec p=add(origin,mul(x,c*cut.x*stretch+move.x));
+            p=add(p,mul(y,s*cut.y*stretch+move.y));
             p=add(add(p,mul(along,move.z)),mul(radial,w*detail));
             // A short fabric transition follows the same vertices as the
             // torso even when the upper arm is raised over the shoulder.
             if(!j)p=mixV(e->p[lo[i]],p,arm?.67f:.78f);
             hi[i]=point(e,p,attachment(arm,side,t,c,s,x,y,along));
+            if(t<2){
+                Garment *g=e->cloth+hi[i];
+                int rootJoint=(arm?D_SHOULDER:D_HIP)+k,bendJoint=(arm?D_ELBOW:D_KNEE)+k;
+                int distal=(arm?D_WRIST:D_ANKLE)+k;
+                g->drift=mixV(f->cloth[t<=1?rootJoint:bendJoint].drift,
+                              f->cloth[t<=1?bendJoint:distal].drift,u);
+                g->fold=crease;
+                g->ease=t>1.91f?.0021f:arm?.0039f:.0047f;
+            }
         }
         int cloth=arm?(t>1.91f?CUFF:COAT):TROUSER;
         for(int i=0;i<LIMB;i++)strip(e,lo,hi,i,LIMB,cloth);
@@ -287,9 +315,97 @@ static BodySolid *driveVolume(Envelope *e,const DropMap *map){
     relaxSolid(solid,4);
     return solid;
 }
-static void fitSurface(Envelope *e,const DropMap *map,BodySolid *solid){
+// Each undirected edge occurs twice with opposite winding. Only its
+// increasing half is processed. The diagonal constrains in-plane shear.
+static void seam(Envelope *e,int i,int j){
+    if(i>=j)return;
+    Garment *a=e->cloth+i,*b=e->cloth+j;
+    if(!a->ease||!b->ease)return;
+    Vec d=sub(b->sheet,a->sheet),rest=sub(b->cut,a->cut);
+    float len=root(dot(d,d));
+    if(len<.00001f)return;
+    float strain=(len-root(dot(rest,rest)))/len;
+    // Woven cloth resists extension more than buckling.
+    Vec pull=mul(d,(strain>0?.33f:.105f)*strain);
+    a->sheet=add(a->sheet,pull);
+    b->sheet=sub(b->sheet,pull);
+}
+static Vec dermis(const Envelope *e,int i,const BodySolid *solid){
+    const Garment *g=e->cloth+i;
+    Vec skin=add(e->p[i],readSolid(solid,e->binding+i));
+    return sub(skin,mul(e->normal[i],g->ease+g->indent));
+}
+static Vec tangent(Vec d,Vec n){return sub(d,mul(n,dot(d,n)));}
+static void dress(Envelope *e,const DropMap *map,BodySolid *solid,float feedback,SolidStats *stats){
+    const float thickness=.00155f;
     for(int i=0;i<e->nodes;i++){
-        e->p[i]=clipDrop(map,add(e->p[i],readSolid(solid,e->binding+i)));
+        Garment *g=e->cloth+i;
+        if(!g->ease)continue;
+        // Tighter cuffs anchor the weave. A layer can move freely in
+        // the air gap until its normal constraint becomes active.
+        float free=clamp(g->ease*230-.31f,.12f,1);
+        Vec n=e->normal[i],move=mul(g->drift,free);
+        g->sheet=add(g->cut,add(move,mul(n,g->fold)));
+        g->sheet=mixV(g->sheet,e->p[i],.21f);
+    }
+    for(int pass=0;pass<4;pass++){
+        for(int j=0;j<e->faces;j++){
+            Patch t=e->face[pass&1?e->faces-1-j:j];
+            seam(e,t.a,t.b);seam(e,t.b,t.c);seam(e,t.c,t.a);
+        }
+        for(int i=0;i<e->nodes;i++){
+            Garment *g=e->cloth+i;
+            if(!g->ease)continue;
+            Vec n=e->normal[i];
+            // Let a buckle lose amplitude under tension, without
+            // flattening every fold during the shear iterations.
+            float height=dot(sub(g->sheet,g->cut),n);
+            float restore=clamp(g->fold-height,-.004f,.004f);
+            g->sheet=add(g->sheet,mul(n,.36f*restore));
+            g->sheet=clipDrop(map,g->sheet);
+            Vec delta=sub(g->sheet,dermis(e,i,solid));
+            float gap=dot(delta,n);
+            if(gap>=thickness)continue;
+            float push=clamp(thickness-gap,0,.009f);
+            Vec slip=tangent(delta,n);
+            float distance=root(dot(slip,slip));
+            // Coulomb bound on tangential correction. Split the
+            // opposite reaction between shallow skin and deeper tissue.
+            Vec friction=mul(slip,clamp(.49f*push/(distance+.000001f),0,1));
+            Vec force=sub(mul(n,push),friction);
+            g->sheet=add(g->sheet,mul(force,1-.36f*feedback));
+            g->indent=clamp(g->indent+feedback*.14f*push,0,.0032f);
+            transmitSolid(solid,e->binding+i,mul(force,-.22f*feedback));
+        }
+        commitTraction(solid);
+        relaxSolid(solid,2);
+    }
+    if(stats)*stats=measureSolid(solid);
+    for(int i=0;i<e->nodes;i++){
+        Garment *g=e->cloth+i;
+        Vec n=e->normal[i],skin=dermis(e,i,solid);
+        if(g->ease){
+            Vec d=sub(g->sheet,skin);
+            float gap=dot(d,n);
+            if(gap<thickness)g->sheet=add(g->sheet,mul(n,thickness-gap));
+            Vec offset=tangent(d,n);
+            // Prevent a tightly spaced edge folding inside a seam.
+            float slip=root(dot(offset,offset));
+            if(slip>.013f)g->sheet=sub(g->sheet,mul(offset,1-.013f/slip));
+            if(stats){
+                if(g->indent>.000001f)stats->contacts++;
+                if(g->indent>stats->indent)stats->indent=g->indent;
+                float shift=clamp(slip,0,.013f);
+                if(shift>stats->slip)stats->slip=shift;
+            }
+        }
+        e->p[i]=clipDrop(map,g->ease?g->sheet:skin);
+    }
+}
+static void fitSurface(Envelope *e,const DropMap *map,SolidStats *stats){
+    BodySolid *solid=driveVolume(e,map);
+    dress(e,map,solid,1,stats);
+    for(int i=0;i<e->nodes;i++){
         e->normal[i]=vec(0,0,0);
     }
     for(int j=0;j<e->faces;j++){
@@ -297,27 +413,33 @@ static void fitSurface(Envelope *e,const DropMap *map,BodySolid *solid){
         accumulate(e,t.a,t.b,t.c);
     }
 }
+static Envelope surface;
+SolidStats measureEnvelope(const DropMap *map,float breath){
+    SolidStats stats;
+    build(&surface,map,breath);
+    fitSurface(&surface,map,&stats);
+    return stats;
+}
 void continuousBody(Rig *stance,float breath,U32 coat,U32 trim,U32 trousers,U32 skin,U32 shirt){
-    static Envelope e;
+    Envelope *e=&surface;
     U32 palette[COLOURS]={coat,trim,trousers,shirt,skin,0x513328};
-    build(&e,stance->drop,breath);
-    BodySolid *solid=driveVolume(&e,stance->drop);
-    fitSurface(&e,stance->drop,solid);
+    build(e,stance->drop,breath);
+    fitSurface(e,stance->drop,NULL);
     // Once per shared vertex, including the tetrahedral deformation and
     // any external pressure field. UVs do not change topology at a seam.
     Rig r=*stance;
     r.scale.z=1;r.envelope=FALSE; // local gel and stage already applied
-    for(int i=0;i<e.nodes;i++){
-        Vec p=e.p[i];
-        e.vertex[i]=sample(&r,p,unit(e.normal[i]),p.x*2+p.y,p.z*2);
+    for(int i=0;i<e->nodes;i++){
+        Vec p=e->p[i];
+        e->vertex[i]=sample(&r,p,unit(e->normal[i]),p.x*2+p.y,p.z*2);
     }
-    for(int i=0;i<e.faces;i++){
-        Patch t=e.face[i];
-        emit(&r,e.vertex[t.a],e.vertex[t.b],e.vertex[t.c],palette[t.cloth],
+    for(int i=0;i<e->faces;i++){
+        Patch t=e->face[i];
+        emit(&r,e->vertex[t.a],e->vertex[t.b],e->vertex[t.c],palette[t.cloth],
             t.cloth==SKIN_TONE?PORE:t.cloth==SOLE?LEATHER:CLOTH);
     }
     for(int i=3;i<=11;i++){
-        Vec a=e.p[e.torso[i-1][8]],b=e.p[e.torso[i][8]];
+        Vec a=e->p[e->torso[i-1][8]],b=e->p[e->torso[i][8]];
         rod(&r,a,b,.0016f,.0016f,trim,SOLID,5);
         if(i==4||i==7||i==10){
             Vec p=add(b,mul(stance->drop->sample->torso.right,.012f));
@@ -355,6 +477,55 @@ static BOOL topology(const Envelope *e){
     }
     return tail==e->nodes&&e->faces==2*e->nodes-4;
 }
+static BOOL coupledTests(DropMap *m){
+    static Vec control[SHELL_NODES];
+    int maxSites=0;
+    float response=0,low=1,high=1,worst=0,indent=0;
+    m->scene.cue.rise=1;
+    for(int d=0;d<4;d++)for(int tick=0;tick<=1680;tick+=60){
+        m->scene.cue.direction=d;
+        m->sample=dropAt(&m->scene,tick);
+        m->count=0;
+        for(int k=0;k<D_COUNT;k++)if(m->sample->pad[k].skin>.00001f){
+            m->active[m->count++]=k;
+            solveGel(m->gel+k,m->sample->pad+k);
+        }
+        if(!d){
+            build(&surface,m,.1f);
+            BodySolid *s=driveVolume(&surface,m);
+            dress(&surface,m,s,0,NULL);
+            for(int j=0;j<surface.nodes;j++)control[j]=readSolid(s,surface.binding+j);
+        }
+        build(&surface,m,.1f);
+        BodySolid *s=driveVolume(&surface,m);
+        SolidStats a;
+        dress(&surface,m,s,1,&a);
+        if(a.contacts>maxSites)maxSites=a.contacts;
+        if(a.indent>indent)indent=a.indent;
+        if(a.minJ<low)low=a.minJ;
+        if(a.maxJ>high)high=a.maxJ;
+        if(a.volumeError>worst)worst=a.volumeError;
+        if(!(a.volumeError<.01f&&a.minJ>.5f&&a.maxJ<1.5f&&a.excursion<.05f))return FALSE;
+        for(int j=0;j<surface.nodes;j++){
+            Vec p=surface.p[j];
+            if(!(p.z>=0&&dot(p,p)<80))return FALSE;
+            if(!d){
+                Vec u=sub(control[j],readSolid(s,surface.binding+j));
+                if(dot(u,u)>response)response=dot(u,u);
+            }
+        }
+        if(!d&&tick==1020){
+            U32 hash=digest(surface.p,surface.nodes*sizeof(Vec));
+            measureEnvelope(m,.1f);
+            if(digest(surface.p,surface.nodes*sizeof(Vec))!=hash)return FALSE;
+        }
+    }
+    WCHAR msg[210];
+    wsprintfW(msg,L"Cloth: peak %d sites, indent %d um, deep A/B %d um, volume ratio %d..%d permille, error %d ppm\r\n",
+        maxSites,(int)(1.e6f*indent),(int)(1.e6f*root(response)),(int)(1000*low),(int)(1000*high),(int)(1.e6f*worst));
+    logLine(msg);
+    return maxSites>20&&indent>.0001f&&response>1.e-9f;
+}
 BOOL envelopeTests(void){
     static Envelope e;
     static DropMap m;
@@ -391,5 +562,5 @@ BOOL envelopeTests(void){
     wsprintfW(msg,L"Closed envelope: %d vertices, %d opposite edge pairs, %d triangles\r\n",
         e.nodes,3*e.faces/2,e.faces);
     logLine(msg);
-    return TRUE;
+    return coupledTests(&m);
 }

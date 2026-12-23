@@ -10,7 +10,7 @@ typedef struct {
 } Binding;
 typedef struct {
     int nodes,tets,contacts;
-    float minJ,maxJ,volumeError,excursion,indent,slip,clearance;
+    float minJ,maxJ,volumeError,excursion,indent,slip;
 } SolidStats;
 typedef struct BodySolid BodySolid;
 // Render scratch is reused for the next actor. No previous-frame state
@@ -23,4 +23,5 @@ void transmitSolid(BodySolid *s,const Binding *b,Vec traction);
 void commitTraction(BodySolid *s);
 void relaxSolid(BodySolid *s,int passes);
 SolidStats measureSolid(const BodySolid *s);
+SolidStats measureEnvelope(const DropMap *map,float breath);
 BOOL solidTests(void);

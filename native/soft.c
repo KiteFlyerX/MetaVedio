@@ -109,6 +109,18 @@ static void constrain(Node *a,Node *b,float rest,float stiffness){
     Vec d=mul(delta,.5f*stiffness*(1-rest/length));
     a->pos=sub(a->pos,d);b->pos=add(b->pos,d);
 }
+// Carry a fraction of sleeve/trouser pressure and axial traction back
+// through the moving dermis. Unloaded fabric cannot drag the skin.
+static void panelContact(Node *v,Vec radial,float radius,float height){
+    float g=dot(v->pos,radial)-radius-v->bulge;
+    if(g>=.0012f)return;
+    float load=clamp(.0012f-g,0,.003f);
+    float slip=v->pos.z-height-v->skin;
+    float traction=clamp(slip,-.46f*load,.46f*load);
+    v->bulge-=.24f*load;
+    v->skin=clamp(v->skin+.28f*traction,-.015f,.015f);
+    v->pos.z-=.72f*traction;
+}
 static void relax(Patch *panel,int region){
     float pitch=panel->pitch;
     float across=2*sine(PI/PANEL_X)*(panel->radius+panel->ease);
@@ -130,6 +142,7 @@ static void relax(Patch *panel,int region){
         for(int j=0;j<PANEL_Y;j++)for(int i=0;i<PANEL_X;i++){
             Node *v=&panel->nodes[j][i];
             Vec r=panel->radial[i];
+            if(j&&(j<PANEL_Y-1||region==SOFT_COAT))panelContact(v,r,panel->radius,pitch*j);
             float support=panel->radius+v->bulge;
             float axial=pitch*j+v->skin;
             float delta=dot(v->pos,r)-support;
@@ -332,6 +345,12 @@ int softTests(void){
         float ratio=volume(posed,radius,COUNT(profile))/volume(rest,profile,COUNT(profile));
         if(!(ratio>.99999f&&ratio<1.00001f)||(j==10&&radius[4]<1.20f))return FALSE;
     }
+    Node sampleNode={.pos={.06f,0,.014f}};
+    panelContact(&sampleNode,vec(1,0,0),.05f,.01f);
+    if(sampleNode.skin||sampleNode.bulge)return FALSE;
+    sampleNode.pos.x=.049f;
+    panelContact(&sampleNode,vec(1,0,0),.05f,.01f);
+    if(!(sampleNode.skin>0&&sampleNode.bulge<0&&sampleNode.pos.z<.014f))return FALSE;
     Fabric panel;
     for(int region=SOFT_UPPER;region<=SOFT_COAT;region+=2){
         LoadPose held=sampleLoad(LIFT_CRATE,.399f,5);

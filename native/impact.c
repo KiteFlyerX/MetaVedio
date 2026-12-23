@@ -98,6 +98,8 @@ void rebaseRise(DropMap *m,Pose mark){
         f->pos[i]=turn(sub(f->pos[i],translation),yaw);
         f->pad[i].normal=turn(f->pad[i].normal,yaw);
         f->pad[i].drag=turn(f->pad[i].drag,yaw);
+        Drape *d=f->cloth+i;
+        d->drift=turn(d->drift,yaw);d->rate=turn(d->rate,yaw);d->velocity=turn(d->velocity,yaw);
     }
     for(int i=0;i<m->count;i++){
         Gel *g=m->gel+m->active[i];

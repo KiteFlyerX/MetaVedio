@@ -351,6 +351,26 @@ static void compress(Cushion *q,const Node *n,DropSample *f){
     Vec shear=sub(n->v,mul(q->normal,dot(q->normal,n->v)));
     q->drag=mixV(q->drag,mul(shear,-.35f*q->skin/(.28f+length(shear))),DT/(.036f+DT));
 }
+// Coarse inertia lives on the fixed simulation clock. Cloth feels the
+// acceleration of the attachment, including an impact between two frames.
+static void drapeStep(Drape *d,Vec velocity,const Cushion *pad){
+    float pressure=pad->force/(pad->force+140);
+    float spring=690+pressure*1200,damping=32+pressure*56;
+    Vec impulse=sub(d->velocity,velocity);
+    d->velocity=velocity;
+    // Implicit spring with a finite slack length. Gravity cancels the
+    // motion of the attachment during a ballistic interval.
+    impulse.z-=9.81f*DT;
+    Vec free=sub(add(d->rate,mul(impulse,.39f)),mul(d->drift,DT*spring));
+    d->rate=mul(free,1/(1+DT*damping+DT*DT*spring));
+    d->drift=add(d->drift,mul(d->rate,DT));
+    float size=length(d->drift);
+    if(size>.012f){
+        d->drift=mul(d->drift,.012f/size);
+        Vec n=unit(d->drift);
+        d->rate=sub(d->rate,mul(n,clamp(dot(d->rate,n),0,100)));
+    }
+}
 static void finish(Body *b,const DropScene *s,DropSample *f){
     Node *n=b->node;
     f->contacts=f->blocks=0;f->speed=f->energy=f->normal=0;
@@ -361,6 +381,7 @@ static void finish(Body *b,const DropScene *s,DropSample *f){
         if(speed>f->speed)f->speed=speed;
         f->energy+=.5f*speed*speed/a->inv;
         f->pos[i]=a->p;compress(f->pad+i,a,f);
+        drapeStep(f->cloth+i,a->v,f->pad+i);
     }
     f->torso=trunk(n);
     Vec hip=mean(n[0].p,n[1].p),shoulder=mean(n[2].p,n[3].p);

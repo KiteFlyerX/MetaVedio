@@ -1910,8 +1910,10 @@ int tests(void){
     WCHAR name[256],msg[256];
     BOOL demo=argument(L"--demo");
     wsprintfW(name,L"%s-%08X-%08X",demo?L"demo":L"test",GetCurrentProcessId(),GetTickCount());
-    if(!CreateDirectoryW(name,NULL)||!SetCurrentDirectoryW(name))return 2;
-    logLine(name);logLine(L"\r\n");
+    if(!argument(L"--drop-check")){
+        if(!CreateDirectoryW(name,NULL)||!SetCurrentDirectoryW(name))return 2;
+        logLine(name);logLine(L"\r\n");
+    }
     MEMORYSTATUSEX memory={0};
     memory.dwLength=sizeof memory;
     CHECK(GlobalMemoryStatusEx(&memory));

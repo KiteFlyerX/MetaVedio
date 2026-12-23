@@ -31,6 +31,19 @@ static Vec alignPoint(const Link *link,Vec p){
     return add(b->origin,add(mul(b->x,dot(d,a->x)),
         add(mul(b->y,dot(d,a->y)),mul(b->z,dot(d,a->z)))));
 }
+static Vec heading(const StudyPose *pose,Vec v){
+    float c=pose->trunk.cs,s=pose->trunk.sn;
+    return vec(c*v.x-s*v.y,s*v.x+c*v.y,v.z);
+}
+static Vec hingeAxis(const StudyPose *pose,Vec a,Vec mid,Vec b,BOOL leg){
+    Vec side=heading(pose,pose->trunk.drop->sample->torso.right);
+    Vec x=cross(unit(sub(mid,a)),unit(sub(b,mid)));
+    if(leg)x=mul(x,-1);
+    // A near-straight arm has no reliable cross product. Fade back to
+    // the thorax rather than snapping to a world-aligned bend plane.
+    if(dot(x,side)<0)x=mul(x,-1);
+    return unit(add(x,mul(side,.18f)));
+}
 static Chain links(const StudyPose *pose,int j,BOOL leg){
     float sign=j?1.f:-1.f,w=pose->width,h=pose->height,x=sign*w;
     Chain chain={0};
@@ -40,6 +53,7 @@ static Chain links(const StudyPose *pose,int j,BOOL leg){
         Vec hip=vec(.082f*x,0,.916f*h),knee=vec(.091f*x,.006f*w,.512f*h);
         Vec ankle=vec(.110f*x,0,.077f*h);
         Vec lateral=turn(vec(1,0,0),.42f*a->yaw);
+        if(pose->trunk.drop)lateral=hingeAxis(pose,a->hip,a->knee,a->ankle,TRUE);
         chain.upper=linkBetween(hip,knee,a->hip,a->knee,lateral,TRUE);
         chain.lower=linkBetween(knee,ankle,a->knee,a->ankle,lateral,TRUE);
         // Roll the heel and forefoot with the shoe about its sole origin.
@@ -48,13 +62,14 @@ static Chain links(const StudyPose *pose,int j,BOOL leg){
         chain.end=(Link){level,frameAt(a->sole,axis,turn(level.x,a->yaw))};
         if(pose->trunk.drop){
             const Axes *axes=pose->trunk.drop->sample->shoe+j;
-            chain.end.posed=(Frame){a->sole,axes->right,axes->front,axes->up};
+            chain.end.posed=(Frame){a->sole,heading(pose,axes->right),heading(pose,axes->front),heading(pose,axes->up)};
         }
     }else{
         const ArmJoints *a=&pose->arm[j];
         Vec shoulder=vec(.175f*x,0,1.390f*h),elbow=vec(.238f*x,0,1.086f*h);
         Vec wrist=vec(.291f*x,.003f*w,.808f*h);
         Vec side=vec(pose->trunk.cs,pose->trunk.sn,0);
+        if(pose->trunk.drop)side=hingeAxis(pose,a->shoulder,a->elbow,a->wrist,FALSE);
         chain.upper=linkBetween(shoulder,elbow,a->shoulder,a->elbow,side,TRUE);
         chain.lower=linkBetween(elbow,wrist,a->elbow,a->wrist,side,TRUE);
         chain.end=linkBetween(wrist,sub(wrist,vec(0,0,.066f)),a->wrist,a->palm,side,FALSE);
@@ -106,10 +121,13 @@ static Vec deform(const Chain *chain,int part,Vec p,float along){
     if(part==4){
         // Keep the patella on the outside of the knee as it flexes.
         Vec d=sub(p,chain->lower.rest.origin);
-        Vec normal=unit(add(chain->upper.posed.y,chain->lower.posed.y));
-        Frame knee=frameAt(chain->lower.posed.origin,
-            add(chain->upper.posed.z,chain->lower.posed.z),chain->lower.posed.x);
-        return add(knee.origin,add(mul(knee.x,d.x),add(mul(normal,-d.y),mul(knee.z,-d.z))));
+        Vec a=unit(chain->upper.posed.z),b=unit(chain->lower.posed.z);
+        float flex=clamp(.5f-.5f*dot(a,b),0,1);
+        Frame knee=frameAt(chain->lower.posed.origin,add(a,b),chain->lower.posed.x);
+        Vec anterior=unit(sub(sub(a,b),mul(knee.y,.34f*(1-flex))));
+        // Slide down the trochlear groove as the femur rolls back.
+        float travel=.033f*flex*chain->height-d.z;
+        return add(knee.origin,add(mul(knee.x,d.x),add(mul(anterior,d.y),mul(knee.z,travel))));
     }
     // Skin continuous muscle fibres across the flexion crease. The
     // upper gluteal attachment follows the pelvis when the thigh lifts.

@@ -85,8 +85,16 @@ static void muscleBelly(Rig *r,Vec a,Vec mid,Vec b,float width,float depth,U32 c
             MusclePair pair=bundle->pose->motion.limb[bundle->side>0][region];
             drive=mid.y<0?pair.back:pair.front;
         }
+        if(bundle->pose->trunk.drop&&region<=SOFT_CALF){
+            const DropSample *f=bundle->pose->trunk.drop->sample;
+            const JointDrive *pair=&f->joint[!leg][bundle->side>0];
+            int extensor=leg?mid.y>=0:mid.y<0;
+            float shorten=clamp(pair->shortening[extensor]*5,0,1);
+            float active=.66f*pair->activation[extensor]+.34f*shorten;
+            drive=region==SOFT_UPPER||region==SOFT_THIGH?active:.55f*active+.45f*drive;
+        }
         if(joint)drive=clamp(.70f*drive+.30f*joint->activation*(1+anterior*.25f),0,1);
-        if((leg||group==ARM_MUSCLE)&&mid.y<0&&!joint)drive*=.6f;
+        if((leg||group==ARM_MUSCLE)&&mid.y<0&&!joint&&!bundle->pose->trunk.drop)drive*=.6f;
         if(region>SOFT_CALF)drive=clamp(drive+46*deep->pull.z,0,1);
         Vec rest[COUNT(profile)],posed[COUNT(profile)];
         float radius[COUNT(profile)];
@@ -391,11 +399,13 @@ static void limbs(Rig *r,float s,BOOL legs){
         bulge(r,vec(82*s,0,916),24,25,25,IVORY);
         pin(r,vec(82*s,0,916),vec(s*122,0,883),16,20,IVORY);
         shaft(r,vec(125*s,-4,905),vec(91*s,6,512),23,14,32,12);
-        for(int k=-1;k<=1;k+=2)bulge(r,vec(91*s+k*15,3,518),16,23,17,JOINT);
+        for(int k=-1;k<=1;k+=2)bulge(r,vec(91*s+k*16,0,519),15,24,19,JOINT);
         bindSegment(r->mesh,&start,s);
         bulge(r,vec(95*s,37,534),18,11,23,JOINT);
         bindSegment(r->mesh,&start,4*s);
         shaft(r,vec(91*s,6,515),vec(107*s,0,65),32,13,21,10);
+        for(int k=-1;k<=1;k+=2)bulge(r,vec(91*s+k*15,4,497),17,21,6,JOINT);
+        bulge(r,vec(93*s,23,480),10,9,13,IVORY);
         shaft(r,vec(123*s,2,492),vec(138*s,-6,49),10,7,12,-4);
         bindSegment(r->mesh,&start,2*s);
         bulge(r,vec(s*110,-6,66),23,28,20,JOINT);
@@ -405,9 +415,13 @@ static void limbs(Rig *r,float s,BOOL legs){
     }else{
         bulge(r,vec(s*175,0,1390),25,24,24,IVORY);
         shaft(r,vec(s*175,0,1390),vec(s*238,0,1086),22,11,24,-5);
-        bulge(r,vec(s*238,0,1086),21,16,14,JOINT);
+        bulge(r,vec(s*227,0,1086),12,17,13,JOINT);
+        bulge(r,vec(s*250,3,1087),11,13,12,JOINT);
+        bulge(r,vec(s*216,-1,1093),8,9,9,IVORY);
         bindSegment(r->mesh,&start,s);
         shaft(r,vec(s*231,-9,1098),vec(s*282,-14,812),16,7,10,-4);
+        bulge(r,vec(s*230,-16,1094),11,10,15,IVORY);
+        bulge(r,vec(s*248,7,1074),11,11,5,JOINT);
         shaft(r,vec(s*246,10,1085),vec(s*297,14,810),10,8,15,4);
         bindSegment(r->mesh,&start,2*s);
         bulge(r,vec(s*291,3,808),20,27,11,JOINT);
