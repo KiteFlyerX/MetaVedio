@@ -165,12 +165,12 @@ static void sampleBody(Body *b,Sample *tmp,const Project *p,int frame,BOOL adjus
     b->scale=o->size;b->scale.z*=h;
     b->width=s->width*.5f*(o->size.x+o->size.y);
     b->weight=1/clamp(b->width*b->width*b->scale.z,.4f,2.5f);
-    b->head=add(unscaled(s->head.origin,h),vec(0,0,1.587f));
+    b->head=r->drop?unscaled(r->drop->sample->pos[D_HEAD],h):add(unscaled(s->head.origin,h),vec(0,0,1.587f));
     b->chest=unscaled(world(&s->trunk,vec(0,.018f,1.334f)),h);
     b->waist=unscaled(world(&s->trunk,vec(0,0,1.064f)),h);
     LoadPose *load=&s->motion.load;
     const Protection *g=&load->protect;
-    b->brace=braceMember(r->action,o->id)||(r->action&&r->action->action==HAUL&&skidding(r->route));
+    b->brace=r->drop||braceMember(r->action,o->id)||(r->action&&r->action->action==HAUL&&skidding(r->route));
     b->link=g->join>0?-g->side:0;
     b->canShift=!r->seated&&!b->brace&&!load->kind;
     b->pivot=s->motion.center;

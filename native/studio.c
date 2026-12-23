@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "tumble.h"
 #include "drama.h"
 #include "slip.h"
 
@@ -92,7 +93,7 @@ static void seekTo(int frame){
 }
 static void resetEditor(void){
     app.history=app.future=app.frame=app.first=app.playing=app.dirty=app.tab=0;
-    app.cam=-1;app.autoWidth=640;
+    app.cam=-1;app.autoWidth=640;app.dropMenu=0;
     selectRow(app.project.count?minI(1,app.project.count-1):-1);
     tell(L"点击画面选中对象，滚轮变焦。选择「按时间轴」播放完整镜头。");
     invalidate();
@@ -169,6 +170,7 @@ static void guide(void){
         L"10  选中受力演员，两人需同一平地、相距四米以内。Ctrl+9 搀扶，Ctrl+0 自己站稳。\n"
         L"     Ctrl+T 切换轻、中、重。Ctrl+U 推肩，Ctrl+L 抓袖牵拉，Ctrl+I 偏撞。受力侧靠墙时可伸手支撑。\n"
         L"     Ctrl+H 突然斜推，Ctrl+B 提前绷紧承受同一斜推。以上五项加按 Shift 可换侧。\n\n"
+        L"11  选中演员按 F3 打开自由跌倒。Ctrl+方向键按演员朝向施加冲击，Ctrl+T 切换力度。会与平地和静态长方体碰撞，落地后保持姿势。\n\n"
         L"快捷键    左右键逐帧，Home 回到开头，Ctrl+Z 撤销，Ctrl+Y 重做，Ctrl+S 保存，Esc 停止导出。\n"
         L"资产文件包含所选对象和动画。发布时会写入 Windows 用户名，请只分享你有权分发的内容。",
         L"使用指南   /   电子好莱坞",MB_OK);
@@ -529,6 +531,17 @@ static void edit(int id){
             localLift(p,o,LIFT_CUP+id-LOCAL_CUP);break;
         case LOCAL_SKID:case LOCAL_ALONE:
         case CARRY_SET:case LOCAL_HAUL:localHaul(p,o,id);break;
+        case DROP_FORWARD:case DROP_BACKWARD:case DROP_LATERAL:case DROP_OTHER:{
+            int n=p->drama.count;
+            int first=n?maxI(app.frame,p->drama.beats[n-1].last+1):app.frame;
+            if(!planDrop(p,app.selected,first,id-DROP_FORWARD,app.effort?app.effort:2)){
+                tell(L"请选择原比例站立演员，给跌倒留出三秒。已有跌倒可先按 Ctrl+Z 撤销。");
+                break;
+            }
+            app.frame=first;
+            wsprintfW(app.notice,L"第 %d 帧起自由跌倒，按空格播放，F2 查看骨骼，Ctrl+Z 撤销。",first);
+            break;
+        }
         case LOCAL_SURPRISE:case LOCAL_PREPARE:
         case LOCAL_PUSH:case LOCAL_PULL:case LOCAL_HIT:case LOCAL_BRACE:case LOCAL_RECOVER:{
             int n=p->drama.count;
@@ -738,9 +751,15 @@ void dispatch(int id,int x,int y){
     }
     if(!id)return;
     if(studyAction(id,x,y))return;
+    if(id==DROP_MENU){
+        app.dropMenu=!app.dropMenu;
+        tell(app.dropMenu?L"自由跌倒   Ctrl+方向键选择冲击方向，Ctrl+T 切换力度。方向以演员为准。":L"返回动作面板。");
+        invalidate();return;
+    }
     if(id==LOCAL_EFFORT){
         app.effort=(app.effort?app.effort:2)%3+1;
-        tell(app.effort==1?L"轻力度   Ctrl+U 推肩，Ctrl+L 牵拉，Ctrl+I 偏撞":
+        if(app.dropMenu)tell(L"已切换力度。用 Ctrl+方向键或点击按钮排演自由跌倒。");
+        else tell(app.effort==1?L"轻力度   Ctrl+U 推肩，Ctrl+L 牵拉，Ctrl+I 偏撞":
             app.effort==2?L"中力度   Ctrl+U 推肩，Ctrl+L 牵拉，Ctrl+I 偏撞":
             L"重力度   Ctrl+U 推肩，Ctrl+L 牵拉，Ctrl+I 偏撞。加按 Shift 换侧。");
         invalidate();return;
@@ -834,6 +853,10 @@ static int shortcut(WPARAM key,BOOL control){
     if(control){
         switch(key){
             case '1':return LOCAL_CUP;
+            case VK_UP:return DROP_FORWARD;
+            case VK_DOWN:return DROP_BACKWARD;
+            case VK_LEFT:return DROP_LATERAL;
+            case VK_RIGHT:return DROP_OTHER;
             case '2':return LOCAL_BOTTLE;
             case '3':return LOCAL_CRATE;
             case '4':return CARRY_SET;
@@ -866,6 +889,7 @@ static int shortcut(WPARAM key,BOOL control){
         case VK_DELETE:return REMOVE;
         case VK_ESCAPE:return STOP_JOB;
         case VK_F1:return GUIDE;
+        case VK_F3:return DROP_MENU;
         case VK_F2:return INSPECT;
         case 'F':return app.studying?(app.body.follow?STUDY_REST:STUDY_FOLLOW):0;
         case 'A':return AI_CAST;
@@ -995,11 +1019,13 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         case WM_KEYUP:
             if(wp==VK_SHIFT||wp==VK_CONTROL)InvalidateRect(hwnd,NULL,FALSE);
             return 0;
-        case WM_KEYDOWN:
+        case WM_KEYDOWN:{
             if(modal)return 0;
             if(wp==VK_SHIFT||wp==VK_CONTROL){if(!(lp&(1L<<30)))InvalidateRect(hwnd,NULL,FALSE);return 0;}
-            if(!(lp&(1L<<30))||wp==VK_LEFT||wp==VK_RIGHT)action(shortcut(wp,GetKeyState(VK_CONTROL)&0x8000),0,0);
+            BOOL control=(GetKeyState(VK_CONTROL)&0x8000)!=0;
+            if(!(lp&(1L<<30))||(!control&&(wp==VK_LEFT||wp==VK_RIGHT)))action(shortcut(wp,control),0,0);
             return 0;
+        }
         case WM_CLOSE:
             if(modal)return 0;
             finishDrag();modal=1;
@@ -1180,6 +1206,17 @@ static BOOL localHaulTest(HWND w){
     if(!clickControl(w,HANDLE_WET)||!p->obj[0].appearance)return FALSE;
     dispatch(UNDO,0,0);if(p->obj[0].appearance)return FALSE;
     logLine(L"Wet ground material control and undo PASS\r\n");
+    setup(p,0);insertObject(p,ACTOR,vec(0,0,0));resetEditor();dispatch(CHOOSE,0,0);
+    dispatch(shortcut(VK_F3,FALSE),0,0);paint();
+    if(!app.dropMenu||shortcut(VK_RIGHT,TRUE)!=DROP_OTHER)return FALSE;
+    U32 idle=digest(p,sizeof *p);
+    if(!clickControl(w,DROP_LATERAL)||p->drama.count!=1||!validProject(p)||p->routes[0].drop.direction!=DROP_LEFT)return FALSE;
+    dispatch(UNDO,0,0);
+    if(digest(p,sizeof *p)!=idle)return FALSE;
+    dispatch(REDO,0,0);
+    if(p->drama.count!=1||p->drama.beats[0].action!=TUMBLE)return FALSE;
+    dispatch(UNDO,0,0);dispatch(DROP_MENU,0,0);
+    logLine(L"Free fall panel, direction keys and undo/redo PASS\r\n");
     setup(p,0);insertObject(p,ACTOR,vec(0,0,0));insertObject(p,ACTOR,vec(0,1.5f,0));
     resetEditor();dispatch(CHOOSE,0,0);paint();
     if(shortcut('9',TRUE)!=LOCAL_BRACE||shortcut('0',TRUE)!=LOCAL_RECOVER)return FALSE;

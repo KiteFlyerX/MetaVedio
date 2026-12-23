@@ -97,7 +97,21 @@ static void hand(Rig *r,Vec wrist,float k,float pendulum,float effort,U32 skin,A
     const Protection *guard=&r->load.protect;
     float open=patch?r->brace.reach:0;
     if(guard->side&&patch)open=k==guard->side?guard->plant:guard->join;
-    if(open&&guard->side){
+    if(r->drop){
+        const DropSample *f=r->drop->sample;
+        Vec axis=sub(f->pos[D_HAND+(k>0)],f->pos[D_WRIST+(k>0)]);
+        down=unit(projectAxes(&f->torso,axis));down.z/=r->scale.z;down=unit(down);
+        open=f->guard;
+        side=unit(cross(down,vec(-1,0,0)));
+        if(side.z*side.z>.999f)side=unit(cross(down,vec(0,0,1)));
+        Vec toward=projectAxes(&f->torso,vec(0,0,-1));
+        Vec flat=mul(cross(down,toward),k);
+        float align=clamp((.26f-f->pos[D_HAND+(k>0)].z)*5,0,1);
+        if(dot(flat,flat)>.01f){
+            flat=unit(flat);
+            side=unit(mixV(side,flat,align));
+        }
+    }else if(open&&guard->side){
         // Start palm down, matching the released crate grip. Rotate the
         // receiving hand about the forearm without flipping the fingers.
         float u=clamp(1.42f*open,0,1);
@@ -280,7 +294,7 @@ static void legSection(Rig *r,Vec a,Vec b,const Section *rest,int count,float wi
     }
     surface(r,a,b,path,count,width,color,CLOTH,sides,NULL,band,kneeLoad);
 }
-static void leg(Rig *r,const LegPose *pose,float width,U32 trousers,int sides,const FibreBand *bands){
+static void leg(Rig *r,const LegPose *pose,float width,U32 trousers,int sides,const FibreBand *bands,int index){
     static const Section thigh[]={
         {-.112f,.025f,.037f,0},{0,.071f,.082f,-.004f},{.17f,.079f,.09f,-.005f},
         {.36f,.076f,.082f,-.001f},{.67f,.065f,.073f,.002f},{.9f,.056f,.061f,.004f},
@@ -321,8 +335,12 @@ static void leg(Rig *r,const LegPose *pose,float width,U32 trousers,int sides,co
     float yaw=pose->yaw*DEG,cs=cosine(yaw),sn=sine(yaw);
     shoe.cs=r->cs*cs-r->sn*sn;shoe.sn=r->cs*sn+r->sn*cs;
     shoe.nodCos=cosine(pose->pitch);shoe.nodSin=sine(pose->pitch);
+    if(r->drop){
+        shoe.basis=&r->drop->sample->shoe[index];
+        shoe.nodCos=shoe.nodSin=0;
+    }
     shoe.tiltCos=1;
-    soleContact(&shoe,width);
+    if(!r->drop)soleContact(&shoe,width);
     r=&shoe;
     Vec floor={0},up=vec(0,0,1);
     surface(r,floor,up,upper,COUNT(upper),width,0x513328,LEATHER,18,pose->cushion,NULL,0);
@@ -1049,7 +1067,29 @@ static void tailor(Rig *r,int longHair,float width,U32 coat,U32 trim,U32 pants,i
 }
 // Capture and render run exactly the same joint solver. In capture mode
 // record the joint frames before tailoring and skip all costume geometry.
-static void articulate(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyPose *study){
+static Vec floorLocal(Vec p,float height){return vec(p.x,p.y,p.z/height);}
+static Vec trunkLocal(const DropSample *f,Vec point,float height){
+    Vec hip=mixV(f->pos[D_HIP],f->pos[D_HIP+1],.5f);
+    Vec q=projectAxes(&f->torso,sub(point,hip));
+    return vec(q.x,q.y,.961f+q.z/height);
+}
+static void fallingLegs(BodyMotion *m,const DropSample *f,float height){
+    m->center=floorLocal(mixV(f->pos[0],f->pos[1],.5f),height);
+    m->effort=f->guard;
+    for(int k=0;k<2;k++){
+        LegPose *l=&m->leg[k];
+        *l=(LegPose){0};
+        l->hip=floorLocal(f->pos[D_HIP+k],height);
+        l->knee=floorLocal(f->pos[D_KNEE+k],height);
+        l->ankle=floorLocal(f->pos[D_ANKLE+k],height);
+        l->sole=floorLocal(sub(f->pos[D_ANKLE+k],mul(f->shoe[k].up,.092f*height)),height);
+        l->flight=f->pad[D_TOE+k].force+f->pad[D_ANKLE+k].force>0?0.f:1.f;
+        l->thighDrive=clamp(f->guard*.52f+f->pad[D_HIP+k].skin*27,0,1);
+        l->calfDrive=clamp(f->guard*.35f+f->pad[D_KNEE+k].skin*46,0,1);
+    }
+}
+static __declspec(noinline) void articulateBody(Rig *r,const Object *o,Pose pose,int frame,int fps,
+        StudyPose *study,ContactPatch *contacts,ArmPose *arms){
     // Appearance is part of the asset and independent of its instance ID.
     int longHair=o->appearance,sides=r->detail==2?20:r->detail?14:10;
     U32 skin=(longHair?0xeaba96:0xd39c77)|SKIN,hair=longHair?0x462a22:0x281f1c;
@@ -1073,6 +1113,11 @@ static void articulate(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyP
             if(fix->legs&(1<<k))leg->knee=fix->knee[k];
         }
     }
+    const DropSample *drop=r->drop?r->drop->sample:NULL;
+    if(drop){
+        fallingLegs(&motion,drop,height);
+        r->envelope=!study;
+    }
     r->scale.z*=height;
     r->load=motion.load;
     Rig stance=*r;
@@ -1087,6 +1132,7 @@ static void articulate(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyP
         poseFibres(local,r,o,&motion,frame,fps,width,height);
         field=local;
     }
+    if(drop)field=&drop->field;
     r->tissue=field;
     if(study){
         // The anatomical inspector can outlive the exchange cache slot.
@@ -1101,7 +1147,7 @@ static void articulate(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyP
             q->hip=world(r,q->hip);q->knee=world(r,q->knee);
             q->ankle=world(r,q->ankle);q->sole=world(r,q->sole);
         }
-    }else for(int j=0;j<2;j++)leg(r,motion.leg+j,width,trousers,sides,field?field->side[j]:NULL);
+    }else for(int j=0;j<2;j++)leg(r,motion.leg+j,width,trousers,sides,field?field->side[j]:NULL,j);
     r->origin=world(r,sub(motion.center,vec(0,0,.975f)));
     Anatomy organs=anatomyAt(&r->expression,frame,fps,longHair);
     organs.field=field;
@@ -1123,6 +1169,12 @@ static void articulate(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyP
         r->nodSin=0;r->nodCos=1;
         r->tiltSin=sine(trunkRoll);r->tiltCos=cosine(trunkRoll);
     }
+    if(drop){
+        r->basis=&drop->torso;
+        r->cs=stance.cs;r->sn=stance.sn;r->lean=0;r->leanScale=1;r->nodCos=0;
+        Vec centre=mixV(drop->pos[0],drop->pos[1],.5f);
+        r->origin=world(&stance,floorLocal(sub(centre,mul(drop->torso.up,.961f*height)),height));
+    }
     float turnTo=organs.shoulderTurn+organs.cervicalTurn;
     float velocity=0;
     if(!r->action&&o->count>1){
@@ -1134,8 +1186,6 @@ static void articulate(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyP
             velocity=(b->pose.pose-a->pose.pose)*DEG*fps*ramp/(b->frame-a->frame);
         }
     }
-    ArmPose arms[2];
-    ContactPatch contacts[2]={0};
     BOOL skid=r->action&&r->action->action==HAUL&&skidding(r->route);
     BOOL table=skid&&!r->helping&&r->brace.reach>0;
     BOOL brace=braceMember(r->action,o->id)||skid;
@@ -1146,7 +1196,14 @@ static void articulate(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyP
             arms[i]=carry(r,&stance,&organs,arms[i],i?1:-1,width);
         if(brace)arms[i]=braceArm(r,&stance,&organs,arms[i],i?1:-1,width,contacts+i);
         if(r->load.protect.side)arms[i]=protectArm(r,&stance,&organs,arms[i],i?1:-1,width,contacts+i);
-        if(fix->arms&(1<<i)){
+        if(drop){
+            arms[i].elbow=trunkLocal(drop,drop->pos[D_ELBOW+i],height);
+            arms[i].wrist=trunkLocal(drop,drop->pos[D_WRIST+i],height);
+            Shoulder *shoulder=&organs.shoulder[i];
+            shoulder->socket=sub(trunkLocal(drop,drop->pos[D_SHOULDER+i],height),vec(.174f*side*width,-.002f,1.394f));
+            shoulder->activation=drop->guard;
+            shoulder->compression=clamp(drop->pad[D_SHOULDER+i].skin*58,0,1);
+        }else if(fix->arms&(1<<i)){
             arms[i].elbow=toLocal(r,world(&stance,fix->elbow[i]));
             arms[i].wrist=toLocal(r,world(&stance,fix->wrist[i]));
         }
@@ -1211,7 +1268,12 @@ static void articulate(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyP
     r->lean=0;
     float gaze=(study?0:pose.angle*DEG)+twist*.27f+.045f*sine(time*1.81f)+turnTo+motion.neckYaw;
     r->cs=cosine(gaze);r->sn=sine(gaze);
-    if((r->makeup||r->load.kind||motion.driven)&&(r->expression.pitch||r->expression.roll||motion.bank||motion.headPitch)){
+    if(drop){
+        r->basis=&drop->head;r->cs=stance.cs;r->sn=stance.sn;r->nodCos=0;
+        Vec neck=sub(drop->pos[D_HEAD],mul(drop->head.up,.113f*height));
+        r->origin=world(&stance,floorLocal(neck,height));
+    }
+    if(!drop&&(r->makeup||r->load.kind||motion.driven)&&(r->expression.pitch||r->expression.roll||motion.bank||motion.headPitch)){
         r->pivot=vec(0,-.024f,.048f);
         r->nodSin=sine(r->expression.pitch+motion.headPitch);r->nodCos=cosine(r->expression.pitch+motion.headPitch);
         r->tiltSin=sine(r->expression.roll+motion.bank);r->tiltCos=cosine(r->expression.roll+motion.bank);
@@ -1220,7 +1282,8 @@ static void articulate(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyP
         study->head=*r;
         study->head.scale.x=shape->face?ratio(shape->face):(longHair?.97f:1.012f);
         study->head.scale.y=shape->face?1:(longHair?.96f:1);
-        study->head.origin.z-=1.553f*height;
+        if(drop)study->head.origin=sub(study->head.origin,mul(drop->head.up,1.553f*height));
+        else study->head.origin.z-=1.553f*height;
         study->head.pivot.z+=1.553f;
         return;
     }
@@ -1248,6 +1311,13 @@ static void articulate(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyP
     }
     r->detail=r->headDetail;
     faceDetails(r,longHair,r->detail,skin,hair,opening);
+}
+// Keep per-arm work buffers separate from the large costume and pose
+// temporaries, including on CRT-free builds with 4 KiB stack probes.
+static void articulate(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyPose *study){
+    ContactPatch contacts[2]={0};
+    ArmPose arms[2];
+    articulateBody(r,o,pose,frame,fps,study,contacts,arms);
 }
 void buildActor(Rig *r,const Object *o,Pose pose,int frame,int fps){
     articulate(r,o,pose,frame,fps,NULL);

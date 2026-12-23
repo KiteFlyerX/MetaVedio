@@ -77,7 +77,7 @@ static void initBody(Body *b,const DropScene *s){
         particle(b,D_SHOULDER+k,vec(.174f*x,0,1.394f*h),4.3f*m,.090f*w);
         particle(b,D_ELBOW+k,vec(.233f*x,-.019f*h,1.091f*h),1.8f*m,.054f*w);
         particle(b,D_WRIST+k,vec(.245f*x,.078f*h,.841f*h),.93f*m,.039f*w);
-        particle(b,D_HAND+k,vec(.254f*x,.120f*h,.745f*h),.48f*m,.033f*w);
+        particle(b,D_HAND+k,vec(.254f*x,.120f*h,.745f*h),.48f*m,.022f*w);
         float y=.045f*sign;
         particle(b,D_KNEE+k,vec(.091f*x,y*.6f+.060f*h,.526f*h),6.7f*m,.066f*w);
         particle(b,D_ANKLE+k,vec(.105f*x,y,.092f*h),1.9f*m,.092f*h);
@@ -175,8 +175,33 @@ static void contact(Node *n,float mu){
         c->impulse+=depth/(n->inv*DT);
     }
 }
+// Inequalities are projected between length iterations, so a blocked
+// knee can redirect the hips rather than bending through the torso.
+static void stopAxis(Node *a,Node *c,Vec axis,float minimum){
+    float gap=minimum-dot(sub(c->p,a->p),axis);
+    if(gap<=0)return;
+    Vec delta=mul(axis,.76f*gap/(a->inv+c->inv));
+    a->p=sub(a->p,mul(delta,a->inv));
+    c->p=add(c->p,mul(delta,c->inv));
+}
 static void jointStops(Body *b){
     Node *n=b->node;
+    Axes basis=trunk(n);
+    float scale=length(sub(n[D_HIP].rest,n[D_KNEE].rest))/.44f;
+    for(int k=0;k<2;k++){
+        float sign=k?1.f:-1.f;
+        Node *hip=n+D_HIP+k,*knee=n+D_KNEE+k,*ankle=n+D_ANKLE+k;
+        stopAxis(hip,knee,basis.front,-.152f*scale);
+        stopAxis(knee,hip,basis.up,-.157f*scale);
+        stopAxis(hip,knee,mul(basis.right,sign),-.061f*scale);
+        Vec thigh=unit(sub(knee->p,hip->p));
+        Vec posterior=unit(cross(thigh,basis.right));
+        stopAxis(knee,ankle,posterior,-.028f*scale);
+        stopAxis(knee,ankle,basis.right,-.182f*scale);
+        stopAxis(ankle,knee,basis.right,-.182f*scale);
+        stopAxis(n+D_SHOULDER+k,n+D_HEAD,basis.up,.190f*scale);
+        stopAxis(n+D_SHOULDER+k,n+D_ELBOW+k,mul(basis.right,sign),-.108f*scale);
+    }
     for(int k=0;k<2;k++){
         // Prevent hyperflexion and keep the hand on the forearm side.
         static const int ends[][2]={{D_SHOULDER,D_WRIST},{D_HIP,D_ANKLE},{D_ELBOW,D_HAND}};
@@ -235,6 +260,11 @@ static void finish(Body *b,const DropScene *s,DropSample *f){
     f->travel=dot(hip,b->aim);
     Vec head=sub(n[D_HEAD].p,shoulder);
     f->head=frame(f->torso.right,add(head,mul(f->torso.front,.058f*f->guard)));
+    // Turn the face away from a frontal floor impact. Let the neck
+    // continue to support the head independently of the rib cage.
+    float turnAway=ease((-f->torso.front.z-.31f)/.65f)*1.05f;
+    Vec right=add(mul(f->head.right,cosine(turnAway)),mul(f->head.front,-sine(turnAway)));
+    f->head.right=right;f->head.front=cross(f->head.up,right);
     for(int k=0;k<2;k++){
         Vec leg=sub(n[D_KNEE+k].p,n[D_ANKLE+k].p);
         Vec toe=unit(sub(n[D_TOE+k].p,n[D_ANKLE+k].p));
@@ -281,7 +311,7 @@ static void step(Body *b,const DropScene *s,DropSample *f,int tick){
         n->p=add(n->old,mul(n->v,DT*.9993f));
         environment(n,s,f->pad[i].skin);
     }
-    for(int pass=0;pass<12;pass++){
+    for(int pass=0;pass<18;pass++){
         for(int j=0;j<b->count;j++){
             Rod r=b->rod[pass&1?b->count-1-j:j];
             constrain(p+r.a,p+r.b,r.length,1);
@@ -335,13 +365,14 @@ BOOL dropTests(void){
         int points=0,wall=0,mask=0;
         const DropSample *rest=dropAt(&s,0),*f=rest;
         for(int i=1;i<=DROP_SECONDS*DROP_HZ;i++){
+            const DropSample *lastFrame=f;
             f=dropAt(&s,i);
             if(f->contacts>points)points=f->contacts;
             if(f->blocks)wall++;
             if(f->speed>speed)speed=f->speed;
             for(int j=0;j<D_COUNT;j++){
                 const Cushion *q=f->pad+j;
-                float gap=f->pos[j].z-q->radius+(dropAt(&s,i-1)->pad[j].skin);
+                float gap=f->pos[j].z-q->radius+(lastFrame->pad[j].skin);
                 if(gap<min)min=gap;
                 if(q->skin>peak)peak=q->skin;
                 if(q->force>0)mask|=1<<j;

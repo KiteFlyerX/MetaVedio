@@ -105,7 +105,7 @@ static Rig *carrier(StudyPose *follow,int id){
 // before rotation would swing the isolated heart around the pelvis.
 Vec posedLayer(Rig *layer,StudyPose *follow,int id,float explode){
     if(!limb(id))*layer=*carrier(follow,id);
-    if(id==PELVIS){
+    if(id==PELVIS&&!follow->trunk.drop){
         // Anchor the acetabula on the femoral heads. The pelvis twists
         // opposite the shoulders, even when the chest pitches forward.
         Vec a=follow->motion.leg[0].hip,b=follow->motion.leg[1].hip;
@@ -154,7 +154,11 @@ View studyCamera(const Inspection *v,float height,float width,int w,int h,StudyP
     else centre=vec(centre.x*width,centre.y*width,centre.z*height);
     float aspect=faceOnly&&!single?1:clamp((float)h/w,1,1.8f);
     float range=diameter*2.07f*aspect*clamp(height,.94f,1.17f)/v->zoom;
-    if(follow&&!single&&!faceOnly&&follow->motion.fold>0&&(v->visible&(BONES_MASK|MUSCLE_MASK))){
+    if(follow&&!single&&!faceOnly&&follow->trunk.drop&&(v->visible&(BONES_MASK|MUSCLE_MASK))){
+        const DropSample *drop=follow->trunk.drop->sample;
+        centre=mixV(drop->pos[D_HEAD],mixV(drop->pos[D_ANKLE],drop->pos[D_ANKLE+1],.5f),.5f);
+        range*=.74f;
+    }else if(follow&&!single&&!faceOnly&&follow->motion.fold>0&&(v->visible&(BONES_MASK|MUSCLE_MASK))){
         // Keep the head and hands visible when the whole torso lowers.
         const BodyMotion *m=&follow->motion;
         float fold=m->fold*clamp((1-m->center.z)/.60f,0,1);

@@ -5,6 +5,7 @@
 #include "reconstruct.h"
 #include "brace.h"
 #include "contact.h"
+#include "tumble.h"
 
 // World coordinates are metres, Z up. Only the street mesh is retained between frames.
 enum { PLASTER, STONE, TILE, FOLIAGE, WOOD, GLASS, LEATHER, CLOTH, PAVER, BARK, PORE, HAIR_FIBER, RIB, EYE, FACE_MAP, EAR_MAP, HAIR_MAP, LOCK_MAP, NECK_MAP, CORNEA_MAP, ROOT_MAP, SOLID=-1 };
@@ -106,6 +107,9 @@ typedef struct {
     PoseCorrection correction;
     const PressureField *pressure;
     const FibreField *tissue; // borrowed only during articulation
+    const DropMap *drop;
+    const Axes *basis; // segment rotation before the actor's stage heading
+    BOOL envelope;
 } Rig;
 Features headFeatures(const Rig *r);
 void prepareHead(Rig *r,int longHair,FacialFrame *frame);
@@ -133,12 +137,16 @@ static inline Vec world(Rig *r,Vec p){
         p.y=(p.y+r->lean*h)*r->leanScale;
     }
     float x=p.x*r->scale.x,y=p.y*r->scale.y;
-    return add(r->origin,vec(x*r->cs-y*r->sn,x*r->sn+y*r->cs,p.z*r->scale.z));
+    Vec d=vec(x,y,p.z*r->scale.z);
+    if(r->basis)d=rotateAxes(r->basis,d);
+    return add(r->origin,vec(d.x*r->cs-d.y*r->sn,d.x*r->sn+d.y*r->cs,d.z));
 }
 static inline Vec normalOf(Rig *r,Vec n){
     if(r->lean)n=vec(n.x,(n.y+r->lean*n.z)*r->leanScale,(n.z-r->lean*n.y)*r->leanScale);
     float x=n.x/r->scale.x,y=n.y/r->scale.y;
-    return unit(vec(x*r->cs-y*r->sn,x*r->sn+y*r->cs,n.z/r->scale.z));
+    Vec d=vec(x,y,n.z/r->scale.z);
+    if(r->basis)d=rotateAxes(r->basis,d);
+    return unit(vec(d.x*r->cs-d.y*r->sn,d.x*r->sn+d.y*r->cs,d.z));
 }
 static inline float sunTerm(Rig *r,Vec n){
     return dot(n,r->light)+n.z*.13f;
@@ -148,6 +156,7 @@ static inline Vertex sample(Rig *r,Vec p,Vec n,float u,float v){
     Vec norm=normalOf(r,n);
     Vec point=world(r,p);
     if(r->pressure)compressSurface(r->pressure,&point,&norm);
+    if(r->envelope)deformDrop(r->drop,&point,&norm);
     Vertex out={point,u,v,sunTerm(r,norm),0};
     if(r->person){
         Vec view=unit(sub(r->eye,out.p));

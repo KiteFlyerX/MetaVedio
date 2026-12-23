@@ -247,6 +247,22 @@ void authoredCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int frame
     const Beat *beat=speakingAt(p,frame);
     r->expression=expressionAt(p,i,frame,a,beat);
     r->speech=r->expression.jaw;
+    const Beat *drop=lastDrop(p,o->id,frame);
+    if(drop){
+        // The inspector may solve another actor before consuming this pose.
+        static DropMap maps[OBJECTS];
+        const DropSample *f=dropPose(p,i,drop,frame,maps+i);
+        if(f){
+            r->drop=maps+i;r->action=drop;r->route=p->routes+(drop-p->drama.beats);
+            Expression *e=&r->expression;
+            float blink=clamp((f->normal-950)/1400,0,1);
+            e->lidDrop+=blink*(1-e->lidDrop);
+            e->squint+=.53f*f->guard*(1-e->squint);
+            e->press+=.58f*f->guard*(1-e->press);
+            e->inhalation+=.33f*f->guard;
+            return;
+        }
+    }
     const Route *route=beat?p->routes+(beat-p->drama.beats):NULL;
     BOOL rear=skidPeer(beat,route,o->id);
     if(braceMember(beat,o->id)||rear){

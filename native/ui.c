@@ -347,7 +347,7 @@ static void timeline(int y){
         BOOL partner=FALSE;
         for(int i=0;i<p->count;i++)if(p->obj[i].type==ACTOR&&p->obj[i].id!=o->id)partner=TRUE;
         BOOL exchange=partner&&GetKeyState(VK_CONTROL)<0;
-        int slots=exchange?8:partner?7:5;
+        int slots=app.dropMenu?6:exchange?8:partner?7:5;
         int step=minI(146,(app.w-420-9)/slots),left=app.w-9-slots*step;
         BOOL compact=step<120;
         BOOL floorBox=FALSE,tableBox=FALSE;
@@ -358,7 +358,12 @@ static void timeline(int y){
             if(h==0)floorBox=TRUE;
             if(h>.799f&&h<.801f)tableBox=TRUE;
         }
-        if(exchange){
+        if(app.dropMenu){
+            const WCHAR *directions[]={L"前扑 ↑",L"后仰 ↓",L"左倒 ←",L"右倒 →"};
+            for(int k=0;k<4;k++)button(left+k*step,y+9,step-6,29,directions[k],DROP_FORWARD+k,1);
+            button(left+4*step,y+9,step-6,29,app.effort==1?L"轻 T":app.effort==3?L"重 T":L"中 T",LOCAL_EFFORT,2);
+            button(left+5*step,y+9,step-6,29,L"返回 F3",DROP_MENU,0);
+        }else if(exchange){
             BOOL mirror=GetKeyState(VK_SHIFT)<0;
             const WCHAR *power=app.effort==1?L"轻 T":app.effort==3?L"重 T":L"中 T";
             button(left+7*step,y+9,step-6,29,power,LOCAL_EFFORT,2);
@@ -380,7 +385,7 @@ static void timeline(int y){
             button(left,y+9,step-6,29,compact?L"拿空杯":L"拿空杯 Ctrl+1",LOCAL_CUP,0);
             button(left+step,y+9,step-6,29,compact?L"拿瓶装水":L"拿瓶装水 Ctrl+2",LOCAL_BOTTLE,0);
         }
-        if(!exchange){
+        if(!exchange&&!app.dropMenu){
             button(left+2*step,y+9,step-6,29,compact?L"搬重箱":L"搬重箱 Ctrl+3",LOCAL_CRATE,0);
             button(left+3*step,y+9,step-6,29,compact?L"摆台放箱":L"摆台放箱 Ctrl+4",CARRY_SET,1);
             int last=p->drama.count-1;
@@ -388,7 +393,7 @@ static void timeline(int y){
                 button(left+4*step,y+9,step-6,29,compact?L"目击反应":L"目击反应 Ctrl+6",LOCAL_WITNESS,1);
             else button(left+4*step,y+9,step-6,29,compact?L"搬到空台":L"搬到空台 Ctrl+5",LOCAL_HAUL,1);
         }
-        if(partner){
+        if(partner&&!app.dropMenu){
             const WCHAR *brace=GetKeyState(VK_SHIFT)<0?L"光滑袖料":compact?L"同伴搀扶":L"同伴搀扶 Ctrl+9";
             button(left+5*step,y+9,step-6,29,brace,LOCAL_BRACE,1);
             button(left+6*step,y+9,step-6,29,compact?L"自己站稳":L"自己站稳 Ctrl+0",LOCAL_RECOVER,0);

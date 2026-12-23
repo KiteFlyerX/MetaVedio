@@ -46,6 +46,10 @@ static Chain links(const StudyPose *pose,int j,BOOL leg){
         Frame level=frameAt(vec(.110f*x,0,0),vec(0,0,1),vec(1,0,0));
         Vec axis=turn(vec(0,-sine(a->pitch),cosine(a->pitch)),a->yaw);
         chain.end=(Link){level,frameAt(a->sole,axis,turn(level.x,a->yaw))};
+        if(pose->trunk.drop){
+            const Axes *axes=pose->trunk.drop->sample->shoe+j;
+            chain.end.posed=(Frame){a->sole,axes->right,axes->front,axes->up};
+        }
     }else{
         const ArmJoints *a=&pose->arm[j];
         Vec shoulder=vec(.175f*x,0,1.390f*h),elbow=vec(.238f*x,0,1.086f*h);
