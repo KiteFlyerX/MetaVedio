@@ -1,4 +1,4 @@
-#include "tumble.h"
+#include "righting.h"
 
 #define DT (1.f/DROP_HZ)
 typedef struct {int a,b;float length;} Rod;
@@ -20,6 +20,7 @@ typedef struct {
     int count;
     Vec aim;
     float shield;
+    Righting rise;
 } Body;
 
 static float length(Vec p){return root(dot(p,p));}
@@ -391,6 +392,39 @@ static void finish(Body *b,const DropScene *s,DropSample *f){
         advanceBands(f->field.side[k],target,DT);
     }
 }
+// The motors may change shape, but cannot inject net momentum into the
+// body. Route the opposite impulse through the loaded chain. In flight,
+// or for a demand beyond available traction, remove the unsupported
+// translation. Only actual ground and object contacts can supply it.
+static void driveRise(Body *b,const DropScene *s,const DropSample *f){
+    float support[D_COUNT],weight=0,mass=0;
+    Vec total={0};
+    for(int i=0;i<D_COUNT;i++){
+        Node *n=b->node+i;
+        Vec d=sub(b->rise.goal[i],n->p);
+        float gain=i>=D_ANKLE?56.f:40.f;
+        Vec goal=mul(d,clamp(gain*.5f,0,4.f/(.00001f+length(d))));
+        Vec dv=mul(sub(goal,n->v),2*gain*DT*b->rise.drive);
+        total=add(total,mul(dv,1/n->inv));
+        mass+=1/n->inv;
+        n->v=add(n->v,dv);
+        float gap=n->p.z-n->radius+f->pad[i].skin;
+        float demand=b->rise.goal[i].z-n->radius;
+        support[i]=ease(1-gap/.009f)*ease(1-demand/.055f)*(i>=D_TOE?.48f:1);
+        weight+=support[i];
+    }
+    Vec transfer={0};
+    if(weight>.0001f&&total.z>0){
+        float lateral=length(vec(total.x,total.y,0));
+        float u=clamp(.94f*s->friction*total.z/(lateral+.00001f),0,1);
+        transfer=vec(total.x*u,total.y*u,total.z);
+    }
+    Vec centre=mul(sub(total,transfer),1/mass);
+    for(int i=0;i<D_COUNT;i++){
+        Node *n=b->node+i;
+        n->v=sub(n->v,add(centre,mul(transfer,n->inv*support[i]/(weight+.000001f))));
+    }
+}
 static void step(Body *b,const DropScene *s,DropSample *f,int tick){
     const int start=DROP_HZ/4;
     Node *p=b->node;
@@ -416,9 +450,12 @@ static void step(Body *b,const DropScene *s,DropSample *f,int tick){
     }
     float tilt=clamp(1-f->torso.up.z,0,1);
     f->guard=ease(tilt*7)*(1-ease((tilt-.74f)/.26f)*.85f);
-    float shield=anticipate(b,s,f);
+    int elapsed=tick-DROP_HZ*DROP_SECONDS;
+    BOOL active=s->cue.rise&&elapsed>0&&directRise(&b->rise,s,f,elapsed);
+    float shield=active?0:anticipate(b,s,f);
     f->guard+=shield*(1-f->guard);
-    reflex(b,&f->torso,f->guard);
+    if(!active)reflex(b,&f->torso,f->guard);
+    else driveRise(b,s,f);
     for(int i=0;i<D_COUNT;i++){
         Node *n=p+i;
         n->transmitted=vec(0,0,0);n->onBox=0;
@@ -426,6 +463,7 @@ static void step(Body *b,const DropScene *s,DropSample *f,int tick){
         n->v.z-=9.81f*DT;
         n->p=add(n->old,mul(n->v,DT*.9993f));
         environment(n,s,f->pad[i].skin);
+        if(active)contact(n,s->friction);
     }
     spanContacts(b,s,f);
     for(int pass=0;pass<18;pass++){
@@ -444,9 +482,9 @@ static void step(Body *b,const DropScene *s,DropSample *f,int tick){
 // frame per call. Random seeks and the editor's alternate cameras agree.
 const DropSample *dropAt(const DropScene *s,int tick){
     if(!s||(U32)s->count>OBJECTS||(U32)s->cue.direction>=DROP_DIRECTIONS||
-       s->cue.level<1||s->cue.level>3||!(s->height>0&&s->width>0))return NULL;
+       s->cue.level<1||s->cue.level>3||(U32)s->cue.rise>1||!(s->height>0&&s->width>0))return NULL;
     static DropScene key;
-    static DropSample samples[DROP_HZ*DROP_SECONDS+1];
+    static DropSample samples[DROP_HZ*(DROP_SECONDS+RISE_SECONDS)+1];
     static Body b;
     static int last=-1;
     int bytes=(int)(sizeof key-(OBJECTS-s->count)*sizeof(SolidBox));
@@ -457,7 +495,7 @@ const DropSample *dropAt(const DropScene *s,int tick){
         initBody(&b,s);
         last=-1;
     }
-    tick=limit(tick,0,COUNT(samples)-1);
+    tick=limit(tick,0,s->cue.rise?COUNT(samples)-1:DROP_HZ*DROP_SECONDS);
     while(last<tick){
         int i=++last;
         if(i)samples[i]=samples[i-1];else memset(samples,0,sizeof *samples);
@@ -546,4 +584,56 @@ BOOL dropTests(void){
     wsprintfW(peakNote,L"72 impact trials, peak speed %d mm/s\r\n",(int)(1000*maxSpeed));
     logLine(peakNote);
     return ok;
+}
+BOOL riseTests(void){
+    static DropScene s;
+    BOOL ok=TRUE;
+    const int end=DROP_HZ*(DROP_SECONDS+RISE_SECONDS);
+    int paths[RISE_WAIT+1]={0},passed=0;
+    float worst=0,error=0,highest=0;
+    for(int i=0;i<37;i++){
+        int d=i%4,build=(i/4)%3;
+        s=(DropScene){.height=1.07f-.08f*build,.width=.85f+.14f*build,.friction=.72f,.cue={d,1+i/12,1}};
+        if(i==36){
+            s.height=s.width=1;s.cue=(DropCue){0,3,1};
+            s.count=1;s.box[0]=(SolidBox){.centre={0,1.04f,.48f},.half={.87f,.02f,.48f},.c=1};
+        }
+        const DropSample *f=dropAt(&s,DROP_HZ*DROP_SECONDS);
+        float weight=dropAt(&s,0)->normal;
+        int loaded=0,phase=0;
+        for(int j=DROP_HZ*DROP_SECONDS+1;j<=end;j++){
+            const DropSample *prev=f;
+            f=dropAt(&s,j);
+            if(f->phase<phase||!(f->speed<12&&f->energy<2200))ok=FALSE;
+            if(f->speed>highest)highest=f->speed;
+            phase=f->phase;
+            if(f->pad[D_HAND].force+f->pad[D_HAND+1].force+f->pad[D_WRIST].force+f->pad[D_WRIST+1].force>5)loaded++;
+            for(int k=0;k<D_COUNT;k++){
+                float z=f->pos[k].z-f->pad[k].radius+prev->pad[k].skin;
+                if(!(z>=-.00001f&&z<3))ok=FALSE;
+            }
+        }
+        paths[f->strategy]++;
+        float rel=f->normal/weight-1;
+        if(rel<0)rel=-rel;
+        if(rel>error)error=rel;
+        if(f->speed>worst)worst=f->speed;
+        if(f->phase!=RISE_BALANCE||!loaded||f->torso.up.z<.99f||f->pos[D_HEAD].z<1.59f*s.height||
+           f->speed>.20f||rel>.12f||!f->pad[D_ANKLE].force||!f->pad[D_ANKLE+1].force){
+            WCHAR msg[180];
+            wsprintfW(msg,L"Trial %d path %d phase %d head %d speed %d force %d/%d palms %d\r\n",
+                i,f->strategy,f->phase,(int)(1000*f->pos[D_HEAD].z),(int)(1000*f->speed),(int)f->normal,(int)weight,loaded);
+            logLine(msg);ok=FALSE;
+        }else passed++;
+        U32 stamp=digest(f,sizeof *f);
+        dropAt(&s,411);
+        if(digest(dropAt(&s,end),sizeof *f)!=stamp)ok=FALSE;
+    }
+    s.count=0;s.friction=.058f;
+    if(dropAt(&s,end)->strategy!=RISE_WAIT)return FALSE;
+    WCHAR msg[180];
+    wsprintfW(msg,L"Rise %d/37 prone %d supine %d braced %d peak/end %d/%d mm/s max support error %d permille\r\n",
+        passed,paths[RISE_PRONE],paths[RISE_SEATED],paths[RISE_BRACED],(int)(highest*1000),(int)(worst*1000),(int)(error*1000));
+    logLine(msg);
+    return ok&&paths[RISE_PRONE]&&paths[RISE_SEATED]&&paths[RISE_BRACED];
 }

@@ -104,7 +104,7 @@ typedef struct {
     float wall;       // Signed inner face of the side wall in mark space.
     float soleGrip;   // First landing, zero preserves previously staged shots.
 } Brace;
-typedef struct { int direction,level; } DropCue;
+typedef struct { int direction,level,rise; } DropCue;
 typedef struct {
     int peer,assist,wet;
     Vec offset;

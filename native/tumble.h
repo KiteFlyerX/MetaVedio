@@ -6,7 +6,9 @@
 enum { DROP_FRONT,DROP_BACK,DROP_LEFT,DROP_RIGHT,DROP_DIRECTIONS };
 enum { D_HIP,D_SHOULDER=2,D_CHEST=4,D_BACK,D_HEAD,
        D_ELBOW,D_WRIST=9,D_HAND=11,D_KNEE=13,D_ANKLE=15,D_TOE=17,D_COUNT=19 };
-enum { DROP_SECONDS=3, DROP_HZ=240 };
+enum { DROP_SECONDS=3, RISE_SECONDS=4, DROP_HZ=240 };
+enum { RISE_NONE,RISE_PRONE,RISE_SEATED,RISE_BRACED,RISE_WAIT };
+enum { RISE_DOWN,RISE_REACH,RISE_PUSH,RISE_PLANT,RISE_EXTEND,RISE_BALANCE };
 typedef struct { Vec right,front,up; } Axes;
 static inline Vec rotateAxes(const Axes *a,Vec v){
     return add(mul(a->right,v.x),add(mul(a->front,v.y),mul(a->up,v.z)));
@@ -24,7 +26,8 @@ typedef struct {
     Cushion pad[D_COUNT];
     FibreField field;
     float guard,normal,travel,energy,speed;
-    int contacts,blocks;
+    int contacts,blocks,strategy,phase;
+    Pose stand;
 } DropSample;
 
 typedef struct { Vec centre,half;float c,s; } SolidBox;
@@ -60,3 +63,4 @@ BOOL validDrop(const Project *p,int j,int index);
 BOOL planDrop(Project *p,int i,int first,int direction,int level);
 BOOL volumeDropTests(void);
 BOOL dropTests(void);
+BOOL riseTests(void);
