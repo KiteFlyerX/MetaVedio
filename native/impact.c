@@ -1,5 +1,6 @@
 #include "tumble.h"
 #include "team.h"
+#include "skid.h"
 
 // Deformation gradient of a compressed material element. The two
 // transverse stretches compensate axial shortening, including under
@@ -79,7 +80,8 @@ const Beat *lastDrop(const Project *p,int actor,int frame){
         const Beat *b=p->drama.beats+j;
         if(b->first>frame)continue;
         if(b->actor==actor)return b->action==TUMBLE?b:NULL;
-        if(b->target==actor&&b->action==STUMBLE)return NULL;
+        const Route *route=p->routes+j;
+        if((b->target==actor&&b->action==STUMBLE)||teamMember(b,route,actor)||skidPeer(b,route,actor))return NULL;
     }
     return NULL;
 }

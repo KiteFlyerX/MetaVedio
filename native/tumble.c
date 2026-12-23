@@ -19,6 +19,7 @@ typedef struct {
     int spans;
     int count;
     Vec aim;
+    float shield;
 } Body;
 
 static float length(Vec p){return root(dot(p,p));}
@@ -126,6 +127,26 @@ static void recruit(Node *a,Node *b,Vec dir,float stiffness){
     a->v=sub(a->v,mul(dv,a->inv));
     b->v=add(b->v,mul(dv,b->inv));
 }
+// Anticipate a reachable upright obstacle along the chest trajectory.
+// The surface must face the actor. The hands can stay engaged after
+// contact while the chest slows and the knees settle.
+static float anticipate(Body *b,const DropScene *scene,const DropSample *f){
+    const Node *chest=b->node+D_CHEST;
+    Vec a=chest->p,end=add(a,mul(chest->v,.238f));
+    end.z-=.23f;
+    float request=0;
+    for(int i=0;i<scene->count;i++){
+        Plane hit;
+        const SolidBox *o=scene->box+i;
+        if((sweep(o,a,end,.17f,&hit)||
+            (b->shield>.1f&&sweep(o,a,add(a,mul(f->torso.front,.38f)),.17f,&hit)))&&
+            dot(hit.n,f->torso.front)<-.43f&&hit.n.z<.6f){
+            request=1;break;
+        }
+    }
+    b->shield+=DT*(request-b->shield)/(request?.035f:.16f);
+    return b->shield;
+}
 static void reflex(Body *b,const Axes *a,float protect){
     Node *p=b->node;
     Vec aim=projectAxes(a,b->aim);
@@ -138,11 +159,18 @@ static void reflex(Body *b,const Axes *a,float protect){
             -.065f+(.95f*front-.39f*back+.32f*leading)*brace,-1+brace*(1.07f*front+.35f));
         Vec fore=vec(.05f*sign+.41f*aim.x*brace,.35f+(.7f-.82f*back)*brace,
             -.92f+brace*(.9f+front*.53f));
+        if(b->shield>.0001f){
+            // Elbows fold toward the flanks; wrists oppose the panel
+            // and the extended palms reach slightly above the forearms.
+            arm=mixV(arm,vec(.47f*sign,.28f,-.92f),b->shield);
+            fore=mixV(fore,vec(-.28f*sign,.51f,.64f),b->shield);
+        }
         recruit(p+D_SHOULDER+k,p+D_ELBOW+k,rotateAxes(a,arm),84+brace*166);
         recruit(p+D_ELBOW+k,p+D_WRIST+k,rotateAxes(a,fore),98+brace*152);
         Vec hand=unit(sub(p[D_WRIST+k].p,p[D_ELBOW+k].p));
         float nearGround=ease((.23f-p[D_WRIST+k].p.z)/.18f);
         hand.z+=(.09f-hand.z)*nearGround;
+        if(b->shield>.0001f)hand=mixV(hand,a->up,b->shield);
         recruit(p+D_WRIST+k,p+D_HAND+k,hand,540);
         float bend=protect*(.48f+.24f*sign+.22f*back);
         recruit(p+D_HIP+k,p+D_KNEE+k,rotateAxes(a,vec(.074f*sign,.16f+bend,-1)),98);
@@ -388,6 +416,8 @@ static void step(Body *b,const DropScene *s,DropSample *f,int tick){
     }
     float tilt=clamp(1-f->torso.up.z,0,1);
     f->guard=ease(tilt*7)*(1-ease((tilt-.74f)/.26f)*.85f);
+    float shield=anticipate(b,s,f);
+    f->guard+=shield*(1-f->guard);
     reflex(b,&f->torso,f->guard);
     for(int i=0;i<D_COUNT;i++){
         Node *n=p+i;
@@ -443,6 +473,10 @@ BOOL dropTests(void){
     SolidBox obstacle={.half={.008f,.33f,.51f},.c=1};
     if(!sweep(&obstacle,vec(-1,0,0),vec(1,0,0),.065f,&hit)||hit.n.x>-.999f)return FALSE;
     if(sweep(&obstacle,vec(-1,.42f,0),vec(1,.42f,0),.065f,&hit))return FALSE;
+    SolidBox rotated=obstacle;
+    rotated.c=.6f;rotated.s=.8f;
+    if(!sweep(&rotated,vec(-.6f,-.8f,0),vec(.6f,.8f,0),.03f,&hit)||
+       dot(hit.n,vec(-.6f,-.8f,0))<.999f)return FALSE;
     BOOL ok=TRUE;
     for(int d=0;d<5;d++){
         s.cue.direction=d%4;
@@ -450,13 +484,16 @@ BOOL dropTests(void){
             s.count=1;s.box[0]=(SolidBox){.centre={0,1.04f,.48f},.half={.87f,.02f,.48f},.c=1};
         }
         float peak=0,min=1,speed=0,err=0;
-        int points=0,wall=0,mask=0;
+        int points=0,wall=0,mask=0,handSupport=0;
         const DropSample *rest=dropAt(&s,0),*f=rest;
         for(int i=1;i<=DROP_SECONDS*DROP_HZ;i++){
             const DropSample *lastFrame=f;
             f=dropAt(&s,i);
             if(f->contacts>points)points=f->contacts;
-            if(f->blocks)wall++;
+            if(f->blocks){
+                wall++;
+                if(f->pad[D_HAND].force>0&&f->pad[D_HAND+1].force>0)handSupport++;
+            }
             if(f->speed>speed)speed=f->speed;
             for(int j=0;j<D_COUNT;j++){
                 const Cushion *q=f->pad+j;
@@ -483,7 +520,7 @@ BOOL dropTests(void){
         U32 stamp=digest(f,sizeof *f);
         dropAt(&s,81);
         if(digest(dropAt(&s,DROP_HZ*DROP_SECONDS),sizeof *f)!=stamp)ok=FALSE;
-        if(points<4||peak<.002f||(d==4&&!wall))ok=FALSE;
+        if(points<4||peak<.002f||(d==4&&(!wall||!handSupport||f->pos[D_HEAD].z<.8f)))ok=FALSE;
         if(d==4){
             s.count=0;
             const DropSample *free=dropAt(&s,DROP_HZ*DROP_SECONDS);
