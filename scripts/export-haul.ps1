@@ -81,6 +81,8 @@ function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States, [int]$
         elseif ($Team) { 'frame,mass,lead,partner,bottom,pitch,support,state' }
         elseif ($Slip) { 'frame,mass,force,gap,tilt,grip,state' }
         else { 'frame,mass,force,height,travel,grip' }
+    $solid = $Rise -and $lines[0] -ceq ($header+',bodyTets,bodyMinJ,bodyMaxJ,bodyError,clothSites,clothIndent,clothSlip,kneeMoment,elbowMoment')
+    if ($solid) { $header=$lines[0] }
     $format = '^-?[0-9]+(,-?[0-9]+){' + ($header.Split(',').Length-1) + '}$'
     if ($lines.Length -lt 2 -or $lines.Length -gt 1441 -or
         $lines[0] -cne $header) {
@@ -98,6 +100,13 @@ function Read-HaulData([string]$File, [int]$ExpectedMass, [int[]]$States, [int]$
         $row = [int[]]($lines[$i] -split ',')
         if ($Tumble -or $Rise) {
             if ($Rise) {
+                if ($solid -and (($row[26..34] -lt 0).Count -or $row[26] -ne 6528 -or
+                    $row[27] -le 0 -or $row[27] -gt $row[28] -or $row[28] -gt 15000 -or
+                    $row[29] -gt 10000 -or $row[30] -gt 4608 -or $row[31] -gt 3200 -or
+                    $row[32] -gt 13000 -or ($row[33..34] -gt 200000).Count -or
+                    ($i -le 73 -and ($row[33] -or $row[34])))) {
+                    throw "Invalid body volume, cloth or motor reading in row $i of $File"
+                }
                 if ($i -eq 1) { $phase=0; $path=0 }
                 if ($i -eq 74) { $path=$row[18] }
                 if (($row[18..25] -lt 0).Count -or $row[18] -ne $path -or
@@ -371,6 +380,9 @@ if ($Tumble -or $Rise) {
     $trials = @()
     for ($i=0; $i -lt 5; $i++) {
         $trial = @(Read-HaulData (Join-Path $Current ($names[$i]+'.csv')) -Action ($i%4) -Wall ([int]($i -eq 4)))
+        if ($i -and $trial[0].Split(',').Length -ne $trials[0][0].Split(',').Length) {
+            throw 'Cannot mix legacy and coupled-body recordings in a comparison'
+        }
         $trials += ,$trial
     }
     $haul = $trials[0]

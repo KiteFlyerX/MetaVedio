@@ -77,13 +77,14 @@ const takes=JSON.parse($('readings').textContent);
 const films=document.querySelectorAll('script[type="application/octet-stream"]');
 const last=takes[0].length-1;
 const modes=[['前后对照',0,1],['左右侧摔',2,3],['挡板测试',0,4],['骨骼对照',0,6],['受压近景',5,6]];
-const rising=takes[0][0].length===26;
+const coupled=takes[0][0].length===35;
+const rising=coupled||takes[0][0].length===26;
 const strategy=['','俯卧撑起','仰卧坐起','扶挡板','保持落姿'];
 const stages=['跌倒','找支撑','撑起上身','收脚移重心','伸髋伸膝','站稳'];
 if(rising){
   document.title='倒地与起身 · 动作审片';
   document.querySelector('h1').firstChild.nodeValue='倒地与起身';
-  modes[4][0]='组织形变';
+  modes[4][0]=coupled?'肌肉与衣物':'组织形变';
   $('path').hidden=false;
   for(const [i,name] of stages.entries()){
     const button=document.createElement('button');
@@ -107,10 +108,15 @@ const views=[...document.querySelectorAll('article')].map(article=>{
 const metrics=[['髋部高度',1,'mm',1,0],['头部高度',2,'mm',1,0],['沿冲击方向位移',3,'mm',1,0],['最快关节速度',4,'m/s',1000,2],['全身平动动能',5,'J',10,1],['帧均竖向支撑',6,'N',1,0],['承重区域数',7,'处',1,0],['挡板承重区域',8,'处',1,0],['保护反射',10,'%',10,1],['皮肤压缩',14,'mm',1000,2],['局部横向膨胀',15,'mm',1000,2],['右侧 · 组织分层',0,'mm',1000,2]];
 if(rising)metrics.splice(-1,0,
   ['手腕与手受力',24,'N',1,0],['脚踝与前脚掌受力',25,'N',1,0],
-  ['参与求解的四面体',20,'个',1,0],['单元最小体积比',21,'%',100,2],
+  ['局部接触四面体',20,'个',1,0],['单元最小体积比',21,'%',100,2],
   ['单元最大体积比',22,'%',100,2],['受压区最大体积误差',23,'%',10000,3]);
+if(coupled)metrics.splice(-1,0,
+  ['双膝肌肉力矩合计',33,'N·m',1000,2],['双肘肌肉力矩合计',34,'N·m',1000,2],
+  ['衣物反压深度峰值',31,'mm',1000,2],['布料滑移峰值',32,'mm',1000,2],
+  ['布料接触点',30,'处',1,0],['全身体积误差',29,'%',10000,4],
+  ['全身网格最小体积比',27,'%',100,2],['全身网格最大体积比',28,'%',100,2]);
 metrics.forEach(([label],i)=>$('metric').add(new Option(label,i)));
-let mode=rising?0:2,frame=0,wanted=0,serial=0,playing=false,preview=true,timer=0,when=0;
+let mode=coupled?4:rising?0:2,frame=0,wanted=0,serial=0,playing=false,preview=true,timer=0,when=0;
 const pair=()=>modes[mode].slice(1);
 const rows=i=>takes[i>4?0:i];
 const right=()=>rows(pair()[1]);
@@ -133,6 +139,13 @@ function display(v,img,take,row){
     const data=detail?[(row[21]/100).toFixed(2)+' %',(row[22]/100).toFixed(2)+' %',(row[12]/1000).toFixed(2)+' mm',(row[13]/1000).toFixed(2)+' mm']:
       mode===4?[row[20]+' 个',(row[23]/10000).toFixed(3)+' %',(row[15]/1000).toFixed(2)+' mm',values[3]]:
       [values[0],row[24]+' N',row[25]+' N',values[2]];
+    if(coupled&&mode===4){
+      labels.splice(0,4,...(detail?['双膝力矩合计','双肘力矩合计','全身四面体','总体积误差']:
+        ['衣物反压峰值','滑移峰值','接触点',body[row[11]]+'皮肤压缩']));
+      const mm=j=>(row[j]/1000).toFixed(2)+' mm';
+      data.splice(0,4,...(detail?[(row[33]/1000).toFixed(2)+' N·m',(row[34]/1000).toFixed(2)+' N·m',
+        row[26]+' 个',(row[29]/10000).toFixed(3)+' %']:[mm(31),mm(32),row[30]+' 处',mm(14)]));
+    }
     v.stats.forEach((el,i)=>{el.previousElementSibling.textContent=labels[i];el.textContent=data[i]});
   }
   v.nodes.forEach((el,i)=>el.classList.toggle('hot',!!(row[9]&(1<<i))));
@@ -153,7 +166,7 @@ function plot(){
   g.width=Math.ceil(w*factor);g.height=Math.ceil(h*factor);
   const ctx=g.getContext('2d');
   ctx.scale(factor,factor);
-  const floor=Math.min(0,...data.flat()),top=Math.max(1,...data.flat());
+  const floor=Math.min(0,...data.flat()),top=Math.max(.0001,...data.flat());
   const x=i=>7+(w-14)*i/last,y=v=>h-7-(h-16)*(v-floor)/(top-floor);
   ctx.strokeStyle='#29333c';
   ctx.lineWidth=1;
@@ -220,7 +233,8 @@ const nav=modes.map(([label],i)=>{
 function switchMode(i){
   mode=i;pause();
   nav.forEach((el,k)=>el.setAttribute('aria-pressed',String(k===mode)));
-  $('metric').selectedIndex=i>=3?metrics.length-1:0;
+  $('metric').selectedIndex=coupled&&i===4?metrics.findIndex(m=>m[1]===31):i>=3?metrics.length-1:0;
+  $('soft').textContent=coupled&&i===4?'衣物反压峰值':'皮肤受压峰值';
   $('touch').textContent=i===2?'首次触板':'身体触地';
   if(rising){
     [...$('path').children].forEach((el,k)=>{
@@ -236,7 +250,7 @@ $('metric').onchange=plot;
 $('prev').onclick=()=>seek(wanted-1);
 $('next').onclick=()=>seek(wanted+1);
 $('peak').onclick=()=>seek(indexAt(6));
-$('soft').onclick=()=>seek(indexAt(14));
+$('soft').onclick=()=>seek(indexAt(coupled&&mode===4?31:14));
 $('touch').onclick=()=>seek(right().findIndex(r=>mode===2?r[8]>0:(r[9]&32767)!==0));
 $('play').onclick=()=>{
   if(playing)return pause();

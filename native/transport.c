@@ -6,6 +6,7 @@
 #include "team.h"
 #include "brace.h"
 #include "study.h"
+#include "solid.h"
 
 enum { WIDTH=960, HEIGHT=540, BOX_INDEX=3 };
 enum { PILLAR, DROP, CATCH_BOX, DRY };
@@ -1115,7 +1116,8 @@ static BOOL dropReadings(const Project *p,const WCHAR *name){
     HANDLE file=CreateFileW(part,GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
     if(file==INVALID_HANDLE_VALUE)return FALSE;
     static const char header[]="frame,hip,head,travel,speed,energy,support,contacts,box,mask,guard,region,core,fascia,skin,spread,direction,level\r\n";
-    static const char extra[]=",strategy,phase,tets,minJ,maxJ,volumeError,palms,feet\r\n";
+    static const char extra[]=",strategy,phase,tets,minJ,maxJ,volumeError,palms,feet,"
+        "bodyTets,bodyMinJ,bodyMaxJ,bodyError,clothSites,clothIndent,clothSlip,kneeMoment,elbowMoment\r\n";
     BOOL rise=p->routes[0].drop.rise;
     BOOL ok=writeAll(file,header,sizeof header-(rise?3:1));
     if(ok&&rise)ok=writeAll(file,extra,sizeof extra-1);
@@ -1134,7 +1136,7 @@ static BOOL dropReadings(const Project *p,const WCHAR *name){
         for(int j=0;j<D_COUNT;j++)if(f->pad[j].force>0)mask|=1<<j;
         const Cushion *q=f->pad+region;
         float swell=q->skin>.00001f?m.gel[region].bulge:0;
-        WCHAR data[220];char row[220];
+        WCHAR data[360];char row[360];
         // Integrate impulses over the displayed interval instead of
         // picking a single 240 Hz spike from a ten-tick window.
         float support=0;
@@ -1162,10 +1164,22 @@ static BOOL dropReadings(const Project *p,const WCHAR *name){
                 hand+=f->pad[D_HAND+k].force+f->pad[D_WRIST+k].force;
                 feet+=f->pad[D_ANKLE+k].force+f->pad[D_TOE+k].force;
             }
+            // Neutral respiratory phase makes material comparisons
+            // independent of the face track and the active camera.
+            SolidStats body=measureEnvelope(&m,0);
+            float moment[2]={0};
+            for(int j=0;j<2;j++)for(int k=0;k<2;k++){
+                float x=f->joint[j][k].moment;
+                moment[j]+=x<0?-x:x;
+            }
             n-=2;
-            n+=wsprintfW(data+n,L",%d,%d,%d,%d,%d,%d,%d,%d\r\n",f->strategy,f->phase,
+            n+=wsprintfW(data+n,L",%d,%d,%d,%d,%d,%d,%d,%d",f->strategy,f->phase,
                 m.count*GEL_TETS,rounded(minJ*10000),rounded(maxJ*10000),rounded(root(error)*1000000),
                 rounded(hand),rounded(feet));
+            n+=wsprintfW(data+n,L",%d,%d,%d,%d,%d,%d,%d,%d,%d\r\n",body.tets,
+                rounded(body.minJ*10000),rounded(body.maxJ*10000),rounded(body.volumeError*1000000),
+                body.contacts,rounded(body.indent*1.e6f),rounded(body.slip*1.e6f),
+                rounded(moment[0]*1000),rounded(moment[1]*1000));
         }
         for(int i=0;i<n;i++)row[i]=(char)data[i];
         ok=writeAll(file,row,(U32)n);
