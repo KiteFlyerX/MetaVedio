@@ -331,6 +331,9 @@ void bracePosture(BodyMotion *m,const BraceState *s,const Brace *p,int helper){
         m->leg[i].thighDrive=motorLevel(links->muscle+FEMUR_L+i)*settle;
         m->leg[i].calfDrive=motorLevel(links->muscle+TIBIA_L+i)*settle;
         if(p->level){
+            MusclePair elbow=m->limb[i][1],shoulder=m->limb[i][0];
+            m->limb[i][0]=(MusclePair){.38f*shoulder.front+.62f*elbow.front,.38f*shoulder.back+.62f*elbow.back};
+            m->limb[i][1]=activity(links->muscle+WRIST_L+i,settle);
             MusclePair a=m->limb[i][2],b=m->limb[i][3];
             m->leg[i].thighDrive=.32f*(a.front+a.back)+.55f*b.front;
             m->leg[i].calfDrive=.6f*b.back+.21f*b.front;
@@ -373,6 +376,17 @@ void bracePosture(BodyMotion *m,const BraceState *s,const Brace *p,int helper){
         m->lean+=.12f*preload;
     }
     m->center.x+=settle*x->sideShift[helper]-.26f*m->roll;
+    if(p->level&&helper){
+        // The struck shoulder recedes laterally during an oblique hit.
+        // Move the helper's supporting trunk with the reach, not the bones.
+        float follow=engage*clamp(2.06f*absValue(x->balance.center.x),0,.185f);
+        m->center.x-=engage*clamp(x->balance.center.x+x->sideShift[helper],-.143f,.143f);
+        if(p->event==OFF_AXIS_HIT){
+            m->center.x-=clamp(.65f*x->balance.center.x,-.062f,.062f)*engage;
+            shift+=follow;
+            m->lean+=1.72f*follow;
+        }
+    }
     m->center.y=shift-.419f*m->lean/root(1+m->lean*m->lean)-.074f*pitch;
     m->center.z-=squat;
     m->effort=clamp(.68f*engage+.32f*stress+.55f*preload,0,1);

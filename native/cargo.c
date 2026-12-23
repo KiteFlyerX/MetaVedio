@@ -281,6 +281,28 @@ static Pose bracePartner(Pose pose,const Brace *pair){
     pose.angle=opposite(pose.angle);
     return pose;
 }
+// A static side panel must cover the whole hand envelope. Its local
+// normal may be either horizontal object axis. Never borrow infinite
+// support from short props, moving scenery or a back wall.
+static void findSideWall(const Project *p,Brace *pair,Pose mark){
+    if(!pair->level)return;
+    float sign=pair->mirror?-1.f:1.f;
+    for(int i=0;i<p->count;i++){
+        const Object *o=p->obj+i;
+        if(o->type!=BOX||o->count||o->walk)continue;
+        Vec at=turn(sub(o->base.position,mark.position),-mark.angle);
+        Vec axis=turn(vec(1,0,0),o->base.angle-mark.angle);
+        BOOL swap=axis.x*axis.x<.00000001f;
+        if(!swap&&axis.y*axis.y>.00000001f)continue;
+        float half=.5f*(swap?o->size.x:o->size.y);
+        float distance=sign*at.x-.5f*(swap?o->size.y:o->size.x);
+        if(distance<.62f||distance>.735f||at.y-half>-.85f||at.y+half<.52f||
+            at.z>.92f*pair->height[0]||at.z+o->size.z<1.52f*pair->height[0])continue;
+        if(!pair->wallId||distance<sign*pair->wall){
+            pair->wallId=o->id;pair->wall=sign*distance;
+        }
+    }
+}
 BOOL validBrace(const Project *p,int j){
     const Beat *b=p->drama.beats+j;
     const Route *r=p->routes+j;
@@ -290,7 +312,8 @@ BOOL validBrace(const Project *p,int j){
        (U32)r->brace.event>PREPARED_PUSH||(U32)r->brace.mirror>1||
        (r->brace.event&&!r->brace.assist)||(r->brace.mirror&&!r->brace.event)||
        b->last-b->first!=BRACE_SECONDS*p->fps||
-       b->from.pose||b->to.pose||!closePose(b->from,b->to))return FALSE;
+       (U32)r->brace.level>3||(r->brace.level&&(!r->brace.event||r->brace.event>OFF_AXIS_HIT))||
+       b->from.pose||b->to.pose)return FALSE;
     Brace pair=braceProfiles(p,i,other,r->brace.assist);
     float diff=pair.height[1]-pair.height[0];
     if(pair.assist&&(diff<-.16f||diff>.16f))return FALSE;
@@ -301,7 +324,10 @@ BOOL validBrace(const Project *p,int j){
            walk->last+1!=walk[1].first||walk->to.pose||
            !closePose(walk->to,k?bracePartner(b->from,&r->brace):b->from))return FALSE;
     }
-    return TRUE;
+    pair.mirror=r->brace.mirror;pair.level=r->brace.level;
+    findSideWall(p,&pair,b->from);
+    if(pair.wallId!=r->brace.wallId||pair.wall!=r->brace.wall)return FALSE;
+    return closePose(b->to,recoveredMark(b->from,&r->brace));
 }
 // Set the starting marks before the change of balance. The same three
 // beats, including both approach paths, are used for the control shot.
@@ -309,8 +335,12 @@ BOOL planBrace(Project *p,int subject,int partnerId,int frame,BOOL assist,WCHAR 
     return planExchange(p,subject,partnerId,frame,assist,STEADY,0,error);
 }
 BOOL planExchange(Project *p,int subject,int partnerId,int frame,BOOL assist,int event,int mirror,WCHAR *error){
+    return planEffort(p,subject,partnerId,frame,assist,event,mirror,0,error);
+}
+BOOL planEffort(Project *p,int subject,int partnerId,int frame,BOOL assist,int event,int mirror,int level,WCHAR *error){
     int n=p->drama.count;
-    if(!actorReady(p,subject)||frame<0||frame>=60*p->fps||n>BEATS-3||
+    if((U32)level>3||(level&&(!assist||event<PARTNER_PUSH||event>OFF_AXIS_HIT))||
+       !actorReady(p,subject)||frame<0||frame>=60*p->fps||n>BEATS-3||
        (n&&p->drama.beats[n-1].last>=frame)||seatAt(p,p->obj[subject].id,frame))
         return fail(error,L"请选择站立演员，在排演末尾给走位和失衡动作留出时间。");
     Pose mark=stagePose(p,p->obj+subject,frame,NULL),other={0};
@@ -328,6 +358,7 @@ BOOL planExchange(Project *p,int subject,int partnerId,int frame,BOOL assist,int
     float diff=pair.height[1]-pair.height[0];
     if(assist&&(diff<-.16f||diff>.16f))return fail(error,L"双手搀扶要求两位演员的身高差不超过 28 厘米。");
     mark.angle=stageHeading(mark.position,other.position,mark.angle);mark.pose=0;
+    pair.level=level;findSideWall(p,&pair,mark);
     Project *trial=allocate(sizeof *trial);*trial=*p;
     BOOL ok=TRUE;
     for(int k=0;k<2&&ok;k++){
@@ -340,7 +371,7 @@ BOOL planExchange(Project *p,int subject,int partnerId,int frame,BOOL assist,int
     }
     int last=frame+BRACE_SECONDS*p->fps;
     if(ok&&last<60*p->fps){
-        trial->drama.beats[n+2]=(Beat){p->obj[subject].id,p->obj[peer].id,STUMBLE,frame,last,mark,mark};
+        trial->drama.beats[n+2]=(Beat){p->obj[subject].id,p->obj[peer].id,STUMBLE,frame,last,mark,recoveredMark(mark,&pair)};
         trial->routes[n+2]=(Route){.brace=pair};
         trial->reactions[n+2]=(Reaction){0};
         trial->drama.count++;

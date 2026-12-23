@@ -66,6 +66,12 @@ static Vec skinEnvelope(const Sleeve *s,const Ring *r,float c,float d,float *str
     float bicep=bell(t-.56f+.05f*bend,.32f)*bend;
     across*=1+cap*(.73f+.25f*outer)+.045f*bicep;
     deep*=1+cap*.77f+(.049f+.082f*d)*bicep;
+    // Distal tension moves the belly toward the shoulder. Preserve the
+    // transverse area while the bulge travels underneath the fabric.
+    float upper=bell(t-.52f+.073f*q->flexor,.42f);
+    float lower=bell(t-1.33f+.044f*q->forearm,.34f);
+    float growth=1+.105f*upper*(d>0?q->flexor:q->extensor)+.048f*lower*q->forearm;
+    deep*=growth;across/=growth;
     float crease=bell(t-1,.34f);
     float inside=clamp(.53f+.52f*d,0,1);
     deep*=1-.26f*bend*crease*inside;

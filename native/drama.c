@@ -236,6 +236,12 @@ BOOL continueShot(const Project *src,Project *dest){
                 else if(src->routes[j].brace.assist)
                     wsprintfW(note,L"脚下一晃，被%s扶住，两人都已站稳。",src->drama.roles[findObject(src,b->target)].name);
                 else lstrcpyW(note,L"脚下一晃，自己跨步站稳了。");
+                const Brace *pair=&src->routes[j].brace;
+                if(pair->level){
+                    const struct Recovery *f=&exchangeAt(pair,3.4f)->balance;
+                    lstrcpynW(note+minI(lstrlenW(note),69),f->release?L"扶墙后收步。":
+                        f->steps?L"转身补步后站稳。":L"双脚原地稳住。",20);
+                }
                 retain(carry,src->drama.roles[findObject(src,b->actor)].name,note);
             }
             if(b->action==TEAM_LIFT&&sawAction(src,o->id,b,listener)){

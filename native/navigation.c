@@ -259,6 +259,9 @@ Pose routePose(const Beat *b,const Route *r,int frame,Object *body){
 // Foot contact probes and the body use the same polyline and turn angles.
 Pose routeSample(const Beat *b,const Route *r,float walk,float time,Object *body){
     Pose a=b->from;
+    // Recovery already rotates and translates the individual body
+    // segments. Commit the new stage mark only on the final frame.
+    if(b->action==STUMBLE&&r->brace.level)return time>=1?b->to:a;
     a.angle=blendAngle(a.angle,b->to.angle,clamp(time*(b->action==FACE_ACTOR?2.f:4.f),0,1));
     if(b->action!=APPROACH&&b->action!=SIT_DOWN&&b->action!=STAND_UP)return a;
     Vec points[VIA_POINTS+2];

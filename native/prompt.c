@@ -159,6 +159,13 @@ BOOL makeRequest(const Project *p,const Observation *s,const WCHAR *model,WCHAR 
                 if(event){
                     append(&data,L",\"interaction\":");
                     quoted(&data,event==PARTNER_PULL?L"pull":event==OFF_AXIS_HIT?L"catch_impact":L"push");
+                    const Brace *pair=&p->routes[i].brace;
+                    if(pair->level){
+                        const struct Recovery *f=&exchangeAt(pair,3.4f)->balance;
+                        append(&data,L",\"effort\":");number(&data,pair->level);
+                        append(&data,L",\"steps\":");number(&data,f->steps);
+                        append(&data,f->release?L",\"wall_support\":true":L",\"wall_support\":false");
+                    }
                     if(oblique(&p->routes[i].brace)){
                         append(&data,L",\"diagonal\":true,\"prepared\":");
                         append(&data,event==PREPARED_PUSH?L"true":L"false");

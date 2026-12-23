@@ -346,7 +346,8 @@ static void timeline(int y){
     if(o&&o->type==ACTOR){
         BOOL partner=FALSE;
         for(int i=0;i<p->count;i++)if(p->obj[i].type==ACTOR&&p->obj[i].id!=o->id)partner=TRUE;
-        int slots=partner?7:5;
+        BOOL exchange=partner&&GetKeyState(VK_CONTROL)<0;
+        int slots=exchange?8:partner?7:5;
         int step=minI(146,(app.w-420-9)/slots),left=app.w-9-slots*step;
         BOOL compact=step<120;
         BOOL floorBox=FALSE,tableBox=FALSE;
@@ -357,9 +358,10 @@ static void timeline(int y){
             if(h==0)floorBox=TRUE;
             if(h>.799f&&h<.801f)tableBox=TRUE;
         }
-        BOOL exchange=partner&&GetKeyState(VK_CONTROL)<0;
         if(exchange){
             BOOL mirror=GetKeyState(VK_SHIFT)<0;
+            const WCHAR *power=app.effort==1?L"轻 T":app.effort==3?L"重 T":L"中 T";
+            button(left+7*step,y+9,step-6,29,power,LOCAL_EFFORT,2);
             button(left,y+9,step-6,29,mirror?L"反侧推肩 U":L"推肩 U",LOCAL_PUSH,1);
             button(left+step,y+9,step-6,29,mirror?L"反侧牵拉 L":L"抓袖拉 L",LOCAL_PULL,1);
             button(left+2*step,y+9,step-6,29,mirror?L"反侧碰撞 I":L"偏撞 I",LOCAL_HIT,1);

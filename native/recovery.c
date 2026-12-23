@@ -93,18 +93,20 @@ static Vec wallReaction(Exchange *x,const Brace *p,Vec capture,float t,float dt)
     f->normal=f->shear=0;
     if(!p->wallId)return vec(0,0,0);
     float sign=p->wall<0?-1.f:1.f;
-    if(!f->wallStart&&t>.49f&&t<.99f&&sign*capture.x>.151f*p->height[0])
+    // Extend the arm only as the other actor lets go of the upper sleeve.
+    float free=p->event==OFF_AXIS_HIT?.635f:.69f;
+    if(!f->wallStart&&t>free&&t<.99f&&sign*capture.x>.151f*p->height[0])
         f->wallStart=t;
     if(!f->wallStart)return vec(0,0,0);
     float age=t-f->wallStart;
     float gap=sign*(p->wall-f->center.x);
     float reach=.174f*p->width[0]+.548f;
-    if(!f->release&&age>.335f&&age<.55f&&gap<reach){
+    if(!f->release&&age>.274f&&age<.55f&&gap<reach){
         f->hand=vec(p->wall,f->center.y+.08f*f->speed.y,1.235f*p->height[0]);
         f->release=t+.56f;
     }
     float leave=f->release?f->release:f->wallStart+.58f;
-    f->reach=smooth(age/.335f)*(1-smooth((t-leave)/.37f));
+    f->reach=smooth(age/.274f)*(1-smooth((t-leave)/.37f));
     if(!f->release){
         f->hand=vec(p->wall,f->center.y+.08f*f->speed.y,1.235f*p->height[0]);
         return vec(0,0,0);

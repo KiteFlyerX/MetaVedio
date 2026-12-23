@@ -132,7 +132,8 @@ static void hand(Rig *r,Vec wrist,float k,float pendulum,float effort,U32 skin,A
     Vec thumb=add(joint,add(mul(down,.026f),mul(inward,.017f*(1-wave)+.006f*open)));
     if(guard->side)thumb=sub(thumb,mul(inward,.019f*open));
     Vec proximal=mixV(base,joint,.74f),thumbJoint=mixV(joint,thumb,.42f);
-    if(h){
+    BOOL wall=patch&&r->action&&r->action->action==STUMBLE&&!r->helping;
+    if(h||wall){
         float follow=clamp((open-.80f)*5,0,1);
         Vec offset=sub(add(wrist,add(mul(down,.049f),mul(inward,.017f-pad))),patch->point);
         proximal=mixV(proximal,add(patch->pads[4][0],offset),follow);
@@ -509,6 +510,35 @@ static ArmPose protectArm(Rig *r,const Rig *stance,Anatomy *body,ArmPose rest,in
     pole=mixV(sub(rest.elbow,socket),pole,clamp(relax+u,0,1));
     return reachWrist(socket,toLocal(r,world(&frame,goal)),pole,rest.angle);
 }
+// The palm and each phalanx use the wall's original material coordinates.
+// Keep the target independent of the rotating chest and scaled neck.
+static ArmPose wallArm(Rig *r,Rig *stance,ArmPose rest,Shoulder *joint,int side,float width,
+                       const struct Recovery *f,ContactPatch *target){
+    float k=(float)side,u=f->reach;
+    Vec plane=f->hand;plane.z/=r->route->brace.height[0];
+    *target=(ContactPatch){plane,vec(-k,0,0),vec(0,0,1)};
+    static const float tips[]={.071f,.078f,.073f,.061f};
+    for(int i=0;i<5;i++)for(int j=0;j<3;j++){
+        float w=j*.5f;
+        float spread=i==4?.024f+.041f*w:(.027f-.018f*i)*(1+.26f*w);
+        float up=i==4?-.021f+.056f*w:.017f+tips[i]*w;
+        float depth=(i==4?.014f:.010f)-.002f*clamp(f->normal/110,0,1);
+        target->pads[i][j]=add(plane,vec(-k*depth,spread,up));
+    }
+    joint->activation=clamp(joint->activation+.48f*u+.002f*f->normal,0,1);
+    joint->socket.z+=.036f*u;
+    joint->socket.x+=k*.028f*u;
+    Vec socket=add(vec(.174f*k*width,-.002f,1.394f),joint->socket);
+    Vec wrist=add(plane,vec(-k*.017f,0,-.049f));
+    Vec goal=toLocal(r,world(stance,wrist));
+    Vec span=sub(goal,socket);
+    Vec glide=mul(unit(span),u*clamp(root(dot(span,span))-.563f,0,.037f));
+    socket=add(socket,glide);joint->socket=add(joint->socket,glide);
+    goal=mixV(rest.wrist,goal,u);
+    goal.z+=.065f*4*u*(1-u);
+    Vec pole=mixV(sub(rest.elbow,socket),vec(k*.14f,-.22f,-.38f),u);
+    return reachWrist(socket,goal,pole,rest.angle+(.97f-rest.angle)*u);
+}
 static ArmPose braceArm(Rig *r,Rig *stance,Anatomy *body,ArmPose rest,int side,float width,ContactPatch *target){
     const BraceState *q=&r->brace;
     Shoulder *joint=body->shoulder+(side>0);
@@ -525,6 +555,8 @@ static ArmPose braceArm(Rig *r,Rig *stance,Anatomy *body,ArmPose rest,int side,f
             joint->palm=cloth->palm;
             joint->shear=cloth->shear;
             joint->station=clamp(.137f-cloth->slip,.043f,.183f);
+            if(x->balance.reach>0&&side*r->route->brace.wall>0)
+                return wallArm(r,stance,rest,joint,side,width,&x->balance,target);
         }
         return rest;
     }
@@ -554,7 +586,7 @@ static ArmPose braceArm(Rig *r,Rig *stance,Anatomy *body,ArmPose rest,int side,f
         target->pads[i][j]=toLocal(r,world(&base,p.pads[i][j]));
     float gap=table||(!rear&&directed(&r->route->brace))?0:clamp((rear?.137f:.158f)-q->travel+q->back,0,.14f);
     Vec wrist=add(hit,sub(mul(out,.017f+gap-cloth->palm*u),mul(up,.049f)));
-    if(x&&oblique(&r->route->brace)){
+    if(x&&(oblique(&r->route->brace)||r->route->brace.level)){
         Vec span=sub(wrist,socket);
         Vec glide=mul(unit(span),u*clamp(root(dot(span,span))-.562f,0,.037f));
         joint->socket=add(joint->socket,glide);
@@ -624,6 +656,10 @@ static ArmPose solveArm(const Rig *r,Anatomy *body,const BodyMotion *motion,
         q->activation=clamp(q->activation+.72f*effort,0,1);
         q->socket.z+=.014f*effort;
         q->compression=clamp(q->compression+.23f*(tone[1].front+tone[1].back),0,1);
+        if(r->route&&r->route->brace.level){
+            q->flexor=tone[0].front;q->extensor=tone[0].back;
+            q->forearm=tone[1].front+tone[1].back;
+        }
     }
     Vec socket=add(vec(side*.174f*width,-.002f,1.394f),q->socket);
     Vec humerus=vec(side*(.042f+.052f*gesture+.131f*flare)*width,.312f*sine(arm)-.036f,-.312f*cosine(arm));
@@ -1018,17 +1054,27 @@ static void articulate(Rig *r,const Object *o,Pose pose,int frame,int fps,StudyP
         Vec shoulder=add(vec(k*.174f*width,-.002f,1.394f),joint->socket);
         ContactPatch *patch=((table&&side<0)||r->helping)&&r->brace.reach>0?contacts+(side>0):NULL;
         BOOL support=r->load.protect.side&&contacts[side>0].out.z!=0;
+        BOOL wall=brace&&!skid&&!r->helping&&r->route->brace.wall*side>0&&contacts[side>0].out.x!=0;
+        if(wall){
+            stance.brace.reach=exchangeAt(&r->route->brace,r->brace.time)->balance.reach;
+            stance.brace.indent=0;
+        }
         if(support)patch=contacts+(side>0);
         if(study){
             ArmJoints *a=&study->arm[side>0];
             a->shoulder=world(r,shoulder);a->elbow=world(r,elbow);a->wrist=world(r,wrist);
             if(brace&&!r->helping&&!patch)study->patch[side>0]=sleevePatch(r,shoulder,elbow,wrist,k,joint);
-            if(support)hand(&stance,toLocal(&stance,a->wrist),k,arm,motion.effort,skin,a,patch,study->patch+(side>0));
+            if(wall){
+                ContactPatch palm;
+                hand(&stance,toLocal(&stance,a->wrist),k,arm,motion.effort,skin,a,contacts+(side>0),&palm);
+                a->palm=palm.point;
+            }else if(support)hand(&stance,toLocal(&stance,a->wrist),k,arm,motion.effort,skin,a,patch,study->patch+(side>0));
             else hand(r,wrist,k,arm,motion.effort,skin,a,patch,study->patch+(side>0));
             continue;
         }
         dressArm(r,shoulder,elbow,wrist,k,joint,coat,trim);
-        if(!patch&&liftingHand(&r->load,side))
+        if(wall)hand(&stance,toLocal(&stance,world(r,wrist)),k,arm,motion.effort,skin,NULL,contacts+(side>0),NULL);
+        else if(!patch&&liftingHand(&r->load,side))
             loadHand(&stance,side,toLocal(&stance,world(r,wrist)),toLocal(&stance,world(r,elbow)),0,skin);
         else if(support){
             Vec palm=world(r,wrist);

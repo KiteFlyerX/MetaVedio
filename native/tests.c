@@ -367,6 +367,78 @@ static int checkSkid(int fps,float yaw,BOOL assist,BOOL wet,float range,int h0,i
     CHECK(!planSkid(&copy,0,0,0,0,FALSE,NULL)&&before==digest(&copy,sizeof copy));
     return 0;
 }
+static int checkEffort(int event,int level,int mirror,int fps,int wall,int h0,int h1){
+    static StudyPose pose[2];
+    setup(&p,0);p.fps=fps;
+    float yaw=fps==24?0.f:fps==25?-36.f:112.f;
+    insertObject(&p,ACTOR,vec(0,0,0));
+    insertObject(&p,ACTOR,turn(vec(0,1.4f,0),yaw));
+    for(int k=0;k<2;k++){
+        p.obj[k].base.angle=yaw+180*k;
+        p.obj[k].appearance=k;p.profiles[k].shape.height=k?h1:h0;
+    }
+    if(wall){
+        int k=insertObject(&p,BOX,turn(vec(mirror?-.75f:.75f,0,0),yaw));
+        p.obj[k].size=vec(.12f,3.f,2.20f);p.obj[k].base.angle=yaw;
+    }
+    WCHAR msg[180]={0};
+    if(!planEffort(&p,0,0,0,TRUE,event,mirror,level,msg)){logLine(msg);return 1;}
+    const Beat *b=p.drama.beats+2;
+    const Brace *pair=&p.routes[2].brace;
+    CHECK(validProject(&p)&&!!pair->wallId==!!wall);
+    Vec planted[2]={0};int held[2]={0},hits=0;
+    float palm=0,sleeve=0;
+    for(int f=b->first;f<=b->last;f++){
+        Pose marks[2];
+        for(int k=0;k<2;k++){
+            Object o;
+            marks[k]=stagePose(&p,p.obj+k,f,&o);
+            Rig r={.cs=1,.shape=&p.profiles[k].shape};
+            actorCues(&r,&p,k,&o,marks[k],f);
+            capturePose(&r,&o,marks[k],f,fps,pose+k);
+        }
+        const Exchange *x=exchangeAt(pair,(float)(f-b->first)/fps-.60f);
+        const struct Recovery *v=&x->balance;
+        if(v->normal>0){
+            hits++;
+            Vec error=sub(pose->arm[!mirror].palm,v->hand);
+            if(dot(error,error)>palm)palm=dot(error,error);
+        }
+        for(int j=0;j<2;j++){
+            const LegPose *leg=pose->motion.leg+j;
+            Vec foot=add(marks[0].position,turn(leg->sole,marks[0].angle));
+            if(held[j]&&leg->flight==0)CHECK(nearPoint(foot,planted[j],.0002f));
+            planted[j]=foot;held[j]=leg->flight==0;
+            Vec thigh=sub(leg->hip,leg->knee),calf=sub(leg->knee,leg->ankle);
+            thigh.z/=pose->height;calf.z/=pose->height;
+            CHECK(dot(thigh,thigh)>.4545f*.4545f&&dot(thigh,thigh)<.4555f*.4555f);
+            CHECK(dot(calf,calf)>.4545f*.4545f&&dot(calf,calf)<.4555f*.4555f);
+            if(x->state.normal){
+                Vec a=add(marks[0].position,turn(pose[0].patch[j].point,marks[0].angle));
+                Vec d=add(marks[1].position,turn(pose[1].patch[1-j].point,marks[1].angle));
+                Vec err=sub(a,d);
+                if(dot(err,err)>sleeve){
+                    sleeve=dot(err,err);
+                    if(sleeve>.00000025f){
+                        wsprintfW(msg,L"Reach at frame %d arm %d t %d ms wrist delta %d %d %d mm\r\n",
+                            f,j,(int)(x->state.time*1000),(int)(1000*err.x),(int)(1000*err.y),(int)(1000*err.z));
+                        logLine(msg);
+                    }
+                }
+            }
+        }
+    }
+    wsprintfW(msg,L"Effort %d level %d side %d fps %d wall frames %d palm %d um sleeve %d um\r\n",
+        event,level,mirror,fps,hits,(int)(1.e6f*root(palm)),(int)(1.e6f*root(sleeve)));
+    logLine(msg);
+    CHECK(root(palm)<.0005f&&root(sleeve)<.0005f);
+    if(wall&&level==3&&event==OFF_AXIS_HIT)CHECK(hits>3);
+    CHECK(continueShot(&p,&copy));
+    CHECK(nearPoint(copy.obj->base.position,b->to.position,.0001f)&&copy.obj->base.angle==b->to.angle);
+    copy=p;copy.routes[2].brace.level=4;CHECK(!validProject(&copy));
+    if(wall){copy=p;copy.obj[2].base.position.x+=.28f;CHECK(!validProject(&copy));}
+    return 0;
+}
 static int checkBrace(int fps,float yaw,int h0,int h1,BOOL assist,BOOL slick,int event,int mirror){
     static StudyPose pose[2];
     setup(&p,0);p.fps=fps;
@@ -1678,6 +1750,12 @@ int tests(void){
     CHECK(dynamicsTests());
     logLine(L"Spatial momentum, delayed antagonists, preparation, grounded recovery and finger force limits PASS\r\n");
     CHECK(braceDynamicsTests());
+    for(int event=PARTNER_PUSH;event<=OFF_AXIS_HIT;event++){
+        for(int level=1;level<=3;level++)CHECK(checkEffort(event,level,0,24,0,180,170)==0);
+        CHECK(checkEffort(event,3,1,24,1,180,170)==0);
+        CHECK(checkEffort(event,3,0,25,1,182,156)==0);
+        CHECK(checkEffort(event,3,1,30,1,165,193)==0);
+    }
     for(int event=PARTNER_PUSH;event<=PREPARED_PUSH;event++){
         CHECK(checkBrace(24,0,180,170,TRUE,FALSE,event,0)==0);
         CHECK(checkBrace(30,112,165,193,TRUE,FALSE,event,1)==0);

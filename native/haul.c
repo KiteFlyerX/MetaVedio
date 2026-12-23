@@ -212,6 +212,10 @@ BOOL braceClear(const Project *p,int j){
         if(dot(delta,delta)>.000001f||prior.angle!=walk->from.angle||
            !teamPassage(p,walk,p->routes+j-2+k,actor,0,0,walk->from,walk->to.position,1))return FALSE;
         Pose start=walk->to;
+        if(!k&&p->routes[j].brace.level){
+            const Brace *pair=&p->routes[j].brace;
+            if(!teamPassage(p,b,NULL,actor,pair->wallId,b->target,start,b->to.position,8))return FALSE;
+        }
         Vec forward=turn(vec(0,1,0),start.angle);
         Vec end=add(start.position,mul(forward,k?.59f:.55f));
         if(k||p->routes[j].brace.event)start.position=sub(start.position,mul(forward,.32f));
