@@ -20,11 +20,17 @@ typedef struct {
     Vec normal,drag;
     float radius,force,depth,rate,fascia,skin;
 } Cushion;
+// Positive bend closes the joint. Order is knee, elbow, then side.
+// Each musculotendon pair stores flexor first, extensor second.
+typedef struct {
+    float bend,activation[2],force[2],shortening[2],moment;
+} JointDrive;
 typedef struct {
     Vec pos[D_COUNT];
     Axes torso,shoe[2],head;
     Cushion pad[D_COUNT];
     FibreField field;
+    JointDrive joint[2][2];
     float guard,normal,travel,energy,speed;
     int contacts,blocks,strategy,phase;
     Pose stand;

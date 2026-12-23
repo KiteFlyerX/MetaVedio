@@ -444,11 +444,88 @@ static void driveRise(Body *b,const DropScene *s,const DropSample *f){
         }
     }
 }
+// Invert the chord of two unit segments. Reduce the half-angle to
+// [0,pi/4] before evaluating atan, including near full extension.
+static float bendAngle(Vec a,Vec b){
+    float c=clamp(dot(a,b),-1,1),x=c<0?-c:c;
+    float t=root((1-x)/(1+x));
+    float v=2*t*(PI*.25f+(.2447f+.0663f*t)*(1-t));
+    return c<0?PI-v:v;
+}
+// The three gradients form an internal couple. They sum to zero and
+// do no work on a common rigid rotation of either side of the hinge.
+static void contract(JointDrive *m,Node *p,Node *joint,Node *q,int arm,
+                     float goal,float support,float effort,float gain,float width){
+    Vec proximal=sub(joint->p,p->p),distal=sub(q->p,joint->p);
+    float h=length(proximal),l=length(distal);
+    if(h<.01f||l<.01f)return;
+    Vec a=mul(proximal,1/h),b=mul(distal,1/l);
+    Vec axis=cross(a,b);
+    axis=mul(axis,1/clamp(length(axis),.035f,1));
+    Vec ga=mul(cross(axis,a),1/h),gc=mul(cross(axis,b),1/l);
+    Vec gb=mul(add(ga,gc),-1);
+    float rate=dot(ga,p->v)+dot(gb,joint->v)+dot(gc,q->v);
+    float bend=bendAngle(a,b);
+    m->bend=bend;
+    float limit=arm?2.51f:2.39f;
+    float request=clamp(1.45f*(clamp(goal,.06f,limit)-bend)-.052f*rate,-1,1);
+    float brace=.036f+.21f*effort+.29f*support;
+    float torque=0;
+    for(int i=0;i<2;i++){
+        float sign=i?-1.f:1.f;
+        float excitation=clamp(brace+clamp(sign*request,0,1)*.69f+(i?.19f*support:0),0,1);
+        float *active=m->activation+i;
+        *active+=(excitation-*active)*DT/(DT+(excitation>*active?.026f:.075f));
+        // Tendon wrapping around the condyles changes both the moment
+        // arm and the path length (its integral over joint excursion).
+        float r=(arm?(i?.022f:.032f):(i?.041f:.028f))*width;
+        float lever=sign*r*(1+.24f*sine(bend));
+        float excursion=sign*r*(bend-.82f+.24f*(cosine(.82f)-cosine(bend)));
+        float optimal=h*(arm?.52f:.61f);
+        float strain=-excursion/optimal;
+        float velocity=lever*rate/optimal;
+        float load=*active*clamp(1-3.6f*strain*strain,.15f,1)*clamp(1-.16f*velocity,.19f,1.42f);
+        float passive=clamp(strain-.12f,0,.4f);
+        float capacity=(arm?470.f:980.f)*width*width;
+        float target=capacity*(load+3*passive*passive);
+        m->force[i]+=(target-m->force[i])*DT/(DT+.019f);
+        // Tendon extension also shortens an isometrically loaded belly.
+        float shorten=clamp(excursion/optimal+.063f*m->force[i]/capacity,-.12f,.22f);
+        m->shortening[i]+=(shorten-m->shortening[i])*DT/(DT+.032f);
+        torque+=lever*m->force[i];
+    }
+    float excess=clamp(bend-limit,0,.6f);
+    float stop=excess*(arm?60.f:120.f)+clamp(rate,0,12)*excess*3;
+    m->moment=gain*(torque-stop);
+    if(!gain)return;
+    float impulse=m->moment*DT;
+    p->v=add(p->v,mul(ga,impulse*p->inv));
+    joint->v=add(joint->v,mul(gb,impulse*joint->inv));
+    q->v=add(q->v,mul(gc,impulse*q->inv));
+}
+static void muscleStep(Body *b,const DropScene *s,DropSample *f,BOOL rising){
+    for(int arm=0;arm<2;arm++)for(int k=0;k<2;k++){
+        int a=(arm?D_SHOULDER:D_HIP)+k,c=(arm?D_WRIST:D_ANKLE)+k;
+        int j=(arm?D_ELBOW:D_KNEE)+k,end=(arm?D_HAND:D_TOE)+k;
+        float force=f->pad[c].force+f->pad[end].force+.45f*f->pad[j].force;
+        float support=force/(force+(arm?93.f:235.f));
+        float goal=(arm?.42f:.27f)+f->guard*(arm?.72f:.64f);
+        // Preserve the ballistic controller and its recorded landing
+        // mark. On purchase, the pair can do work against the support.
+        if(rising){
+            Vec *g=b->rise.goal;
+            goal=bendAngle(unit(sub(g[j],g[a])),unit(sub(g[c],g[j])));
+        }
+        contract(&f->joint[arm][k],b->node+a,b->node+j,b->node+c,arm,goal,
+            support,f->guard,rising?b->rise.drive*.55f:0,s->width);
+    }
+}
 static void step(Body *b,const DropScene *s,DropSample *f,int tick){
     const int start=DROP_HZ/4;
     Node *p=b->node;
     if(tick<=start){
         for(int i=0;i<D_COUNT;i++)p[i].old=p[i].p;
+        muscleStep(b,s,f,FALSE);
         finish(b,s,f);
         // Before the disturbance both planted feet support the weight.
         for(int i=0;i<D_COUNT;i++)f->normal+=9.81f/p[i].inv;
@@ -475,6 +552,7 @@ static void step(Body *b,const DropScene *s,DropSample *f,int tick){
     f->guard+=shield*(1-f->guard);
     if(!active)reflex(b,&f->torso,f->guard);
     else driveRise(b,s,f);
+    muscleStep(b,s,f,active);
     for(int i=0;i<D_COUNT;i++){
         Node *n=p+i;
         n->transmitted=vec(0,0,0);n->onBox=0;
@@ -523,7 +601,37 @@ const DropSample *dropAt(const DropScene *s,int tick){
     return samples+tick;
 }
 
+static BOOL contractionTests(void){
+    for(int arm=0;arm<2;arm++)for(int side=0;side<2;side++){
+        Node p[3]={0};
+        p[0].p=vec(-.03f,.08f,.41f);p[0].inv=.15f;
+        p[1].p=vec(.01f,0,.09f);p[1].inv=.45f;
+        p[2].p=vec(.07f,.18f,-.11f);p[2].inv=1;
+        JointDrive m={0};
+        float onset=0;
+        for(int i=0;i<70;i++){
+            for(int j=0;j<3;j++)p[j].v=vec(0,0,0);
+            contract(&m,p,p+1,p+2,arm,side?0.f:2.f,0,0,1,1);
+            if(!i)onset=m.force[side];
+        }
+        Vec net={0},spin={0};
+        for(int i=0;i<3;i++){
+            Vec impulse=mul(p[i].v,1/p[i].inv);
+            net=add(net,impulse);spin=add(spin,cross(p[i].p,impulse));
+        }
+        if(!(onset>0&&m.force[side]>10*onset&&m.force[side]>220&&m.force[1-side]<70&&m.moment*(side?-1:1)>3&&
+             length(net)<.00001f&&length(spin)<.00001f))return FALSE;
+        float load=m.force[side];
+        for(int i=0;i<100;i++){
+            for(int j=0;j<3;j++)p[j].v=vec(0,0,0);
+            contract(&m,p,p+1,p+2,arm,m.bend,0,0,0,1);
+        }
+        if(m.force[side]>.21f*load)return FALSE;
+    }
+    return TRUE;
+}
 BOOL dropTests(void){
+    if(!contractionTests())return FALSE;
     static DropScene s;
     s=(DropScene){.height=1,.width=1,.friction=.67f,.cue={0,3}};
     Plane hit;
@@ -609,7 +717,7 @@ BOOL riseTests(void){
     BOOL ok=TRUE;
     const int end=DROP_HZ*(DROP_SECONDS+RISE_SECONDS);
     int paths[RISE_WAIT+1]={0},passed=0;
-    float worst=0,error=0,highest=0;
+    float worst=0,error=0,highest=0,peak[2]={0};
     for(int i=0;i<37;i++){
         int d=i%4,build=(i/4)%3;
         s=(DropScene){.height=1.07f-.08f*build,.width=.85f+.14f*build,.friction=.72f,.cue={d,1+i/12,1}};
@@ -626,6 +734,11 @@ BOOL riseTests(void){
             if(f->phase<phase||!(f->speed<12&&f->energy<2200))ok=FALSE;
             if(f->speed>highest)highest=f->speed;
             phase=f->phase;
+            for(int arm=0;arm<2;arm++)for(int k=0;k<2;k++){
+                float v=f->joint[arm][k].moment;
+                if(!(v>-100&&v<100))ok=FALSE;
+                if(v*v>peak[arm]*peak[arm])peak[arm]=v;
+            }
             if(f->pad[D_HAND].force+f->pad[D_HAND+1].force+f->pad[D_WRIST].force+f->pad[D_WRIST+1].force>5)loaded++;
             for(int k=0;k<D_COUNT;k++){
                 float z=f->pos[k].z-f->pad[k].radius+prev->pad[k].skin;
@@ -654,5 +767,7 @@ BOOL riseTests(void){
     wsprintfW(msg,L"Rise %d/37 prone %d supine %d braced %d peak/end %d/%d mm/s max support error %d permille\r\n",
         passed,paths[RISE_PRONE],paths[RISE_SEATED],paths[RISE_BRACED],(int)(highest*1000),(int)(worst*1000),(int)(error*1000));
     logLine(msg);
-    return ok&&paths[RISE_PRONE]&&paths[RISE_SEATED]&&paths[RISE_BRACED];
+    wsprintfW(msg,L"Internal couples: knee/elbow peak %d/%d mNm\r\n",(int)(peak[0]*1000),(int)(peak[1]*1000));
+    logLine(msg);
+    return ok&&peak[0]*peak[0]>1&&peak[1]*peak[1]>1&&paths[RISE_PRONE]&&paths[RISE_SEATED]&&paths[RISE_BRACED];
 }
