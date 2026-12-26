@@ -111,8 +111,10 @@ typedef struct {
     const struct Fabric *outfit; // shared by garment rendering and contact probes
     const DropMap *drop;
     const Axes *basis; // segment rotation before the actor's stage heading
+    const struct Spine *spine;
     BOOL envelope;
 } Rig;
+Vec spineSurface(const struct Spine *spine,Vec p,Vec *normal);
 Features headFeatures(const Rig *r);
 void prepareHead(Rig *r,int longHair,FacialFrame *frame);
 void placeGlobes(Rig *head,int longHair,float opening,int sides);
@@ -154,6 +156,7 @@ static inline float sunTerm(Rig *r,Vec n){
     return dot(n,r->light)+n.z*.13f;
 }
 static inline Vertex sample(Rig *r,Vec p,Vec n,float u,float v){
+    if(r->spine)p=spineSurface(r->spine,p,&n);
     if(r->nodCos)n=headRotation(r,n);
     Vec norm=normalOf(r,n);
     Vec point=world(r,p);

@@ -5,8 +5,18 @@
 #include "shoulder.h"
 // Film coordinates relative to the actor's moving root, in metres.
 typedef struct { Vec shoulder,elbow,wrist,palm; } ArmJoints;
+enum { VERTEBRAE=24 };
+static inline float vertebraHeight(int i){
+    return .001f*(i<5?974+31*i:i<17?1129+26*(i-5):1441+21*(i-17));
+}
+typedef struct {Vec center;Axes axes;} Vertebra;
+typedef struct Spine {Vertebra joint[VERTEBRAE];} Spine;
+void poseSpine(Spine *spine,const BodyMotion *motion,const Rig *trunk,float turn,float neck);
+BOOL spineTests(void);
 typedef struct {
     BodyMotion motion;
+    Spine spine;
+    Axes pelvis;
     FibreField field;
     BOOL hasField;
     ArmJoints arm[2];

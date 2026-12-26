@@ -1885,7 +1885,7 @@ static int checkAnatomy(void){
     o->walk=1;o->count=2;
     o->keys[0]=(Key){0,0,o->base};o->keys[1]=(Key){72,0,o->base};
     o->keys[1].pose.position.y+=3;
-    static const int links[]={ARM_BONES,ARM_MUSCLE,LEG_BONES,LEG_MUSCLE};
+    static const int links[]={ARM_BONES,ARM_MUSCLE,LEG_BONES,LEG_MUSCLE,SPINE,PELVIS};
     for(int j=0;j<COUNT(links);j++){
         view=(Inspection){PART_BIT(links[j]),links[j],0,-72,0,1,TRUE};
         inspectBody(&s,&p,i,15,view,256,320);
@@ -1909,6 +1909,7 @@ static int checkAnatomy(void){
 int tests(void){
     if(argument(L"--stride-check")){
         CHECK(motionTestCases());
+        CHECK(spineTests());
         CHECK(fibreTests());
         CHECK(softTests());
         CHECK(solidTests());
@@ -1956,6 +1957,7 @@ int tests(void){
     CHECK(!checkFall(24,0,180,2,FALSE));
     if(argument(L"--fall-preview"))return fallFilm(&s,TRUE)?0:1;
     CHECK(motionTestCases());
+    CHECK(spineTests());
     CHECK(contactGeometryTests());
     CHECK(!checkCrossing(24,0,.46f));
     CHECK(!checkCrossing(25,37,.49f));

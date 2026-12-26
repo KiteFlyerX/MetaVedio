@@ -95,6 +95,119 @@ void assemble(Rig *rig,const Anatomy *a){
     if(organRig(&part,rig,a,DENTAL))oralStudy(&part,a);
     for(int i=CHEEK_FAT;i<=FACE_SKIN;i++)if(organRig(&part,rig,a,i))studySurface(&part,a,i);
 }
+static float transition(float t){
+    t=clamp(t,0,1);
+    return t*t*(3-2*t);
+}
+static Axes hipFrame(Vec a,Vec b){
+    Vec x=unit(sub(b,a)),y=unit(vec(-x.y,x.x,0));
+    return (Axes){x,y,cross(x,y)};
+}
+// The chest is already rotated by the rigid rig. Express the pelvic
+// frame inside it so that the lumbar end tracks both actual hip joints.
+static Vec inChest(const Rig *r,Vec v,float yaw){
+    v=turn(v,-yaw/DEG);
+    if(r->lean)v=vec(v.x,(v.y-r->lean*v.z)*r->leanScale,(v.z+r->lean*v.y)*r->leanScale);
+    if(r->nodCos)v=vec(v.x*r->tiltCos-v.z*r->tiltSin,v.y,v.z*r->tiltCos+v.x*r->tiltSin);
+    return v;
+}
+void poseSpine(Spine *spine,const BodyMotion *m,const Rig *r,float yaw,float neck){
+    Axes hips=hipFrame(m->leg[0].hip,m->leg[1].hip);
+    Vec right=inChest(r,hips.right,yaw),up=inChest(r,hips.up,yaw);
+    const Vec x={1,0,0},z={0,0,1};
+    // Integrate segment tangents from L5 to the rib cage, then from T1
+    // to the atlas. Distribute the residual over each chain so the arm
+    // sockets and head pivot stay on the existing IK targets.
+    enum { SHOULDER=14, CERVICAL=17, ATLAS=VERTEBRAE-1 };
+    for(int i=0;i<VERTEBRAE;i++){
+        Vertebra *v=spine->joint+i;
+        float h=vertebraHeight(i);
+        float t=transition((h-vertebraHeight(0))/(vertebraHeight(SHOULDER)-vertebraHeight(0)));
+        float c=transition((h-vertebraHeight(CERVICAL))/(vertebraHeight(ATLAS)-vertebraHeight(CERVICAL)));
+        Vec across=mixV(right,x,t),axis=mixV(up,z,t);
+        if(c>0){
+            float turnHead=clamp(neck,-.9f,.9f)*c;
+            across=vec(cosine(turnHead),sine(turnHead),0);
+            axis=mixV(z,inChest(r,z,0),c);
+        }
+        v->axes.up=unit(axis);
+        v->axes.front=unit(cross(v->axes.up,across));
+        v->axes.right=cross(v->axes.front,v->axes.up);
+        if(!i)v->center=add(vec(0,0,.975f),mul(v->axes.up,h-.975f));
+        else v->center=add(v[-1].center,mul(add(v[-1].axes.up,v->axes.up),.5f*(h-vertebraHeight(i-1))));
+    }
+    Vec error=sub(spine->joint[SHOULDER].center,vec(0,0,vertebraHeight(SHOULDER)));
+    Vec top=sub(sub(spine->joint[ATLAS].center,vec(0,0,vertebraHeight(ATLAS))),error);
+    for(int i=0;i<VERTEBRAE;i++){
+        float t=transition((float)i/SHOULDER);
+        float c=transition((float)(i-CERVICAL)/(ATLAS-CERVICAL));
+        Vertebra *v=spine->joint+i;
+        v->center=sub(v->center,add(mul(error,t),mul(top,c)));
+    }
+}
+static Vec sectionPoint(const Vertebra *v,Vec p){
+    return add(v->center,add(mul(v->axes.right,p.x),mul(v->axes.front,p.y)));
+}
+Vec spineSurface(const Spine *spine,Vec p,Vec *normal){
+    if(p.z<=vertebraHeight(0)||p.z>=vertebraHeight(VERTEBRAE-1)){
+        int i=p.z<=vertebraHeight(0)?0:VERTEBRAE-1;
+        const Vertebra *v=spine->joint+i;
+        *normal=rotateAxes(&v->axes,*normal);
+        return add(sectionPoint(v,p),mul(v->axes.up,p.z-vertebraHeight(i)));
+    }
+    int i=p.z<1.129f?(int)((p.z-.974f)/.031f):p.z<1.441f?
+        5+(int)((p.z-1.129f)/.026f):17+(int)((p.z-1.441f)/.021f);
+    i=minI(i,VERTEBRAE-2);
+    float h=vertebraHeight(i),inv=1/(vertebraHeight(i+1)-h);
+    float t=clamp((p.z-h)*inv,0,1);
+    const Vertebra *a=spine->joint+i,*b=a+1;
+    Vec left=sectionPoint(a,p),right=sectionPoint(b,p);
+    // Cofactor of the deformation gradient, including axial shear.
+    Vec x=mixV(a->axes.right,b->axes.right,t),y=mixV(a->axes.front,b->axes.front,t);
+    Vec z=mul(sub(right,left),inv),n=*normal;
+    *normal=add(add(mul(cross(y,z),n.x),mul(cross(z,x),n.y)),mul(cross(x,y),n.z));
+    return mixV(left,right,t);
+}
+BOOL spineTests(void){
+    static Spine spine;
+    BodyMotion m={0};
+    Rig r={.scale={1,1,1},.cs=1};
+    m.leg[0].hip=vec(-.084f,0,.975f);m.leg[1].hip=vec(.084f,0,.975f);
+    poseSpine(&spine,&m,&r,0,0);
+    for(int i=0;i<VERTEBRAE;i++){
+        Vec p=vec(.10f,.06f,vertebraHeight(i)),n=vec(1,0,0);
+        Vec d=sub(spineSurface(&spine,p,&n),p);
+        if(!(dot(d,d)<1.e-10f&&n.x>.999f))return FALSE;
+    }
+    r.lean=.28f;r.leanScale=1/root(1+r.lean*r.lean);
+    r.cs=cosine(.23f);r.sn=sine(.23f);
+    r.pivot=vec(0,0,.975f);r.nodCos=1;r.tiltCos=cosine(.08f);r.tiltSin=sine(.08f);
+    m.leg[0].hip=vec(-.084f,.011f,.979f);m.leg[1].hip=vec(.084f,-.011f,.971f);
+    poseSpine(&spine,&m,&r,.23f,-.36f);
+    Vec n={1,0,0},left=spineSurface(&spine,vec(-.084f,0,.974f),&n);
+    Vec right=spineSurface(&spine,vec(.084f,0,.974f),&n);
+    Vec pelvis=unit(sub(world(&r,right),world(&r,left)));
+    if(dot(pelvis,unit(sub(m.leg[1].hip,m.leg[0].hip)))<.9999f)return FALSE;
+    Vec socket=vec(.174f,0,1.394f),d=sub(spineSurface(&spine,socket,&n),socket);
+    if(dot(d,d)>1.e-10f)return FALSE;
+    float peak=0;
+    for(int i=0;i<VERTEBRAE-1;i++){
+        const Vertebra *v=spine.joint+i;
+        Vec offset=sub(v->center,vec(0,0,vertebraHeight(i)));
+        if(dot(offset,offset)>peak)peak=dot(offset,offset);
+        if(dot(v->axes.up,v[1].axes.up)<.98f||dot(v->axes.right,v[1].axes.right)<.97f)return FALSE;
+        for(int side=-1;side<=1;side+=2){
+            Vec p=vec(.11f*side,.086f,vertebraHeight(i)+.008f),normal=vec(0,1,0);
+            Vec a=spineSurface(&spine,p,&normal),b=spineSurface(&spine,add(p,vec(0,0,.005f)),&n);
+            float error=dot(unit(normal),unit(sub(b,a)));
+            if(!(error*error<.00001f))return FALSE;
+        }
+    }
+    WCHAR msg[144];
+    wsprintfW(msg,L"Spine: 24 levels, hip alignment, fixed sockets, normal check, peak bend %d um\r\n",(int)(root(peak)*1.e6f));
+    logLine(msg);
+    return peak>.000001f&&peak<.0016f;
+}
 static BOOL limb(int id){
     return id==ARM_BONES||id==ARM_MUSCLE||id==LEG_BONES||id==LEG_MUSCLE;
 }
@@ -105,14 +218,16 @@ static Rig *carrier(StudyPose *follow,int id){
 // before rotation would swing the isolated heart around the pelvis.
 Vec posedLayer(Rig *layer,StudyPose *follow,int id,float explode){
     if(!limb(id))*layer=*carrier(follow,id);
+    if(!follow->trunk.drop&&!limb(id)&&id!=PELVIS&&carrier(follow,id)==&follow->trunk)
+        layer->spine=&follow->spine;
     if(id==PELVIS&&!follow->trunk.drop){
         // Anchor the acetabula on the femoral heads. The pelvis twists
         // opposite the shoulders, even when the chest pitches forward.
         Vec a=follow->motion.leg[0].hip,b=follow->motion.leg[1].hip;
-        Vec across=unit(sub(b,a));
-        layer->cs=across.x;layer->sn=across.y;
-        layer->lean=0;
-        layer->origin=sub(mixV(a,b,.5f),vec(0,0,.916f*follow->height));
+        follow->pelvis=hipFrame(a,b);
+        layer->basis=&follow->pelvis;
+        layer->cs=1;layer->sn=layer->lean=layer->nodCos=0;
+        layer->origin=sub(mixV(a,b,.5f),mul(follow->pelvis.up,.916f*follow->height));
     }
     Vec offset=mul(parts[id].offset,explode);
     offset=vec(offset.x*layer->scale.x,offset.y*layer->scale.y,offset.z*layer->scale.z);

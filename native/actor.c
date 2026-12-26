@@ -913,11 +913,16 @@ static void tailor(Rig *r,int longHair,float width,U32 coat,U32 trim,U32 pants,i
     if(r->outfit){
         panel=allocate(sizeof *panel);
         *panel=r->outfit[JACKET_PANEL];
+        // The lumbar field already removes the chest lean at the hem.
+        // Test trouser clearance in the unbent pelvic frame.
+        panel->lean=0;
+        const Vertebra *base=r->spine->joint;
         for(int j=0;j<2;j++){
             const LegPose *leg=motion->leg+j;
-            panel->hip[j]=toLocal(r,world(stance,leg->hip));
+            Vec hip=toLocal(r,world(stance,leg->hip));
             Vec knee=toLocal(r,world(stance,leg->knee));
-            panel->thigh[j]=unit(sub(knee,panel->hip[j]));
+            panel->hip[j]=add(vec(0,0,vertebraHeight(0)),projectAxes(&base->axes,sub(hip,base->center)));
+            panel->thigh[j]=projectAxes(&base->axes,unit(sub(knee,hip)));
         }
         body->coat=panel;
     }
@@ -936,18 +941,7 @@ static void tailor(Rig *r,int longHair,float width,U32 coat,U32 trim,U32 pants,i
         {1.463f,.143f,.077f,-.005f},{1.486f,.074f,.061f,-.002f},{1.49f,.04f,.045f,0}
     };
     Vec base=vec(0,0,0),up=vec(0,0,1);
-    float bend=r->lean,scale=r->leanScale;
-    if(motion->fold){
-        r->lean*=1-motion->fold;
-        r->leanScale=1/root(1+r->lean*r->lean);
-    }else if(r->load.protect.side){
-        // The waistband follows the pelvis even when the rib cage rolls
-        // forward to brace. The hem has the same constraint in clearThighs.
-        r->lean*=1-r->load.squat*clamp(r->load.protect.age*4,0,1);
-        r->leanScale=1/root(1+r->lean*r->lean);
-    }
     sweep(r,base,up,seat,COUNT(seat),width,pants,CLOTH,sides);
-    r->lean=bend;r->leanScale=scale;
     Section fitted[COUNT(torso)];
     for(int j=0;j<COUNT(torso);j++){
         Section s=torso[j];
@@ -1189,14 +1183,22 @@ static __declspec(noinline) void articulateBody(Rig *r,const Object *o,Pose pose
             arms[i].wrist=toLocal(r,world(&stance,fix->wrist[i]));
         }
     }
+    float cervical=organs.cervicalTurn-.73f*twist+.045f*sine(time*1.81f);
     if(study){
+        if(!drop)poseSpine(&study->spine,&motion,r,chestTurn,cervical);
         memcpy(study->shoulder,organs.shoulder,sizeof study->shoulder);
         study->trunk=*r;
         study->trunk.scale.x=study->trunk.scale.y=width;
         study->trunk.outfit=NULL;
     }else if(drop)continuousBody(&stance,breath,coat,trim,trousers,skin,longHair?0xc3ad92:0x323e48);
-    else tailor(r,longHair,width,coat,trim,trousers,sides,
-        organs.cervicalTurn-.73f*twist+.045f*sine(time*1.81f),&organs,&stance,&motion);
+    else{
+        Spine *spine=allocate(sizeof *spine);
+        poseSpine(spine,&motion,r,chestTurn,cervical);
+        r->spine=spine;
+        tailor(r,longHair,width,coat,trim,trousers,sides,cervical,&organs,&stance,&motion);
+        r->spine=NULL;
+        release(spine);
+    }
     if(r->load.haul)stance.scale.z=1;
     for(int side=-1;side<=1;side+=2){
         float k=(float)side;

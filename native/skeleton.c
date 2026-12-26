@@ -149,15 +149,15 @@ static void shaft(Rig *r,Vec a,Vec b,float proximal,float stem,float distal,floa
     sweep(r,p,COUNT(p),lateral(a,b),12,IVORY,FALSE);
 }
 // A segmented S-curve. Vertebra 0 is L5, 16 is T1, 23 the atlas.
-static Vec spinePoint(float k){
-    float z=k<5?974+31*k:k<17?1129+26*(k-5):1441+21*(k-17);
-    float y=-55+18*cosine(.31f*(k-2))+18*clamp((k-15)/8,0,1);
+static Vec spinePoint(int k){
+    float z=1000*vertebraHeight(k);
+    float y=-55+18*cosine(.31f*(k-2))+18*clamp((k-15)/8.f,0,1);
     return vec(0,y,z);
 }
 static void column(Rig *r){
-    for(int j=0;j<24;j++){
+    for(int j=0;j<VERTEBRAE;j++){
         float k=(float)j,scale=1-.4f*k/23;
-        Vec p=spinePoint(k),next=spinePoint(k+1);
+        Vec p=spinePoint(j),next=spinePoint(j+1);
         float h=(next.z-p.z)*.43f,w=24*scale;
         Ring body[]={
             ring(add(p,vec(0,0,-h)),1,1),ring(add(p,vec(0,0,-h*.91f)),w,w*.79f),
@@ -229,7 +229,7 @@ static void cage(Rig *r,const Anatomy *body){
     for(int i=-1;i<=1;i+=2){
         float s=(float)i;
         for(int j=0;j<12;j++){
-            Vec spine=spinePoint(16.f-j);
+            Vec spine=spinePoint(16-j);
             float w=width[j]+body->ribExpansion;
             float d=clamp(.71f*w,72,106)+body->ribExpansion;
             float stop=j<7?3.06f:j<10?2.42f-.1f*(j-7):1.95f-.36f*(j-10);
