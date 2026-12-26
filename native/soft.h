@@ -3,7 +3,18 @@
 
 #include "fibre.h"
 float recruitment(const LoadPose *p,int region,float side);
-void poseFibres(FibreField *field,const Rig *r,const Object *o,const BodyMotion *motion,int frame,int fps,float width,float height);
+typedef struct {float upper,fore;} ArmAngles;
+ArmAngles swingAngles(const BodyMotion *motion,float side,float control,float gesture,float lagged,float seat,float lean);
+enum { POSE_SAMPLES=10 };
+typedef struct {
+    Vec hip[2],knee[2],ankle[2],chest;
+    ArmAngles arm[2];
+    MusclePair tone[2][4];
+    float bend[2],lean,twist;
+} PoseSample;
+typedef struct {PoseSample sample[POSE_SAMPLES];float dt;} PoseTrace;
+void poseFibres(FibreField *field,PoseTrace *trace,const Rig *r,const Object *o,Pose pose,BodyMotion *motion,
+    int frame,int fps,float width,float height);
 float fibreStation(float drive,float t);
 void balanceVolume(const Vec *rest,const Vec *posed,const float *profile,float *radius,int count);
 

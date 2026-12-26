@@ -81,7 +81,7 @@ static void muscleBelly(Rig *r,Vec a,Vec mid,Vec b,float width,float depth,U32 c
             group==NECK_MUSCLE?SOFT_TRAP:SOFT_COAT;
         const FibreLayer *deep=&bundle->pose->field.side[bundle->side>0][region].muscle;
         float drive=recruitment(&r->load,region,bundle->side);
-        if(bundle->pose->motion.driven&&region<=SOFT_CALF){
+        if((bundle->pose->motion.driven||bundle->pose->motion.recruited)&&region<=SOFT_CALF){
             MusclePair pair=bundle->pose->motion.limb[bundle->side>0][region];
             drive=mid.y<0?pair.back:pair.front;
         }
@@ -94,7 +94,7 @@ static void muscleBelly(Rig *r,Vec a,Vec mid,Vec b,float width,float depth,U32 c
             drive=region==SOFT_UPPER||region==SOFT_THIGH?active:.55f*active+.45f*drive;
         }
         if(joint)drive=clamp(.70f*drive+.30f*joint->activation*(1+anterior*.25f),0,1);
-        if((leg||group==ARM_MUSCLE)&&mid.y<0&&!joint&&!bundle->pose->trunk.drop)drive*=.6f;
+        if((leg||group==ARM_MUSCLE)&&mid.y<0&&!joint&&!bundle->pose->trunk.drop&&!bundle->pose->motion.recruited)drive*=.6f;
         if(region>SOFT_CALF)drive=clamp(drive+46*deep->pull.z,0,1);
         Vec rest[COUNT(profile)],posed[COUNT(profile)];
         float radius[COUNT(profile)];

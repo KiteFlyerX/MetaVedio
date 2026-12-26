@@ -98,6 +98,7 @@ typedef struct {
     Vec pivot;
     const Beat *action;
     const Route *route;
+    const Project *timeline; // borrowed for causal pose reconstruction
     Vec lockMid[3];
     float lockMidTurn[3];
     LoadPose load;

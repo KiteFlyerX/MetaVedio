@@ -1,7 +1,7 @@
 #include "dynamics.h"
 
 // Sample a curved, twisting fascicle at a material station. The same
-// station is used for the deep layer and its two moving outer sheets.
+// station is used for muscle, fascia, subcutaneous fat and dermis.
 // Both displacement and its slope vanish at the bony attachments.
 Vec fibreOffset(const FibreLayer *layer,float t,float c,float d,float radius){
     if(t<=0||t>=1)return vec(0,0,0);
@@ -71,7 +71,9 @@ void advanceBands(FibreBand *bands,const FibreLayer *target,float dt){
         FibreBand *b=bands+i;
         FibreLayer driver=blend(b->muscle,bands[adjacent[i]].muscle,.12f);
         b->fascia=follow(b->fascia,driver,.006f,.026f,dt);
-        b->skin=follow(b->skin,b->fascia,.004f,.062f,dt);
+        // Share the 4 mm shear budget, including torsional displacement.
+        b->fat=follow(b->fat,b->fascia,.0025f,.035f,dt);
+        b->skin=follow(b->skin,b->fat,.0015f,.027f,dt);
     }
 }
 BOOL fibreTests(void){
@@ -81,7 +83,7 @@ BOOL fibreTests(void){
     FibreBand *b=&s.field.side[0][SOFT_UPPER];
     s.muscle[ELBOW_L].positive=vec(.8f,.42f,.4f);
     for(int i=0;i<16;i++)advanceFibres(&s,dt);
-    if(!(b->muscle.pull.y>b->fascia.pull.y&&b->fascia.pull.y>b->skin.pull.y&&
+    if(!(b->muscle.pull.y>b->fascia.pull.y&&b->fascia.pull.y>b->fat.pull.y&&b->fat.pull.y>b->skin.pull.y&&
          b->skin.pull.y>0&&s.field.side[1][SOFT_UPPER].muscle.pull.y==0))return FALSE;
     Vec p=fibreOffset(&b->skin,.34f,0,1,.05f);
     if(!p.x||!p.y||!p.z)return FALSE;

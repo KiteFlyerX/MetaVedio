@@ -18,7 +18,7 @@ typedef struct {
     float twist,lean,swing,effort,bank,pelvis,kneeTurn[2];
     float roll,pelvicRoll,headPitch,neckYaw;
     float fold; // deep protective crouch
-    int driven;
+    int driven,recruited;
     MusclePair limb[2][4];
     LoadPose load;
     Vec pressure;

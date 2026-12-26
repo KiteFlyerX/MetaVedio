@@ -712,17 +712,8 @@ static ArmPose solveArm(const Rig *r,Anatomy *body,const BodyMotion *motion,
     float side,float width,float control,float velocity,float time,int fps,int frame){
     float gesture=side>0?r->greeting:0;
     float lagged=side>0?reachAt(r->action,frame-.072f*fps):0;
-    // Bring the hand to rest before the end of the beat, even on a cut.
-    lagged=gesture+(lagged-gesture)*clamp(gesture*8,0,1);
-    float arm=side*(control+motion->swing*.34f+.115f*(1-motion->effort))+gesture*1.22f;
-    arm-=.42f*motion->lean;
-    // Leave the free arm hanging closer to gravity as the trunk tips.
-    if(r->load.kind&&!liftingHand(&r->load,(int)side))arm+=1.15f*r->load.lean;
-    float lap=r->seated*(1-gesture);
-    arm+=(.113f+side*.057f-arm)*lap;
-    float fore=arm+.28f+(side>0?.32f*(1-motion->effort):0)+
-        .16f*motion->effort+.09f*side*motion->swing+.82f*motion->run+lagged*1.16f;
-    fore+=(1.45f+r->lean-.012f*side-fore)*lap;
+    ArmAngles swing=swingAngles(motion,side,control,gesture,lagged,r->seated,r->lean);
+    float arm=swing.upper,fore=swing.fore,lap=r->seated*(1-gesture);
     if(side>0&&r->action&&r->action->action==GREET){
         float rate=reachAt(r->action,frame+.5f)-reachAt(r->action,frame-.5f);
         velocity+=1.22f*fps*rate;
@@ -753,13 +744,18 @@ static ArmPose solveArm(const Rig *r,Anatomy *body,const BodyMotion *motion,
         fore+=clamp(angles[ELBOW_L+(side>0)].x-angles[THORAX].x,-.32f,.32f);
     }
     *q=shoulderAt(restingSocket(r,body,side),width,side,arm,fore-arm,velocity*(1-lap));
+    if(motion->recruited){
+        const MusclePair *tone=motion->limb[side>0];
+        q->flexor=tone[0].front;q->extensor=tone[0].back;
+        q->forearm=clamp(tone[1].front+tone[1].back,0,1);
+    }
     if(motion->driven){
         const MusclePair *tone=motion->limb[side>0];
         float effort=.5f*(tone->front+tone->back);
         q->activation=clamp(q->activation+.72f*effort,0,1);
         q->socket.z+=.014f*effort;
         q->compression=clamp(q->compression+.23f*(tone[1].front+tone[1].back),0,1);
-        if(r->route&&r->route->brace.level){
+        if(r->action&&r->action->action==STUMBLE&&r->route&&r->route->brace.level){
             q->flexor=tone[0].front;q->extensor=tone[0].back;
             q->forearm=tone[1].front+tone[1].back;
         }
@@ -1125,10 +1121,9 @@ static __declspec(noinline) void articulateBody(Rig *r,const Object *o,Pose pose
     const FibreField *field=NULL;
     if(braceMember(r->action,o->id)&&r->route->brace.level)
         field=&exchangeAt(&r->route->brace,r->brace.time)->body[r->helping!=0].field;
-    else if((!r->action&&(o->count||o->walk))||(r->action&&(r->action->action==GREET||
-            r->action->action==APPROACH||motion.load.kind))){
+    else if(!drop){
         FibreField *local=study?&study->field:(scratch=allocate(sizeof *scratch));
-        poseFibres(local,r,o,&motion,frame,fps,width,height);
+        poseFibres(local,NULL,r,o,pose,&motion,frame,fps,width,height);
         field=local;
     }
     if(drop)field=&drop->field;

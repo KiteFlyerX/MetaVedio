@@ -243,6 +243,7 @@ void actorCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int frame){
     release(result);
 }
 void authoredCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int frame){
+    r->timeline=p;
     r->seated=sittingAt(p,o->id,frame,&r->cushion);
     const Beat *beat=speakingAt(p,frame);
     r->expression=expressionAt(p,i,frame,a,beat);

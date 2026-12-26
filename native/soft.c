@@ -2,6 +2,8 @@
 #include "cargo.h"
 #include "team.h"
 #include "solid.h"
+#include "drama.h"
+#include "skid.h"
 
 // Recruitment is shared by the inspection bundles and the film envelope.
 // A grasp recruits the forearm even before the load leaves its support.
@@ -27,40 +29,144 @@ float recruitment(const LoadPose *p,int region,float side){
 float fibreStation(float drive,float t){
     return t+.54f*drive*t*(1-t)*(1-2*t);
 }
-// Replay a short causal window from the actual authored joints. No
-// playback history is attached to the object, so a reverse seek, export
-// and the anatomical inspector all sample exactly the same material.
-void poseFibres(FibreField *field,const Rig *r,const Object *o,const BodyMotion *motion,int frame,int fps,float width,float height){
+ArmAngles swingAngles(const BodyMotion *motion,float side,float control,float gesture,float lagged,float seat,float lean){
+    // Bring the hand to rest before the end of the beat, even on a cut.
+    lagged=gesture+(lagged-gesture)*clamp(gesture*8,0,1);
+    float arm=side*(control+motion->swing*.34f+.115f*(1-motion->effort))+gesture*1.22f;
+    arm-=.42f*motion->lean;
+    // Leave the free arm hanging closer to gravity as the trunk tips.
+    if(motion->load.kind&&!liftingHand(&motion->load,(int)side))arm+=1.15f*motion->load.lean;
+    float lap=seat*(1-gesture);
+    arm+=(.113f+side*.057f-arm)*lap;
+    float fore=arm+.28f+(side>0?.32f*(1-motion->effort):0)+
+        .16f*motion->effort+.09f*side*motion->swing+.82f*motion->run+lagged*1.16f;
+    fore+=(1.45f+lean-.012f*side-fore)*lap;
+    return (ArmAngles){arm,fore};
+}
+// Resolve the previous frame from the source timeline. The object passed
+// to the renderer can contain synthetic route keys for just one beat.
+static BodyMotion priorMotion(const Rig *r,const Object *o,int at,int fps,float width,float height,
+        Pose *pose,float *seat,const Beat **action){
+    const Project *p=r->timeline;
+    const Route *route=r->route;
+    const Beat *b=*action;
+    float cushion=r->cushion;
+    Object body;
+    if(p){
+        int i=findObject(p,o->id);
+        if(i>=0){
+            *pose=stagePose(p,p->obj+i,at,&body);
+            o=&body;
+            *seat=sittingAt(p,o->id,at,&cushion);
+            b=speakingAt(p,at);
+            route=b?p->routes+(b-p->drama.beats):NULL;
+            if(b&&b->actor!=o->id&&!teamMember(b,route,o->id)&&
+                !braceMember(b,o->id)&&!skidPeer(b,route,o->id))b=NULL;
+        }
+    }else if(b&&route&&b->actor==o->id&&b->last>b->first){
+        *pose=routePose(b,route,at,NULL);
+        if(b->action==SIT_DOWN||b->action==STAND_UP)*seat=seatWeight(b,at);
+    }else if(o->count)*pose=atFrame(o,at);
+    *action=b;
+    return bodyMotion(o,*pose,b,route,at,fps,width,height,*seat,cushion);
+}
+static float excite(float value,float demand,float dt){
+    float t=demand>value?.026f:.079f;
+    return value+(clamp(demand,0,1)-value)*dt/(dt+t);
+}
+static void contract(MusclePair *pair,float front,float back,float dt){
+    pair->front=excite(pair->front,front,dt);
+    pair->back=excite(pair->back,back,dt);
+}
+static float magnitude(float v){return v<0?-v:v;}
+// Replay a bounded history in the current stage frame. Evaluation order
+// never changes excitation, relaxation or cloth inertia.
+void poseFibres(FibreField *field,PoseTrace *trace,const Rig *r,const Object *o,Pose pose,BodyMotion *motion,
+        int frame,int fps,float width,float height){
     memset(field,0,sizeof *field);
-    const Beat *b=r->action;
     int span=maxI(1,(fps+15)/30);
-    for(int i=6;i>=0;i--){
-        int at=maxI(b?b->first:0,frame-i*span);
-        Pose a=atFrame(o,at);
+    float dt=(float)span/fps;
+    if(trace)trace->dt=dt;
+    int start=!r->timeline&&r->action?r->action->first:0;
+    if(!r->action)for(int j=1;j<o->count&&o->keys[j].frame<=frame;j++)
+        if(o->keys[j-1].hold||o->keys[j].frame==o->keys[j-1].frame)start=o->keys[j].frame;
+    MusclePair tone[2][4]={0};
+    float prevKnee[2]={0},prevArm[2]={0},prevZ=0;
+    for(int i=POSE_SAMPLES-1;i>=0;i--){
+        int at=maxI(start,frame-i*span);
+        Pose a=pose;
+        const Beat *b=r->action;
+        float seat=r->seated;
         BodyMotion past;
         const BodyMotion *m=motion;
         if(i){
-            past=bodyMotion(o,a,b,r->route,at,fps,width,height,r->seated,r->cushion);
+            past=priorMotion(r,o,at,fps,width,height,&a,&seat,&b);
             m=&past;
+        }
+        BOOL initial=i==POSE_SAMPLES-1;
+        float vertical=initial?0:clamp((m->center.z-prevZ)/dt,-1,1);
+        prevZ=m->center.z;
+        PoseSample *q=trace?trace->sample+i:NULL;
+        Vec delta=turn(sub(a.position,pose.position),-pose.angle);
+        float yaw=a.angle-pose.angle;
+        if(q){
+            q->lean=m->lean+seat*.09f;
+            q->twist=m->twist;
+            q->chest=add(delta,turn(add(m->center,vec(.40f*m->roll,.40f*q->lean,.40f)),yaw));
         }
         for(int k=0;k<2;k++){
             const LegPose *l=m->leg+k;
-            float side=k?1.f:-1.f;
-            float arm=clamp(side*(.35f*m->swing+a.pose*DEG)+(k?reachAt(b,(float)at):0),-1,1);
+            float side=k?1.f:-1.f,gesture=k?reachAt(b,(float)at):0;
+            ArmAngles angles=swingAngles(m,side,a.pose*DEG,gesture,k?reachAt(b,at-.072f*fps):0,seat,m->lean+seat*.09f);
+            float arm=clamp(angles.upper,-1,1);
             Vec thigh=unit(sub(l->knee,l->hip)),shin=unit(sub(l->ankle,l->knee));
             float knee=clamp(.54f*root(clamp(2-2*dot(thigh,shin),0,4))-.12f,0,1);
             float twist=clamp(m->twist-m->pelvis,-.4f,.4f);
             float leg=clamp(knee+.26f*l->flight,0,1);
+            float flex=initial?0:clamp((knee-prevKnee[k])/(5*dt),-1,1);
+            float swing=initial?0:clamp((arm-prevArm[k])/(6*dt),-1,1);
+            prevKnee[k]=knee;prevArm[k]=arm;
+            float support=(1-clamp(l->flight*3,0,1))*(1-seat*seat);
+            float plant=support*(.06f+.28f*m->effort+.23f*m->run+.28f*m->leg[!k].flight);
+            float braking=support*clamp(.8f*knee+.63f*magnitude(vertical)-.31f*flex,0,1);
+            float elbow=clamp((angles.fore-angles.upper-.28f)*.70f,0,1);
+            MusclePair *pair=tone[k];
+            contract(pair+SOFT_UPPER,.045f+.36f*elbow+.23f*arm+.34f*swing,
+                .047f+.09f*elbow-.27f*arm-.33f*swing,dt);
+            contract(pair+SOFT_FOREARM,.032f+.30f*elbow+.16f*gesture+.13f*magnitude(swing),
+                .027f+.12f*elbow+.15f*gesture-.09f*swing,dt);
+            contract(pair+SOFT_THIGH,plant+.84f*braking+.10f*l->flight,
+                .23f*plant+.38f*leg+.31f*flex+.17f*braking,dt);
+            contract(pair+SOFT_CALF,.042f+.32f*l->flight+.16f*braking,
+                .81f*plant+.37f*braking+.26f*clamp(vertical,0,1)*support,dt);
+            if(q){
+                q->arm[k]=angles;q->bend[k]=knee;
+                q->hip[k]=add(delta,turn(l->hip,yaw));
+                q->knee[k]=add(delta,turn(l->knee,yaw));
+                q->ankle[k]=add(delta,turn(l->ankle,yaw));
+                for(int j=0;j<4;j++)q->tone[k][j]=m->driven?m->limb[k][j]:pair[j];
+            }
+            BOOL ordinary=!m->load.kind&&!m->driven;
+            if(!i&&ordinary){
+                motion->recruited=1;
+                for(int j=0;j<4;j++)motion->limb[k][j]=pair[j];
+                motion->leg[k].thighDrive=clamp(pair[2].front+.45f*pair[2].back,0,1);
+                motion->leg[k].calfDrive=clamp(pair[3].back+.38f*pair[3].front,0,1);
+            }
             FibreLayer target[FIBRE_REGIONS];
             for(int j=0;j<FIBRE_REGIONS;j++){
                 float load=m->load.kind?recruitment(&m->load,j,side):0;
                 float signal=j<SOFT_THIGH?arm:j<=SOFT_CALF?leg:clamp(m->lean+side*twist+.22f*arm,-1,1);
-                float tone=clamp(load+.74f*(signal<0?-signal:signal),0,1);
+                float level=clamp(load+.74f*magnitude(signal),0,1);
                 float pitch=j==SOFT_CALF?-signal:signal;
-                target[j]=(FibreLayer){vec(side*.0021f*tone,.0045f*(pitch+.31f*load),.014f*tone),
-                    .136f*(side*tone+twist)};
+                if(ordinary&&j<=SOFT_CALF){
+                    level=clamp(pair[j].front+pair[j].back,0,1);
+                    pitch=.38f*pitch+.62f*(pair[j].front-pair[j].back);
+                }
+                target[j]=(FibreLayer){vec(side*.0021f*level,.0045f*(pitch+.31f*load),.014f*level),
+                    .136f*(side*level+twist)};
             }
-            for(int tick=0;tick<4;tick++)advanceBands(field->side[k],target,(float)span/(4*fps));
+            for(int tick=0;tick<4;tick++)advanceBands(field->side[k],target,.25f*dt);
         }
     }
 }
@@ -385,7 +491,7 @@ static __declspec(noinline) BOOL walkingFibres(void){
     for(int i=0;i<3;i++){
         int frame=i==1?37:16;
         BodyMotion m=bodyMotion(&walker,atFrame(&walker,frame),NULL,NULL,frame,24,1,1,0,0);
-        poseFibres(&field,&rig,&walker,&m,frame,24,1,1);
+        poseFibres(&field,NULL,&rig,&walker,atFrame(&walker,frame),&m,frame,24,1,1);
         for(int j=SOFT_UPPER;j<=SOFT_THIGH;j+=2){
             const FibreBand *a=&field.side[0][j],*b=&field.side[1][j];
             if(a->skin.pull.z+b->skin.pull.z<=0||
@@ -396,6 +502,36 @@ static __declspec(noinline) BOOL walkingFibres(void){
         if((i==1&&stamp==first)||(i==2&&stamp!=first))return FALSE;
     }
     return TRUE;
+}
+static __declspec(noinline) BOOL seatedFibres(void){
+    static const Object actor={.id=1,.type=ACTOR,.size={1,1,1}};
+    static const Route route={0};
+    static const Beat rise={.first=0,.last=48,.action=STAND_UP,.actor=1,.to={{0,1,0},0,0}};
+    Rig r={.action=&rise,.route=&route,.cushion=.465f};
+    float tone[4];
+    U32 first=0;
+    for(int pass=0;pass<4;pass++){
+        int frame=pass==1?0:pass==2?47:12;
+        Pose pose=routePose(&rise,&route,frame,NULL);
+        r.seated=seatWeight(&rise,frame);
+        BodyMotion m=bodyMotion(&actor,pose,&rise,&route,frame,24,1,1,r.seated,r.cushion);
+        FibreField field;
+        static PoseTrace trace;
+        poseFibres(&field,&trace,&r,&actor,pose,&m,frame,24,1,1);
+        tone[pass]=m.limb[0][SOFT_THIGH].front;
+        if(!m.recruited||m.driven)return FALSE;
+        if(frame==12){
+            if(trace.sample[0].hip[0].z-trace.sample[8].hip[0].z<.15f)return FALSE;
+            U32 stamp=digest(&field,sizeof field);
+            if(pass==0)first=stamp;
+            else if(stamp!=first||tone[pass]!=tone[0])return FALSE;
+        }
+    }
+    WCHAR msg[160];
+    wsprintfW(msg,L"Seat transfer: quadriceps %d -> %d permille, reverse seek identical\r\n",
+        (int)(tone[1]*1000),(int)(tone[0]*1000));
+    logLine(msg);
+    return tone[0]>tone[1]+.18f&&tone[0]>tone[2]&&tone[0]<=1;
 }
 static BOOL outfitTests(void){
     static Fabric suit[GARMENT_PANELS];
@@ -427,7 +563,7 @@ static BOOL outfitTests(void){
 }
 int softTests(void){
     if(!outfitTests())return FALSE;
-    if(!walkingFibres())return FALSE;
+    if(!walkingFibres()||!seatedFibres())return FALSE;
     static const float profile[]={.025f,.21f,.61f,.92f,1,.90f,.62f,.23f,.025f};
     Vec rest[COUNT(profile)],posed[COUNT(profile)];
     float radius[COUNT(profile)];
