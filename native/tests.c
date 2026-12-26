@@ -1907,6 +1907,14 @@ static int checkAnatomy(void){
     return 0;
 }
 int tests(void){
+    if(argument(L"--stride-check")){
+        CHECK(motionTestCases());
+        CHECK(fibreTests());
+        CHECK(softTests());
+        CHECK(solidTests());
+        logLine(L"Stride controls PASS\r\n");
+        return 0;
+    }
     WCHAR name[256],msg[256];
     BOOL demo=argument(L"--demo");
     wsprintfW(name,L"%s-%08X-%08X",demo?L"demo":L"test",GetCurrentProcessId(),GetTickCount());

@@ -721,7 +721,7 @@ static ArmPose solveArm(const Rig *r,Anatomy *body,const BodyMotion *motion,
     float lap=r->seated*(1-gesture);
     arm+=(.113f+side*.057f-arm)*lap;
     float fore=arm+.28f+(side>0?.32f*(1-motion->effort):0)+
-        .16f*motion->effort+.09f*side*motion->swing+lagged*1.16f;
+        .16f*motion->effort+.09f*side*motion->swing+.82f*motion->run+lagged*1.16f;
     fore+=(1.45f+r->lean-.012f*side-fore)*lap;
     if(side>0&&r->action&&r->action->action==GREET){
         float rate=reachAt(r->action,frame+.5f)-reachAt(r->action,frame-.5f);

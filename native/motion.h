@@ -23,7 +23,9 @@ typedef struct {
     LoadPose load;
     Vec pressure;
     float rightSupport;
+    float run; // speed-dependent change from double support to flight
 } BodyMotion;
+float seatWeight(const Beat *transition,int frame);
 BodyMotion bodyMotion(const Object *o,Pose pose,const Beat *beat,const Route *route,
     int frame,int fps,float width,float height,float seated,float cushion);
 BOOL motionTestCases(void);

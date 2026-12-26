@@ -5,6 +5,7 @@
 #include "team.h"
 #include "brace.h"
 #include "tumble.h"
+#include "motion.h"
 
 static BOOL textOK(const WCHAR *s,int cap){
     for(int i=0;i<cap;i++){
@@ -60,11 +61,10 @@ float sittingAt(const Project *p,int actor,int frame,float *cushion){
     const Beat *sit=posture(p,actor,frame,&seat);
     if(!seat)return 0;
     if(cushion)*cushion=sit?p->routes[sit-p->drama.beats].cushion:p->prior[findObject(p,actor)].cushion;
-    float t=sit?clamp(((float)(frame-sit->first)/(sit->last-sit->first)-.60f)/.40f,0,1):1;
     const Beat *now=speakingAt(p,frame);
     if(now&&now->actor==actor&&now->action==STAND_UP)
-        t=clamp(1-(float)(frame-now->first)/(.45f*(now->last-now->first)),0,1);
-    return t*t*(3-2*t);
+        return seatWeight(now,frame);
+    return sit?seatWeight(sit,frame):1;
 }
 static BOOL validSeat(const Project *p,int seat){
     if(seat<=SEAT_BASE&&seat>=LAST_SEAT){

@@ -12,7 +12,7 @@ typedef struct {
     const Beat *beat;
     const Route *route;
     int first,last;
-    float distance[KEYS],length,progress,amplitude,seatLead;
+    float distance[KEYS],length,progress,amplitude,seatLead,run;
     int intervals;
 } Path;
 static float smooth(float t){
@@ -20,6 +20,10 @@ static float smooth(float t){
     return t*t*(3-2*t);
 }
 static float absF(float x){return x<0?-x:x;}
+float seatWeight(const Beat *transition,int frame){
+    float t=(float)(frame-transition->first)/(transition->last-transition->first);
+    return smooth(transition->action==STAND_UP?1-t/.45f:(t-.60f)/.40f);
+}
 static float angle(float x){
     while(x>180)x-=360;
     while(x< -180)x+=360;
@@ -51,6 +55,27 @@ static void keyedPath(Path *path,int frame){
         if(i==j)path->progress=path->distance[i]+d*(frame-a[0].frame)/(a[1].frame-a[0].frame);
     }
     path->progress/=path->length;
+}
+// Pace may change within a take. Keep the footprint lattice fixed over
+// the run and vary the duration of stance instead. Never sample through
+// a held key or an instantaneous cut.
+static float pace(const Path *path,int frame,int fps){
+    const Object *o=path->object;
+    int window=maxI(1,(fps+6)/12);
+    float metres;
+    if(path->beat){
+        if(path->beat->action!=APPROACH)return 0;
+        metres=path->length*(walkProgress(path->beat,frame+window)-walkProgress(path->beat,frame-window));
+    }else{
+        metres=0;
+        for(int i=path->first;i<path->last;i++){
+            int a=o->keys[i].frame,b=o->keys[i+1].frame;
+            int span=minI(frame+window,b)-maxI(frame-window,a);
+            if(span>0&&b>a)metres+=(path->distance[i+1]-path->distance[i])*span/(b-a);
+        }
+    }
+    float speed=metres*fps/(2*window*o->size.y);
+    return smooth((speed-1.85f)/.85f);
 }
 static Pose samplePath(const Path *path,float u){
     const Object *o=path->object;
@@ -104,7 +129,8 @@ static void step(const Path *path,Pose pose,int j,float width,float height,LegPo
     // lift-off from heel strike. First/last swings start/end in a rest pose.
     int a=(int)s;
     if((a&1)==j)a--;
-    float begin=a<0?0:a+.55f,end=a+2>path->intervals?(float)path->intervals:a+1.45f;
+    float begin=a<0?0:a+.55f-.206f*path->run;
+    float end=a+2>path->intervals?(float)path->intervals:a+1.45f+.206f*path->run;
     float t=clamp((s-begin)/(end-begin),0,1);
     Plant from=footprint(path,a,k,width),to=footprint(path,a+2,k,width);
     float blend=smooth(t);
@@ -116,9 +142,9 @@ static void step(const Path *path,Pose pose,int j,float width,float height,LegPo
         float weight=arc*arc*path->amplitude;
         float shortStep=a<0||a+2>path->intervals?.73f:1;
         leg->flight=weight*shortStep;
-        leg->sole.z+=.067f*leg->flight*(1.18f-.36f*t);
+        leg->sole.z+=(.067f+.106f*path->run)*leg->flight*(1.18f-.36f*t);
         leg->sole.x+=.016f*k*leg->flight;
-        leg->pitch=-.38f*sine(2*PI*t)*leg->flight;
+        leg->pitch=(-.38f*sine(2*PI*t)-.36f*path->run)*leg->flight;
     }
 }
 // A small adjustment of the pelvis precedes the two-link solve. This
@@ -314,17 +340,22 @@ BodyMotion bodyMotion(const Object *o,Pose pose,const Beat *beat,const Route *ro
         float stride=distance/path.intervals;
         path.amplitude=clamp(stride/.63f,0,1);
         float s=path.progress*path.intervals;
-        float active=smooth(s/.63f)*smooth((path.intervals-s)/.63f)*path.amplitude;
+        float ramp=smooth(s/.63f)*smooth((path.intervals-s)/.63f);
+        float active=ramp*path.amplitude;
+        path.run=m.run=ramp*smooth(stride/.50f)*pace(&path,frame,fps);
         for(int j=0;j<2;j++)step(&path,pose,j,width,height,m.leg+j);
         float stance=cosine(PI*s),push=sine(PI*s);
         m.effort=active;
         m.center.x+=active*(.009f+.026f*stance);
         m.center.z-=active*(.017f+.036f*push*push);
-        m.swing=active*sine(PI*s-.20f);
+        m.center.z+=m.run*(.062f*push*push-.015f);
+        m.swing=active*(1+.55f*m.run)*sine(PI*s-.20f);
         m.bank=-.018f*active*stance;
         rotation=-.105f*active*push;
-        m.twist=.084f*active*sine(PI*s-.17f);
-        m.lean+=.037f*active;
+        m.pelvicRoll=.034f*active*stance;
+        m.roll=-.022f*active*stance;
+        m.twist=(.084f+.052f*m.run)*active*sine(PI*s-.17f);
+        m.lean+=.037f*active+.105f*m.run;
     }else if(o->walk&&!own&&o->count<2&&!seated){
         // A walk toggle with no route is a stationary rehearsal.
         float s=2*PI*frame/maxI(1,fps);
@@ -376,7 +407,53 @@ static BOOL grounded(const Object *o,const Beat *beat,const Route *route,int fra
     }
     return steps[0]>=2&&steps[1]>=2&&support[0]&&support[1];
 }
+static BOOL paceTests(void){
+    int flights=0;
+    float slide=0;
+    for(int pass=0;pass<3;pass++){
+        int fps=pass==0?24:pass==1?30:60;
+        Object o={.size={1,1,1},.walk=1,.count=4};
+        o.keys[0]=(Key){0,0,{{0,0,0},0,0}};
+        o.keys[1]=(Key){fps,0,{{0,1.2f,0},0,0}};
+        o.keys[2]=(Key){2*fps,0,{{0,4.2f,0},0,0}};
+        o.keys[3]=(Key){3*fps,0,{{0,5.4f,0},0,0}};
+        Vec last[2]={0};
+        int stance[2]={0},air=0;
+        WCHAR diagnostic[136];
+        for(int i=0;i<=3*fps;i++){
+            Pose p=atFrame(&o,i);
+            BodyMotion m=bodyMotion(&o,p,NULL,NULL,i,fps,1,1,0,0);
+            if(!lengths(&m)||(i<fps*3/4&&m.run)||(i==fps*3/2&&m.run<.98f)){
+                wsprintfW(diagnostic,L"Gait error %d fps frame %d lengths %d pace %d permille\r\n",
+                    fps,i,lengths(&m),(int)(1000*m.run));logLine(diagnostic);
+                return FALSE;
+            }
+            int planted=0;
+            for(int k=0;k<2;k++){
+                LegPose foot=m.leg[k];
+                Vec sole=inWorld(p,foot.sole);
+                if(!foot.flight){
+                    float slip=horizontal(last[k],sole);
+                    if(stance[k]&&slip>slide)slide=slip;
+                    planted++;
+                }
+                last[k]=sole;stance[k]=!foot.flight;
+            }
+            if(!planted){
+                if(!m.run){logLine(L"Gait: walking lost support\r\n");return FALSE;}
+                air++;
+            }
+        }
+        if(!air||!stance[0]||!stance[1]){logLine(L"Gait: missing flight or landing\r\n");return FALSE;}
+        flights+=air;
+    }
+    WCHAR msg[144];
+    wsprintfW(msg,L"Gait 24/30/60 fps: %d airborne samples, max planted slide %d um\r\n",flights,(int)(slide*1.e6f));
+    logLine(msg);
+    return slide<.00005f;
+}
 BOOL motionTestCases(void){
+    if(!paceTests())return FALSE;
     static Object o;
     memset(&o,0,sizeof o);
     o.type=ACTOR;o.id=1;o.size=vec(1,1,1);
