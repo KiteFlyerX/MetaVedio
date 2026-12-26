@@ -108,7 +108,7 @@ typedef struct {
     PoseCorrection correction;
     const PressureField *pressure;
     const FibreField *tissue; // borrowed only during articulation
-    const struct Fabric *outfit; // five panels solved together for a lift
+    const struct Fabric *outfit; // shared by garment rendering and contact probes
     const DropMap *drop;
     const Axes *basis; // segment rotation before the actor's stage heading
     BOOL envelope;

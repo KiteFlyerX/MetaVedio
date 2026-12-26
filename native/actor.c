@@ -10,7 +10,7 @@
 typedef struct {float t,width,depth,front;} Section;
 static float sq(float x){return x*x;}
 static void surface(Rig *r,Vec from,Vec to,const Section *sections,int count,
-                  float width,U32 color,int material,int sides,const float *pad,const FibreBand *band,float kneeLoad){
+                  float width,U32 color,int material,int sides,const float *pad){
     Vec axis=sub(to,from);
     Vec dir=unit(axis);
     // Project the lateral axis onto the joint plane. A seated thigh can be
@@ -41,15 +41,6 @@ static void surface(Rig *r,Vec from,Vec to,const Section *sections,int count,
             }
             Vec normal=sub(radial,mul(dir,slope));
             Vec point=add(origin,mul(offset,width*(1+crease)));
-            if(band){
-                Vec drift=fibreOffset(&band->skin,s.t,cs,sn,.5f*(s.width+s.depth)*width);
-                point=add(point,add(mul(across,drift.x),add(mul(front,drift.y),mul(dir,drift.z))));
-            }
-            if(kneeLoad&&point.z<.065f){
-                float flat=clamp(1-point.z/.065f,0,1)*kneeLoad/(kneeLoad+240);
-                point=add(point,mul(across,.003f*cs*flat));
-                point.z=clamp(point.z+.002f*flat,0,.065f);
-            }
             if(pad){
                 float y=point.y/width;
                 float mid=pad[1]*(.5f+.5f*cs)+pad[2]*(.5f-.5f*cs);
@@ -73,7 +64,7 @@ static void surface(Rig *r,Vec from,Vec to,const Section *sections,int count,
 }
 static void sweep(Rig *r,Vec from,Vec to,const Section *sections,int count,
                   float width,U32 color,int material,int sides){
-    surface(r,from,to,sections,count,width,color,material,sides,NULL,NULL,0);
+    surface(r,from,to,sections,count,width,color,material,sides,NULL);
 }
 static void line(Rig *r,Vec a,Vec b,float radius,U32 color){
     rod(r,a,b,radius,radius*.83f,color,SOLID,5);
@@ -223,7 +214,7 @@ static float bellFold(float delta,float width);
 // Follow the same rest profile as the trousers at rest. Recompute both
 // tangents on the displaced fabric so travelling creases catch the light.
 static void trouser(Rig *r,const Fabric *panel,Vec a,Vec b,const Section *path,
-        int count,int lower,float width,U32 trousers,int sides,const FibreBand *band){
+        int count,int lower,float width,U32 trousers,int sides,const FibreBand *band,const LegPose *leg){
     Vec axis=unit(sub(b,a));
     Vec x=unit(sub(vec(1,0,0),mul(axis,axis.x))),y=cross(x,axis);
     Vec ring[3][20];
@@ -235,13 +226,16 @@ static void trouser(Rig *r,const Fabric *panel,Vec a,Vec b,const Section *path,
         int steps=r->detail?1+(int)((end.t-start.t)*(r->detail==2?24:12)):1;
         for(int j=0;j<steps;j++){
             float f=(float)j/steps,t=start.t+f*(end.t-start.t);
+            float drive=lower?leg->calfDrive:leg->thighDrive;
+            float factor=1+.052f*drive*mound(0,t-.36f,1,.37f);
             float w=start.width+f*(end.width-start.width),d=start.depth+f*(end.depth-start.depth);
+            w/=factor;d*=factor;
             Vec centre=add(mixV(a,b,t),mul(y,width*(start.front+f*(end.front-start.front))));
             v[n%3]=lower+t;
             for(int i=0;i<sides;i++){
                 float angle=2*PI*i/sides,c=cosine(angle),s=sine(angle);
                 Swatch h=clothAt(panel,c,s,.5f*(lower+t));
-                float fold=bellFold(lower+t-1,.34f)*(.5f-.5f*s)*r->load.squat;
+                float fold=bellFold(lower+t-1,.34f)*(.5f-.5f*s)*panel->squat;
                 float ease=.005f*fold*sine(39*(t+lower)+3*c+56*h.carry);
                 ease+=.0016f*bellFold(lower+t-1.89f,.16f)*cosine(37*t+4*c+1.7f*s);
                 float bulge=h.skin+clamp(h.gap+ease,.0012f,.016f)-.006f;
@@ -250,6 +244,11 @@ static void trouser(Rig *r,const Fabric *panel,Vec a,Vec b,const Section *path,
                 if(band){
                     Vec drift=fibreOffset(&band->skin,t,c,s,.5f*(w+d)*width);
                     point=add(point,add(mul(x,drift.x),add(mul(y,drift.y),mul(axis,drift.z))));
+                }
+                if(leg->kneeLoad&&point.z<.065f){
+                    float flat=clamp(1-point.z/.065f,0,1)*leg->kneeLoad/(leg->kneeLoad+240);
+                    point=add(point,mul(x,.003f*c*flat));
+                    point.z=clamp(point.z+.002f*flat,0,.065f);
                 }
                 const Protection *guard=&r->load.protect;
                 if(guard->kneel&&guard->side*(lower?a.x:b.x)>0){
@@ -281,19 +280,6 @@ static void trouser(Rig *r,const Fabric *panel,Vec a,Vec b,const Section *path,
         }
     }
 }
-static void legSection(Rig *r,Vec a,Vec b,const Section *rest,int count,float width,U32 color,int sides,float drive,const FibreBand *band,float kneeLoad){
-    if(!drive&&!band){sweep(r,a,b,rest,count,width,color,CLOTH,sides);return;}
-    Section path[12];
-    for(int i=0;i<count;i++){
-        path[i]=rest[i];
-        float belly=drive*mound(0,rest[i].t-.36f,1,.37f);
-        float factor=1+.085f*belly;
-        path[i].depth*=factor;
-        path[i].width/=factor;
-        path[i].front+=.004f*belly;
-    }
-    surface(r,a,b,path,count,width,color,CLOTH,sides,NULL,band,kneeLoad);
-}
 static void leg(Rig *r,const LegPose *pose,float width,U32 trousers,int sides,const FibreBand *bands,int index){
     static const Section thigh[]={
         {-.112f,.025f,.037f,0},{0,.071f,.082f,-.004f},{.17f,.079f,.09f,-.005f},
@@ -309,14 +295,11 @@ static void leg(Rig *r,const LegPose *pose,float width,U32 trousers,int sides,co
     Vec hip=pose->hip,knee=pose->knee,ankle=pose->ankle;
     if(r->load.protect.kneel&&r->load.protect.side*knee.x>0)
         supportShadow(world(r,sub(knee,vec(0,0,.057f*width))),vec(-r->sn,r->cs,0),.049f*width,.059f*width);
-    if(r->load.kind){
+    if(r->outfit){
         const Fabric *panel=r->outfit+LEG_PANEL+index;
-        trouser(r,panel,hip,knee,thigh,COUNT(thigh),0,width,trousers,sides,bands?bands+SOFT_THIGH:NULL);
-        trouser(r,panel,knee,ankle,shin,COUNT(shin),1,width,trousers,sides,bands?bands+SOFT_CALF:NULL);
-    }else if(!r->drop){
         if(pose->kneeLoad)supportShadow(world(r,vec(knee.x,knee.y,0)),vec(-r->sn,r->cs,0),.055f*width,.061f*width);
-        legSection(r,hip,knee,thigh,COUNT(thigh),width,trousers,sides,pose->thighDrive,bands?bands+SOFT_THIGH:NULL,pose->kneeLoad);
-        legSection(r,knee,ankle,shin,COUNT(shin),width,trousers,sides,pose->calfDrive,bands?bands+SOFT_CALF:NULL,pose->kneeLoad);
+        trouser(r,panel,hip,knee,thigh,COUNT(thigh),0,width,trousers,sides,bands?bands+SOFT_THIGH:NULL,pose);
+        trouser(r,panel,knee,ankle,shin,COUNT(shin),1,width,trousers,sides,bands?bands+SOFT_CALF:NULL,pose);
     }
     // The welt is flat on the ground. The vamp falls towards the toe box.
     static const Section upper[]={
@@ -342,8 +325,8 @@ static void leg(Rig *r,const LegPose *pose,float width,U32 trousers,int sides,co
     if(!r->drop)soleContact(&shoe,width);
     r=&shoe;
     Vec floor={0},up=vec(0,0,1);
-    surface(r,floor,up,upper,COUNT(upper),width,0x513328,LEATHER,18,pose->cushion,NULL,0);
-    surface(r,floor,up,sole,COUNT(sole),width,0x251e1b,SOLID,18,pose->cushion,NULL,0);
+    surface(r,floor,up,upper,COUNT(upper),width,0x513328,LEATHER,18,pose->cushion);
+    surface(r,floor,up,sole,COUNT(sole),width,0x251e1b,SOLID,18,pose->cushion);
     if(r->detail>0)for(int i=0;i<4;i++){
         Vec lace=add(floor,vec(0,(.056f+.014f*i)*width,.105f-.008f*i-.5f*(pose->cushion[1]+pose->cushion[2])));
         for(int j=-1;j<=1;j+=2)
@@ -927,16 +910,9 @@ static void jacketMesh(Rig *r,const Anatomy *body,const Section *p,int count,flo
 static void tailor(Rig *r,int longHair,float width,U32 coat,U32 trim,U32 pants,int sides,float yaw,
                    Anatomy *body,Rig *stance,const BodyMotion *motion){
     Fabric *panel=NULL;
-    if(r->load.kind||motion->fold){
+    if(r->outfit){
         panel=allocate(sizeof *panel);
-        if(r->load.kind)*panel=r->outfit[JACKET_PANEL];
-        else{
-            memset(panel,0,sizeof *panel);
-            panel->squat=motion->fold;
-            panel->lean=motion->fold*r->lean;
-            for(int i=0;i<PANEL_Y;i++)for(int j=0;j<PANEL_X;j++)
-                panel->grid[i][j].gap=.006f;
-        }
+        *panel=r->outfit[JACKET_PANEL];
         for(int j=0;j<2;j++){
             const LegPose *leg=motion->leg+j;
             panel->hip[j]=toLocal(r,world(stance,leg->hip));
@@ -1117,22 +1093,29 @@ static __declspec(noinline) void articulateBody(Rig *r,const Object *o,Pose pose
     r->load=motion.load;
     Rig stance=*r;
     if(r->load.kind&&!study&&!r->load.haul)loadProps(&stance);
+    BOOL skid=r->action&&r->action->action==HAUL&&skidding(r->route);
+    BOOL brace=braceMember(r->action,o->id)||skid;
+    BOOL sleeveContact=brace&&!r->helping&&(skid||r->brace.reach>0||r->brace.normal>0);
+    BOOL dress=!drop&&(!study||sleeveContact);
+    BOOL exchange=braceMember(r->action,o->id)&&r->route->brace.level;
     FibreField *scratch=NULL;
     const FibreField *field=NULL;
-    if(braceMember(r->action,o->id)&&r->route->brace.level)
-        field=&exchangeAt(&r->route->brace,r->brace.time)->body[r->helping!=0].field;
-    else if(!drop){
+    PoseTrace *trace=dress&&!r->load.kind?allocate(sizeof *trace):NULL;
+    if(!drop&&(!exchange||trace)){
         FibreField *local=study?&study->field:(scratch=allocate(sizeof *scratch));
-        poseFibres(local,NULL,r,o,pose,&motion,frame,fps,width,height);
+        poseFibres(local,trace,r,o,pose,&motion,frame,fps,width,height);
         field=local;
     }
+    if(exchange)field=&exchangeAt(&r->route->brace,r->brace.time)->body[r->helping!=0].field;
     if(drop)field=&drop->field;
     r->tissue=field;
     Fabric *outfit=NULL;
-    if(!study&&r->load.kind){
+    if(dress){
         outfit=allocate(GARMENT_PANELS*sizeof *outfit);
-        solveOutfit(outfit,&r->load,field,width,height);
+        if(trace)poseOutfit(outfit,trace,field,width,height,motion.fold);
+        else solveOutfit(outfit,&r->load,field,width,height);
     }
+    release(trace);
     r->outfit=outfit;
     if(study){
         // The anatomical inspector can outlive the exchange cache slot.
@@ -1186,9 +1169,7 @@ static __declspec(noinline) void articulateBody(Rig *r,const Object *o,Pose pose
             velocity=(b->pose.pose-a->pose.pose)*DEG*fps*ramp/(b->frame-a->frame);
         }
     }
-    BOOL skid=r->action&&r->action->action==HAUL&&skidding(r->route);
     BOOL table=skid&&!r->helping&&r->brace.reach>0;
-    BOOL brace=braceMember(r->action,o->id)||skid;
     for(int i=0;i<2;i++){
         float side=i?1.f:-1.f;
         arms[i]=solveArm(r,&organs,&motion,side,width,pose.pose*DEG,side*velocity,time,fps,frame);
@@ -1212,6 +1193,7 @@ static __declspec(noinline) void articulateBody(Rig *r,const Object *o,Pose pose
         memcpy(study->shoulder,organs.shoulder,sizeof study->shoulder);
         study->trunk=*r;
         study->trunk.scale.x=study->trunk.scale.y=width;
+        study->trunk.outfit=NULL;
     }else if(drop)continuousBody(&stance,breath,coat,trim,trousers,skin,longHair?0xc3ad92:0x323e48);
     else tailor(r,longHair,width,coat,trim,trousers,sides,
         organs.cervicalTurn-.73f*twist+.045f*sine(time*1.81f),&organs,&stance,&motion);
@@ -1238,7 +1220,7 @@ static __declspec(noinline) void articulateBody(Rig *r,const Object *o,Pose pose
         if(study){
             ArmJoints *a=&study->arm[side>0];
             a->shoulder=world(r,shoulder);a->elbow=world(r,elbow);a->wrist=world(r,wrist);
-            if(brace&&!r->helping&&!patch)study->patch[side>0]=sleevePatch(r,shoulder,elbow,wrist,k,joint);
+            if(sleeveContact&&!patch)study->patch[side>0]=sleevePatch(r,shoulder,elbow,wrist,k,joint);
             if(anchored){
                 ContactPatch palm;
                 hand(&stance,toLocal(&stance,a->wrist),k,arm,motion.effort,skin,a,contacts+(side>0),&palm);

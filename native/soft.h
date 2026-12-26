@@ -34,6 +34,7 @@ typedef struct Fabric {
 void solveFabric(Fabric *out,const LoadPose *p,int region,float side);
 enum { JACKET_PANEL, ARM_PANEL, LEG_PANEL=ARM_PANEL+2, GARMENT_PANELS=LEG_PANEL+2 };
 void solveOutfit(Fabric *out,const LoadPose *p,const FibreField *field,float width,float height);
+void poseOutfit(Fabric *out,const PoseTrace *trace,const FibreField *field,float width,float height,float fold);
 Swatch clothAt(const Fabric *panel,float c,float d,float t);
 Vec coatMotion(const Fabric *panel,float c,float d,float z,float width);
 Vec clearThighs(const Fabric *panel,Vec point,float d,float width);

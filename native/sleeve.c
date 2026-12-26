@@ -213,7 +213,8 @@ ContactPatch sleevePatch(Rig *r,Vec socket,Vec elbow,Vec wrist,float side,const 
     Sleeve s=sleeveFrame(socket,elbow,wrist,side,q);
     fingerContact(&s,r);
     Fabric *panel=NULL;
-    if(r->load.kind){
+    if(r->outfit)s.panel=r->outfit+ARM_PANEL+(side>0);
+    else if(r->load.kind){
         panel=allocate(sizeof *panel);
         solveFabric(panel,&r->load,SOFT_UPPER,side);
         s.panel=panel;

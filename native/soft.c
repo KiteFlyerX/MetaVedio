@@ -146,7 +146,7 @@ void poseFibres(FibreField *field,PoseTrace *trace,const Rig *r,const Object *o,
                 q->ankle[k]=add(delta,turn(l->ankle,yaw));
                 for(int j=0;j<4;j++)q->tone[k][j]=m->driven?m->limb[k][j]:pair[j];
             }
-            BOOL ordinary=!m->load.kind&&!m->driven;
+            BOOL ordinary=!m->load.kind&&!m->driven&&!braceMember(b,o->id);
             if(!i&&ordinary){
                 motion->recruited=1;
                 for(int j=0;j<4;j++)motion->limb[k][j]=pair[j];
@@ -279,22 +279,94 @@ static Vec anchor(const LoadPose *p,int region,float side,float t){
     Vec wrist=vec(p->prop.x-side*.18f,p->prop.y,.80f-p->prop.z);
     return mixV(root,wrist,t*p->reach);
 }
-static void advance(Patch *panel,int region,float side,const LoadPose *p,
-                    const LoadPose *last,const LoadPose *prior,int first){
-    float upper=recruitment(p,region,side),lower=recruitment(p,region+1,side);
+// Local +Z descends along the garment. Keep the acceleration and
+// gravity in that frame, including when a seated thigh is horizontal.
+typedef struct {
+    Vec start,hinge,end;
+    float bend,tilt[2],drive[2],bias[2],chest[2];
+} PanelState;
+static PanelState loadPanel(const LoadPose *p,int region,float side){
     float elbow=liftingHand(p,(int)side)?(.27f*p->reach+.73f*p->lift):0;
-    float bend=region==SOFT_UPPER?elbow:region==SOFT_THIGH?-p->squat:p->lean;
-    float joint=region==SOFT_UPPER?.54f:.5f;
+    PanelState q={0};
+    q.start=anchor(p,region,side,0);
+    q.hinge=anchor(p,region,side,region==SOFT_UPPER?.54f:.5f);
+    q.end=anchor(p,region,side,1);
+    q.bend=region==SOFT_UPPER?elbow:region==SOFT_THIGH?-p->squat:p->lean;
+    for(int i=0;i<2;i++){
+        q.tilt[i]=region==SOFT_COAT?p->lean:region==SOFT_UPPER?
+            (.28f*p->reach+.67f*elbow)*i:p->squat*(.80f-1.60f*i);
+        q.drive[i]=recruitment(p,region+i,side);
+        q.bias[i]=region==SOFT_THIGH&&i?-1.f:1.f;
+        q.chest[i]=recruitment(p,SOFT_COAT,i?1.f:-1.f);
+    }
+    return q;
+}
+static PanelState posePanel(const PoseSample *a,int region,int k){
+    PanelState q={0};
+    float side=k?1.f:-1.f;
+    if(region==SOFT_COAT){
+        q.start=a->chest;
+        q.end=mixV(a->hip[0],a->hip[1],.5f);
+        q.hinge=mixV(q.start,q.end,.5f);
+        q.bend=a->lean;
+        for(int j=0;j<2;j++){
+            q.chest[j]=clamp(.48f*a->tone[j][0].front+.23f*a->tone[j][0].back+
+                magnitude(a->lean)+.57f*magnitude(a->twist),0,1);
+            q.drive[0]+=.5f*q.chest[j];
+        }
+    }else{
+        if(region==SOFT_THIGH){
+            q.start=a->hip[k];q.hinge=a->knee[k];q.end=a->ankle[k];
+            q.bend=-a->bend[k];
+        }else{
+            ArmAngles arm=a->arm[k];
+            q.start=add(a->chest,vec(.174f*side,side*.174f*a->twist,0));
+            q.hinge=add(q.start,vec(side*.042f,.312f*sine(arm.upper)-.036f,-.312f*cosine(arm.upper)));
+            q.end=add(q.hinge,vec(-.016f*side,.268f*sine(arm.fore),-.268f*cosine(arm.fore)));
+            q.bend=clamp((arm.fore-arm.upper)*.68f,0,1);
+        }
+        for(int j=0;j<2;j++){
+            MusclePair pair=a->tone[k][region+j];
+            float sum=pair.front+pair.back;
+            q.drive[j]=clamp(sum,0,1);
+            q.bias[j]=(pair.front-pair.back)/(sum+.001f);
+        }
+    }
+    q.start.z=-q.start.z;q.hinge.z=-q.hinge.z;q.end.z=-q.end.z;
+    Vec top=unit(sub(q.hinge,q.start)),bottom=unit(sub(q.end,q.hinge));
+    q.tilt[0]=top.y;q.tilt[1]=bottom.y;
+    return q;
+}
+static PanelState tracePanel(const PoseTrace *trace,int region,int k,int tick){
+    float sample=clamp(tick/(60*trace->dt),0,POSE_SAMPLES-1);
+    int j=minI((int)sample,POSE_SAMPLES-2);
+    float u=sample-j;
+    PanelState a=posePanel(&trace->sample[j],region,k),b=posePanel(&trace->sample[j+1],region,k);
+    a.start=mixV(a.start,b.start,u);a.hinge=mixV(a.hinge,b.hinge,u);a.end=mixV(a.end,b.end,u);
+    a.bend+=u*(b.bend-a.bend);
+    for(int i=0;i<2;i++){
+        a.tilt[i]+=u*(b.tilt[i]-a.tilt[i]);
+        a.drive[i]+=u*(b.drive[i]-a.drive[i]);
+        a.bias[i]+=u*(b.bias[i]-a.bias[i]);
+        a.chest[i]+=u*(b.chest[i]-a.chest[i]);
+    }
+    return a;
+}
+static Vec supportAt(const PanelState *q,int lower,float u){
+    return lower?mixV(q->hinge,q->end,u):mixV(q->start,q->hinge,u);
+}
+static void advance(Patch *panel,int region,const PanelState *p,const PanelState *last,
+                    const PanelState *prior,int first){
+    float joint=region==SOFT_UPPER?.54f:.5f,bend=p->bend;
     const float g=9.81f/(60*60);
     for(int j=0;j<PANEL_Y;j++){
         float t=(float)j/(PANEL_Y-1);
         float u=t<joint?t/joint:(t-joint)/(1-joint);
-        float drive=t<joint?upper:lower;
-        float tilt=region==SOFT_COAT?p->lean:region==SOFT_UPPER?
-            (.28f*p->reach+.67f*elbow)*t:p->squat*(.80f-1.60f*t);
+        int lower=t>=joint;
+        float drive=p->drive[lower];
+        float tilt=p->tilt[0]+t*(p->tilt[1]-p->tilt[0]);
         Vec fall=mul(unit(vec(0,-tilt,1)),g);
-        Vec motion=sub(add(anchor(p,region,side,t),anchor(prior,region,side,t)),
-            mul(anchor(last,region,side,t),2));
+        Vec motion=sub(add(supportAt(p,lower,u),supportAt(prior,lower,u)),mul(supportAt(last,lower,u),2));
         Vec accel=sub(fall,mul(motion,clamp(.005f/clamp(root(dot(motion,motion)),.0001f,10),0,1)));
         for(int i=0;i<PANEL_X;i++){
             Vec r=panel->radial[i];
@@ -304,14 +376,14 @@ static void advance(Patch *panel,int region,float side,const LoadPose *p,
             float shear=.012f*bend*centre*r.y;
             float pull,bulge;
             if(region==SOFT_COAT){
-                float chest=recruitment(p,region,r.x<0?-1.f:1.f);
+                float chest=p->chest[r.x>=0];
                 float chestWall=mound(t-.29f,.24f);
-                pull=-.013f*chest*chestWall+.010f*p->lean*r.y*t;
-                bulge=.006f*chest*chestWall+.0035f*upper*mound(t-.70f,.24f);
+                pull=-.013f*chest*chestWall+.010f*bend*r.y*t;
+                bulge=.006f*chest*chestWall+.0035f*p->drive[0]*mound(t-.70f,.24f);
             }else{
                 // The bone is rigid. Only the muscle fraction of each
                 // cross section follows shortening of the centreline.
-                float front=region==SOFT_THIGH&&t>joint?-r.y:r.y;
+                float front=r.y*p->bias[lower];
                 float active=drive*(.81f+.19f*front);
                 float strain=.54f*active*(1-6*u*(1-u));
                 pull=.104f*(fibreStation(active,u)-u);
@@ -336,8 +408,12 @@ static void advance(Patch *panel,int region,float side,const LoadPose *p,
     }
     relax(panel,region);
 }
-void solveFabric(Fabric *out,const LoadPose *p,int region,float side){
-    out->squat=p->squat;out->lean=p->lean;
+static float loadFade(const LoadPose *p){
+    return p?clamp(8*p->seconds*p->phase,0,1)*clamp(8*p->seconds*(1-p->phase),0,1):1;
+}
+static void drape(Fabric *out,const LoadPose *p,const PoseTrace *trace,int region,float side){
+    out->squat=p?p->squat:trace->sample[0].bend[side>0];
+    out->lean=p?p->lean:trace->sample[0].lean;
     out->hip[0]=out->hip[1]=out->thigh[0]=out->thigh[1]=vec(0,0,0);
     Patch *panel=allocate(sizeof *panel);
     panel->pitch=(region==SOFT_UPPER?.587f:region==SOFT_THIGH?.91f:.55f)/(PANEL_Y-1);
@@ -349,16 +425,21 @@ void solveFabric(Fabric *out,const LoadPose *p,int region,float side){
     }
     // Reconstruct a bounded 300 ms history at 60 Hz. No previous frame,
     // cached character, or render order is needed when seeking the film.
-    LoadPose prior={0},last={0};
+    PanelState prior={0},last={0};
     for(int k=18;k>=0;k--){
-        float t=p->phase-k/(60*p->seconds);
-        LoadPose q=!k?*p:sharedGrip(p)?teamLoad(p->haul,p->track,p->partner,t):
-            p->haul?haulLoad(p->haul,p->track,t):sampleLoad(p->kind,t,p->seconds);
-        if(k==18)last=prior=q;
-        advance(panel,region,side,&q,&last,&prior,k==18);
-        prior=last;last=q;
+        PanelState state;
+        if(trace)state=tracePanel(trace,region,side>0,k);
+        else{
+            float t=p->phase-k/(60*p->seconds);
+            LoadPose q=!k?*p:sharedGrip(p)?teamLoad(p->haul,p->track,p->partner,t):
+                p->haul?haulLoad(p->haul,p->track,t):sampleLoad(p->kind,t,p->seconds);
+            state=loadPanel(&q,region,side);
+        }
+        if(k==18)last=prior=state;
+        advance(panel,region,&state,&last,&prior,k==18);
+        prior=last;last=state;
     }
-    float fade=clamp(8*p->seconds*p->phase,0,1)*clamp(8*p->seconds*(1-p->phase),0,1);
+    float fade=loadFade(p);
     for(int j=0;j<PANEL_Y;j++)for(int i=0;i<PANEL_X;i++){
         Node *v=&panel->nodes[j][i];
         Vec r=panel->radial[i];
@@ -386,25 +467,36 @@ static Binding swatchBinding(int panel,float t,float c,float d){
     basis.up=vec(side,0,0);
     return bindSolid(vec(side*(4+12.93f*t),.97f*d,27-1.93f*side*c),basis);
 }
-void solveOutfit(Fabric *out,const LoadPose *p,const FibreField *field,float width,float height){
+void solveFabric(Fabric *out,const LoadPose *p,int region,float side){
+    drape(out,p,NULL,region,side);
+}
+static void couple(Fabric *out,const LoadPose *p,const PoseTrace *trace,const FibreField *field,float width,float height){
     static DropMap map;
     map.scene.width=width;map.scene.height=height;
     map.sample=&map.snapshot;
     map.snapshot.field=field?*field:(FibreField){0};
-    solveFabric(out,p,SOFT_COAT,1);
+    drape(out,p,trace,SOFT_COAT,1);
     for(int k=0;k<2;k++){
         float side=k?1.f:-1.f;
-        solveFabric(out+ARM_PANEL+k,p,SOFT_UPPER,side);
-        solveFabric(out+LEG_PANEL+k,p,SOFT_THIGH,side);
-        float arm=recruitment(p,SOFT_UPPER,side),leg=recruitment(p,SOFT_THIGH,side);
+        drape(out+ARM_PANEL+k,p,trace,SOFT_UPPER,side);
+        drape(out+LEG_PANEL+k,p,trace,SOFT_THIGH,side);
         JointDrive *elbow=&map.snapshot.joint[1][k],*knee=&map.snapshot.joint[0][k];
-        elbow->shortening[0]=.14f*arm;
-        elbow->shortening[1]=.042f*arm;
-        knee->shortening[0]=.038f*leg;
-        knee->shortening[1]=.14f*leg;
+        if(trace){
+            const MusclePair *pair=trace->sample[0].tone[k];
+            elbow->shortening[0]=.14f*pair[SOFT_UPPER].front;
+            elbow->shortening[1]=.14f*pair[SOFT_UPPER].back;
+            knee->shortening[0]=.14f*pair[SOFT_THIGH].back;
+            knee->shortening[1]=.14f*pair[SOFT_THIGH].front;
+        }else{
+            float arm=recruitment(p,SOFT_UPPER,side),leg=recruitment(p,SOFT_THIGH,side);
+            elbow->shortening[0]=.14f*arm;
+            elbow->shortening[1]=.042f*arm;
+            knee->shortening[0]=.038f*leg;
+            knee->shortening[1]=.14f*leg;
+        }
     }
     BodySolid *solid=beginSolid(&map);
-    float fade=clamp(8*p->seconds*p->phase,0,1)*clamp(8*p->seconds*(1-p->phase),0,1);
+    float fade=loadFade(p);
     for(int pass=0;pass<2;pass++){
         if(pass){
             commitTraction(solid);
@@ -432,6 +524,47 @@ void solveOutfit(Fabric *out,const LoadPose *p,const FibreField *field,float wid
             }
         }
     }
+}
+void solveOutfit(Fabric *out,const LoadPose *p,const FibreField *field,float width,float height){
+    couple(out,p,NULL,field,width,height);
+}
+static BOOL identical(const void *a,const void *b,int bytes){
+    const unsigned char *x=a,*y=b;
+    for(int i=0;i<bytes;i++)if(x[i]!=y[i])return FALSE;
+    return TRUE;
+}
+void poseOutfit(Fabric *out,const PoseTrace *trace,const FibreField *field,float width,float height,float fold){
+    // The helper, subject and collision probes request the same sleeves.
+    // Cache by complete material inputs, never by actor or frame number.
+    typedef struct {
+        float width,height,fold;
+        PoseTrace trace;
+        FibreField field;
+        Fabric suit[GARMENT_PANELS];
+    } Fitting;
+    static Fitting recent[8];
+    static int next;
+    for(int j=0;j<COUNT(recent);j++){
+        const Fitting *f=recent+j;
+        if(f->width==width&&f->height==height&&f->fold==fold&&
+            identical(&f->trace,trace,sizeof *trace)&&identical(&f->field,field,sizeof *field)){
+            memcpy(out,f->suit,sizeof f->suit);
+            return;
+        }
+    }
+    couple(out,NULL,trace,field,width,height);
+    const PoseSample *q=trace->sample;
+    float thigh=0;
+    for(int k=0;k<2;k++){
+        float raise=unit(sub(q->knee[k],q->hip[k])).y;
+        if(raise>thigh)thigh=raise;
+    }
+    out->squat=clamp(fold+.83f*thigh*thigh,0,1);
+    Fitting *f=recent+next;
+    next=(next+1)%COUNT(recent);
+    f->width=width;f->height=height;f->fold=fold;
+    f->trace=*trace;f->field=*field;
+    memcpy(f->suit,out,sizeof f->suit);
 }
 static Swatch blend(Swatch a,Swatch b,float u){
     return (Swatch){a.skin+u*(b.skin-a.skin),a.slide+u*(b.slide-a.slide),
@@ -508,7 +641,9 @@ static __declspec(noinline) BOOL seatedFibres(void){
     static const Route route={0};
     static const Beat rise={.first=0,.last=48,.action=STAND_UP,.actor=1,.to={{0,1,0},0,0}};
     Rig r={.action=&rise,.route=&route,.cushion=.465f};
-    float tone[4];
+    static Fabric suit[GARMENT_PANELS],freeLeg;
+    float tone[4],response=0;
+    int contacts=0;
     U32 first=0;
     for(int pass=0;pass<4;pass++){
         int frame=pass==1?0:pass==2?47:12;
@@ -518,20 +653,33 @@ static __declspec(noinline) BOOL seatedFibres(void){
         FibreField field;
         static PoseTrace trace;
         poseFibres(&field,&trace,&r,&actor,pose,&m,frame,24,1,1);
+        poseOutfit(suit,&trace,&field,1,1,0);
         tone[pass]=m.limb[0][SOFT_THIGH].front;
         if(!m.recruited||m.driven)return FALSE;
         if(frame==12){
             if(trace.sample[0].hip[0].z-trace.sample[8].hip[0].z<.15f)return FALSE;
-            U32 stamp=digest(&field,sizeof field);
+            U32 stamp=digest(&field,sizeof field)^digest(suit,sizeof suit);
+            drape(&freeLeg,NULL,&trace,SOFT_THIGH,-1);
+            for(int y=1;y<PANEL_Y-1;y++)for(int x=0;x<PANEL_X;x++){
+                Swatch a=freeLeg.grid[y][x],b=suit[LEG_PANEL].grid[y][x];
+                float diff=magnitude(b.skin-a.skin)+magnitude(b.slide-a.slide);
+                if(diff>response)response=diff;
+            }
             if(pass==0)first=stamp;
             else if(stamp!=first||tone[pass]!=tone[0])return FALSE;
         }
+        if(!pass)for(int k=0;k<GARMENT_PANELS;k++)for(int y=0;y<PANEL_Y;y++)for(int x=0;x<PANEL_X;x++){
+            Swatch q=suit[k].grid[y][x];
+            if(!(q.gap>=.00119f&&q.gap<=.0161f&&magnitude(q.slide)<=.015f&&
+                q.pressure>=0&&magnitude(q.traction)<=.46f*q.pressure+.000001f))return FALSE;
+            if(q.pressure>.000001f)contacts++;
+        }
     }
     WCHAR msg[160];
-    wsprintfW(msg,L"Seat transfer: quadriceps %d -> %d permille, reverse seek identical\r\n",
-        (int)(tone[1]*1000),(int)(tone[0]*1000));
+    wsprintfW(msg,L"Seat transfer: quadriceps %d -> %d permille, %d loaded sites, leg response %d um, reverse seek identical\r\n",
+        (int)(tone[1]*1000),(int)(tone[0]*1000),contacts,(int)(response*1.e6f));
     logLine(msg);
-    return tone[0]>tone[1]+.18f&&tone[0]>tone[2]&&tone[0]<=1;
+    return contacts>0&&response>.00001f&&tone[0]>tone[1]+.18f&&tone[0]>tone[2]&&tone[0]<=1;
 }
 static BOOL outfitTests(void){
     static Fabric suit[GARMENT_PANELS];
