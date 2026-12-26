@@ -5,17 +5,20 @@
     .\scripts\export-movement.ps1 -Baseline out\test-A -Current out\test-B -OutputFile out\Movement.html
 .EXAMPLE
     .\scripts\export-movement.ps1 -Structure -Current out\test-B -OutputFile out\Structure.html
+.EXAMPLE
+    .\scripts\export-movement.ps1 -Stride -Current out\test-C -OutputFile out\Stride.html
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory,ParameterSetName='Compare')][string]$Baseline,
     [Parameter(Mandatory,ParameterSetName='Anatomy')][switch]$Structure,
+    [Parameter(Mandatory,ParameterSetName='Stride')][switch]$Stride,
     [Parameter(Mandatory)][string]$Current,
     [Parameter(Mandatory)][string]$OutputFile
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$width = if ($Structure) { 1728 } else { 960 }
+$width = if ($Structure -or $Stride) { 1728 } else { 960 }
 
 # Read the exact single-stream MJPEG layout written by native/media.c.
 # Keep just one compressed frame in memory and retain its original bytes.
@@ -62,10 +65,29 @@ function Write-MovementTake([IO.StreamWriter]$Writer, [string]$File) {
     } finally { $reader.Dispose() }
 }
 
-$template = [IO.File]::ReadAllText("$PSScriptRoot\..\docs\movement.html") -split '@@FRAMES@@'
-if ($template.Length -ne 2) { throw 'Expected a single slot for movie data in movement.html' }
-$mode = if ($Structure) { 'anatomy' } else { 'compare' }
-$template[0] = $template[0].Replace('@@MODE@@',$mode)
+$name = if ($Stride) { 'stride' } else { 'movement' }
+$template = [IO.File]::ReadAllText("$PSScriptRoot\..\docs\$name.html") -split '@@FRAMES@@'
+if ($template.Length -ne 2) { throw "Expected one movie data slot in $name.html" }
+if ($Stride) {
+    $lines = Get-Content -LiteralPath (Join-Path $Current 'Stride.csv') -Encoding UTF8
+    $columns = 'frame,speed_mm_s,stance,pace,left_quad,right_quad,right_biceps,slip_um,contact_sites,lumbar_um'
+    if ($lines.Count -ne 169 -or $lines[0] -cne $columns) { throw 'Invalid stride table' }
+    $limits = @(167,20000,3,1000,1000,1000,1000,4001,520,100000)
+    $data = for ($i=0; $i -lt 168; $i++) {
+        $line = $lines[$i+1]
+        if ($line -cnotmatch '^(0|[1-9][0-9]{0,5})(,(0|[1-9][0-9]{0,5})){9}$') { throw "Invalid sample $i" }
+        $row = $line.Split(',')
+        if ([int]$row[0] -ne $i) { throw "Missing frame $i" }
+        for ($j=0; $j -lt $limits.Count; $j++) {
+            if ([int]$row[$j] -gt $limits[$j]) { throw "Invalid field $j at frame $i" }
+        }
+        "[$line]"
+    }
+    $template[0] = $template[0].Replace('@@DATA@@',($data -join ("," + [Environment]::NewLine)))
+} else {
+    $mode = if ($Structure) { 'anatomy' } else { 'compare' }
+    $template[0] = $template[0].Replace('@@MODE@@',$mode)
+}
 $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputFile)
 if (Test-Path -LiteralPath $path) { throw "Output already exists: $path" }
 [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
@@ -75,12 +97,16 @@ try {
     $writer = [IO.StreamWriter]::new($stream,[Text.UTF8Encoding]::new($false))
     try {
         $writer.Write($template[0])
-        foreach ($actor in 'Lin','Zhou') {
-            if ($Structure) {
-                Write-MovementTake $writer (Join-Path $Current "$actor-structure.avi")
-            } else {
-                Write-MovementTake $writer (Join-Path $Baseline "$actor-movement.avi")
-                Write-MovementTake $writer (Join-Path $Current "$actor-movement.avi")
+        if ($Stride) {
+            Write-MovementTake $writer (Join-Path $Current 'Zhou-structure.avi')
+        } else {
+            foreach ($actor in 'Lin','Zhou') {
+                if ($Structure) {
+                    Write-MovementTake $writer (Join-Path $Current "$actor-structure.avi")
+                } else {
+                    Write-MovementTake $writer (Join-Path $Baseline "$actor-movement.avi")
+                    Write-MovementTake $writer (Join-Path $Current "$actor-movement.avi")
+                }
             }
         }
         $writer.Write($template[1])
