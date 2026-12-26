@@ -393,7 +393,22 @@ static void digits(Rig *r,float s,BOOL foot){
 static void bindSegment(Mesh *mesh,int *start,float link){
     while(*start<mesh->count)mesh->faces[(*start)++].a.u=link;
 }
-static void limbs(Rig *r,float s,BOOL legs){
+// These points have already passed through the arm IK and the finger
+// flexion or contact constraints. Never reapply the rigid palm transform.
+void posedDigits(Rig *r,const ArmJoints *arm){
+    for(int j=0;j<5;j++){
+        const Vec *d=arm->finger[j];
+        Vec base=mixV(arm->wrist,d[0],.14f);
+        for(int k=0;k<4;k++){
+            float radius=(j==4?.0059f:.0052f)-.00055f*k;
+            Vec delta=sub(d[k],base);
+            if(dot(delta,delta)>.000001f)rod(r,base,d[k],radius,radius*.86f,IVORY,SOLID,7);
+            if(k<3)oval(r,d[k],vec(radius,radius,radius),JOINT,SOLID,7,4);
+            base=d[k];
+        }
+    }
+}
+static void limbs(Rig *r,float s,BOOL legs,BOOL following){
     int start=r->mesh->count;
     if(legs){
         bulge(r,vec(82*s,0,916),24,25,25,IVORY);
@@ -425,7 +440,7 @@ static void limbs(Rig *r,float s,BOOL legs){
         shaft(r,vec(s*246,10,1085),vec(s*297,14,810),10,8,15,4);
         bindSegment(r->mesh,&start,2*s);
         bulge(r,vec(s*291,3,808),20,27,11,JOINT);
-        if(!liftingHand(&r->load,(int)s))digits(r,s,FALSE);
+        if(!following&&!liftingHand(&r->load,(int)s))digits(r,s,FALSE);
     }
     bindSegment(r->mesh,&start,3*s);
 }
@@ -528,7 +543,8 @@ void skeleton(Rig *rig,const Anatomy *body){
             case RIBS:cage(&part,body);break;
             case PELVIS:basin(&part);break;
             case ARM_BONES:case LEG_BONES:
-                limbs(&part,-1,id==LEG_BONES);limbs(&part,1,id==LEG_BONES);break;
+                limbs(&part,-1,id==LEG_BONES,body->follow!=NULL);
+                limbs(&part,1,id==LEG_BONES,body->follow!=NULL);break;
             case ARM_MUSCLE:case LEG_MUSCLE:{
                 int start=part.mesh->count;
                 if(id==ARM_MUSCLE){

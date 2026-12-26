@@ -1794,6 +1794,16 @@ static BOOL strideReadings(int index){
                 logLine(L"Stride: running wrist deflected from forearm\r\n");
                 CloseHandle(h);return FALSE;
             }
+            const Vec *d=a->finger[1];
+            if(dot(unit(sub(d[1],d[0])),unit(sub(d[3],d[2])))>.65f){
+                logLine(L"Stride: straight running fingers\r\n");CloseHandle(h);return FALSE;
+            }
+        }
+        if(r.greeting>.98f){
+            const Vec *d=study.arm[1].finger[1];
+            if(dot(unit(sub(d[1],d[0])),unit(sub(d[3],d[2])))<.96f){
+                logLine(L"Stride: clenched waving fingers\r\n");CloseHandle(h);return FALSE;
+            }
         }
         int contact=0;
         for(int k=0;k<GARMENT_PANELS;k++)for(int y=0;y<PANEL_Y;y++)for(int x=0;x<PANEL_X;x++)

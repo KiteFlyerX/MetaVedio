@@ -135,8 +135,7 @@ static void hand(Rig *r,Vec wrist,Vec swing,float k,float pendulum,float effort,
     Vec grip=add(wrist,mul(down,.066f));
     if(arm){
         arm->palm=world(r,grip);
-        if(!patch)return;
-        *probe=(ContactPatch){world(r,add(wrist,add(mul(down,.049f),mul(inward,.017f-pad)))),inward,down};
+        if(patch)*probe=(ContactPatch){world(r,add(wrist,add(mul(down,.049f),mul(inward,.017f-pad)))),inward,down};
     }
     // Four short rings give the palm different thickness and breadth.
     static const float stations[]={0,.020f,.049f,.066f,.076f};
@@ -184,6 +183,13 @@ static void hand(Rig *r,Vec wrist,Vec swing,float k,float pendulum,float effort,
             probe->pads[4][2]=world(r,thumb);
         }
     }
+    if(arm){
+        Vec *digit=arm->finger[4];
+        digit[0]=world(r,base);
+        digit[1]=world(r,patch?proximal:joint);
+        digit[2]=world(r,thumbJoint);
+        digit[3]=world(r,thumb);
+    }
     if(!arm&&patch)
         braceDigit(r,0,down,side,inward,base,proximal,thumbJoint,thumb,skin,h?.5f*h->pad[0].compression:0);
     else if(!arm){line(r,base,joint,.013f,skin);line(r,joint,thumb,.010f,skin);}
@@ -199,21 +205,29 @@ static void hand(Rig *r,Vec wrist,Vec swing,float k,float pendulum,float effort,
         Vec proximalAxis=add(mul(down,cosine(.47f*running)),mul(inward,sine(.47f*running)));
         Vec q=add(p,add(mul(proximalAxis,.54f*length[i]),mul(side,spread*.54f)));
         Vec distal=add(mul(down,cosine(curl)),mul(inward,sine(curl)));
-        Vec tip=add(q,add(mul(distal,.46f*length[i]),mul(side,spread*.46f)));
+        Vec last=add(q,add(mul(distal,.26f*length[i]),mul(side,spread*.26f)));
+        float terminal=curl+.43f*running;
+        Vec end=add(mul(down,cosine(terminal)),mul(inward,sine(terminal)));
+        Vec tip=add(last,add(mul(end,.20f*length[i]),mul(side,spread*.20f)));
         if(patch){
             float follow=clamp((open-.80f)*5,0,1);
             Vec offset=sub(add(wrist,add(mul(down,.049f),mul(inward,.017f-pad))),patch->point);
             p=mixV(p,add(patch->pads[i][0],offset),follow);
             q=mixV(q,add(patch->pads[i][1],offset),follow);
             tip=mixV(tip,add(patch->pads[i][2],offset),follow);
+            last=mixV(q,tip,.26f/.46f);
         }
         if(arm){
-            probe->pads[i][0]=world(r,p);probe->pads[i][1]=world(r,q);probe->pads[i][2]=world(r,tip);
+            Vec *digit=arm->finger[i];
+            digit[0]=world(r,p);digit[1]=world(r,q);digit[2]=world(r,last);digit[3]=world(r,tip);
+            if(patch){
+                probe->pads[i][0]=digit[0];probe->pads[i][1]=digit[1];probe->pads[i][2]=digit[3];
+            }
         }else if(patch){
             Vec rootJoint=add(wrist,add(mul(down,.051f),mul(side,.82f*gap)));
             braceDigit(r,i+1,down,side,inward,rootJoint,p,q,tip,skin,h?.5f*h->pad[i+1].compression:pad);
         }else{
-            line(r,p,q,.0089f,skin);line(r,q,tip,.0076f,skin);
+            line(r,p,q,.0089f,skin);line(r,q,last,.0076f,skin);line(r,last,tip,.0071f,skin);
         }
     }
 }

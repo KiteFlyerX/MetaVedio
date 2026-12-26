@@ -4,7 +4,11 @@
 #include "motion.h"
 #include "shoulder.h"
 // Film coordinates relative to the actor's moving root, in metres.
-typedef struct { Vec shoulder,elbow,wrist,palm; } ArmJoints;
+typedef struct {
+    Vec shoulder,elbow,wrist,palm;
+    Vec finger[5][4]; // MCP, PIP, DIP and tip. Thumb uses its base, MCP, IP and tip.
+} ArmJoints;
+void posedDigits(Rig *rig,const ArmJoints *arm);
 enum { VERTEBRAE=24 };
 static inline float vertebraHeight(int i){
     return .001f*(i<5?974+31*i:i<17?1129+26*(i-5):1441+21*(i-17));

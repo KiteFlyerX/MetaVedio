@@ -458,12 +458,18 @@ void inspectBody(Surface *s,const Project *p,int actor,int frame,Inspection view
         assemble(&layer,&body);
         if(follow&&(id==ARM_BONES||id==LEG_BONES||id==ARM_MUSCLE||id==LEG_MUSCLE)){
             poseLimbs(&moving,id,follow,offset);
-            if(id==ARM_BONES&&r.load.kind){
+            if(id==ARM_BONES){
                 static Rig hands;
                 hands=r;
                 float scale=r.load.haul?1:height;
-                hands.scale=vec(1,1,scale);hands.origin=offset;
-                for(int i=0;i<2;i++)if(liftingHand(&r.load,i?1:-1)){
+                hands.origin=offset;
+                for(int i=0;i<2;i++){
+                    if(!liftingHand(&r.load,i?1:-1)){
+                        hands.scale=vec(1,1,1);
+                        posedDigits(&hands,follow->arm+i);
+                        continue;
+                    }
+                    hands.scale=vec(1,1,scale);
                     Vec wrist=follow->arm[i].wrist,elbow=follow->arm[i].elbow;
                     wrist.z/=scale;elbow.z/=scale;
                     loadHand(&hands,i?1:-1,wrist,elbow,1,0);
