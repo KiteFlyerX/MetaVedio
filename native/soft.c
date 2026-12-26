@@ -43,6 +43,17 @@ ArmAngles swingAngles(const BodyMotion *motion,float side,float control,float ge
     fore+=(1.45f+lean-.012f*side-fore)*lap;
     return (ArmAngles){arm,fore};
 }
+void swingBones(ArmAngles a,float side,float width,float gesture,float lap,float flare,float time,Vec *upper,Vec *fore){
+    // Abduct at the shoulder before waving so the palm clears the eyes.
+    float apart=(.042f+.132f*gesture+.131f*flare)*width;
+    float wave=gesture*(.055f+.045f*sine(10.f*time));
+    *upper=mul(unit(vec(side*apart,.312f*sine(a.upper)-.036f,-.312f*cosine(a.upper))),.316f);
+    *fore=mul(unit(vec(-side*(.016f+.104f*lap-.115f*flare)+wave,.268f*sine(a.fore),-.268f*cosine(a.fore))),.271f);
+}
+static Vec inStage(Vec v,float lean,float degrees){
+    float scale=1/root(1+lean*lean);
+    return turn(vec(v.x,(v.y+lean*v.z)*scale,(v.z-lean*v.y)*scale),degrees);
+}
 // Resolve the previous frame from the source timeline. The object passed
 // to the renderer can contain synthetic route keys for just one beat.
 static BodyMotion priorMotion(const Rig *r,const Object *o,int at,int fps,float width,float height,
@@ -140,7 +151,14 @@ void poseFibres(FibreField *field,PoseTrace *trace,const Rig *r,const Object *o,
             contract(pair+SOFT_CALF,.042f+.32f*l->flight+.16f*braking,
                 .81f*plant+.37f*braking+.26f*clamp(vertical,0,1)*support,dt);
             if(q){
-                q->arm[k]=angles;q->bend[k]=knee;
+                Vec upper,fore;
+                swingBones(angles,side,width,gesture,seat*(1-gesture),0,(float)at/fps,&upper,&fore);
+                float heading=yaw+m->twist/DEG;
+                q->shoulder[k]=add(q->chest,turn(vec(.174f*side*width,0,0),heading));
+                q->elbow[k]=add(q->shoulder[k],inStage(upper,q->lean,heading));
+                q->wrist[k]=add(q->elbow[k],inStage(fore,q->lean,heading));
+                q->elbowBend[k]=clamp((angles.fore-angles.upper)*.68f,0,1);
+                q->bend[k]=knee;
                 q->hip[k]=add(delta,turn(l->hip,yaw));
                 q->knee[k]=add(delta,turn(l->knee,yaw));
                 q->ankle[k]=add(delta,turn(l->ankle,yaw));
@@ -303,7 +321,6 @@ static PanelState loadPanel(const LoadPose *p,int region,float side){
 }
 static PanelState posePanel(const PoseSample *a,int region,int k){
     PanelState q={0};
-    float side=k?1.f:-1.f;
     if(region==SOFT_COAT){
         q.start=a->chest;
         q.end=mixV(a->hip[0],a->hip[1],.5f);
@@ -319,11 +336,8 @@ static PanelState posePanel(const PoseSample *a,int region,int k){
             q.start=a->hip[k];q.hinge=a->knee[k];q.end=a->ankle[k];
             q.bend=-a->bend[k];
         }else{
-            ArmAngles arm=a->arm[k];
-            q.start=add(a->chest,vec(.174f*side,side*.174f*a->twist,0));
-            q.hinge=add(q.start,vec(side*.042f,.312f*sine(arm.upper)-.036f,-.312f*cosine(arm.upper)));
-            q.end=add(q.hinge,vec(-.016f*side,.268f*sine(arm.fore),-.268f*cosine(arm.fore)));
-            q.bend=clamp((arm.fore-arm.upper)*.68f,0,1);
+            q.start=a->shoulder[k];q.hinge=a->elbow[k];q.end=a->wrist[k];
+            q.bend=a->elbowBend[k];
         }
         for(int j=0;j<2;j++){
             MusclePair pair=a->tone[k][region+j];

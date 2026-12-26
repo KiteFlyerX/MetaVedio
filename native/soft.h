@@ -5,12 +5,13 @@
 float recruitment(const LoadPose *p,int region,float side);
 typedef struct {float upper,fore;} ArmAngles;
 ArmAngles swingAngles(const BodyMotion *motion,float side,float control,float gesture,float lagged,float seat,float lean);
+void swingBones(ArmAngles a,float side,float width,float gesture,float lap,float flare,float time,Vec *upper,Vec *fore);
 enum { POSE_SAMPLES=10 };
 typedef struct {
     Vec hip[2],knee[2],ankle[2],chest;
-    ArmAngles arm[2];
+    Vec shoulder[2],elbow[2],wrist[2];
     MusclePair tone[2][4];
-    float bend[2],lean,twist;
+    float bend[2],elbowBend[2],lean,twist;
 } PoseSample;
 typedef struct {PoseSample sample[POSE_SAMPLES];float dt;} PoseTrace;
 void poseFibres(FibreField *field,PoseTrace *trace,const Rig *r,const Object *o,Pose pose,BodyMotion *motion,

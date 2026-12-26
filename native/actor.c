@@ -78,13 +78,18 @@ static float ratio(int value){return value?value*.01f:1;}
 // A single local frame carries the palm, thumb and curled fingers through
 // resting, walking, bracing on the lap and waving. No topology switch at
 // the first frame of a gesture.
-static void hand(Rig *r,Vec wrist,float k,float pendulum,float effort,U32 skin,ArmJoints *arm,
+static void hand(Rig *r,Vec wrist,Vec swing,float k,float pendulum,float effort,U32 skin,ArmJoints *arm,
                  const ContactPatch *patch,ContactPatch *probe){
     float wave=k>0?r->greeting:0,lap=r->seated*(1-wave);
     float tilt=(.13f+.37f*pendulum)*(1-lap-wave)+1.32f*lap+2.94f*wave;
     Vec down=unit(vec(-.17f*k*lap,sine(tilt),-cosine(tilt)));
     float roll=1.38f*lap+1.15f*wave;
     Vec side=vec(k*sine(roll),cosine(tilt)*cosine(roll),sine(tilt)*cosine(roll));
+    float running=patch||r->drop?0:clamp(root(dot(swing,swing)),0,1);
+    if(running>0){
+        down=unit(mixV(down,unit(swing),.94f*running));
+        side=unit(cross(down,vec(-1,0,0)));
+    }
     const Protection *guard=&r->load.protect;
     float open=patch?r->brace.reach:0;
     if(guard->side&&patch)open=k==guard->side?guard->plant:guard->join;
@@ -187,10 +192,12 @@ static void hand(Rig *r,Vec wrist,float k,float pendulum,float effort,U32 skin,A
         float gap=.027f-.018f*i;
         Vec p=add(grip,mul(side,gap));
         float curl=(.24f+.062f*i+.14f*effort)*(1-.84f*wave)*(1-.58f*lap);
+        curl+=running*(.96f+.085f*i);
         float spread=gap*(.18f+.62f*wave);
         curl+=open*(.105f+.15f*r->brace.indent/.011f-curl);
         spread+=gap*.23f*open;
-        Vec q=add(p,add(mul(down,.54f*length[i]),mul(side,spread*.54f)));
+        Vec proximalAxis=add(mul(down,cosine(.47f*running)),mul(inward,sine(.47f*running)));
+        Vec q=add(p,add(mul(proximalAxis,.54f*length[i]),mul(side,spread*.54f)));
         Vec distal=add(mul(down,cosine(curl)),mul(inward,sine(curl)));
         Vec tip=add(q,add(mul(distal,.46f*length[i]),mul(side,spread*.46f)));
         if(patch){
@@ -744,11 +751,10 @@ static ArmPose solveArm(const Rig *r,Anatomy *body,const BodyMotion *motion,
         }
     }
     Vec socket=add(vec(side*.174f*width,-.002f,1.394f),q->socket);
-    Vec humerus=vec(side*(.042f+.052f*gesture+.131f*flare)*width,.312f*sine(arm)-.036f,-.312f*cosine(arm));
-    Vec elbow=add(socket,mul(unit(humerus),.316f));
-    float wave=gesture*.052f*sine(10.f*time);
-    Vec radius=vec(-side*(.016f+.104f*lap-.115f*flare)+wave,.268f*sine(fore),-.268f*cosine(fore));
-    return (ArmPose){elbow,add(elbow,mul(unit(radius),.271f)),arm};
+    Vec humerus,radius;
+    swingBones((ArmAngles){arm,fore},side,width,gesture,lap,flare,time,&humerus,&radius);
+    Vec elbow=add(socket,humerus);
+    return (ArmPose){elbow,add(elbow,radius),arm};
 }
 // Build the neck and the folded collar as separate continuous surfaces.
 // Their irregular profiles need derivatives along both mesh directions.
@@ -1205,6 +1211,7 @@ static __declspec(noinline) void articulateBody(Rig *r,const Object *o,Pose pose
         ArmPose armPose=arms[side>0];
         float arm=armPose.angle;
         Vec elbow=armPose.elbow,wrist=armPose.wrist;
+        Vec swing=motion.run?mul(unit(sub(wrist,elbow)),motion.run):vec(0,0,0);
         const Shoulder *joint=organs.shoulder+(side>0);
         Vec shoulder=add(vec(k*.174f*width,-.002f,1.394f),joint->socket);
         ContactPatch *patch=((table&&side<0)||r->helping)&&r->brace.reach>0?contacts+(side>0):NULL;
@@ -1225,15 +1232,15 @@ static __declspec(noinline) void articulateBody(Rig *r,const Object *o,Pose pose
             if(sleeveContact&&!patch)study->patch[side>0]=sleevePatch(r,shoulder,elbow,wrist,k,joint);
             if(anchored){
                 ContactPatch palm;
-                hand(&stance,toLocal(&stance,a->wrist),k,arm,motion.effort,skin,a,contacts+(side>0),&palm);
+                hand(&stance,toLocal(&stance,a->wrist),swing,k,arm,motion.effort,skin,a,contacts+(side>0),&palm);
                 a->palm=palm.point;
                 if(floor)study->patch[side>0]=palm;
-            }else if(support)hand(&stance,toLocal(&stance,a->wrist),k,arm,motion.effort,skin,a,patch,study->patch+(side>0));
-            else hand(r,wrist,k,arm,motion.effort,skin,a,patch,study->patch+(side>0));
+            }else if(support)hand(&stance,toLocal(&stance,a->wrist),swing,k,arm,motion.effort,skin,a,patch,study->patch+(side>0));
+            else hand(r,wrist,swing,k,arm,motion.effort,skin,a,patch,study->patch+(side>0));
             continue;
         }
         if(!drop)dressArm(r,shoulder,elbow,wrist,k,joint,coat,trim);
-        if(anchored)hand(&stance,toLocal(&stance,world(r,wrist)),k,arm,motion.effort,skin,NULL,contacts+(side>0),NULL);
+        if(anchored)hand(&stance,toLocal(&stance,world(r,wrist)),swing,k,arm,motion.effort,skin,NULL,contacts+(side>0),NULL);
         else if(!patch&&liftingHand(&r->load,side))
             loadHand(&stance,side,toLocal(&stance,world(r,wrist)),toLocal(&stance,world(r,elbow)),0,skin);
         else if(support){
@@ -1242,9 +1249,9 @@ static __declspec(noinline) void articulateBody(Rig *r,const Object *o,Pose pose
                 Vec axis=vec(-stance.sn,stance.cs,0);
                 supportShadow(add(palm,add(mul(axis,.07f),vec(0,0,-.017f))),axis,.037f,.068f);
             }
-            hand(&stance,toLocal(&stance,palm),k,arm,motion.effort,skin,NULL,patch,NULL);
+            hand(&stance,toLocal(&stance,palm),swing,k,arm,motion.effort,skin,NULL,patch,NULL);
         }
-        else hand(r,wrist,k,arm,motion.effort,skin,NULL,patch,NULL);
+        else hand(r,wrist,swing,k,arm,motion.effort,skin,NULL,patch,NULL);
     }
     r->tissue=NULL;
     r->outfit=NULL;

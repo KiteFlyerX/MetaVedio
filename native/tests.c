@@ -1765,13 +1765,75 @@ static BOOL movementStudy(const Project *project,int index,int frame,U32 *strip)
     }
     return TRUE;
 }
-static int movementTake(const WCHAR *stem){
+static BOOL strideReadings(int index){
+    static const char columns[]="frame,speed_mm_s,stance,pace,left_quad,right_quad,right_biceps,slip_um,contact_sites,lumbar_um\r\n";
+    HANDLE h=CreateFileW(L"Stride.csv.part",GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
+    if(h==INVALID_HANDLE_VALUE)return FALSE;
+    BOOL ok=writeAll(h,columns,sizeof columns-1);
+    static Object actor;
+    static StudyPose study;
+    static PoseTrace trace;
+    static Fabric suit[GARMENT_PANELS];
+    static Rig r;
+    Vec prior={0};
+    int air=0,peak=0,sites=0;
+    for(int j=0;j<p.frames&&ok;j++){
+        Pose mark=stagePose(&p,p.obj+index,j,&actor);
+        r=(Rig){.cs=1,.shape=&p.profiles[index].shape};
+        actorCues(&r,&p,index,&actor,mark,j);
+        capturePose(&r,&actor,mark,j,p.fps,&study);
+        // Single unladen actor. Reconstruct in the unscaled local frame
+        // before the inspector maps hip, knee and ankle to world space.
+        BodyMotion m=bodyMotion(&actor,mark,r.action,r.route,j,p.fps,study.width,study.height,r.seated,r.cushion);
+        FibreField field;
+        poseFibres(&field,&trace,&r,&actor,mark,&m,j,p.fps,study.width,study.height);
+        poseOutfit(suit,&trace,&field,study.width,study.height,m.fold);
+        if(m.run>.98f)for(int side=0;side<2;side++){
+            const ArmJoints *a=study.arm+side;
+            if(dot(unit(sub(a->wrist,a->elbow)),unit(sub(a->palm,a->wrist)))<.97f){
+                logLine(L"Stride: running wrist deflected from forearm\r\n");
+                CloseHandle(h);return FALSE;
+            }
+        }
+        int contact=0;
+        for(int k=0;k<GARMENT_PANELS;k++)for(int y=0;y<PANEL_Y;y++)for(int x=0;x<PANEL_X;x++)
+            if(suit[k].grid[y][x].pressure>.000001f)contact++;
+        int stance=(m.leg[0].flight?0:1)+(m.leg[1].flight?0:2);
+        Vec shift=sub(mark.position,prior);prior=mark.position;
+        int speed=j?(int)(1000*root(dot(shift,shift))*p.fps+.5f):0;
+        float slip=0;
+        for(int side=0;side<2;side++)for(int k=0;k<FIBRE_REGIONS;k++){
+            const FibreBand *band=&field.side[side][k];
+            Vec d=sub(band->skin.pull,band->fascia.pull);
+            if(dot(d,d)>slip)slip=dot(d,d);
+        }
+        Vec waist=sub(study.spine.joint[4].center,vec(0,0,vertebraHeight(4)));
+        if(!stance)air++;
+        sites=maxI(sites,contact);peak=maxI(peak,speed);
+        WCHAR line[160];char row[160];
+        int n=wsprintfW(line,L"%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\r\n",j,speed,stance,(int)(1000*m.run+.5f),
+            (int)(1000*m.limb[0][SOFT_THIGH].front+.5f),(int)(1000*m.limb[1][SOFT_THIGH].front+.5f),
+            (int)(1000*m.limb[1][SOFT_UPPER].front+.5f),(int)(1.e6f*root(slip)+.5f),contact,(int)(1.e6f*root(dot(waist,waist))+.5f));
+        for(int i=0;i<n;i++)row[i]=(char)line[i];
+        ok=writeAll(h,row,(U32)n);
+    }
+    WCHAR msg[160];
+    wsprintfW(msg,L"Stride: %d frames, peak %d mm/s, %d airborne, up to %d garment contacts\r\n",p.frames,peak,air,sites);
+    logLine(msg);
+    if(ok&&air&&peak>2700&&sites)return finishFile(h,L"Stride.csv.part",L"Stride.csv",FALSE);
+    CloseHandle(h);
+    return FALSE;
+}
+static int movementTake(const WCHAR *stem,BOOL stride){
     enum { W=960,H=540,N=168 };
     WCHAR path[64],clip[64];
     wsprintfW(path,L"..\\%s-acting.ehp",stem);
     logLine(path);logLine(L"\r\n");
-    CHECK(loadProject(path,&copy));
-    CHECK(copy.count==1&&copy.obj[0].type==ACTOR&&copy.profiles[0].photo);
+    BOOL source=GetFileAttributesW(path)!=INVALID_FILE_ATTRIBUTES;
+    if(source||!stride){
+        CHECK(loadProject(path,&copy));
+        CHECK(copy.count==1&&copy.obj[0].type==ACTOR&&copy.profiles[0].photo);
+    }else logLine(L"Stride: using the built-in actor without a photo\r\n");
     setup(&p,0);
     p.frames=p.cut=p.night=p.fog=N;
     p.lightAngle=16;
@@ -1782,8 +1844,10 @@ static int movementTake(const WCHAR *stem){
     CHECK(insertObject(&p,STREET,vec(0,0,0))==0);
     int chair=insertObject(&p,CHAIR,start),index=insertObject(&p,ACTOR,start);
     CHECK(chair==1&&index==2);
-    copyLook(&p,index,&copy,0);
-    p.drama.roles[index]=copy.drama.roles[0];
+    if(source){
+        copyLook(&p,index,&copy,0);
+        p.drama.roles[index]=copy.drama.roles[0];
+    }
     lstrcpyW(p.drama.direction,L"从码头的椅子上起身，沿石板路向前走几步，停下，转身望向水面。");
     Object *o=p.obj+index;
     p.prior[index].seat=p.obj[chair].id;
@@ -1797,6 +1861,28 @@ static int movementTake(const WCHAR *stem){
     take[1]=(Beat){id,0,APPROACH,63,108,rise,stop};
     take[2]=(Beat){id,0,FACE_ACTOR,120,N-1,stop,look};
     p.drama.count=3;
+    if(stride){
+        lstrcpyW(p.drama.direction,L"在码头从椅子上起身，向前走，跑过石板路，停下，转身招手。");
+        rise.position.y=start.y+1.76f;stop.position.y=start.y+5.55f;look.position=stop.position;
+        take[0].to=rise;
+        take[1]=(Beat){id,0,APPROACH,63,101,rise,stop};
+        take[2]=(Beat){id,0,FACE_ACTOR,108,132,stop,look};
+        take[3]=(Beat){id,0,GREET,133,N-1,look,look};
+        p.drama.count=4;
+        // Track inside the row of waterfront trees at x = 2.8 m.
+        Camera *c=p.cam;
+        c->eye.x=2.13f;c->fov=46;c->pitch=-5.5f;
+        const int frames[]={0,35,61,68,96,104,N-1};
+        const float track[]={.58f,.58f,2.06f,2.37f,4.80f,5.48f,5.48f};
+        for(int i=0;i<COUNT(frames);i++){
+            Pose a={c->eye,c->yaw,c->pitch};
+            a.position.y=start.y+track[i];
+            CHECK(setKey(c->keys,&c->count,frames[i],a,0)>=0);
+        }
+        p.cam[1]=*c;
+        CHECK(validProject(&p));
+        CHECK(strideReadings(index));
+    }
     CHECK(sittingAt(&p,id,0,NULL)==1&&sittingAt(&p,id,62,NULL)==0);
     wsprintfW(path,L"%s-movement.ehp",stem);
     wsprintfW(clip,L"%s-movement.avi",stem);
@@ -1820,11 +1906,15 @@ static int movementTake(const WCHAR *stem){
             }
         }
         if(top<8||bottom>=H-8||bottom-top<H/2){
-            pauseMovie(&movie);logLine(L"Actor outside the full-body view\r\n");return 1;
+            WCHAR issue[96];wsprintfW(issue,L"Actor outside view at %d: top %d bottom %d\r\n",j,top,bottom);
+            pauseMovie(&movie);pauseMovie(&study);release(strip);logLine(issue);return 1;
         }
         hash[j]=digest(s.pixels,W*H*4);
         if(!appendMovie(&movie,s.pixels)){pauseMovie(&movie);return 1;}
-        CHECK(movementStudy(&p,index,j,strip));
+        if(!movementStudy(&p,index,j,strip)){
+            WCHAR issue[72];wsprintfW(issue,L"Study clipped at frame %d\r\n",j);logLine(issue);
+            pauseMovie(&movie);pauseMovie(&study);release(strip);return 1;
+        }
         poses[j]=digest(strip,STRIP_WIDTH*H*4);
         CHECK(appendMovie(&study,strip));
     }
@@ -1838,14 +1928,15 @@ static int movementTake(const WCHAR *stem){
         render(&s,&copy,j,0,W,H);
         CHECK(hash[j]==digest(s.pixels,W*H*4));
         WCHAR image[64];wsprintfW(image,L"%s-movement-%d.bmp",stem,j);
-        CHECK(bitmap(image,W,H,s.pixels));
+        if(!stride)CHECK(bitmap(image,W,H,s.pixels));
         CHECK(movementStudy(&copy,index,j,strip));
         CHECK(poses[j]==digest(strip,STRIP_WIDTH*H*4));
         wsprintfW(image,L"%s-structure-%d.bmp",stem,j);
-        CHECK(bitmap(image,STRIP_WIDTH,H,strip));
+        if(!stride)CHECK(bitmap(image,STRIP_WIDTH,H,strip));
     }
     release(strip);
-    logLine(L"Seated start, rise, walk, stop, turn and reverse seek PASS\r\n");
+    if(stride)logLine(L"Stride: full image and anatomy replay matched at 11 reverse seeks\r\n");
+    else logLine(L"Seated start, rise, walk, stop, turn and reverse seek PASS\r\n");
     return 0;
 }
 static int checkAnatomy(void){
@@ -1928,6 +2019,10 @@ int tests(void){
     CHECK(GlobalMemoryStatusEx(&memory));
     wsprintfW(msg,L"Host physical %u MiB, available %u MiB\r\n",
         (U32)(memory.ullTotalPhys>>20),(U32)(memory.ullAvailPhys>>20));logLine(msg);
+    if(argument(L"--stride")){
+        initSurface(&s);
+        return movementTake(L"Zhou",TRUE);
+    }
     CHECK(solidTests());
     CHECK(volumeDropTests());
     CHECK(dropTests());
@@ -2043,7 +2138,7 @@ int tests(void){
     if(argument(L"--loads"))return loadMovies(&s);
     logLine(L"Planted feet, shoe clearance, leg lengths, chair transfer, holds and pivot PASS\r\n");
     if(argument(L"--locks"))return hairTake();
-    if(argument(L"--movement"))return movementTake(L"Lin")||movementTake(L"Zhou");
+    if(argument(L"--movement"))return movementTake(L"Lin",FALSE)||movementTake(L"Zhou",FALSE);
     if(argument(L"--benchmark"))return benchmark();
     CHECK(!checkAnatomy());
     CHECK(!checkSilhouettes());
