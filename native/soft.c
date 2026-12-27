@@ -1,4 +1,4 @@
-#include "soft.h"
+#include "active.h"
 #include "cargo.h"
 #include "team.h"
 #include "solid.h"
@@ -41,7 +41,8 @@ ArmAngles swingAngles(const BodyMotion *motion,float side,float control,float ge
     float fore=arm+.28f+(side>0?.32f*(1-motion->effort):0)+
         .16f*motion->effort+.09f*side*motion->swing+.82f*motion->run+lagged*1.16f;
     fore+=(1.45f+lean-.012f*side-fore)*lap;
-    return (ArmAngles){arm,fore};
+    int k=side>0;
+    return (ArmAngles){arm+motion->shoulderLift[k],fore+motion->shoulderLift[k]+motion->elbowFlex[k]};
 }
 void swingBones(ArmAngles a,float side,float width,float gesture,float lap,float flare,float time,Vec *upper,Vec *fore){
     // Abduct at the shoulder before waving so the palm clears the eyes.
@@ -90,26 +91,19 @@ static void contract(MusclePair *pair,float front,float back,float dt){
     pair->back=excite(pair->back,back,dt);
 }
 static float magnitude(float v){return v<0?-v:v;}
-static float bendAngle(float cosineValue){
-    float c=clamp(magnitude(cosineValue),0,1);
-    float a=root(1-c)*(1.570729f+c*(-.2121144f+c*(.074261f-.0187293f*c)));
-    return cosineValue<0?PI-a:a;
-}
-static float sagittal(Vec segment){
-    float c=-segment.z/root(clamp(segment.y*segment.y+segment.z*segment.z,.000001f,1));
-    return (segment.y<0?-1.f:1.f)*bendAngle(c);
-}
-static void recruitPaths(MuscleBank *bank,MusclePair *tone,ArmAngles arm,Vec thigh,Vec shin,
-        const LegPose *leg,float lean,float height,float width,float dt){
-    float hip=sagittal(thigh)+lean;
-    float q[FLEX_AXES]={arm.upper,arm.fore-arm.upper,hip,bendAngle(dot(thigh,shin)),leg->pitch-sagittal(shin)};
-    float ext=tone[SOFT_THIGH].front,flex=tone[SOFT_THIGH].back,push=tone[SOFT_CALF].back;
-    float effort[PATH_COUNT]={
-        tone[SOFT_UPPER].front,tone[SOFT_UPPER].back,.64f*tone[SOFT_UPPER].front+.36f*tone[SOFT_FOREARM].front,
-        .75f*ext+.22f*leg->flight,ext,flex,.68f*push+.32f*flex,push,tone[SOFT_CALF].front,
-        .56f*ext+.29f*flex+.19f*leg->reaction
-    };
-    pullTendons(bank,q,effort,height,width,dt);
+// The contact solver samples an already driven actor. Apply its corrections
+// after the same muscle solve on replay, before tracing skin or clothing.
+void correctMotion(BodyMotion *m,const PoseCorrection *fix){
+    m->lean-=fix->straighten;
+    m->twist+=fix->yaw;
+    if(fix->legs){
+        m->center=add(m->center,fix->shift);
+        for(int k=0;k<2;k++){
+            LegPose *leg=m->leg+k;
+            leg->hip=add(leg->hip,fix->shift);
+            if(fix->legs&(1<<k))leg->knee=fix->knee[k];
+        }
+    }
 }
 // Replay a bounded history in the current stage frame. Evaluation order
 // never changes excitation, relaxation or cloth inertia.
@@ -123,6 +117,7 @@ void poseFibres(FibreField *field,PoseTrace *trace,const Rig *r,const Object *o,
     if(!r->action)for(int j=1;j<o->count&&o->keys[j].frame<=frame;j++)
         if(o->keys[j-1].hold||o->keys[j].frame==o->keys[j-1].frame)start=o->keys[j].frame;
     MusclePair tone[2][4]={0};
+    ActiveState state={0};
     float prevKnee[2]={0},prevArm[2]={0},prevZ=0;
     for(int i=POSE_SAMPLES-1;i>=0;i--){
         int at=maxI(start,frame-i*span);
@@ -130,7 +125,7 @@ void poseFibres(FibreField *field,PoseTrace *trace,const Rig *r,const Object *o,
         const Beat *b=r->action;
         float seat=r->seated;
         BodyMotion past;
-        const BodyMotion *m=motion;
+        BodyMotion *m=motion;
         if(i){
             past=priorMotion(r,o,at,fps,width,height,&a,&seat,&b);
             m=&past;
@@ -138,22 +133,17 @@ void poseFibres(FibreField *field,PoseTrace *trace,const Rig *r,const Object *o,
         BOOL initial=i==POSE_SAMPLES-1;
         float vertical=initial?0:clamp((m->center.z-prevZ)/dt,-1,1);
         prevZ=m->center.z;
-        PoseSample *q=trace?trace->sample+i:NULL;
-        Vec delta=turn(sub(a.position,pose.position),-pose.angle);
-        float yaw=a.angle-pose.angle;
-        if(q){
-            q->lean=m->lean+seat*.09f;
-            q->twist=m->twist;
-            q->chest=add(delta,turn(add(m->center,vec(.40f*m->roll,.40f*q->lean,.40f)),yaw));
-        }
+        BOOL ordinary=!m->load.kind&&!m->driven&&!braceMember(b,o->id);
+        ArmAngles guide[2];
+        float wave=reachAt(b,(float)at);
         for(int k=0;k<2;k++){
             const LegPose *l=m->leg+k;
-            float side=k?1.f:-1.f,gesture=k?reachAt(b,(float)at):0;
+            float side=k?1.f:-1.f,gesture=k?wave:0;
             ArmAngles angles=swingAngles(m,side,a.pose*DEG,gesture,k?reachAt(b,at-.072f*fps):0,seat,m->lean+seat*.09f);
+            guide[k]=angles;
             float arm=clamp(angles.upper,-1,1);
             Vec thigh=unit(sub(l->knee,l->hip)),shin=unit(sub(l->ankle,l->knee));
             float knee=clamp(.54f*root(clamp(2-2*dot(thigh,shin),0,4))-.12f,0,1);
-            float twist=clamp(m->twist-m->pelvis,-.4f,.4f);
             float leg=clamp(knee+.26f*l->flight,0,1);
             float flex=initial?0:clamp((knee-prevKnee[k])/(5*dt),-1,1);
             float swing=initial?0:clamp((arm-prevArm[k])/(6*dt),-1,1);
@@ -171,12 +161,38 @@ void poseFibres(FibreField *field,PoseTrace *trace,const Rig *r,const Object *o,
                 .23f*plant+.38f*leg+.31f*flex+.17f*braking,dt);
             contract(pair+SOFT_CALF,.042f+.32f*l->flight+.16f*braking,
                 .81f*plant+.37f*braking+(.26f*clamp(vertical,0,1)+.44f*l->stancePhase*l->stancePhase)*support,dt);
-            BOOL ordinary=!m->load.kind&&!m->driven&&!braceMember(b,o->id);
+        }
+        if(ordinary){
+            drivePose(&state,m,field,tone,guide,wave,seat,height,width,dt);
+        }else{
+            memset(&state,0,sizeof state);
+            memset(field->bank,0,sizeof field->bank);
+        }
+        if(!i)correctMotion(m,&r->correction);
+        PoseSample *q=trace?trace->sample+i:NULL;
+        Vec delta=turn(sub(a.position,pose.position),-pose.angle);
+        float yaw=a.angle-pose.angle;
+        if(q){
+            q->lean=m->lean+seat*.09f;
+            q->twist=m->twist;
+            q->chest=add(delta,turn(add(m->center,vec(.40f*m->roll,.40f*q->lean,.40f)),yaw));
+        }
+        for(int k=0;k<2;k++){
+            const LegPose *l=m->leg+k;
+            float side=k?1.f:-1.f,gesture=k?reachAt(b,(float)at):0;
+            ArmAngles angles=guide[k];
+            angles.upper+=m->shoulderLift[k];
+            angles.fore+=m->shoulderLift[k]+m->elbowFlex[k];
+            float arm=clamp(angles.upper,-1,1);
+            Vec thigh=unit(sub(l->knee,l->hip)),shin=unit(sub(l->ankle,l->knee));
+            float knee=clamp(.54f*root(clamp(2-2*dot(thigh,shin),0,4))-.12f,0,1);
+            float twist=clamp(m->twist-m->pelvis,-.4f,.4f);
+            float leg=clamp(knee+.26f*l->flight,0,1);
+            MusclePair *pair=tone[k];
             MusclePair effective[4];
             for(int j=0;j<4;j++)effective[j]=m->driven?m->limb[k][j]:pair[j];
             if(ordinary){
                 MuscleBank *bank=field->bank+k;
-                recruitPaths(bank,pair,angles,thigh,shin,l,m->lean,height,width,dt);
                 const TensilePath *p=bank->path;
                 // Contractile shape lags neural recruitment. Feed the
                 // same belly state to fascia and the garment constraints.
@@ -760,6 +776,7 @@ static BOOL outfitTests(void){
     return stamps[0]!=stamps[1]&&stamps[1]!=stamps[2]&&stamps[0]!=stamps[2];
 }
 int softTests(void){
+    if(!activeTests())return FALSE;
     if(!outfitTests())return FALSE;
     if(!walkingFibres()||!seatedFibres())return FALSE;
     static const float profile[]={.025f,.21f,.61f,.92f,1,.90f,.62f,.23f,.025f};

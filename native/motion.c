@@ -235,10 +235,18 @@ static void footPressure(BodyMotion *m,float width,float ramp){
     }
     if(total>.00001f)m->pressure=pressure;
 }
+void solveKnee(LegPose *leg,float poleYaw){
+    const float length=.455f;
+    Vec axis=sub(leg->ankle,leg->hip),n=unit(axis);
+    Vec pole=turn(vec(0,1,0),.42f*leg->yaw+poleYaw/DEG);
+    Vec bend=unit(sub(pole,mul(n,dot(pole,n))));
+    float d=root(clamp(length*length-.25f*dot(axis,axis),0,length*length));
+    leg->knee=add(mixV(leg->hip,leg->ankle,.5f),mul(bend,d));
+}
 // A small adjustment of the pelvis precedes the two-link solve. This
 // avoids a knee snapping straight and a stretched thigh at double support.
 static void solveLegs(BodyMotion *m,float width,float rotation){
-    const float length=.455f,reach=.909f;
+    const float reach=.909f;
     for(int j=0;j<2;j++){
         float k=j?1.f:-1.f;
         LegPose *leg=m->leg+j;
@@ -253,11 +261,7 @@ static void solveLegs(BodyMotion *m,float width,float rotation){
     for(int j=0;j<2;j++){
         LegPose *leg=m->leg+j;
         leg->hip.z=m->center.z-.084f*(j?1:-1)*width*sine(m->pelvicRoll);
-        Vec axis=sub(leg->ankle,leg->hip),n=unit(axis);
-        Vec pole=turn(vec(0,1,0),.42f*leg->yaw+m->kneeTurn[j]/DEG);
-        Vec bend=unit(sub(pole,mul(n,dot(pole,n))));
-        float d=root(clamp(length*length-.25f*dot(axis,axis),0,length*length));
-        leg->knee=add(mixV(leg->hip,leg->ankle,.5f),mul(bend,d));
+        solveKnee(leg,m->kneeTurn[j]);
     }
 }
 static void pivot(BodyMotion *m,const Beat *b,Pose pose,float width,float u){

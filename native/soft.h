@@ -14,6 +14,7 @@ typedef struct {
     float bend[2],elbowBend[2],lean,twist;
 } PoseSample;
 typedef struct {PoseSample sample[POSE_SAMPLES];float dt;} PoseTrace;
+void correctMotion(BodyMotion *motion,const PoseCorrection *fix);
 void poseFibres(FibreField *field,PoseTrace *trace,const Rig *r,const Object *o,Pose pose,BodyMotion *motion,
     int frame,int fps,float width,float height);
 float fibreStation(float drive,float t);

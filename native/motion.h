@@ -22,6 +22,8 @@ typedef struct {
     float roll,pelvicRoll,headPitch,neckYaw;
     float fold; // deep protective crouch
     int driven,recruited,walking;
+    // Additional rotations about the shoulder and elbow, in radians.
+    float shoulderLift[2],elbowFlex[2];
     MusclePair limb[2][4];
     LoadPose load;
     Vec pressure;
@@ -29,6 +31,7 @@ typedef struct {
     float run; // speed-dependent change from double support to flight
 } BodyMotion;
 float seatWeight(const Beat *transition,int frame);
+void solveKnee(LegPose *leg,float poleYaw);
 BodyMotion bodyMotion(const Object *o,Pose pose,const Beat *beat,const Route *route,
     int frame,int fps,float width,float height,float seated,float cushion);
 BOOL motionTestCases(void);
