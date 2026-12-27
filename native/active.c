@@ -52,6 +52,9 @@ static void swingPair(Response *r,const float *moment,float angle,float inertia,
     float aa=m*a*a/3+n*a*a+cc+2*coupling;
     float ac=(leg?-1.f:1.f)*(cc+coupling);
     float omega=leg?19.f:22.f;
+    // Progressive restoring stiffness keeps a sustained biceps pull
+    // away from the hard excursion stop.
+    if(!leg)distal*=1+64*r[1].position*r[1].position;
     float gain=omega*omega;
     float damping=1.64f*omega+dt*gain;
     float ta=moment[0]-aa*proximal*(gain*r[0].position+damping*r[0].speed);
@@ -105,12 +108,13 @@ static void swingFoot(LegPose *l,const Response *r,float weight,float width){
     }
     l->pitch+=low*pitch;
 }
-static Vec reachable(const BodyMotion *base,Vec shift){
-    // Clip along the displacement ray to the intersection of both leg
-    // reach spheres. This also bounds double support during chair rise.
+static Vec reachable(const BodyMotion *base,Vec shift,Vec *release){
+    // Only a loaded leg can stop the pelvis rising. A foot in flight
+    // follows the excess translation with a smooth release at toe-off.
+    release[0]=release[1]=vec(0,0,0);
     float a=dot(shift,shift);
     if(a<1.e-16f)return vec(0,0,0);
-    float t=1;
+    float t=1,bound[2]={1,1};
     for(int k=0;k<2;k++){
         Vec d=sub(base->leg[k].hip,base->leg[k].ankle);
         // Near extension the inverse knee angle has a very large slope.
@@ -121,9 +125,12 @@ static Vec reachable(const BodyMotion *base,Vec shift){
         float low=clamp(depth-.036f,.02133f,.455f),high=depth+.036f;
         float longer=clamp(.91f*.91f-4*low*low-span,0,1);
         float shorter=4*high*high+span-.91f*.91f;
-        if(a+2*b>longer)t=clamp((root(b*b+a*longer)-b)/a,0,t);
-        if(b<0&&b*b>a*shorter)t=clamp(shorter/(-b+root(b*b-a*shorter)),0,t);
+        if(a+2*b>longer)bound[k]=clamp((root(b*b+a*longer)-b)/a,0,1);
+        if(b<0&&b*b>a*shorter)bound[k]=clamp(shorter/(-b+root(b*b-a*shorter)),0,bound[k]);
+        float u=shift.z>0?clamp(6*base->leg[k].flight,0,1):0;
+        t=clamp(bound[k]+(1-bound[k])*u*u*(3-2*u),0,t);
     }
+    for(int k=0;k<2;k++)if(t>bound[k])release[k]=mul(shift,t-bound[k]);
     return mul(shift,t);
 }
 void drivePose(ActiveState *state,BodyMotion *motion,FibreField *field,
@@ -173,7 +180,8 @@ void drivePose(ActiveState *state,BodyMotion *motion,FibreField *field,
             integrate(r,f[j]/(38.f*mass)-omega*(omega*r->position+1.72f*r->speed),h,j==2?.026f:.015f);
         }
         Vec delta=vec(rootState[0].position,rootState[1].position,rootState[2].position);
-        delta=reachable(&base,mul(delta,legGain));
+        Vec release[2];
+        delta=reachable(&base,mul(delta,legGain),release);
         motion->center=add(base.center,delta);
         for(int k=0;k<2;k++){
             Response *r=state->joint[k];
@@ -184,6 +192,8 @@ void drivePose(ActiveState *state,BodyMotion *motion,FibreField *field,
             *leg=base.leg[k];
             if(legGain>0){
                 leg->hip=add(leg->hip,delta);
+                leg->ankle=add(leg->ankle,release[k]);
+                leg->sole=add(leg->sole,release[k]);
                 solveKnee(leg,base.kneeTurn[k]);
                 if(leg->flight>0)swingFoot(leg,r,leg->flight*legGain,width);
             }
