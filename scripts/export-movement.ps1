@@ -7,12 +7,15 @@
     .\scripts\export-movement.ps1 -Structure -Current out\test-B -OutputFile out\Structure.html
 .EXAMPLE
     .\scripts\export-movement.ps1 -Stride -Current out\test-C -OutputFile out\Stride.html
+.EXAMPLE
+    .\scripts\export-movement.ps1 -Stride -Current out\test-D -ReferenceTake out\AnatomyMotion -OutputFile out\ActiveMotion.html
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory,ParameterSetName='Compare')][string]$Baseline,
     [Parameter(Mandatory,ParameterSetName='Anatomy')][switch]$Structure,
     [Parameter(Mandatory,ParameterSetName='Stride')][switch]$Stride,
+    [Parameter(ParameterSetName='Stride')][string]$ReferenceTake,
     [Parameter(Mandatory)][string]$Current,
     [Parameter(Mandatory)][string]$OutputFile
 )
@@ -22,7 +25,7 @@ $width = if ($Structure -or $Stride) { 1728 } else { 960 }
 
 # Read the exact single-stream MJPEG layout written by native/media.c.
 # Keep just one compressed frame in memory and retain its original bytes.
-function Write-MovementTake([IO.StreamWriter]$Writer, [string]$File) {
+function Write-MovementTake([IO.StreamWriter]$Writer, [string]$File, [int]$ExpectedWidth=$width) {
     $movie = Get-Item -LiteralPath $File
     if ($movie.Length -gt 128MB) { throw "Unexpected sample size: $File" }
     $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($movie.FullName))
@@ -30,9 +33,9 @@ function Write-MovementTake([IO.StreamWriter]$Writer, [string]$File) {
         $header = foreach ($word in 0..55) { $reader.ReadUInt32() }
         if ($header[0] -ne 0x46464952 -or $header[1]+8 -ne $movie.Length -or
             $header[2] -ne 0x20495641 -or $header[12] -ne 168 -or $header[14] -ne 1 -or
-            $header[16] -ne $width -or $header[17] -ne 540 -or $header[28] -ne 0x47504a4d -or
+            $header[16] -ne $ExpectedWidth -or $header[17] -ne 540 -or $header[28] -ne 0x47504a4d -or
             $header[32] -ne 1 -or $header[33] -ne 24 -or $header[55] -ne 0x69766f6d) {
-            throw "Expected 168 frames of $width x 540 MJPEG at 24 fps: $File"
+            throw "Expected 168 frames of $ExpectedWidth x 540 MJPEG at 24 fps: $File"
         }
         $sizes = [int[]]::new(168)
         # Each JPEG is inert text. The browser need not compile a large
@@ -72,15 +75,22 @@ if ($Stride) {
     $lines = Get-Content -LiteralPath (Join-Path $Current 'Stride.csv') -Encoding UTF8
     $columns = 'frame,speed_mm_s,stance,pace,left_quad,right_quad,right_biceps,slip_um,contact_sites,lumbar_um'
     $extended = $columns + ',left_rectus_N,right_rectus_N,left_gastroc_N,right_gastroc_N,left_knee_Nm,right_knee_Nm,left_ankle_Nm,right_ankle_Nm,left_heel_mBW,right_heel_mBW,left_forefoot_mBW,right_forefoot_mBW'
-    if ($lines.Count -ne 169 -or ($lines[0] -cne $columns -and $lines[0] -cne $extended)) { throw 'Invalid stride table' }
+    $active = $extended + ',pelvis_um,left_knee_um,right_knee_um,left_ankle_um,right_ankle_um,left_elbow_mrad,right_elbow_mrad,left_skin_um,right_skin_um,left_cloth_um,right_cloth_um'
+    if ($lines.Count -ne 169 -or $lines[0] -cnotin @($columns,$extended,$active)) { throw 'Invalid stride table' }
     $limits = @(167,20000,3,1000,1000,1000,1000,4001,520,100000)
-    if ($lines[0] -ceq $extended) { $limits += @(20000,20000,20000,20000,2500,2500,2500,2500,5000,5000,5000,5000) }
+    if ($lines[0] -cne $columns) { $limits += @(20000,20000,20000,20000,2500,2500,2500,2500,5000,5000,5000,5000) }
+    if ($lines[0] -ceq $active) { $limits += @(50000,150000,150000,200000,200000,250,250,50000,50000,50000,50000) }
+    if ($ReferenceTake) {
+        $prior = Get-FileHash -LiteralPath (Join-Path $ReferenceTake 'Zhou-movement.ehp')
+        $now = Get-FileHash -LiteralPath (Join-Path $Current 'Zhou-movement.ehp')
+        if ($prior.Hash -ne $now.Hash) { throw 'The two stride takes must use the same project and camera track' }
+    }
     $data = for ($i=0; $i -lt 168; $i++) {
         $line = $lines[$i+1]
         $row = $line.Split(',')
         if ($row.Count -ne $limits.Count -or $row[0] -cne [string]$i) { throw "Invalid sample $i" }
         for ($j=0; $j -lt $limits.Count; $j++) {
-            $signed = $j -ge 14 -and $j -le 17
+            $signed = ($j -ge 14 -and $j -le 17) -or $j -in 27,28
             if ($row[$j] -cnotmatch '^(0|-?[1-9][0-9]{0,5})$' -or
                 (-not $signed -and [int]$row[$j] -lt 0) -or
                 [Math]::Abs([int]$row[$j]) -gt $limits[$j]) { throw "Invalid field $j at frame $i" }
@@ -103,6 +113,7 @@ try {
         $writer.Write($template[0])
         if ($Stride) {
             Write-MovementTake $writer (Join-Path $Current 'Zhou-structure.avi')
+            if ($ReferenceTake) { Write-MovementTake $writer (Join-Path $ReferenceTake 'Zhou-movement.avi') 960 }
         } else {
             foreach ($actor in 'Lin','Zhou') {
                 if ($Structure) {

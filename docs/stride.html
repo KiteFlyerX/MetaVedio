@@ -33,6 +33,9 @@ canvas{display:block;width:100%;height:auto;align-self:center}
 #screens>span:nth-of-type(2){left:calc(55.555% + 12px)}
 #screens>span:nth-of-type(3){left:calc(77.777% + 12px)}
 #screens.single>span:not(:first-of-type){display:none}
+#screens.comparing>span:nth-of-type(2){left:calc(50% + 12px);color:var(--green)}
+#screens.comparing>span:nth-of-type(3){display:none}
+#screens.comparing::after{content:"";position:absolute;left:50%;width:1px;top:0;bottom:0;background:#eafaff80}
 #screens output{position:absolute;left:13px;bottom:12px;display:flex;align-items:center;gap:9px;background:#0a151ee8;border:1px solid #ffffff1f;border-radius:6px;padding:6px 10px;font:13px "Microsoft YaHei UI",sans-serif}
 #stance{color:var(--green)}
 #timeline{padding:10px 18px 14px}
@@ -60,7 +63,7 @@ h2{font-size:16px;letter-spacing:.07em;font-weight:600;margin:0}
 .reading path{stroke:#69808d;opacity:.5;stroke-width:1;vector-effect:non-scaling-stroke}
 .reading output.pair{font-size:clamp(15px,1.4vw,20px)}
 .reading .unit{font:12px Consolas,monospace;color:#88a0ab;margin-left:.5em}
-@media(max-width:720px){.row{flex-wrap:wrap}.row .note{width:100%}}
+@media(max-width:800px){.row{flex-wrap:wrap}.row .note{width:100%}}
 footer{gap:16px;align-items:baseline;margin-top:14px;font-size:12px}
 summary{cursor:pointer;color:#cbd8dc;white-space:nowrap}
 details{max-width:720px}
@@ -77,12 +80,13 @@ details p{margin:7px 0}
  <div class="group"><span class="tag">MOTION STUDY</span>
  <div class="modes" role="group" aria-label="视图">
  <button aria-pressed="true">三视图</button><button aria-pressed="false">成片</button><button aria-pressed="false">骨骼</button><button aria-pressed="false">肌肉</button>
+ <button id="compare" aria-pressed="false" hidden>前后对照</button>
  </div></div>
 </header>
 <section id="reel" aria-label="动作试镜播放器">
  <div id="screens">
   <canvas id="picture" width="1728" height="540" role="img" aria-label="同步的成片、骨骼与肌肉画面"></canvas>
-  <span id="label">成片</span><span>骨骼</span><span>肌肉与器官</span>
+  <span id="label">成片</span><span id="second">骨骼</span><span>肌肉与器官</span>
   <output><strong id="beat">载入中</strong><span id="stance"></span></output>
  </div>
  <div id="timeline">
@@ -99,19 +103,22 @@ details p{margin:7px 0}
 <div class="row">
  <h2 id="readoutTitle">逐帧读数</h2>
  <div id="metrics" class="modes" role="group" aria-label="逐帧读数" hidden>
+  <button id="drive" aria-pressed="false" hidden>驱动与形变</button>
   <button aria-pressed="true">步态与肌腱</button><button aria-pressed="false">动作与衣料</button>
  </div>
- <span class="note">绿色为左腿，橙色为右腿　·　点击曲线定位</span>
+ <span class="note">绿色为左侧，橙色为右侧　·　点击曲线定位</span>
 </div>
 <section class="readings" aria-label="模拟读数"></section>
 <footer>
  <details><summary>读数说明</summary>
+ <p id="driveNote" hidden>骨盆、膝和踝显示相对原始姿势的位移。肘部显示额外屈曲角度，负数表示伸展。小腿皮肤和裤腿分别显示小腿区域内，体积网格传到内外表面的最大径向位移。两者均以未加入本次体积反馈的衣料为基准。</p>
+ <p id="compareNote" hidden>前后对照的左右画面使用同一个工程和机位。左侧为参考版本，右侧为本次导出。下方曲线对应本次导出，位移由三维求解器记录。</p>
  <p>移动速度由舞台位置相邻两帧的距离计算。足底状态来自步态求解器。双脚离地表示两脚都在摆动期。</p>
  <p id="forceNote" hidden>股直肌跨髋和膝，腓肠肌跨膝和踝。力矩是所建肌群在该轴上的合计值，正值表示屈膝或脚尖上抬。足底负荷按体重百分比显示，前掌包含脚趾。动作未启用滚动支撑时显示横线。</p>
  <p>大腿与上臂显示肌群激活的模型估计值。皮肤滑移取各部位皮肤相对筋膜的最大位移。腰椎偏移取第一腰椎相对刚性躯干的位移。</p>
  <p>衣物接触点统计五片衣料上法向修正量超过 1 微米的采样点，共 520 个候选点。所有数值均来自本片的计算模型，仅用于动画调试。</p>
  </details>
- <span>空格播放或暂停　·　← → 逐帧　·　Home 回到片头</span>
+ <span><span id="shortcut" hidden>成片模式下按住 A 查看参考版本　·　</span>空格播放或暂停　·　← → 逐帧　·　Home 回到片头</span>
 </footer>
 <p id="fault" role="alert" hidden></p>
 </main>
@@ -121,9 +128,13 @@ details p{margin:7px 0}
 'use strict'
 const get=id=>document.getElementById(id)
 const samples=JSON.parse(get('samples').textContent)
-const forces=samples[0]?.length===22
+const driven=samples[0]?.length===33, forces=driven||samples[0]?.length===22
 const frames=Array.from(document.querySelectorAll('script[type="application/octet-stream"]'))
-const fps=24, end=frames.length-1, ctx=get('picture').getContext('2d',{alpha:false})
+const fps=24, end=samples.length-1, ctx=get('picture').getContext('2d',{alpha:false})
+const paired=frames.length===336
+get('compare').hidden=get('compareNote').hidden=!paired
+get('shortcut').hidden=!paired
+let reference=false
 const tracks=[
  ['移动速度',[1],r=>(r[1]/1000).toFixed(2)+' <small>m/s</small>'],
  ['大腿前侧激活',[4,5],r=>'<b>'+Math.round(r[4]/10)+'%</b> <i>'+Math.round(r[5]/10)+'%</i>'],
@@ -133,7 +144,7 @@ const tracks=[
  ['衣物接触点',[8],r=>r[8]+' <small>/ 520</small>']
 ]
 const beats=[['坐姿',0],['起身',18],['行走',38],['加速跑',63],['停步',95],['转身',108],['招手',133]]
-const views=[[0,1728,'成片'],[0,960,'成片'],[960,384,'骨骼'],[1344,384,'肌肉与器官']]
+const views=[[0,1728,'成片'],[0,960,'成片'],[960,384,'骨骼'],[1344,384,'肌肉与器官'],[0,1920,'参考版本']]
 const buttons=Array.from(document.querySelectorAll('header .modes button'))
 let index=0,mode=0,shown=-1,playing=false,origin=0,anchor=0,cycle=0,requestId=0
 const cache=new Map()
@@ -148,6 +159,16 @@ if(forces){
   tracks.unshift(pair('脚跟负荷',18,'体重比'),pair('前掌负荷',20,'体重比'),
     pair('股直肌张力',10,'N'),pair('腓肠肌张力',12,'N'),
     pair('膝关节力矩',14,'N·m'),pair('踝关节力矩',16,'N·m'))
+}
+if(driven){
+  get('drive').hidden=get('driveNote').hidden=false
+  const motion=(name,k,angle=false)=>[name,[k,k+1],r=>{
+    const value=i=>angle?(r[i]*.18/Math.PI).toFixed(1)+'°':(r[i]/1000).toFixed(k>=29?2:1)
+    return '<b>'+value(k)+'</b> <i>'+value(k+1)+'</i>'
+  },angle?'':'mm']
+  tracks.unshift(['骨盆位移',[22],r=>(r[22]/1000).toFixed(1),'mm'],
+    motion('膝部位移',23),motion('踝部位移',25),motion('肘部屈伸',27,true),
+    motion('小腿皮肤',29),motion('裤腿表面',31))
 }
 const meter=tracks.map(([name,keys,format,unit],track)=>{
   const box=document.createElement('div')
@@ -177,7 +198,8 @@ const meter=tracks.map(([name,keys,format,unit],track)=>{
     cursor.setAttribute('x2',row[0])
   }
 })
-const metrics=Array.from(get('metrics').querySelectorAll('button'))
+const metrics=Array.from(get('metrics').querySelectorAll('button:not([hidden])'))
+metrics.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===0)))
 if(forces)metrics.forEach((button,i)=>button.onclick=()=>{
   metrics.forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)))
   document.querySelectorAll('.reading').forEach((box,j)=>box.hidden=Math.floor(j/6)!==i)
@@ -213,13 +235,19 @@ async function show(i){
   const ticket=++requestId
   index=Math.max(0,Math.min(end,i))
   try{
-    const image=await loadFrame(index)
+    const compare=mode===4
+    const swap=reference&&mode===1
+    const offset=swap?168:0
+    const [image,before]=await Promise.all([loadFrame(offset+index),compare?loadFrame(168+index):null])
     if(ticket!==requestId)return
     const [left,width,name]=views[mode]
     if(ctx.canvas.width!==width)ctx.canvas.width=width
-    ctx.drawImage(image,left,0,width,540,0,0,width,540)
+    if(compare)ctx.drawImage(before,0,0)
+    const pane=compare?960:width
+    ctx.drawImage(image,left,0,pane,540,compare?960:0,0,pane,540)
+    get('second').textContent=compare?'本次驱动':'骨骼'
     shown=index
-    get('label').textContent=name
+    get('label').textContent=swap?'参考版本':name
     get('seek').value=shown
     const row=samples[shown]
     get('frame').textContent='帧 '+String(shown).padStart(3,'0')+' / 167'
@@ -229,7 +257,10 @@ async function show(i){
     get('beat').textContent=beats[stage][0]
     stages.forEach((b,j)=>b.classList.toggle('current',stage===j))
     meter.forEach(update=>update(row))
-    for(let j=1;j<=3&&shown+j<=end;j++)loadFrame(shown+j).catch(()=>{})
+    for(let j=1;j<=3&&shown+j<=end;j++){
+      loadFrame(offset+shown+j).catch(()=>{})
+      if(compare)loadFrame(168+shown+j).catch(()=>{})
+    }
   }catch(error){if(ticket===requestId)failure()}
 }
 function pause(){
@@ -255,9 +286,11 @@ function play(){
   cycle=requestAnimationFrame(tick)
 }
 buttons.forEach((button,i)=>button.onclick=()=>{
+  reference=false
   mode=i
   buttons.forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)))
-  get('screens').classList.toggle('single',mode!==0)
+  get('screens').classList.toggle('single',mode>0&&mode<4)
+  get('screens').classList.toggle('comparing',mode===4)
   show(index)
 })
 get('play').onclick=get('screens').onclick=play
@@ -267,7 +300,9 @@ get('seek').oninput=e=>jump(Number(e.target.value))
 get('rate').onchange=()=>{anchor=index;origin=performance.now()}
 document.onkeydown=e=>{
   if(e.ctrlKey||e.altKey||e.metaKey||e.target.matches('select,summary'))return
-  if(e.key===' '&&!e.target.matches('button'))play()
+  if(e.code==='KeyA'&&paired&&mode===1){
+    if(!reference){reference=true;show(index)}
+  }else if(e.key===' '&&!e.target.matches('button'))play()
   else if(e.key==='ArrowLeft')jump(index-1)
   else if(e.key==='ArrowRight')jump(index+1)
   else if(e.key==='Home')jump(0)
@@ -275,9 +310,18 @@ document.onkeydown=e=>{
   else return
   e.preventDefault()
 }
-document.onvisibilitychange=()=>{if(document.hidden)pause()}
-if(frames.length===168&&samples.length===168)show(/^#\d{1,3}$/.test(location.hash)?Number(location.hash.slice(1)):0)
-else failure()
+function releaseReference(){
+  if(reference){reference=false;show(index)}
+}
+document.onkeyup=e=>{if(e.code==='KeyA')releaseReference()}
+window.addEventListener('blur',releaseReference)
+document.onvisibilitychange=()=>{if(document.hidden){pause();releaseReference()}}
+if((frames.length===168||paired)&&samples.length===168){
+  const start=/^#(compare-)?(\d{1,3})$/.exec(location.hash)
+  index=start?Number(start[2]):0
+  if(paired&&start?.[1])get('compare').click()
+  else show(index)
+}else failure()
 </script>
 </body>
 </html>

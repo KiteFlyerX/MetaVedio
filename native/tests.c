@@ -1765,10 +1765,36 @@ static BOOL movementStudy(const Project *project,int index,int frame,U32 *strip)
     }
     return TRUE;
 }
+static int movementMicrons(Vec a,Vec b){
+    Vec delta=sub(a,b);
+    return (int)(1.e6f*root(dot(delta,delta))+.5f);
+}
+// Compare the same material sites before/after returning the tetrahedral
+// displacement to the garment. The inner air gap can absorb part of it.
+static void recordDrive(int *out,const BodyMotion *ref,const BodyMotion *m,const Fabric *suit){
+    out[0]=movementMicrons(ref->center,m->center);
+    for(int k=0;k<2;k++){
+        out[1+k]=movementMicrons(ref->leg[k].knee,m->leg[k].knee);
+        out[3+k]=movementMicrons(ref->leg[k].ankle,m->leg[k].ankle);
+        float elbow=1000*m->elbowFlex[k];
+        out[5+k]=(int)(elbow+(elbow<0?-.5f:.5f));
+        out[7+k]=out[9+k]=0;
+        const Fabric *panel=suit+LEG_PANEL+k;
+        for(int y=(PANEL_Y+1)/2;y<PANEL_Y-1;y++)for(int x=0;x<PANEL_X;x++){
+            float a=2*PI*x/PANEL_X;
+            Swatch raw=panel->grid[y][x],q=clothAt(panel,cosine(a),sine(a),(float)y/(PANEL_Y-1));
+            float skin=q.skin-raw.skin,shell=skin+q.gap-raw.gap;
+            out[7+k]=maxI(out[7+k],(int)(1.e6f*(skin<0?-skin:skin)+.5f));
+            out[9+k]=maxI(out[9+k],(int)(1.e6f*(shell<0?-shell:shell)+.5f));
+        }
+    }
+}
 static BOOL strideReadings(int index){
     static const char columns[]="frame,speed_mm_s,stance,pace,left_quad,right_quad,right_biceps,slip_um,contact_sites,lumbar_um,"
         "left_rectus_N,right_rectus_N,left_gastroc_N,right_gastroc_N,left_knee_Nm,right_knee_Nm,left_ankle_Nm,right_ankle_Nm,"
-        "left_heel_mBW,right_heel_mBW,left_forefoot_mBW,right_forefoot_mBW\r\n";
+        "left_heel_mBW,right_heel_mBW,left_forefoot_mBW,right_forefoot_mBW,"
+        "pelvis_um,left_knee_um,right_knee_um,left_ankle_um,right_ankle_um,left_elbow_mrad,right_elbow_mrad,"
+        "left_skin_um,right_skin_um,left_cloth_um,right_cloth_um\r\n";
     HANDLE h=CreateFileW(L"Stride.csv.part",GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
     if(h==INVALID_HANDLE_VALUE)return FALSE;
     BOOL ok=writeAll(h,columns,sizeof columns-1);
@@ -1787,9 +1813,18 @@ static BOOL strideReadings(int index){
         // Single unladen actor. Reconstruct in the unscaled local frame
         // before the inspector maps hip, knee and ankle to world space.
         BodyMotion m=bodyMotion(&actor,mark,r.action,r.route,j,p.fps,study.width,study.height,r.seated,r.cushion);
+        static BodyMotion reference;
+        reference=m;
         static FibreField field;
         poseFibres(&field,&trace,&r,&actor,mark,&m,j,p.fps,study.width,study.height);
         poseOutfit(suit,&trace,&field,study.width,study.height,m.fold);
+        int change[11];
+        recordDrive(change,&reference,&m,suit);
+        if((!m.leg[0].flight&&change[3])||(!m.leg[1].flight&&change[4])||
+           movementMicrons(m.center,study.motion.center)>1){
+            logLine(L"Stride: planted ankle moved or inspector disagrees with driven pelvis\r\n");
+            CloseHandle(h);return FALSE;
+        }
         if(m.run>.98f)for(int side=0;side<2;side++){
             const ArmJoints *a=study.arm+side;
             if(dot(unit(sub(a->wrist,a->elbow)),unit(sub(a->palm,a->wrist)))<.97f){
@@ -1822,7 +1857,7 @@ static BOOL strideReadings(int index){
         Vec waist=sub(study.spine.joint[4].center,vec(0,0,vertebraHeight(4)));
         if(!stance)air++;
         sites=maxI(sites,contact);peak=maxI(peak,speed);
-        WCHAR line[288];char row[288];
+        static WCHAR line[416];static char row[416];
         int n=wsprintfW(line,L"%d,%d,%d,%d,%d,%d,%d,%d,%d,%d",j,speed,stance,(int)(1000*m.run+.5f),
             (int)(1000*m.limb[0][SOFT_THIGH].front+.5f),(int)(1000*m.limb[1][SOFT_THIGH].front+.5f),
             (int)(1000*m.limb[1][SOFT_UPPER].front+.5f),(int)(1.e6f*root(slip)+.5f),contact,(int)(1.e6f*root(dot(waist,waist))+.5f));
@@ -1842,6 +1877,7 @@ static BOOL strideReadings(int index){
             }
             n+=wsprintfW(line+n,L",%d",(int)(value+(value<0?-.5f:.5f)));
         }
+        for(int i=0;i<COUNT(change);i++)n+=wsprintfW(line+n,L",%d",change[i]);
         line[n++]='\r';line[n++]='\n';
         for(int i=0;i<n;i++)row[i]=(char)line[i];
         ok=writeAll(h,row,(U32)n);
