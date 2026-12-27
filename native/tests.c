@@ -376,6 +376,64 @@ static int checkSkid(int fps,float yaw,BOOL assist,BOOL wet,float range,int h0,i
 static float separation(Vec a,Vec b){
     Vec d=sub(a,b);return root(dot(d,d));
 }
+static int checkBalanceTrack(int fps,int direction,int height,int build){
+    static StudyPose pose;
+    static Object actor;
+    setup(&p,0);p.fps=fps;
+    CHECK(insertObject(&p,ACTOR,vec(.27f,-.38f,0))==0);
+    p.obj->base.angle=direction*49.f;
+    Shape *shape=&p.profiles[0].shape;
+    shape->height=height;shape->build=build;
+    int ground=insertObject(&p,GROUND,vec(0,0,0));
+    p.obj[ground].appearance=1;
+    U32 original=digest(&p,sizeof p);
+    CHECK(!planBalance(&p,0,2,direction,3)&&original==digest(&p,sizeof p));
+    p.obj[ground].appearance=0;
+    CHECK(planBalance(&p,0,2,direction,3)&&validProject(&p));
+    const Beat *b=p.drama.beats;
+    CHECK(b->action==STEADY_SELF&&b->last-b->first==fps*BALANCE_SECONDS);
+    copy=p;copy.routes[0].drop.direction=4;CHECK(!validProject(&copy));
+    copy=p;copy.routes[0].drop.rise=1;CHECK(!validProject(&copy));
+    copy=p;copy.drama.beats[0].to.position.x+=.01f;CHECK(!validProject(&copy));
+    copy=p;insertObject(&copy,BOX,b->to.position);CHECK(!validProject(&copy));
+    float w=.96f*(shape->build*.01f),h=height/180.f;
+    int single=0;
+    Vec next[2]={0};
+    U32 stamp=digest(&p,sizeof p);
+    for(int j=b->last;j>=b->first;j--){
+        Pose mark=stagePose(&p,p.obj,j,&actor);
+        Rig r={.cs=1,.shape=shape};
+        authoredCues(&r,&p,0,&actor,mark,j);
+        capturePose(&r,&actor,mark,j,fps,&pose);
+        const BalanceFrame *a=balanceAt(b,p.routes,j,fps,w,h);
+        CHECK(pose.hasField&&pose.motion.driven&&r.action==b);
+        CHECK(digest(&a->field,sizeof a->field)==digest(&pose.field,sizeof pose.field));
+        for(int k=0;k<2;k++){
+            const LegPose *leg=pose.motion.leg+k;
+            Vec sole=add(mark.position,turn(leg->sole,mark.angle));
+            CHECK(nearPoint(sole,add(b->from.position,turn(a->foot[k],b->from.angle)),.00002f));
+            if(j<b->last)CHECK(separation(sole,next[k])<.147f);
+            next[k]=sole;
+            Vec thigh=sub(leg->hip,leg->knee),shin=sub(leg->knee,leg->ankle);
+            thigh.z/=h;shin.z/=h;
+            CHECK(nearPoint(vec(root(dot(thigh,thigh)),root(dot(shin,shin)),0),vec(.455f,.455f,0),.0002f));
+            if(leg->flight>0){single++;CHECK(!leg->reaction);}
+        }
+    }
+    CHECK(single>5&&stamp==digest(&p,sizeof p));
+    CHECK(planBalance(&p,0,b->last+1,direction,1)&&validProject(&p));
+    CHECK(nearPoint(p.drama.beats[1].from.position,b->to.position,.00001f));
+    return 0;
+}
+static int balanceTracks(void){
+    CHECK(forwardTests());
+    CHECK(!checkBalanceTrack(24,DROP_FRONT,180,100));
+    CHECK(!checkBalanceTrack(25,DROP_BACK,166,89));
+    CHECK(!checkBalanceTrack(30,DROP_LEFT,150,120));
+    CHECK(!checkBalanceTrack(24,DROP_RIGHT,205,80));
+    logLine(L"Forward 24/25/30 fps, follow-up marks, shoes, muscle capture and reverse seeks PASS\r\n");
+    return 0;
+}
 static int checkDropTrack(int fps,int direction,int height,int level){
     static StudyPose pose;
     static DropMap cache;
@@ -2069,8 +2127,7 @@ static int checkAnatomy(void){
 }
 int tests(void){
     if(argument(L"--forward-check")){
-        CHECK(forwardTests());
-        return 0;
+        return balanceTracks();
     }
     if(argument(L"--stride-check")){
         CHECK(crossingTests());
@@ -2152,7 +2209,7 @@ int tests(void){
     logLine(L"Free box rotation, swept floor contact, friction and rest PASS\r\n");
     CHECK(slipTests());
     CHECK(dynamicsTests());
-    CHECK(forwardTests());
+    CHECK(!balanceTracks());
     logLine(L"Spatial momentum, delayed antagonists, preparation, grounded recovery and finger force limits PASS\r\n");
     CHECK(braceDynamicsTests());
     for(int event=PARTNER_PUSH;event<=OFF_AXIS_HIT;event++){

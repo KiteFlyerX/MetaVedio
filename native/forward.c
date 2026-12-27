@@ -195,6 +195,9 @@ static void advance(Posture *s,BalanceFrame *f,Vec push,float gain){
     f->response=s->activity;f->steps=s->steps;
     for(int k=0;k<2;k++){
         f->foot[k]=s->foot[k];f->arm[k]=b->angle[SHOULDER_L+k];f->elbow[k]=b->angle[ELBOW_L+k];
+        const Motor *arm=b->muscle+SHOULDER_L+k,*elbow=b->muscle+ELBOW_L+k;
+        f->recruit[k]=vec(arm->positive.x-arm->negative.x,arm->negative.y-arm->positive.y,
+            elbow->positive.x-elbow->negative.x);
     }
     f->field=b->field;
 }
@@ -233,6 +236,10 @@ const BalanceFrame *balanceFrame(int direction,int level,float width,float heigh
         advance(s,t->sample+maxI(i,0),disturbance(direction,level,s->mass,i),1);
     release(s);
     return t->sample+tick;
+}
+const BalanceFrame *balanceAt(const Beat *beat,const Route *route,int frame,int fps,float width,float height){
+    int tick=((frame-beat->first)*BALANCE_HZ+fps/2)/fps;
+    return balanceFrame(route->drop.direction,route->drop.level,width,height,tick);
 }
 static BOOL checkTrial(const BalanceFrame *a,int level,float w,float h){
     const BalanceFrame *end=a+BALANCE_TICKS;

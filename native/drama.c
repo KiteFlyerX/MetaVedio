@@ -25,7 +25,7 @@ static BOOL poseOK(Pose a){
 }
 const WCHAR *actionLabel(int action){
     static const WCHAR *const labels[]={L"停留",L"转向",L"靠近",L"致意",L"入座",L"起身",
-        L"拿空杯",L"拿瓶装水",L"搬重箱",L"搬运箱子",L"双人合抬",L"邀请合抬",L"失衡",L"求扶",L"请人接应",L"自由跌倒"};
+        L"拿空杯",L"拿瓶装水",L"搬重箱",L"搬运箱子",L"双人合抬",L"邀请合抬",L"失衡",L"求扶",L"请人接应",L"自由跌倒",L"受力站稳"};
     _Static_assert(COUNT(labels)==ACTIONS,"missing action label");
     return (U32)action<ACTIONS?labels[action]:L"";
 }
@@ -148,7 +148,7 @@ BOOL validDrama(const Project *p){
             int other=findObject(p,b->target);
             if(other<0||other==i||p->obj[other].type!=ACTOR||p->reactions[j].next!=b->target||
                seats[i]||seats[other]||route->count||!*b->line)return FALSE;
-        }else if(b->action==TUMBLE){
+        }else if(b->action==TUMBLE||b->action==STEADY_SELF){
             if(seats[i]||!validDrop(p,j,i))return FALSE;
         }else if(b->action==STUMBLE){
             int other=findObject(p,b->target);
@@ -231,6 +231,11 @@ BOOL continueShot(const Project *src,Project *dest){
             if(b->action==TUMBLE&&sawAction(src,o->id,b,listener))
                 retain(carry,src->drama.roles[findObject(src,b->actor)].name,
                     src->routes[j].drop.rise?L"跌倒后自己撑起身体，重新站稳。":L"失去平衡，摔倒在地。");
+            if(b->action==STEADY_SELF&&sawAction(src,o->id,b,listener)){
+                Vec shift=sub(b->to.position,b->from.position);
+                retain(carry,src->drama.roles[findObject(src,b->actor)].name,
+                    dot(shift,shift)>.0025f?L"受力后迅速补步，重新站稳。":L"受力后晃了一下，原地稳住了身体。");
+            }
             if(b->action==STUMBLE&&sawAction(src,o->id,b,listener)){
                 WCHAR note[90];
                 int event=src->routes[j].brace.event;

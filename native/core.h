@@ -11,7 +11,7 @@ typedef unsigned char U8;
 typedef unsigned long long U64;
 typedef struct { float x,y,z; } Vec;
 #define COUNT(a) ((int)(sizeof(a)/sizeof((a)[0])))
-#define RENDER_VERSION 0x20270118u
+#define RENDER_VERSION 0x20270119u
 #define PI 3.14159265f
 #define DEG (PI/180.f)
 static inline int minI(int a,int b){return a<b?a:b;}
@@ -72,7 +72,8 @@ typedef struct {
     Key keys[KEYS]; // position, yaw and pitch
 } Camera;
 enum { STAY, FACE_ACTOR, APPROACH, GREET, SIT_DOWN, STAND_UP,
-       LIFT_CUP, LIFT_BOTTLE, LIFT_CRATE, HAUL, TEAM_LIFT, OFFER_LIFT, STUMBLE, UNSTEADY, OFFER_SPOT, TUMBLE, ACTIONS, BEATS=64 };
+       LIFT_CUP, LIFT_BOTTLE, LIFT_CRATE, HAUL, TEAM_LIFT, OFFER_LIFT, STUMBLE, UNSTEADY, OFFER_SPOT, TUMBLE,
+       STEADY_SELF, ACTIONS, BEATS=64 };
 static inline BOOL lifting(int action){return action>=LIFT_CUP&&action<=LIFT_CRATE;}
 typedef struct {
     int seat;

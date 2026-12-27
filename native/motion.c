@@ -4,6 +4,7 @@
 #include "drama.h"
 #include "team.h"
 #include "brace.h"
+#include "forward.h"
 
 // Work in path distance, not elapsed wall time. At any frame both targets
 // can be recovered from the authored keys, even after a cut or reverse seek.
@@ -371,6 +372,44 @@ static void carrySteps(BodyMotion *m){
     m->twist=p->twist+.023f*transfer;
     m->effort=p->effort;
 }
+static void reactivePose(BodyMotion *m,const BalanceFrame *a,float width,float height,BOOL end){
+    // The stage consumes the final foot midpoint on the last frame.
+    // Remove it once from all local coordinates, including pressure.
+    Vec mark=end?mixV(a->foot[0],a->foot[1],.5f):vec(0,0,0);
+    m->center=sub(a->com,mark);
+    m->center.x-=.009f;
+    m->center.z/=height;
+    m->lean=-a->trunk.x;m->roll=a->trunk.y;m->twist=a->trunk.z;
+    m->pelvis=a->hip.z;m->pelvicRoll=a->hip.y;
+    m->headPitch=a->head.x-a->trunk.x;m->neckYaw=a->head.z-a->trunk.z;
+    m->bank=a->head.y-a->trunk.y;
+    m->driven=m->recruited=m->walking=1;
+    m->effort=a->response;m->pressure=sub(a->pressure,mark);
+    m->rightSupport=a->load[1]/clamp(a->force.z,1,10000);
+    for(int k=0;k<2;k++){
+        float side=k?1.f:-1.f;
+        LegPose *leg=m->leg+k;
+        leg->sole=sub(a->foot[k],mark);leg->sole.z/=height;
+        leg->flight=a->lift[k];leg->reaction=a->load[k]/(9.81f*a->mass);
+        float fore=clamp(((m->pressure.y-leg->sole.y)/width+.06f)/.219f,0,1);
+        float pad=.0042f*leg->reaction;
+        leg->stancePhase=fore;
+        leg->cushion[0]=pad*(1-fore);
+        leg->cushion[1]=leg->cushion[2]=pad*fore*.5f;
+        const TensilePath *p=a->field.bank[k].path;
+        MusclePair *tone=m->limb[k];
+        tone[SOFT_UPPER]=(MusclePair){p[LONG_BICEPS].belly,p[LONG_TRICEPS].belly};
+        tone[SOFT_FOREARM]=(MusclePair){p[BRACHIALIS].belly,.26f*a->response};
+        tone[SOFT_THIGH]=(MusclePair){.63f*p[VASTI].belly+.37f*p[RECTUS_FEMORIS].belly,p[HAMSTRINGS].belly};
+        tone[SOFT_CALF]=(MusclePair){p[TIBIALIS].belly,.42f*p[SOLEUS].belly+.58f*p[GASTROCNEMIUS].belly};
+        leg->thighDrive=tone[SOFT_THIGH].front;leg->calfDrive=tone[SOFT_CALF].back;
+        Vec action=a->recruit[k];
+        m->shoulderLift[k]=a->arm[k].x-a->trunk.x+.92f*action.x+.37f*a->response;
+        m->elbowFlex[k]=a->elbow[k].x-a->arm[k].x+.51f*action.z+.37f*a->response;
+        m->abduction[k]=clamp(1.24f*a->response+side*(action.y+a->trunk.y-a->arm[k].y),0,1.72f);
+    }
+    solveLegs(m,width,0);
+}
 BodyMotion bodyMotion(const Object *o,Pose pose,const Beat *beat,const Route *route,
     int frame,int fps,float width,float height,float seated,float cushion){
     BodyMotion m={0};
@@ -379,6 +418,10 @@ BodyMotion bodyMotion(const Object *o,Pose pose,const Beat *beat,const Route *ro
     m.center=vec(-.009f,0,.994f+seated*(seatZ-.994f));
     BOOL team=teamMember(beat,route,o->id);
     BOOL own=beat&&(beat->actor==o->id||team)&&beat->last>beat->first;
+    if(own&&beat->action==STEADY_SELF){
+        reactivePose(&m,balanceAt(beat,route,frame,fps,width,height),width,height,frame>=beat->last);
+        return m;
+    }
     BOOL sit=own&&beat->action==SIT_DOWN,rise=own&&beat->action==STAND_UP;
     float lead=.30f;
     float time=own?clamp((float)(frame-beat->first)/(beat->last-beat->first),0,1):0;

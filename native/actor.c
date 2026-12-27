@@ -200,6 +200,10 @@ static void hand(Rig *r,Vec wrist,Vec swing,float k,float pendulum,float effort,
         float curl=(.24f+.062f*i+.14f*effort)*(1-.84f*wave)*(1-.58f*lap);
         curl+=running*(.96f+.085f*i);
         float spread=gap*(.18f+.62f*wave);
+        if(r->action&&r->action->action==STEADY_SELF){
+            curl*=1-.77f*effort;
+            spread+=gap*.54f*effort;
+        }
         curl+=open*(.105f+.15f*r->brace.indent/.011f-curl);
         spread+=gap*.23f*open;
         Vec proximalAxis=add(mul(down,cosine(.47f*running)),mul(inward,sine(.47f*running)));
@@ -735,7 +739,7 @@ static ArmPose solveArm(const Rig *r,Anatomy *body,const BodyMotion *motion,
         velocity+=1.22f*fps*rate;
     }
     Shoulder *q=body->shoulder+(side>0);
-    float flare=0;
+    float flare=motion->abduction[side>0];
     if(r->action&&r->action->action==STUMBLE&&!r->helping){
         const Exchange *x=exchangeAt(&r->route->brace,r->brace.time);
         float recoil=clamp(x->hand[side>0].normal/110,0,1);

@@ -347,7 +347,7 @@ static void timeline(int y){
         BOOL partner=FALSE;
         for(int i=0;i<p->count;i++)if(p->obj[i].type==ACTOR&&p->obj[i].id!=o->id)partner=TRUE;
         BOOL exchange=partner&&GetKeyState(VK_CONTROL)<0;
-        int slots=app.dropMenu?7:exchange?8:partner?7:5;
+        int slots=app.dropMenu?7:exchange||partner?8:6;
         int step=minI(146,(app.w-420-9)/slots),left=app.w-9-slots*step;
         BOOL compact=step<120;
         BOOL floorBox=FALSE,tableBox=FALSE;
@@ -359,11 +359,13 @@ static void timeline(int y){
             if(h>.799f&&h<.801f)tableBox=TRUE;
         }
         if(app.dropMenu){
-            const WCHAR *directions[]={L"前扑 ↑",L"后仰 ↓",L"左倒 ←",L"右倒 →"};
-            for(int k=0;k<4;k++)button(left+k*step,y+9,step-6,29,directions[k],DROP_FORWARD+k,1);
+            BOOL balance=app.dropMenu==BALANCE_MENU;
+            const WCHAR *directions[]={L"前扑 ↑",L"后仰 ↓",L"左倒 ←",L"右倒 →",L"向前 ↑",L"向后 ↓",L"向左 ←",L"向右 →"};
+            for(int k=0;k<4;k++)button(left+k*step,y+9,step-6,29,directions[k+4*balance],DROP_FORWARD+k,1);
             button(left+4*step,y+9,step-6,29,app.effort==1?L"轻 T":app.effort==3?L"重 T":L"中 T",LOCAL_EFFORT,2);
-            button(left+5*step,y+9,step-6,29,app.holdDrop?L"留地 R":L"起身 R",DROP_ENDING,app.holdDrop?0:2);
-            button(left+6*step,y+9,step-6,29,L"返回 F3",DROP_MENU,0);
+            if(balance)button(left+5*step,y+9,step-6,29,L"跌倒 F3",DROP_MENU,0);
+            else button(left+5*step,y+9,step-6,29,app.holdDrop?L"留地 R":L"起身 R",DROP_ENDING,app.holdDrop?0:2);
+            button(left+6*step,y+9,step-6,29,balance?L"返回 F4":L"返回 F3",app.dropMenu,0);
         }else if(exchange){
             BOOL mirror=GetKeyState(VK_SHIFT)<0;
             const WCHAR *power=app.effort==1?L"轻 T":app.effort==3?L"重 T":L"中 T";
@@ -387,6 +389,7 @@ static void timeline(int y){
             button(left+step,y+9,step-6,29,compact?L"拿瓶装水":L"拿瓶装水 Ctrl+2",LOCAL_BOTTLE,0);
         }
         if(!exchange&&!app.dropMenu){
+            button(left+(slots-1)*step,y+9,step-6,29,compact?L"平衡 F4":L"受力站稳 F4",BALANCE_MENU,2);
             button(left+2*step,y+9,step-6,29,compact?L"搬重箱":L"搬重箱 Ctrl+3",LOCAL_CRATE,0);
             button(left+3*step,y+9,step-6,29,compact?L"摆台放箱":L"摆台放箱 Ctrl+4",CARRY_SET,1);
             int last=p->drama.count-1;

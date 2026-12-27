@@ -1,4 +1,5 @@
 #include "active.h"
+#include "forward.h"
 #include "cargo.h"
 #include "team.h"
 #include "solid.h"
@@ -181,8 +182,11 @@ void poseFibres(FibreField *field,PoseTrace *trace,const Rig *r,const Object *o,
             const LegPose *l=m->leg+k;
             float side=k?1.f:-1.f,gesture=k?reachAt(b,(float)at):0;
             ArmAngles angles=guide[k];
-            angles.upper+=m->shoulderLift[k];
-            angles.fore+=m->shoulderLift[k]+m->elbowFlex[k];
+            if(ordinary){
+                // Only drivePose modifies these angles after swingAngles.
+                angles.upper+=m->shoulderLift[k];
+                angles.fore+=m->shoulderLift[k]+m->elbowFlex[k];
+            }
             float arm=clamp(angles.upper,-1,1);
             Vec thigh=unit(sub(l->knee,l->hip)),shin=unit(sub(l->ankle,l->knee));
             float knee=clamp(.54f*root(clamp(2-2*dot(thigh,shin),0,4))-.12f,0,1);
@@ -205,7 +209,7 @@ void poseFibres(FibreField *field,PoseTrace *trace,const Rig *r,const Object *o,
             }
             if(q){
                 Vec upper,fore;
-                swingBones(angles,side,width,gesture,seat*(1-gesture),0,(float)at/fps,&upper,&fore);
+                swingBones(angles,side,width,gesture,seat*(1-gesture),m->abduction[k],(float)at/fps,&upper,&fore);
                 float heading=yaw+m->twist/DEG;
                 q->shoulder[k]=add(q->chest,turn(vec(.174f*side*width,0,0),heading));
                 q->elbow[k]=add(q->shoulder[k],inStage(upper,q->lean,heading));
@@ -239,6 +243,8 @@ void poseFibres(FibreField *field,PoseTrace *trace,const Rig *r,const Object *o,
             for(int tick=0;tick<4;tick++)advanceBands(field->side[k],target,.25f*dt);
         }
     }
+    if(r->action&&r->action->action==STEADY_SELF&&r->action->actor==o->id)
+        *field=balanceAt(r->action,r->route,frame,fps,width,height)->field;
 }
 static float distance(Vec a,Vec b){
     Vec d=sub(a,b);return root(dot(d,d));

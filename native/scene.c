@@ -4,6 +4,7 @@
 #include "slip.h"
 #include "team.h"
 #include "motion.h"
+#include "forward.h"
 #include "grip.h"
 
 enum { BATCH=64 };
@@ -330,6 +331,19 @@ void authoredCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int frame
     if(beat&&(beat->actor==o->id||team)){
         r->action=beat;r->route=p->routes+(beat-p->drama.beats);
         r->greeting=reachAt(beat,(float)frame);
+        if(beat->action==STEADY_SELF){
+            const Shape *shape=&p->profiles[i].shape;
+            float w=shape->build?.96f*(shape->build*.01f):(o->appearance?.91f:1);
+            float h=shape->height?shape->height/180.f:(o->appearance?.949f:1);
+            const BalanceFrame *f=balanceAt(beat,route,frame,p->fps,w,h);
+            Expression *e=&r->expression;
+            float alert=f->response;
+            e->squint+=.46f*alert*(1-e->squint);
+            e->press+=.33f*alert*(1-e->press);
+            e->inhalation+=.43f*alert;
+            e->gazeZ+=(-.82f-e->gazeZ)*alert;
+            e->yaw-=.46f*f->head.z;
+        }
         r->load=team?teamLoad(beat,route,beat->actor!=o->id,beatPhase(beat,frame)):
             actionLoad(beat,r->route,frame,p->fps);
         if(beat->action==HAUL&&skidding(route)){

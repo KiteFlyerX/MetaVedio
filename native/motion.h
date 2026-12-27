@@ -23,7 +23,7 @@ typedef struct {
     float fold; // deep protective crouch
     int driven,recruited,walking;
     // Additional rotations about the shoulder and elbow, in radians.
-    float shoulderLift[2],elbowFlex[2];
+    float shoulderLift[2],elbowFlex[2],abduction[2];
     MusclePair limb[2][4];
     LoadPose load;
     Vec pressure;

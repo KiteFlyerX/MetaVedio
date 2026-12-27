@@ -1,4 +1,5 @@
 #include "tumble.h"
+#include "forward.h"
 #include "team.h"
 #include "skid.h"
 
@@ -122,10 +123,12 @@ BOOL validDrop(const Project *p,int j,int index){
     const Object *o=p->obj+index;
     if((U32)r->drop.rise>1||(r->drop.rise&&b->last>=p->frames))return FALSE;
     Vec delta=sub(b->from.position,b->to.position);
-    int seconds=DROP_SECONDS+RISE_SECONDS*r->drop.rise;
+    BOOL balance=b->action==STEADY_SELF;
+    if(balance&&(r->drop.rise||b->last>=p->frames))return FALSE;
+    int seconds=balance?BALANCE_SECONDS:DROP_SECONDS+RISE_SECONDS*r->drop.rise;
     return !b->target&&!r->count&&!r->cushion&&b->last-b->first==seconds*p->fps&&
         (U32)r->drop.direction<DROP_DIRECTIONS&&r->drop.level>=1&&r->drop.level<=3&&
-        (r->drop.rise||(!dot(delta,delta)&&b->from.angle==b->to.angle))&&!b->from.pose&&!b->to.pose&&
+        (balance||r->drop.rise||(!dot(delta,delta)&&b->from.angle==b->to.angle))&&!b->from.pose&&!b->to.pose&&
         o->size.x==1&&o->size.y==1&&o->size.z==1;
 }
 static BOOL standingMark(const Project *p,int i,const Beat *b,Pose *end){
@@ -153,8 +156,52 @@ BOOL riseClear(const Project *p,int j){
     Vec diff=sub(end.position,b->to.position);
     return dot(diff,diff)<.000001f&&end.angle==b->to.angle;
 }
-static BOOL rehearse(Project *p,int i,int first,int direction,int level,int rise){
-    int seconds=DROP_SECONDS+RISE_SECONDS*rise;
+// This support model assumes a dry, level floor. Check all landing
+// positions and the swept body corridor before recording a new mark.
+static BOOL balanceMark(const Project *p,int j,Pose *end){
+    const Beat *b=p->drama.beats+j;
+    int index=findObject(p,b->actor);
+    const Object *o=p->obj+index;
+    const Shape *shape=&p->profiles[index].shape;
+    float w=shape->build?.96f*(shape->build*.01f):(o->appearance?.91f:1);
+    float h=shape->height?shape->height/180.f:(o->appearance?.949f:1);
+    const BalanceFrame *a=balanceAt(b,p->routes+j,b->first,p->fps,w,h);
+    if(!a)return FALSE;
+    const BalanceFrame *last=a+BALANCE_TICKS;
+    Vec mid=mixV(last->foot[0],last->foot[1],.5f);
+    if(!(dot(last->velocity,last->velocity)<.0004f&&mid.z==0&&dot(mid,mid)<.49f))return FALSE;
+    *end=b->from;
+    end->position=add(end->position,turn(mid,end->angle));
+    for(int t=0;t<=BALANCE_TICKS;t++){
+        const BalanceFrame *f=a+t;
+        if(!t||f->steps!=f[-1].steps)for(int k=0;k<2;k++){
+            Pose shoe=b->from;
+            shoe.position=add(shoe.position,turn(f->foot[k],shoe.angle));
+            if(soleTraction(p,shoe,0,w)<.71f)return FALSE;
+        }
+    }
+    for(int i=0;i<p->count;i++){
+        const Object *box=p->obj+i;
+        if(box->type!=BOX||box->count||box->walk)continue;
+        Vec center=sub(box->base.position,b->from.position);
+        if(center.z+box->size.z<=.001f||center.z>2*h)continue;
+        for(int t=0;t<=BALANCE_TICKS;t+=BALANCE_HZ/30){
+            Vec pos=turn(sub(turn(a[t].com,b->from.angle),center),-box->base.angle);
+            float x=.5f*box->size.x+.34f*w,y=.5f*box->size.y+.34f*w;
+            if(pos.x>=-x&&pos.x<=x&&pos.y>=-y&&pos.y<=y)return FALSE;
+        }
+    }
+    return TRUE;
+}
+BOOL balanceClear(const Project *p,int j){
+    const Beat *b=p->drama.beats+j;
+    Pose mark;
+    if(!balanceMark(p,j,&mark))return FALSE;
+    Vec diff=sub(mark.position,b->to.position);
+    return dot(diff,diff)<.000001f&&mark.angle==b->to.angle;
+}
+static BOOL rehearse(Project *p,int i,int first,int direction,int level,int action,int rise){
+    int seconds=action==STEADY_SELF?BALANCE_SECONDS:DROP_SECONDS+RISE_SECONDS*rise;
     int n=p->drama.count;
     if((U32)i>=(U32)p->count||p->obj[i].type!=ACTOR||n>=BEATS||
         first<0||first>=p->fps*60-seconds*p->fps||(n&&p->drama.beats[n-1].last>=first)||
@@ -166,7 +213,7 @@ static BOOL rehearse(Project *p,int i,int first,int direction,int level,int rise
     mark.pose=0;
     int last=first+seconds*p->fps;
     Project *trial=allocate(sizeof *trial);*trial=*p;
-    trial->drama.beats[n]=(Beat){id,0,TUMBLE,first,last,mark,mark};
+    trial->drama.beats[n]=(Beat){id,0,action,first,last,mark,mark};
     trial->routes[n]=(Route){.drop={direction,level,rise}};
     trial->reactions[n]=(Reaction){0};
     trial->drama.count++;
@@ -177,14 +224,18 @@ static BOOL rehearse(Project *p,int i,int first,int direction,int level,int rise
         trial->frames=last+1;
     }
     Beat *b=trial->drama.beats+n;
-    BOOL ok=(!rise||standingMark(trial,i,b,&b->to))&&validProject(trial);
+    BOOL ok=action==STEADY_SELF?balanceMark(trial,n,&b->to):!rise||standingMark(trial,i,b,&b->to);
+    ok=ok&&validProject(trial);
     if(ok)*p=*trial;
     release(trial);
     return ok;
 }
 BOOL planDrop(Project *p,int i,int first,int direction,int level){
-    return rehearse(p,i,first,direction,level,0);
+    return rehearse(p,i,first,direction,level,TUMBLE,0);
 }
 BOOL planRise(Project *p,int i,int first,int direction,int level){
-    return rehearse(p,i,first,direction,level,1);
+    return rehearse(p,i,first,direction,level,TUMBLE,1);
+}
+BOOL planBalance(Project *p,int i,int first,int direction,int level){
+    return rehearse(p,i,first,direction,level,STEADY_SELF,0);
 }

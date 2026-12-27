@@ -7,10 +7,13 @@ enum { BALANCE_HZ=240, BALANCE_SECONDS=4, BALANCE_TICKS=BALANCE_SECONDS*BALANCE_
 // Muscles and pressure are sampled at the same tick as the moving body.
 typedef struct {
     Vec com,velocity,force,push,pressure,spin,torque;
-    Vec foot[2],trunk,hip,head,arm[2],elbow[2];
+    Vec foot[2],trunk,hip,head,arm[2],elbow[2],recruit[2];
     float mass,load[2],lift[2],response,drive[2];
     int steps;
     FibreField field;
 } BalanceFrame;
 const BalanceFrame *balanceFrame(int direction,int level,float width,float height,int tick);
+const BalanceFrame *balanceAt(const Beat *beat,const Route *route,int frame,int fps,float width,float height);
+BOOL planBalance(Project *p,int index,int first,int direction,int level);
+BOOL balanceClear(const Project *p,int beat);
 BOOL forwardTests(void);

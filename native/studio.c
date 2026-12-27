@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "forward.h"
 #include "tumble.h"
 #include "drama.h"
 #include "slip.h"
@@ -171,6 +172,7 @@ static void guide(void){
         L"     Ctrl+T 切换轻、中、重。Ctrl+U 推肩，Ctrl+L 抓袖牵拉，Ctrl+I 偏撞。受力侧靠墙时可伸手支撑。\n"
         L"     Ctrl+H 突然斜推，Ctrl+B 提前绷紧承受同一斜推。以上五项加按 Shift 可换侧。\n\n"
         L"11  选中演员按 F3。Ctrl+方向键施加冲击，Ctrl+T 切换力度。Ctrl+R 可在自主起身（七秒）和保持落姿（三秒）间切换。\n\n"
+        L"12  选中站立演员按 F4。在干燥平地上用 Ctrl+T 选力度，Ctrl+方向键施加推力。每次排演四秒，演员自行调整支撑或补步。\n\n"
         L"快捷键    左右键逐帧，Home 回到开头，Ctrl+Z 撤销，Ctrl+Y 重做，Ctrl+S 保存，Esc 停止导出。\n"
         L"资产文件包含所选对象和动画。发布时会写入 Windows 用户名，请只分享你有权分发的内容。",
         L"使用指南   /   电子好莱坞",MB_OK);
@@ -535,6 +537,15 @@ static void edit(int id){
             int n=p->drama.count;
             int first=n?maxI(app.frame,p->drama.beats[n-1].last+1):app.frame;
             int level=app.effort?app.effort:2;
+            if(app.dropMenu==BALANCE_MENU){
+                if(!planBalance(p,app.selected,first,id-DROP_FORWARD,level)){
+                    tell(L"请选择站立的原比例演员，预留四秒和一块干燥、空旷的平地。");
+                    break;
+                }
+                app.frame=first;
+                wsprintfW(app.notice,L"从第 %d 帧开始受力站稳。空格播放，F2 观察肌肉和骨骼，Ctrl+Z 撤销。",first);
+                break;
+            }
             BOOL rise=!app.holdDrop&&planRise(p,app.selected,first,id-DROP_FORWARD,level);
             if(!rise&&!planDrop(p,app.selected,first,id-DROP_FORWARD,level)){
                 tell(L"请选择原比例站立演员，给跌倒留出三秒。已有跌倒可先按 Ctrl+Z 撤销。");
@@ -756,18 +767,21 @@ void dispatch(int id,int x,int y){
     if(!id)return;
     if(studyAction(id,x,y))return;
     if(id==DROP_ENDING){
+        if(app.dropMenu==BALANCE_MENU)return;
         app.holdDrop=!app.holdDrop;
         tell(app.holdDrop?L"下一次跌倒保持落姿，需三秒。":L"下一次跌倒尝试自主起身，需七秒。");
         invalidate();return;
     }
-    if(id==DROP_MENU){
-        app.dropMenu=!app.dropMenu;
-        tell(app.dropMenu?L"自由跌倒   Ctrl+方向键选择方向，Ctrl+T 切换力度，Ctrl+R 切换起身或留地。":L"返回动作面板。");
+    if(id==DROP_MENU||id==BALANCE_MENU){
+        app.dropMenu=app.dropMenu==id?0:id;
+        tell(app.dropMenu==BALANCE_MENU?L"受力站稳   Ctrl+方向键选推力方向，Ctrl+T 切换力度。补步由演员自行决定。":
+            app.dropMenu?L"自由跌倒   Ctrl+方向键选择方向，Ctrl+T 切换力度，Ctrl+R 切换起身或留地。":L"返回动作面板。");
         invalidate();return;
     }
     if(id==LOCAL_EFFORT){
         app.effort=(app.effort?app.effort:2)%3+1;
-        if(app.dropMenu)tell(L"已切换力度。用 Ctrl+方向键或点击按钮排演自由跌倒。");
+        if(app.dropMenu==BALANCE_MENU)tell(L"已切换力度。用 Ctrl+方向键或点击按钮排演受力站稳。");
+        else if(app.dropMenu)tell(L"已切换力度。用 Ctrl+方向键或点击按钮排演自由跌倒。");
         else tell(app.effort==1?L"轻力度   Ctrl+U 推肩，Ctrl+L 牵拉，Ctrl+I 偏撞":
             app.effort==2?L"中力度   Ctrl+U 推肩，Ctrl+L 牵拉，Ctrl+I 偏撞":
             L"重力度   Ctrl+U 推肩，Ctrl+L 牵拉，Ctrl+I 偏撞。加按 Shift 换侧。");
@@ -900,6 +914,7 @@ static int shortcut(WPARAM key,BOOL control){
         case VK_ESCAPE:return STOP_JOB;
         case VK_F1:return GUIDE;
         case VK_F3:return DROP_MENU;
+        case VK_F4:return BALANCE_MENU;
         case VK_F2:return INSPECT;
         case 'F':return app.studying?(app.body.follow?STUDY_REST:STUDY_FOLLOW):0;
         case 'A':return AI_CAST;
@@ -1230,6 +1245,15 @@ static BOOL localHaulTest(HWND w){
     if(!clickControl(w,DROP_FORWARD)||p->routes[0].drop.rise||p->drama.beats[0].last!=3*p->fps)return FALSE;
     dispatch(UNDO,0,0);dispatch(DROP_MENU,0,0);
     logLine(L"Free fall panel, direction keys and undo/redo PASS\r\n");
+    paint();
+    if(shortcut(VK_F4,FALSE)!=BALANCE_MENU||!clickControl(w,BALANCE_MENU))return FALSE;
+    paint();
+    if(app.dropMenu!=BALANCE_MENU||!clickControl(w,DROP_OTHER))return FALSE;
+    if(p->drama.count!=1||p->drama.beats[0].action!=STEADY_SELF||!validProject(p))return FALSE;
+    dispatch(UNDO,0,0);if(digest(p,sizeof *p)!=idle)return FALSE;
+    dispatch(REDO,0,0);if(!validProject(p)||p->routes[0].drop.direction!=DROP_RIGHT)return FALSE;
+    dispatch(UNDO,0,0);dispatch(BALANCE_MENU,0,0);
+    logLine(L"Forward balance menu and undo/redo PASS\r\n");
     setup(p,0);insertObject(p,ACTOR,vec(0,0,0));insertObject(p,ACTOR,vec(0,1.5f,0));
     resetEditor();dispatch(CHOOSE,0,0);paint();
     if(shortcut('9',TRUE)!=LOCAL_BRACE||shortcut('0',TRUE)!=LOCAL_RECOVER)return FALSE;
