@@ -12,7 +12,7 @@ typedef struct {
     const Beat *beat;
     const Route *route;
     int first,last;
-    float distance[KEYS],length,progress,amplitude,seatLead,run;
+    float distance[KEYS],phase[KEYS],length,progress,amplitude,seatLead,run;
     int intervals;
 } Path;
 static float smooth(float t){
@@ -77,6 +77,47 @@ static float pace(const Path *path,int frame,int fps){
     float speed=metres*fps/(2*window*o->size.y);
     return smooth((speed-1.85f)/.85f);
 }
+// Short, slow steps and a longer airborne stride. Build a single distance
+// to step-phase map for the entire uninterrupted take. Rounding a stride
+// count from instantaneous speed would move already planted feet.
+static float stepLength(float speed){
+    return .45f+.17f*smooth((speed-.28f)/1.04f)+.34f*smooth((speed-1.55f)/1.13f);
+}
+static float planSteps(Path *path,int fps){
+    const Object *o=path->object;
+    float metres=path->length/o->size.y;
+    float count;
+    if(path->beat){
+        const Beat *b=path->beat;
+        float speed=metres*fps/(b->last-b->first);
+        count=metres/(b->action==APPROACH?stepLength(speed):.61f);
+    }else{
+        int first=path->first,last=path->last;
+        float pos=path->progress*path->length,at=0;
+        for(int i=first;i<last;i++){
+            float span=path->distance[i+1]-path->distance[i];
+            float length=span/o->size.y;
+            float speed=length*fps/(o->keys[i+1].frame-o->keys[i].frame);
+            float steps=length/stepLength(speed);
+            path->phase[i+1]=path->phase[i]+steps;
+            at+=steps*clamp((pos-path->distance[i])/span,0,1);
+        }
+        count=path->phase[last];
+        path->progress=at/count;
+    }
+    path->intervals=maxI(1,(int)(count+.5f));
+    if(count>1.10f*path->intervals)path->intervals++;
+    return metres/path->intervals;
+}
+static float footprintDistance(const Path *path,int i){
+    float fraction=(float)i/path->intervals;
+    if(path->beat||!i||i==path->intervals)return fraction;
+    float phase=fraction*path->phase[path->last];
+    int j=path->first;
+    while(j+1<path->last&&path->phase[j+1]<phase)j++;
+    float t=(phase-path->phase[j])/(path->phase[j+1]-path->phase[j]);
+    return (path->distance[j]+t*(path->distance[j+1]-path->distance[j]))/path->length;
+}
 static Pose samplePath(const Path *path,float u){
     const Object *o=path->object;
     const Beat *b=path->beat;
@@ -107,7 +148,7 @@ static Vec local(const Object *o,Pose pose,Vec point,float height){
 typedef struct {Vec point;float yaw;} Plant;
 static Plant footprint(const Path *path,int index,float k,float width){
     int i=limit(index,0,path->intervals);
-    Pose p=samplePath(path,(float)i/path->intervals);
+    Pose p=samplePath(path,footprintDistance(path,i));
     const Object *o=path->object;
     BOOL rest=i==0||i==path->intervals;
     Vec offset=vec(k*width*(rest?.105f:.085f)*o->size.x,rest?k*.045f*o->size.y:0,0);
@@ -381,10 +422,7 @@ BodyMotion bodyMotion(const Object *o,Pose pose,const Beat *beat,const Route *ro
     }else if(own&&beat->action==FACE_ACTOR){
         pivot(&m,beat,pose,width,clamp(time*2,0,1));
     }else if(path.length>.0001f&&path.progress>0&&path.progress<1){
-        float distance=path.length/o->size.y;
-        path.intervals=maxI(1,(int)(distance/.61f+.5f));
-        if(distance>.68f*path.intervals)path.intervals++;
-        float stride=distance/path.intervals;
+        float stride=planSteps(&path,fps);
         path.amplitude=clamp(stride/.63f,0,1);
         float s=path.progress*path.intervals;
         float ramp=smooth(s/.63f)*smooth((path.intervals-s)/.63f);
@@ -473,6 +511,15 @@ static BOOL paceTests(void){
         o.keys[1]=(Key){fps,0,{{0,1.2f,0},0,0}};
         o.keys[2]=(Key){2*fps,0,{{0,4.2f,0},0,0}};
         o.keys[3]=(Key){3*fps,0,{{0,5.4f,0},0,0}};
+        Path plan={&o};
+        keyedPath(&plan,fps);
+        planSteps(&plan,fps);
+        // The first two steps cover the walk. The next three cover the
+        // faster middle section. Footprint spacing must grow with speed.
+        if(plan.intervals!=7)return FALSE;
+        float slow=footprintDistance(&plan,1)*plan.length;
+        float fast=(footprintDistance(&plan,4)-footprintDistance(&plan,3))*plan.length;
+        if(slow>.67f||fast<.83f||fast>1.055f)return FALSE;
         Vec last[2]={0};
         int stance[2]={0},air=0,heel=0,push=0,flat=0;
         WCHAR diagnostic[136];
