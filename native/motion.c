@@ -129,23 +129,70 @@ static void step(const Path *path,Pose pose,int j,float width,float height,LegPo
     // lift-off from heel strike. First/last swings start/end in a rest pose.
     int a=(int)s;
     if((a&1)==j)a--;
-    float begin=a<0?0:a+.55f-.206f*path->run;
-    float end=a+2>path->intervals?(float)path->intervals:a+1.45f+.206f*path->run;
+    float reach=.55f-.206f*path->run;
+    float begin=a<0?0:a+reach;
+    float end=a+2>path->intervals?(float)path->intervals:a+2-reach;
     float t=clamp((s-begin)/(end-begin),0,1);
     Plant from=footprint(path,a,k,width),to=footprint(path,a+2,k,width);
     float blend=smooth(t);
     Vec ground=t==0?from.point:t==1?to.point:mixV(from.point,to.point,blend);
     leg->sole=local(path->object,pose,ground,height);
     leg->yaw=angle(from.yaw+blend*angle(to.yaw-from.yaw)-pose.angle);
+    float heel=(.225f-.15f*path->run)*path->amplitude;
+    float toe=(.37f+.12f*path->run)*path->amplitude;
     if(t>0&&t<1){
         float arc=sine(PI*t);
         float weight=arc*arc*path->amplitude;
         float shortStep=a<0||a+2>path->intervals?.73f:1;
         leg->flight=weight*shortStep;
-        leg->sole.z+=(.067f+.106f*path->run)*leg->flight*(1.18f-.36f*t);
+        // The trailing heel rises early. Clear the floor through the
+        // forward swing and dorsiflex before the next heel strike.
+        leg->sole.z+=(.049f+.098f*path->run)*leg->flight*(1.38f-.76f*t);
         leg->sole.x+=.016f*k*leg->flight;
-        leg->pitch=(-.38f*sine(2*PI*t)-.36f*path->run)*leg->flight;
+        float release=a<0?0:-toe;
+        float landing=a+2>path->intervals?0:heel;
+        leg->pitch=release*(1-smooth(t/.62f))+landing*smooth((t-.54f)/.46f)
+            -(.15f+.47f*path->run)*leg->flight*(1-smooth((t-.27f)/.47f));
+    }else{
+        float centre=t==0?(float)a:a+2.f;
+        float phase=clamp(.5f+.5f*(s-centre)/reach,0,1);
+        leg->stancePhase=phase;
+        if(centre>0)leg->pitch=heel*(1-smooth(phase/.23f));
+        if(centre<path->intervals)leg->pitch-=toe*smooth((phase-.63f)/.37f);
+        // Two weight peaks for walking, one compliant landing for
+        // running. Both vanish continuously at the contact boundary.
+        float walking=smooth(phase/.10f)*smooth((1-phase)/.10f)*(1-.16f*cosine(4*PI*phase));
+        float running=2.23f*sine(PI*phase);
+        leg->reaction=walking+(running-walking)*path->run;
     }
+}
+static void footPressure(BodyMotion *m,float width,float ramp){
+    m->walking=1;
+    float total=m->leg[0].reaction+m->leg[1].reaction;
+    float divisor=total>.00001f?total:1;
+    m->rightSupport=total>.00001f?m->leg[1].reaction/divisor:.5f;
+    Vec pressure={0};
+    for(int j=0;j<2;j++){
+        LegPose *l=m->leg+j;
+        if(l->flight)continue;
+        float t=l->stancePhase;
+        // Share the double-support load instead of counting the body twice.
+        float single=clamp(total,.7f,1.18f);
+        float dynamic=single+m->run*(total-single);
+        float weight=l->reaction/divisor;
+        l->reaction=weight*(1+ramp*(dynamic-1));
+        float fore=smooth((t-.09f)/.53f),tip=smooth((t-.62f)/.29f);
+        float medial=.5f+(j?-1.f:1.f)*(.28f*t-.08f);
+        float pad=.0052f*l->reaction;
+        l->cushion[0]=pad*(1-fore);
+        l->cushion[1]=pad*fore*(1-tip)*medial;
+        l->cushion[2]=pad*fore*(1-tip)*(1-medial);
+        l->cushion[3]=pad*tip;
+        float y=l->pitch>0?-.069f:l->pitch<0?.201f:-.044f+.145f*fore;
+        Vec at=add(l->sole,turn(vec((medial-.5f)*.068f*width,y*width,0),l->yaw));
+        pressure=add(pressure,mul(at,weight));
+    }
+    if(total>.00001f)m->pressure=pressure;
 }
 // A small adjustment of the pelvis precedes the two-link solve. This
 // avoids a knee snapping straight and a stretched thigh at double support.
@@ -344,11 +391,12 @@ BodyMotion bodyMotion(const Object *o,Pose pose,const Beat *beat,const Route *ro
         float active=ramp*path.amplitude;
         path.run=m.run=ramp*smooth(stride/.50f)*pace(&path,frame,fps);
         for(int j=0;j<2;j++)step(&path,pose,j,width,height,m.leg+j);
+        footPressure(&m,width,ramp);
         float stance=cosine(PI*s),push=sine(PI*s);
         m.effort=active;
-        m.center.x+=active*(.009f+.026f*stance);
+        m.center.x+=active*(.009f+(.026f-.012f*m.run)*stance);
         m.center.z-=active*(.017f+.036f*push*push);
-        m.center.z+=m.run*(.062f*push*push-.015f);
+        m.center.z+=m.run*(.084f*push*push-.041f);
         m.swing=active*(1+.55f*m.run)*sine(PI*s-.20f);
         m.bank=-.018f*active*stance;
         rotation=-.105f*active*push;
@@ -384,6 +432,14 @@ static BOOL lengths(const BodyMotion *m){
     return TRUE;
 }
 static Vec inWorld(Pose actor,Vec q){return add(actor.position,turn(q,actor.angle));}
+// Recover the footprint from the actual pitched shoe. During roll the
+// heel or toe remains fixed, while the sole's origin must move.
+static Vec plantMark(Pose actor,const LegPose *l){
+    float edge=l->pitch>0?-.069f:.201f;
+    Vec pivot=vec(0,edge*cosine(l->pitch),edge*sine(l->pitch));
+    Vec ground=inWorld(actor,add(l->sole,turn(pivot,l->yaw)));
+    return sub(ground,turn(vec(0,edge,0),actor.angle+l->yaw));
+}
 static BOOL grounded(const Object *o,const Beat *beat,const Route *route,int frames){
     Vec last[2]={{0}};
     BOOL support[2]={FALSE,FALSE};
@@ -394,7 +450,7 @@ static BOOL grounded(const Object *o,const Beat *beat,const Route *route,int fra
         if(!lengths(&m))return FALSE;
         for(int j=0;j<2;j++){
             const LegPose *l=m.leg+j;
-            Vec q=inWorld(p,l->sole);
+            Vec q=plantMark(p,l);
             if(l->flight==0){
                 if(support[j]&&horizontal(last[j],q)>.00005f)return FALSE;
                 if(absF(q.z)>.00001f)return FALSE;
@@ -418,7 +474,7 @@ static BOOL paceTests(void){
         o.keys[2]=(Key){2*fps,0,{{0,4.2f,0},0,0}};
         o.keys[3]=(Key){3*fps,0,{{0,5.4f,0},0,0}};
         Vec last[2]={0};
-        int stance[2]={0},air=0;
+        int stance[2]={0},air=0,heel=0,push=0,flat=0;
         WCHAR diagnostic[136];
         for(int i=0;i<=3*fps;i++){
             Pose p=atFrame(&o,i);
@@ -431,8 +487,13 @@ static BOOL paceTests(void){
             int planted=0;
             for(int k=0;k<2;k++){
                 LegPose foot=m.leg[k];
-                Vec sole=inWorld(p,foot.sole);
+                Vec sole=plantMark(p,&foot);
+                if(foot.flight&&foot.reaction)return FALSE;
                 if(!foot.flight){
+                    if(absF(sole.z)>.00001f)return FALSE;
+                    if(foot.pitch>.06f&&foot.cushion[0]>0)heel++;
+                    if(foot.pitch<-.15f&&foot.cushion[3]>0)push++;
+                    if(!foot.pitch&&foot.reaction>.5f)flat++;
                     float slip=horizontal(last[k],sole);
                     if(stance[k]&&slip>slide)slide=slip;
                     planted++;
@@ -444,7 +505,9 @@ static BOOL paceTests(void){
                 air++;
             }
         }
-        if(!air||!stance[0]||!stance[1]){logLine(L"Gait: missing flight or landing\r\n");return FALSE;}
+        if(!air||!stance[0]||!stance[1]||!heel||!push||!flat){
+            logLine(L"Gait: missing heel, stance, toe-off or flight\r\n");return FALSE;
+        }
         flights+=air;
     }
     WCHAR msg[144];

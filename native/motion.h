@@ -7,6 +7,9 @@
 typedef struct {
     Vec hip,knee,ankle,sole;
     float yaw,pitch,flight,thighDrive,calfDrive;
+    // Positive vertical reaction in body weights. Progress runs from
+    // heel contact to toe-off and is zero in flight.
+    float reaction,stancePhase;
     float cushion[4]; // heel, local +X forefoot, local -X forefoot, toes
     float kneeLoad; // normal force in N on a planted patella
 } LegPose;
@@ -18,7 +21,7 @@ typedef struct {
     float twist,lean,swing,effort,bank,pelvis,kneeTurn[2];
     float roll,pelvicRoll,headPitch,neckYaw;
     float fold; // deep protective crouch
-    int driven,recruited;
+    int driven,recruited,walking;
     MusclePair limb[2][4];
     LoadPose load;
     Vec pressure;

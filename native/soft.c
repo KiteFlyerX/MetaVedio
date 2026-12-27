@@ -137,7 +137,7 @@ void poseFibres(FibreField *field,PoseTrace *trace,const Rig *r,const Object *o,
             float flex=initial?0:clamp((knee-prevKnee[k])/(5*dt),-1,1);
             float swing=initial?0:clamp((arm-prevArm[k])/(6*dt),-1,1);
             prevKnee[k]=knee;prevArm[k]=arm;
-            float support=(1-clamp(l->flight*3,0,1))*(1-seat*seat);
+            float support=(m->walking?clamp(l->reaction,0,1.44f):1-clamp(l->flight*3,0,1))*(1-seat*seat);
             float plant=support*(.06f+.28f*m->effort+.23f*m->run+.28f*m->leg[!k].flight);
             float braking=support*clamp(.8f*knee+.63f*magnitude(vertical)-.31f*flex,0,1);
             float elbow=clamp((angles.fore-angles.upper-.28f)*.70f,0,1);
@@ -149,7 +149,7 @@ void poseFibres(FibreField *field,PoseTrace *trace,const Rig *r,const Object *o,
             contract(pair+SOFT_THIGH,plant+.84f*braking+.10f*l->flight,
                 .23f*plant+.38f*leg+.31f*flex+.17f*braking,dt);
             contract(pair+SOFT_CALF,.042f+.32f*l->flight+.16f*braking,
-                .81f*plant+.37f*braking+.26f*clamp(vertical,0,1)*support,dt);
+                .81f*plant+.37f*braking+(.26f*clamp(vertical,0,1)+.44f*l->stancePhase*l->stancePhase)*support,dt);
             if(q){
                 Vec upper,fore;
                 swingBones(angles,side,width,gesture,seat*(1-gesture),0,(float)at/fps,&upper,&fore);
