@@ -64,6 +64,7 @@ typedef struct {
     int group;
     float side;
     Vec midDelta,endDelta;
+    int route; // one-based MuscleBank index, zero for local bundles
 } Bundle;
 static Vec centreline(Vec a,Vec mid,Vec b,float t){
     return add(mixV(a,b,t),mul(sub(mid,mixV(a,b,.5f)),4*t*(1-t)));
@@ -71,7 +72,7 @@ static Vec centreline(Vec a,Vec mid,Vec b,float t){
 static void muscleBelly(Rig *r,Vec a,Vec mid,Vec b,float width,float depth,U32 color,
     const Shoulder *joint,float anterior,const Bundle *bundle){
     // Independent origin/insertion tendons and a curved belly.
-    static const float profile[]={.025f,.21f,.61f,.92f,1,.90f,.62f,.23f,.025f};
+    static const float profile[]={.025f,.085f,.34f,.61f,.84f,.96f,1,.95f,.81f,.62f,.37f,.11f,.025f};
     Ring path[COUNT(profile)];
     if(bundle&&bundle->pose&&(r->load.kind||bundle->pose->motion.driven||bundle->pose->hasField)){
         int group=bundle->group;
@@ -84,6 +85,10 @@ static void muscleBelly(Rig *r,Vec a,Vec mid,Vec b,float width,float depth,U32 c
         if((bundle->pose->motion.driven||bundle->pose->motion.recruited)&&region<=SOFT_CALF){
             MusclePair pair=bundle->pose->motion.limb[bundle->side>0][region];
             drive=mid.y<0?pair.back:pair.front;
+        if(bundle->route){
+            const TensilePath *muscle=bundle->pose->field.bank[bundle->side>0].path+bundle->route-1;
+            if(muscle->length>0)drive=muscle->belly;
+        }
         }
         if(bundle->pose->trunk.drop&&region<=SOFT_CALF){
             const DropSample *f=bundle->pose->trunk.drop->sample;
@@ -100,28 +105,30 @@ static void muscleBelly(Rig *r,Vec a,Vec mid,Vec b,float width,float depth,U32 c
         float radius[COUNT(profile)];
         Vec axis=unit(sub(b,a)),forward=unit(cross(lateral(a,b),axis)),across=cross(axis,forward);
         for(int i=0;i<COUNT(profile);i++){
-            float t=i*.125f,u=fibreStation(drive,t);
+            float t=(float)i/(COUNT(profile)-1),u=fibreStation(drive,t);
             rest[i]=centreline(a,sub(mid,bundle->midDelta),sub(b,bundle->endDelta),t);
             Vec p=centreline(a,mid,b,u);
             // Each anatomical path has its own local frame. Transverse
             // bow and longitudinal slip leave both tendons attached.
             Vec drift=fibreOffset(deep,t,0,mid.y<0?-1.f:1.f,0);
             p=add(p,add(mul(across,1000*drift.x),add(mul(forward,1000*drift.y),mul(axis,1000*drift.z))));
-            if(leg||group==ARM_MUSCLE)
-                p=bundlePoint(bundle->pose,joint?6:5,bundle->side,leg,p,u);
+            if(leg||group==ARM_MUSCLE){
+                BOOL longHead=bundle->route==LONG_BICEPS+1||bundle->route==LONG_TRICEPS+1;
+                p=bundlePoint(bundle->pose,joint?6:longHead?7:5,bundle->side,leg,p,u);
+            }
             posed[i]=p;
         }
         balanceVolume(rest,posed,profile,radius,COUNT(profile));
         for(int i=0;i<COUNT(profile);i++){
             path[i]=ring(posed[i],width*radius[i],depth*radius[i]);
-            float t=i*.125f;
+            float t=(float)i/(COUNT(profile)-1);
             path[i].twist=deep->twist*16*t*t*(1-t)*(1-t);
         }
         sweep(r,path,COUNT(path),lateral(posed[0],posed[COUNT(posed)-1]),10,color,TRUE);
         return;
     }
     for(int i=0;i<COUNT(profile);i++){
-        float t=i*.125f;
+        float t=(float)i/(COUNT(profile)-1);
         Vec p=centreline(a,mid,b,t);
         // The deltoid inserts about halfway down the humerus. Match
         // the same contraction profile as the sleeve around this arm.
@@ -135,6 +142,10 @@ static void belly(Rig *r,Vec a,Vec mid,Vec b,float width,float depth,U32 color){
 }
 static void contract(Rig *r,const Bundle *bundle,Vec a,Vec mid,Vec b,float width,float depth,U32 color){
     muscleBelly(r,a,mid,b,width,depth,color,NULL,0,bundle);
+}
+static void linkedBelly(Rig *r,Bundle b,int channel,Vec a,Vec middle,Vec end,float w,float d,U32 color){
+    b.route=channel+1;
+    contract(r,&b,a,middle,end,w,d,color);
 }
 static void shaft(Rig *r,Vec a,Vec b,float proximal,float stem,float distal,float bow){
     static const float stations[]={0,.024f,.066f,.16f,.37f,.62f,.80f,.91f,.967f,.99f,1};
@@ -506,23 +517,30 @@ static void muscles(Rig *r,float s,int group,const Anatomy *body){
             contract(r,&f,vec(111*s,67,h),vec(139*s,37,h-24),vec(144*s,-15,h-61),14,15,LIGHT_RED);
         }
     }else if(group==ARM_MUSCLE){
-        contract(r,&f,vec(170*s,27,1371),vec(204*s,32,1214),vec(241*s,20,1073),37,28,LIGHT_RED);
-        contract(r,&f,vec(168*s,-31,1379),vec(206*s,-33,1220),vec(238*s,-21,1084),39,27,DARK_RED);
-        contract(r,&f,vec(215*s,16,1208),vec(234*s,7,1134),vec(239*s,12,1070),29,21,RED);
+        linkedBelly(r,f,LONG_BICEPS,vec(170*s,27,1371),vec(204*s,32,1214),vec(246*s,23,1045),37,28,LIGHT_RED);
+        contract(r,&f,vec(155*s,28,1370),vec(190*s,40,1217),vec(246*s,23,1045),19,16,RED);
+        linkedBelly(r,f,LONG_TRICEPS,vec(168*s,-31,1379),vec(206*s,-33,1220),vec(229*s,-24,1064),39,27,DARK_RED);
+        contract(r,&f,vec(198*s,-16,1318),vec(231*s,-21,1208),vec(229*s,-24,1064),23,19,RED);
+        linkedBelly(r,f,BRACHIALIS,vec(215*s,16,1208),vec(234*s,7,1134),vec(239*s,12,1070),29,21,RED);
         contract(r,&f,vec(245*s,-2,1146),vec(267*s,19,1022),vec(295*s,16,842),29,23,RED);
         contract(r,&f,vec(218*s,2,1096),vec(239*s,22,1002),vec(279*s,4,812),22,23,LIGHT_RED);
         contract(r,&f,vec(252*s,-9,1090),vec(261*s,-24,991),vec(293*s,-13,810),32,22,DARK_RED);
     }else{
-        contract(r,&f,vec(56*s,-68,1002),vec(82*s,-75,916),vec(130*s,-16,803),76,49,RED);
-        contract(r,&f,vec(113*s,25,980),vec(105*s,63,740),vec(96*s,34,531),43,33,LIGHT_RED);
-        contract(r,&f,vec(138*s,3,916),vec(147*s,14,716),vec(104*s,34,511),39,55,RED);
-        contract(r,&f,vec(68*s,9,880),vec(58*s,34,675),vec(82*s,33,505),36,41,RED);
-        contract(r,&f,vec(49*s,-21,868),vec(70*s,-49,719),vec(84*s,-14,497),47,38,DARK_RED);
-        contract(r,&f,vec(109*s,-25,900),vec(128*s,-46,720),vec(122*s,-15,504),34,37,RED);
+        linkedBelly(r,f,GLUTEUS,vec(56*s,-68,1002),vec(82*s,-75,916),vec(130*s,-16,803),76,49,RED);
+        // Gluteus medius and a deeper adductor beside the femoral head.
+        contract(r,&f,vec(116*s,-29,1035),vec(143*s,-33,960),vec(129*s,-4,886),37,28,LIGHT_RED);
+        contract(r,&f,vec(34*s,10,902),vec(60*s,1,787),vec(94*s,-8,635),28,20,DARK_RED);
+        linkedBelly(r,f,RECTUS_FEMORIS,vec(113*s,25,980),vec(105*s,63,740),vec(96*s,34,531),43,33,LIGHT_RED);
+        linkedBelly(r,f,VASTI,vec(138*s,3,916),vec(147*s,14,716),vec(104*s,34,511),39,55,RED);
+        linkedBelly(r,f,VASTI,vec(68*s,9,880),vec(58*s,34,675),vec(82*s,33,505),36,41,RED);
+        linkedBelly(r,f,HAMSTRINGS,vec(49*s,-21,868),vec(70*s,-49,719),vec(84*s,-14,497),47,38,DARK_RED);
+        linkedBelly(r,f,HAMSTRINGS,vec(109*s,-25,900),vec(128*s,-46,720),vec(122*s,-15,504),34,37,RED);
+        linkedBelly(r,f,HAMSTRINGS,vec(67*s,-37,884),vec(86*s,-62,717),vec(65*s,-27,486),20,17,RED);
         contract(r,&f,vec(124*s,34,964),vec(79*s,80,751),vec(66*s,14,498),14,11,0xba624b);
-        contract(r,&f,vec(72*s,-16,530),vec(88*s,-43,369),vec(106*s,-40,109),33,36,RED);
-        contract(r,&f,vec(120*s,-15,501),vec(127*s,-37,355),vec(111*s,-40,109),27,34,LIGHT_RED);
-        contract(r,&f,vec(111*s,24,495),vec(115*s,32,340),vec(96*s,26,62),29,21,LIGHT_RED);
+        linkedBelly(r,f,GASTROCNEMIUS,vec(72*s,-16,552),vec(88*s,-43,369),vec(108*s,-44,171),33,36,RED);
+        linkedBelly(r,f,GASTROCNEMIUS,vec(120*s,-15,548),vec(127*s,-37,355),vec(112*s,-44,171),27,34,LIGHT_RED);
+        linkedBelly(r,f,SOLEUS,vec(107*s,-24,470),vec(112*s,-47,299),vec(110*s,-45,164),37,20,DARK_RED);
+        linkedBelly(r,f,TIBIALIS,vec(111*s,24,495),vec(115*s,32,340),vec(96*s,26,62),29,21,LIGHT_RED);
         contract(r,&f,vec(126*s,4,492),vec(141*s,-2,328),vec(136*s,-10,79),19,26,DARK_RED);
         Vec a=vec(s*110,-45,179),end=vec(s*110,-48,35);
         if(f.pose&&(r->load.kind||f.pose->motion.driven||f.pose->hasField)){

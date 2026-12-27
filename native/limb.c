@@ -50,6 +50,11 @@ static Chain links(const StudyPose *pose,int j,BOOL leg){
     chain.leg=leg;chain.height=h;chain.width=w;
     if(leg){
         const LegPose *a=&pose->motion.leg[j];
+        // Attach the upper fibres to the pelvic ring, independently
+        // of the thigh rotation. The hip line carries roll as well as yaw.
+        Vec across=unit(sub(pose->motion.leg[1].hip,pose->motion.leg[0].hip));
+        Vec forward=unit(vec(-across.y,across.x,0));
+        chain.chest=(Frame){a->hip,across,forward,cross(across,forward)};
         Vec hip=vec(.082f*x,0,.916f*h),knee=vec(.091f*x,.006f*w,.512f*h);
         Vec ankle=vec(.110f*x,0,.077f*h);
         Vec lateral=turn(vec(1,0,0),.42f*a->yaw);
@@ -134,8 +139,16 @@ static Vec deform(const Chain *chain,int part,Vec p,float along){
     float z=p.z/chain->height;
     float t=blend(((chain->leg?.571f:1.142f)-z)/.116f);
     Vec upper=alignPoint(&chain->upper,p);
+    if(part==7&&along<.33f){
+        // The two long heads originate on the scapula, pass the
+        // humerus and insert beyond the elbow on the forearm.
+        Vec anchor=shoulderFibre(chain,p,0);
+        upper=mixV(anchor,upper,blend(along/.33f));
+    }
     if(chain->leg&&z>.824f){
-        Vec pelvic=add(chain->upper.posed.origin,sub(p,chain->upper.rest.origin));
+        Vec d=sub(p,chain->upper.rest.origin);
+        const Frame *f=&chain->chest;
+        Vec pelvic=add(f->origin,add(mul(f->x,d.x),add(mul(f->y,d.y),mul(f->z,d.z))));
         upper=mixV(upper,pelvic,blend((z-.824f)/.127f));
     }
     Vec q=mixV(upper,alignPoint(&chain->lower,p),t);
