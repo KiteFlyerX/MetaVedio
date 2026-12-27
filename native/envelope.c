@@ -1,4 +1,4 @@
-#include "mesh.h"
+#include "soft.h"
 #include "solid.h"
 
 // One indexed envelope. The bottom circle splits along a shared perineal
@@ -414,6 +414,96 @@ static void fitSurface(Envelope *e,const DropMap *map,SolidStats *stats){
     }
 }
 static Envelope surface;
+// A bounded subdivision scratchpad shared by successive actors. Each
+// material seam uses the same vertex on both sides. Keep one directed edge
+// per undirected pair until its opposite face supplies the fourth sample.
+typedef struct {int to,next,opposite,cloth,from;} Edge;
+typedef struct {
+    Edge edge[3*SHELL_NODES];
+    int head[SHELL_NODES],degree[SHELL_NODES];
+    BOOL crease[SHELL_NODES];
+    Vec p[4*SHELL_NODES],normal[4*SHELL_NODES];
+    Vertex vertex[4*SHELL_NODES];
+    Patch face[4*FACES];
+    int nodes,faces,pairs;
+} Refined;
+static Refined dense;
+static int bisect(Refined *d,const Envelope *e,int a,int b,int c,int cloth){
+    int low=minI(a,b),high=maxI(a,b);
+    for(int j=d->head[low];j>=0;j=d->edge[j].next){
+        Edge *v=d->edge+j;
+        if(v->to!=high)continue;
+        if(v->from!=b)return -1;
+        v->from=-1;
+        int index=e->nodes+j;
+        if(v->cloth==cloth){
+            // Damped Loop weights leave some of the original cloth relief.
+            Vec across=mixV(e->p[v->opposite],e->p[c],.5f);
+            d->p[index]=mixV(d->p[index],across,.17f);
+        }else d->crease[a]=d->crease[b]=TRUE;
+        d->pairs++;
+        return index;
+    }
+    int index=d->nodes++,j=index-e->nodes;
+    if(j>=COUNT(d->edge))return -1;
+    d->edge[j]=(Edge){high,d->head[low],c,cloth,a};
+    d->head[low]=j;
+    d->p[index]=mixV(e->p[a],e->p[b],.5f);
+    d->p[a]=add(d->p[a],e->p[b]);d->degree[a]++;
+    d->p[b]=add(d->p[b],e->p[a]);d->degree[b]++;
+    return index;
+}
+static BOOL refine(Refined *d,const Envelope *e){
+    d->nodes=e->nodes;d->faces=d->pairs=0;
+    for(int j=0;j<e->nodes;j++){
+        d->head[j]=-1;d->degree[j]=0;d->crease[j]=FALSE;d->p[j]=vec(0,0,0);
+    }
+    for(int i=0;i<e->faces;i++){
+        Patch p=e->face[i];
+        int ab=bisect(d,e,p.a,p.b,p.c,p.cloth);
+        int bc=bisect(d,e,p.b,p.c,p.a,p.cloth);
+        int ca=bisect(d,e,p.c,p.a,p.b,p.cloth);
+        if(ab<0||bc<0||ca<0)return FALSE;
+        d->face[d->faces++]=(Patch){p.a,ab,ca,p.cloth};
+        d->face[d->faces++]=(Patch){p.b,bc,ab,p.cloth};
+        d->face[d->faces++]=(Patch){p.c,ca,bc,p.cloth};
+        d->face[d->faces++]=(Patch){ab,bc,ca,p.cloth};
+    }
+    if(d->pairs!=d->nodes-e->nodes||d->faces!=2*d->nodes-4)return FALSE;
+    for(int j=0;j<e->nodes;j++){
+        if(d->degree[j]<3)return FALSE;
+        Vec average=mul(d->p[j],1.f/d->degree[j]);
+        d->p[j]=mixV(e->p[j],average,d->crease[j]||d->degree[j]>8?0:.24f);
+    }
+    memset(d->normal,0,d->nodes*sizeof(Vec));
+    for(int i=0;i<d->faces;i++){
+        Patch t=d->face[i];
+        Vec n=cross(sub(d->p[t.b],d->p[t.a]),sub(d->p[t.c],d->p[t.a]));
+        d->normal[t.a]=add(d->normal[t.a],n);
+        d->normal[t.b]=add(d->normal[t.b],n);
+        d->normal[t.c]=add(d->normal[t.c],n);
+    }
+    return TRUE;
+}
+static void drawSurface(Rig *r,Envelope *e,const U32 *palette){
+    // Finish deformation before subdivision. Contact shading is sampled
+    // only once at a shared vertex, including at the armhole and crotch.
+    BOOL full=r->detail>=2&&refine(&dense,e);
+    Vec *points=full?dense.p:e->p,*normals=full?dense.normal:e->normal;
+    Vertex *v=full?dense.vertex:e->vertex;
+    Patch *patch=full?dense.face:e->face;
+    int nodes=full?dense.nodes:e->nodes,faces=full?dense.faces:e->faces;
+    if(!full)dense.nodes=dense.faces=0;
+    for(int i=0;i<nodes;i++){
+        Vec p=points[i];
+        v[i]=sample(r,p,unit(normals[i]),p.x*2+p.y,p.z*2);
+    }
+    for(int i=0;i<faces;i++){
+        Patch t=patch[i];
+        emit(r,v[t.a],v[t.b],v[t.c],palette[t.cloth],
+            t.cloth==SKIN_TONE?PORE:t.cloth==SOLE?LEATHER:CLOTH);
+    }
+}
 SolidStats measureEnvelope(const DropMap *map,float breath){
     SolidStats stats;
     build(&surface,map,breath);
@@ -425,19 +515,9 @@ void continuousBody(Rig *stance,float breath,U32 coat,U32 trim,U32 trousers,U32 
     U32 palette[COLOURS]={coat,trim,trousers,shirt,skin,0x513328};
     build(e,stance->drop,breath);
     fitSurface(e,stance->drop,NULL);
-    // Once per shared vertex, including the tetrahedral deformation and
-    // any external pressure field. UVs do not change topology at a seam.
     Rig r=*stance;
     r.scale.z=1;r.envelope=FALSE; // local gel and stage already applied
-    for(int i=0;i<e->nodes;i++){
-        Vec p=e->p[i];
-        e->vertex[i]=sample(&r,p,unit(e->normal[i]),p.x*2+p.y,p.z*2);
-    }
-    for(int i=0;i<e->faces;i++){
-        Patch t=e->face[i];
-        emit(&r,e->vertex[t.a],e->vertex[t.b],e->vertex[t.c],palette[t.cloth],
-            t.cloth==SKIN_TONE?PORE:t.cloth==SOLE?LEATHER:CLOTH);
-    }
+    drawSurface(&r,e,palette);
     for(int i=3;i<=11;i++){
         Vec a=e->p[e->torso[i-1][8]],b=e->p[e->torso[i][8]];
         rod(&r,a,b,.0016f,.0016f,trim,SOLID,5);
@@ -450,12 +530,13 @@ void continuousBody(Rig *stance,float breath,U32 coat,U32 trim,U32 trousers,U32 
 
 // Each edge must be used exactly twice, with opposite winding. Walk the
 // actual adjacency as well: Euler characteristic alone misses loose parts.
-static BOOL topology(const Envelope *e){
-    static int edge[SHELL_NODES][40],count[SHELL_NODES],queue[SHELL_NODES];
-    static BOOL seen[SHELL_NODES];
+static BOOL topology(int nodes,int faces,const Patch *patch){
+    enum { LIMIT=4*SHELL_NODES };
+    static int edge[LIMIT][40],count[LIMIT],queue[LIMIT];
+    static BOOL seen[LIMIT];
     memset(count,0,sizeof count);memset(seen,0,sizeof seen);
-    for(int j=0;j<e->faces;j++){
-        Patch face=e->face[j];
+    for(int j=0;j<faces;j++){
+        Patch face=patch[j];
         int id[]={face.a,face.b,face.c};
         for(int k=0;k<3;k++){
             int a=id[k],b=id[(k+1)%3];
@@ -475,7 +556,27 @@ static BOOL topology(const Envelope *e){
             if(!seen[b]){queue[tail++]=b;seen[b]=TRUE;}
         }
     }
-    return tail==e->nodes&&e->faces==2*e->nodes-4;
+    return tail==nodes&&faces==2*nodes-4;
+}
+// Exercise the render path itself, before another actor can reuse the arena.
+BOOL checkDenseSurface(BOOL audit){
+    if(!dense.nodes||dense.faces!=4*surface.faces)return FALSE;
+    for(int i=0;i<dense.faces;i++){
+        Patch t=dense.face[i];
+        Vec a=dense.vertex[t.a].p;
+        Vec u=sub(dense.vertex[t.b].p,a),v=sub(dense.vertex[t.c].p,a);
+        Vec n=cross(u,v);
+        if(!(dot(n,n)>1.e-21f&&dot(u,u)<.09f&&dot(v,v)<.09f))return FALSE;
+    }
+    if(audit){
+        if(!topology(surface.nodes,surface.faces,surface.face)||
+           !topology(dense.nodes,dense.faces,dense.face))return FALSE;
+        WCHAR msg[128];
+        wsprintfW(msg,L"Surface: %d -> %d shared vertices, %d paired edges, %d triangles\r\n",
+            surface.nodes,dense.nodes,3*dense.faces/2,dense.faces);
+        logLine(msg);
+    }
+    return TRUE;
 }
 static BOOL coupledTests(DropMap *m){
     static Vec control[SHELL_NODES];
@@ -535,7 +636,8 @@ BOOL envelopeTests(void){
         for(int i=0;i<=DROP_SECONDS*DROP_HZ;i+=10){
             m.sample=dropAt(&m.scene,i);
             build(&e,&m,.5f);
-            if(!i&&!topology(&e))return FALSE;
+            if(!i&&(!topology(e.nodes,e.faces,e.face)||!refine(&dense,&e)||
+                     !topology(dense.nodes,dense.faces,dense.face)))return FALSE;
             if(i%80==0){
                 for(int j=0;j<e.nodes;j++){
                     Binding *b=e.binding+j;
