@@ -9,12 +9,15 @@
     .\scripts\export-movement.ps1 -Stride -Current out\test-C -OutputFile out\Stride.html
 .EXAMPLE
     .\scripts\export-movement.ps1 -Stride -Current out\test-D -ReferenceTake out\AnatomyMotion -OutputFile out\ActiveMotion.html
+.EXAMPLE
+    .\scripts\export-movement.ps1 -Forward -Current out\test-E -OutputFile out\Balance.html
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory,ParameterSetName='Compare')][string]$Baseline,
     [Parameter(Mandatory,ParameterSetName='Anatomy')][switch]$Structure,
     [Parameter(Mandatory,ParameterSetName='Stride')][switch]$Stride,
+    [Parameter(Mandatory,ParameterSetName='Forward')][switch]$Forward,
     [Parameter(ParameterSetName='Stride')][string]$ReferenceTake,
     [Parameter(Mandatory)][string]$Current,
     [Parameter(Mandatory)][string]$OutputFile
@@ -22,6 +25,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $width = if ($Structure -or $Stride) { 1728 } else { 960 }
+$frameCount = if ($Forward) { 291 } else { 168 }
 
 # Read the exact single-stream MJPEG layout written by native/media.c.
 # Keep just one compressed frame in memory and retain its original bytes.
@@ -32,15 +36,15 @@ function Write-MovementTake([IO.StreamWriter]$Writer, [string]$File, [int]$Expec
     try {
         $header = foreach ($word in 0..55) { $reader.ReadUInt32() }
         if ($header[0] -ne 0x46464952 -or $header[1]+8 -ne $movie.Length -or
-            $header[2] -ne 0x20495641 -or $header[12] -ne 168 -or $header[14] -ne 1 -or
+            $header[2] -ne 0x20495641 -or $header[12] -ne $frameCount -or $header[14] -ne 1 -or
             $header[16] -ne $ExpectedWidth -or $header[17] -ne 540 -or $header[28] -ne 0x47504a4d -or
             $header[32] -ne 1 -or $header[33] -ne 24 -or $header[55] -ne 0x69766f6d) {
-            throw "Expected 168 frames of $ExpectedWidth x 540 MJPEG at 24 fps: $File"
+            throw "Expected $frameCount frames of $ExpectedWidth x 540 MJPEG at 24 fps: $File"
         }
-        $sizes = [int[]]::new(168)
+        $sizes = [int[]]::new($frameCount)
         # Each JPEG is inert text. The browser need not compile a large
         # JS array or split a second copy of the entire movie on startup.
-        for ($frame = 0; $frame -lt 168; $frame++) {
+        for ($frame = 0; $frame -lt $frameCount; $frame++) {
             if ($reader.ReadUInt32() -ne 0x63643030) { throw "Missing frame $frame in $File" }
             $size = $reader.ReadInt32()
             if ($size -lt 4 -or $size -gt 16MB) { throw "Invalid frame size at $frame in $File" }
@@ -53,7 +57,7 @@ function Write-MovementTake([IO.StreamWriter]$Writer, [string]$File, [int]$Expec
             $Writer.Write([Convert]::ToBase64String($jpeg))
             $Writer.WriteLine('</script>')
         }
-        if ($reader.ReadUInt32() -ne 0x31786469 -or $reader.ReadUInt32() -ne 168*16) {
+        if ($reader.ReadUInt32() -ne 0x31786469 -or $reader.ReadUInt32() -ne $frameCount*16) {
             throw "Invalid movie index: $File"
         }
         $offset = 4
@@ -68,10 +72,29 @@ function Write-MovementTake([IO.StreamWriter]$Writer, [string]$File, [int]$Expec
     } finally { $reader.Dispose() }
 }
 
-$name = if ($Stride) { 'stride' } else { 'movement' }
+$name = if ($Forward) { 'balance' } elseif ($Stride) { 'stride' } else { 'movement' }
 $template = [IO.File]::ReadAllText("$PSScriptRoot\..\docs\$name.html") -split '@@FRAMES@@'
 if ($template.Length -ne 2) { throw "Expected one movie data slot in $name.html" }
-if ($Stride) {
+if ($Forward) {
+    $lines = Get-Content -LiteralPath (Join-Path $Current 'Balance.csv') -Encoding UTF8
+    $columns = 'frame,level,tick,push_N,advance_mm,height_mm,velocity_mm_s,lean_mrad,pressure_mm,left_N,right_N,left_lift_mm,right_lift_mm,steps,activation_permille,left_quad_N,right_quad_N,left_ankle_Nm,right_ankle_Nm'
+    if ($lines.Count -ne $frameCount+1 -or $lines[0] -cne $columns) { throw 'Invalid balance readings' }
+    $limits = @(290,3,960,2000,900,1400,4000,600,1000,3000,3000,200,200,8,1000,4000,4000,500,500)
+    $data = for ($i=0; $i -lt $frameCount; $i++) {
+        $row = $lines[$i+1].Split(',')
+        if ($row.Count -ne $limits.Count -or $row[0] -cne [string]$i -or
+            $row[1] -cne [string](1+[Math]::Floor($i/97)) -or $row[2] -cne [string](10*($i%97))) {
+            throw "Mismatched balance frame $i"
+        }
+        for ($j=0; $j -lt $limits.Count; $j++) {
+            if ($row[$j] -cnotmatch '^(0|-?[1-9][0-9]{0,4})$' -or
+                ($j -notin 4,6,7,8,17,18 -and [int]$row[$j] -lt 0) -or
+                [Math]::Abs([int]$row[$j]) -gt $limits[$j]) { throw "Invalid field $j at frame $i" }
+        }
+        "[$($lines[$i+1])]"
+    }
+    $template[0] = $template[0].Replace('@@DATA@@',($data -join ("," + [Environment]::NewLine)))
+} elseif ($Stride) {
     $lines = Get-Content -LiteralPath (Join-Path $Current 'Stride.csv') -Encoding UTF8
     $columns = 'frame,speed_mm_s,stance,pace,left_quad,right_quad,right_biceps,slip_um,contact_sites,lumbar_um'
     $extended = $columns + ',left_rectus_N,right_rectus_N,left_gastroc_N,right_gastroc_N,left_knee_Nm,right_knee_Nm,left_ankle_Nm,right_ankle_Nm,left_heel_mBW,right_heel_mBW,left_forefoot_mBW,right_forefoot_mBW'
@@ -111,7 +134,9 @@ try {
     $writer = [IO.StreamWriter]::new($stream,[Text.UTF8Encoding]::new($false))
     try {
         $writer.Write($template[0])
-        if ($Stride) {
+        if ($Forward) {
+            Write-MovementTake $writer (Join-Path $Current 'Balance.avi') 640
+        } elseif ($Stride) {
             Write-MovementTake $writer (Join-Path $Current 'Zhou-structure.avi')
             if ($ReferenceTake) { Write-MovementTake $writer (Join-Path $ReferenceTake 'Zhou-movement.avi') 960 }
         } else {
