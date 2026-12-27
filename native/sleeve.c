@@ -1,5 +1,5 @@
 #include "anatomy.h"
-#include "soft.h"
+#include "bodyfit.h"
 
 // Continuous garment in material coordinates. Station zero is the shoulder
 // centre. Distances follow the upper arm and forearm in the rest pose.
@@ -19,6 +19,7 @@ typedef struct {
     float rounding,side;
     const Shoulder *joint;
     const FibreBand *bands;
+    const MuscleBank *bank;
     const Fabric *panel;
     PadMark tips[5];
     const HandLoad *hand;
@@ -72,6 +73,16 @@ static Vec skinEnvelope(const Sleeve *s,const Ring *r,float c,float d,float *str
     float upper=bell(t-.52f+.073f*q->flexor,.42f);
     float lower=bell(t-1.33f+.044f*q->forearm,.34f);
     float growth=1+.105f*upper*(d>0?q->flexor:q->extensor)+.048f*lower*q->forearm;
+    if(s->bank){
+        // Pull the flexor and extensor crests along their individual
+        // paths. Transfer thickness between axes without inflating both.
+        const TensilePath *path=s->bank->path;
+        float b=path[LONG_BICEPS].belly,tr=path[LONG_TRICEPS].belly;
+        float inner=bell(t-.53f+.076f*b,.34f)*b*clamp(d+.14f,0,1);
+        float back=bell(t-.40f+.064f*tr,.43f)*tr*clamp(.17f-d,0,1);
+        float distal=bell(t-.75f,.25f)*path[BRACHIALIS].belly*outer*outer;
+        growth+=.052f*inner+.045f*back-.02f*distal;
+    }
     deep*=growth;across/=growth;
     float crease=bell(t-1,.34f);
     float inside=clamp(.53f+.52f*d,0,1);
@@ -196,7 +207,10 @@ static PadMark padMark(const Sleeve *s,int i,float u){
 }
 static void fingerContact(Sleeve *s,const Rig *r){
     s->cs=1;
-    if(r->tissue)s->bands=r->tissue->side[s->side>0];
+    if(r->tissue){
+        s->bands=r->tissue->side[s->side>0];
+        s->bank=r->tissue->bank+(s->side>0);
+    }
     if(!r->action||r->action->action!=STUMBLE)return;
     const Brace *p=&r->route->brace;
     const Exchange *x=exchangeAt(p,r->brace.time);
@@ -207,6 +221,25 @@ static void fingerContact(Sleeve *s,const Rig *r){
         s->cs=cosine(roll);s->sn=sine(roll);
     }
     for(int i=0;i<5;i++)s->tips[i]=padMark(s,i,1);
+}
+
+void sleeveRings(const BodyFit *fit,int k,const float *cuts,int count,Vec *out,int sides){
+    const ArmJoints *a=fit->arm+k;
+    float side=k?1.f:-1.f;
+    Sleeve s=sleeveFrame(a->shoulder,a->elbow,a->wrist,side,fit->body->shoulder+k);
+    fingerContact(&s,fit->trunk);
+    s.panel=fit->trunk->outfit+ARM_PANEL+k;
+    for(int j=0;j<count;j++){
+        float t=cuts[j];
+        Ring section=sleeveAt(&s,t<=1?.316f*t:.316f+.271f*(t-1));
+        // Index zero faces the chest opening on the right, the back
+        // opening on the left. The shared top edge follows the deltoid.
+        for(int i=0;i<sides;i++){
+            float angle=2*PI*i/sides;
+            Vec p=sleeveVertex(&s,&section,side*sine(angle),side*cosine(angle),1);
+            out[j*sides+i]=fittedPoint(fit,p);
+        }
+    }
 }
 
 ContactPatch sleevePatch(Rig *r,Vec socket,Vec elbow,Vec wrist,float side,const Shoulder *q){

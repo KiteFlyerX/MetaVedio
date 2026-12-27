@@ -1,4 +1,4 @@
-#include "soft.h"
+#include "bodyfit.h"
 #include "solid.h"
 
 // One indexed envelope. The bottom circle splits along a shared perineal
@@ -510,6 +510,166 @@ SolidStats measureEnvelope(const DropMap *map,float breath){
     fitSurface(&surface,map,&stats);
     return stats;
 }
+// Reuse the authored silhouette (including the seated hem, breathing and
+// body proportions) at fixed material rows, even when a cut moves.
+static CoatCut profileAt(const BodyFit *fit,int row){
+    const CoatCut *cuts=fit->profile;
+    if(row<5)return cuts[row-2];
+    if(row==21)return cuts[fit->count-1];
+    float z=chest[row].along;
+    float lift=clamp((1.12f-z)/.157f,0,1);
+    z+=lift*(cuts[2].t-.963f);
+    int j=3;
+    while(j+1<fit->count&&cuts[j].t<z)j++;
+    CoatCut a=cuts[j-1],b=cuts[j];
+    float u=clamp((z-a.t)/(b.t-a.t),0,1);
+    return (CoatCut){a.t+u*(b.t-a.t),a.width+u*(b.width-a.width),
+        a.depth+u*(b.depth-a.depth),a.front+u*(b.front-a.front)};
+}
+static Vec spinePoint(const BodyFit *fit,Vec p){
+    Vec n=vec(0,0,1);
+    return fittedPoint(fit,spineSurface(fit->trunk->spine,p,&n));
+}
+static void fittedTrunk(Envelope *e,const BodyFit *fit){
+    float w=fit->width,seat=fit->trunk->seated;
+    const FibreField *field=fit->body->field;
+    for(int i=0;i<=21;i++){
+        int *row=e->torso[i];
+        CoatCut v=i<2?(CoatCut){0}:profileAt(fit,i);
+        for(int j=0;j<RING;j++){
+            int at=(j+4)%16;
+            if(i>PIT&&i<TOP&&at>0&&at<8)continue;
+            float angle=2*PI*j/RING,c=cosine(angle),s=sine(angle);
+            Vec p;
+            if(i<2){
+                float back=clamp(-s,0,1);
+                float drive=field->bank[c>0].path[GLUTEUS].belly;
+                float rise=seat*(.055f+.023f*s);
+                p=vec(c*(i?.163f:.152f)*w,(s*(i?.114f:.103f)-.006f)*w,
+                    (i?.911f:.892f)+rise);
+                p.y-=.009f*drive*back*back*(1-.75f*seat);
+            }else{
+                p=coatVertex(fit->body,v,w,angle);
+                if(i==PIT&&at<=8)p.x-=.030f*w*c*c*c*c*c;
+                if(i==TOP&&at<=8)p.z+=.006f*c*c;
+            }
+            row[j]=point(e,spinePoint(fit,p),(Binding){0});
+        }
+        if(i)for(int j=0;j<RING;j++){
+            if(i>PIT&&i<=TOP&&(j+4)%16<8)continue;
+            strip(e,e->torso[i-1],row,j,RING,i<3?TROUSER:i==3?CUFF:COAT);
+        }
+    }
+    closeTip(e,e->torso[21],RING,spinePoint(fit,vec(0,0,1.504f)),COAT);
+    for(int i=1;i<8;i++){
+        float t=(i-4)*.25f;
+        Vec p=vec(0,(.103f*t-.006f)*w,.859f+.033f*t*t+seat*(.055f+.023f*t)*t*t);
+        e->bridge[i]=point(e,spinePoint(fit,p),(Binding){0});
+    }
+}
+// Muscle crests are directional: the two gastrocnemius heads run to
+// different stations and the vastus medialis reaches below the lateral
+// head. Subtract the ring mean before fitting the cloth over the skin.
+static float crest(float u,float at,float span){
+    float t=(u-at)/span;
+    float w=clamp(1-t*t,0,1);
+    return w*w;
+}
+static float legContour(const TensilePath *p,int lower,float u,float lateral,float front){
+    float f=clamp(front,0,1),b=clamp(-front,0,1);
+    float medial=clamp(-lateral,0,1),outer=clamp(lateral,0,1);
+    float shape;
+    if(!lower){
+        float rectus=p[RECTUS_FEMORIS].belly,vasti=p[VASTI].belly;
+        float ham=p[HAMSTRINGS].belly;
+        shape=(.003f+.006f*rectus)*crest(u,.46f-.06f*rectus,.44f)*f*f*f;
+        shape+=(.004f+.005f*vasti)*(.5f+.5f*f)*
+            (medial*crest(u,.78f-.05f*vasti,.23f)+outer*crest(u,.49f,.42f));
+        shape+=(.003f+.006f*ham)*b*b*(.75f+.25f*lateral)*crest(u,.48f-.06f*ham,.46f);
+    }else{
+        float calf=p[GASTROCNEMIUS].belly,sole=p[SOLEUS].belly;
+        shape=(.005f+.008f*calf)*b*(.25f+.75f*b)*
+            ((.5f-.46f*lateral)*crest(u,.35f-.05f*calf,.34f)+(.5f+.46f*lateral)*crest(u,.26f-.04f*calf,.26f));
+        shape+=(.003f+.004f*sole)*b*crest(u,.53f-.04f*sole,.36f);
+        shape+=(.002f+.004f*p[TIBIALIS].belly)*f*f*(.56f+.44f*lateral)*crest(u,.38f,.36f);
+    }
+    return shape*clamp(12*u*(1-u),0,1);
+}
+static void fittedLeg(Envelope *e,const BodyFit *fit,int k){
+    const LegPose *leg=fit->motion->leg+k;
+    const FibreField *field=fit->body->field;
+    const Fabric *panel=fit->trunk->outfit+LEG_PANEL+k;
+    float side=k?1.f:-1.f;
+    Vec thigh=sub(leg->knee,leg->hip),shin=sub(leg->ankle,leg->knee);
+    Vec a=unit(thigh),b=unit(shin),axis=vec(0,0,-1),x=vec(1,0,0);
+    float bend=clamp(.5f-.5f*dot(a,b),0,1);
+    float h=.13f+.31f*bend;
+    int rows[2][LIMB];
+    outlet(e,rows[0],0,k);
+    for(int j=0;j<COUNT(pants);j++){
+        int *lo=rows[j&1],*hi=rows[1-(j&1)];
+        Cut v=pants[j];
+        float t=v.along+.084f*fit->trunk->seated*clamp(1-v.along/.8f,0,1);
+        int lower=t>1;
+        float u=t-lower,d=t-1,r=clamp(.5f+.5f*d/h,0,1);
+        // Integrate a linearly blending tangent across the knee, retaining
+        // both bone lengths and the exact hip and ankle positions.
+        Vec centre=add(leg->knee,add(mul(thigh,d),mul(sub(shin,thigh),d<h?h*r*r:d)));
+        Vec along=unit(mixV(a,b,r));
+        x=carry(x,axis,along);axis=along;
+        Vec y=cross(x,along);
+        centre=add(centre,mul(y,.003f*crest(t,1,.29f)-.008f*crest(t,1.39f,.36f)));
+        float growth=1+.052f*(lower?leg->calfDrive:leg->thighDrive)*crest(u,.36f,.37f);
+        const FibreBand *band=field->side[k]+(lower?SOFT_CALF:SOFT_THIGH);
+        float shape[LIMB],c[LIMB],s[LIMB],sum=0;
+        for(int i=0;i<LIMB;i++){
+            float angle=2*PI*i/LIMB;
+            c[i]=side*cosine(angle);s[i]=-side*sine(angle);
+            shape[i]=legContour(field->bank[k].path,lower,u,side*c[i],s[i]);
+            sum+=shape[i];
+        }
+        for(int i=0;i<LIMB;i++){
+            Vec radial=add(mul(x,c[i]),mul(y,s[i]));
+            float extra=jointContour(radial,a,b,y,t,bend,0)+shape[i]-sum/LIMB;
+            // Shorten the inner fold under deep flexion, leave the cap full.
+            float inner=clamp(-dot(radial,sub(a,b)),0,1);
+            extra-=.018f*inner*bend*crest(t,1,.34f);
+            TrouserRing ring={centre,x,y,along,v.x/growth+extra,v.y*growth+extra};
+            Vec p=trouserVertex(fit->trunk,panel,band,leg,&ring,lower,u,c[i],s[i],fit->width);
+            hi[i]=point(e,p,(Binding){0});
+        }
+        for(int i=0;i<LIMB;i++)strip(e,lo,hi,i,LIMB,TROUSER);
+    }
+    closeTip(e,rows[COUNT(pants)&1],LIMB,add(leg->ankle,mul(b,.018f)),TROUSER);
+}
+static void fittedArm(Envelope *e,const BodyFit *fit,int k){
+    static Vec cloth[COUNT(sleeve)*LIMB];
+    float cuts[COUNT(sleeve)];
+    for(int i=0;i<COUNT(sleeve);i++)cuts[i]=sleeve[i].along;
+    sleeveRings(fit,k,cuts,COUNT(sleeve),cloth,LIMB);
+    int rows[2][LIMB];
+    outlet(e,rows[0],1,k);
+    for(int j=0;j<COUNT(sleeve);j++){
+        int *lo=rows[j&1],*hi=rows[1-(j&1)];
+        for(int i=0;i<LIMB;i++)hi[i]=point(e,cloth[j*LIMB+i],(Binding){0});
+        for(int i=0;i<LIMB;i++)strip(e,lo,hi,i,LIMB,cuts[j]>1.86f?CUFF:COAT);
+    }
+    const ArmJoints *arm=fit->arm+k;
+    Vec p=add(arm->wrist,mul(unit(sub(arm->wrist,arm->elbow)),.009f));
+    closeTip(e,rows[COUNT(sleeve)&1],LIMB,fittedPoint(fit,p),CUFF);
+}
+void fittedBody(const BodyFit *fit,U32 coat,U32 trim,U32 trousers){
+    Envelope *e=&surface;
+    e->nodes=e->faces=0;
+    fittedTrunk(e,fit);
+    for(int k=0;k<2;k++){
+        fittedLeg(e,fit,k);
+        fittedArm(e,fit,k);
+    }
+    U32 palette[COLOURS]={coat,trim,trousers};
+    drawSurface(fit->stance,e,palette);
+}
+
 void continuousBody(Rig *stance,float breath,U32 coat,U32 trim,U32 trousers,U32 skin,U32 shirt){
     Envelope *e=&surface;
     U32 palette[COLOURS]={coat,trim,trousers,shirt,skin,0x513328};

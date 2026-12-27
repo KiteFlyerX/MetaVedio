@@ -1,13 +1,13 @@
 #include "skid.h"
 #include "anatomy.h"
 #include "motion.h"
-#include "soft.h"
+#include "bodyfit.h"
 #include "grip.h"
 #include "team.h"
 
 // Each section is an elliptical cross-section of a continuous swept mesh.
 // t is the distance along its axis; front is a shift in the sagittal plane.
-typedef struct {float t,width,depth,front;} Section;
+typedef CoatCut Section;
 static float sq(float x){return x*x;}
 static void surface(Rig *r,Vec from,Vec to,const Section *sections,int count,
                   float width,U32 color,int material,int sides,const float *pad){
@@ -232,6 +232,36 @@ static void hand(Rig *r,Vec wrist,Vec swing,float k,float pendulum,float effort,
     }
 }
 static float bellFold(float delta,float width);
+Vec trouserVertex(const Rig *r,const Fabric *panel,const FibreBand *band,const LegPose *leg,
+        const TrouserRing *ring,int lower,float t,float c,float s,float width){
+    Vec x=ring->x,y=ring->y,axis=ring->axis,centre=ring->centre;
+    float w=ring->w,d=ring->d;
+    Swatch h=clothAt(panel,c,s,.5f*(lower+t));
+    float fold=bellFold(lower+t-1,.34f)*(.5f-.5f*s)*panel->squat;
+    float ease=.005f*fold*sine(39*(t+lower)+3*c+56*h.carry);
+    ease+=.0016f*bellFold(lower+t-1.89f,.16f)*cosine(37*t+4*c+1.7f*s);
+    float bulge=h.skin+clamp(h.gap+ease,.0012f,.016f)-.006f;
+    Vec offset=add(mul(x,c*(w+bulge)-s*h.skew),mul(y,s*(d+bulge)+c*h.skew));
+    Vec point=add(centre,add(mul(offset,width),mul(axis,h.slide+h.carry)));
+    if(band){
+        Vec drift=fibreOffset(&band->skin,t,c,s,.5f*(w+d)*width);
+        point=add(point,add(mul(x,drift.x),add(mul(y,drift.y),mul(axis,drift.z))));
+    }
+    if(leg->kneeLoad&&point.z<.065f){
+        float flat=clamp(1-point.z/.065f,0,1)*leg->kneeLoad/(leg->kneeLoad+240);
+        point=add(point,mul(x,.003f*c*flat));
+        point.z=clamp(point.z+.002f*flat,0,.065f);
+    }
+    const Protection *guard=&r->load.protect;
+    if(guard->kneel&&guard->side*leg->knee.x>0){
+        float press=guard->kneeForce/360;
+        float weight=bellFold(lower+t-1,.28f);
+        point.x+=weight*c*.005f*press;
+        point.z+=weight*.0028f*press*sine(65*(lower+t)+3*c);
+        if(point.z<0)point.z=0;
+    }
+    return point;
+}
 // Follow the same rest profile as the trousers at rest. Recompute both
 // tangents on the displaced fabric so travelling creases catch the light.
 static void trouser(Rig *r,const Fabric *panel,Vec a,Vec b,const Section *path,
@@ -253,33 +283,10 @@ static void trouser(Rig *r,const Fabric *panel,Vec a,Vec b,const Section *path,
             w/=factor;d*=factor;
             Vec centre=add(mixV(a,b,t),mul(y,width*(start.front+f*(end.front-start.front))));
             v[n%3]=lower+t;
+            TrouserRing cut={centre,x,y,axis,w,d};
             for(int i=0;i<sides;i++){
                 float angle=2*PI*i/sides,c=cosine(angle),s=sine(angle);
-                Swatch h=clothAt(panel,c,s,.5f*(lower+t));
-                float fold=bellFold(lower+t-1,.34f)*(.5f-.5f*s)*panel->squat;
-                float ease=.005f*fold*sine(39*(t+lower)+3*c+56*h.carry);
-                ease+=.0016f*bellFold(lower+t-1.89f,.16f)*cosine(37*t+4*c+1.7f*s);
-                float bulge=h.skin+clamp(h.gap+ease,.0012f,.016f)-.006f;
-                Vec offset=add(mul(x,c*(w+bulge)-s*h.skew),mul(y,s*(d+bulge)+c*h.skew));
-                Vec point=add(centre,add(mul(offset,width),mul(axis,h.slide+h.carry)));
-                if(band){
-                    Vec drift=fibreOffset(&band->skin,t,c,s,.5f*(w+d)*width);
-                    point=add(point,add(mul(x,drift.x),add(mul(y,drift.y),mul(axis,drift.z))));
-                }
-                if(leg->kneeLoad&&point.z<.065f){
-                    float flat=clamp(1-point.z/.065f,0,1)*leg->kneeLoad/(leg->kneeLoad+240);
-                    point=add(point,mul(x,.003f*c*flat));
-                    point.z=clamp(point.z+.002f*flat,0,.065f);
-                }
-                const Protection *guard=&r->load.protect;
-                if(guard->kneel&&guard->side*(lower?a.x:b.x)>0){
-                    float press=guard->kneeForce/360;
-                    float weight=bellFold(lower+t-1,.28f);
-                    point.x+=weight*c*.005f*press;
-                    point.z+=weight*.0028f*press*sine(65*(lower+t)+3*c);
-                    if(point.z<0)point.z=0;
-                }
-                ring[n%3][i]=point;
+                ring[n%3][i]=trouserVertex(r,panel,band,leg,&cut,lower,t,c,s,width);
             }
             for(int p=n-1;p<=n-1+(k==count-1);p++){
                 if(p<0)continue;
@@ -319,8 +326,10 @@ static void leg(Rig *r,const LegPose *pose,float width,U32 trousers,int sides,co
     if(r->outfit){
         const Fabric *panel=r->outfit+LEG_PANEL+index;
         if(pose->kneeLoad)supportShadow(world(r,vec(knee.x,knee.y,0)),vec(-r->sn,r->cs,0),.055f*width,.061f*width);
-        trouser(r,panel,hip,knee,thigh,COUNT(thigh),0,width,trousers,sides,bands?bands+SOFT_THIGH:NULL,pose);
-        trouser(r,panel,knee,ankle,shin,COUNT(shin),1,width,trousers,sides,bands?bands+SOFT_CALF:NULL,pose);
+        if(!r->detail){
+            trouser(r,panel,hip,knee,thigh,COUNT(thigh),0,width,trousers,sides,bands?bands+SOFT_THIGH:NULL,pose);
+            trouser(r,panel,knee,ankle,shin,COUNT(shin),1,width,trousers,sides,bands?bands+SOFT_CALF:NULL,pose);
+        }
     }
     // The welt is flat on the ground. The vamp falls towards the toe box.
     static const Section upper[]={
@@ -470,6 +479,9 @@ static Vec toLocal(const Rig *r,Vec point){
     // Undo the trunk roll about the pelvis before solving either wrist.
     if(r->nodCos)return vec(x*r->tiltCos-z*r->tiltSin,y,.975f+z*r->tiltCos+x*r->tiltSin);
     return vec(x,y,.975f+z);
+}
+Vec fittedPoint(const BodyFit *fit,Vec p){
+    return toLocal(fit->stance,world(fit->trunk,p));
 }
 // One two-link constraint for carrying a rigid grip or bracing a sleeve.
 static ArmPose reachWrist(Vec socket,Vec goal,Vec pole,float angle){
@@ -877,6 +889,14 @@ static void neckline(Rig *r,float width,float yaw,int sides,U32 skin,U32 shirt,i
         }
     }
 }
+Vec coatVertex(const Anatomy *body,CoatCut s,float width,float angle){
+    float c=cosine(angle),d=sine(angle);
+    float ease=clamp((1.03f-s.t)*4,0,.38f);
+    float wrinkle=1+.008f*sine(6*angle+7*s.t);
+    Vec rest=vec(c*s.width*width*wrinkle,
+        (s.front+d*s.depth*(1+ease*c*c)*wrinkle)*width,s.t);
+    return clearThighs(body->coat,add(rest,coatOffset(body,c,d,s.t,width)),d,width);
+}
 // Interpolate in rest coordinates. Subdivide only near the armhole and
 // upper back. Three rolling rings suffice to differentiate the final cloth.
 static void jacketMesh(Rig *r,const Anatomy *body,const Section *p,int count,float width,U32 coat,int sides){
@@ -899,12 +919,7 @@ static void jacketMesh(Rig *r,const Anatomy *body,const Section *p,int count,flo
             heights[n%3]=s.t;
             for(int j=0;j<sides;j++){
                 float angle=2*PI*j/sides;
-                float c=cosine(angle),d=sine(angle);
-                float ease=clamp((1.03f-s.t)*4,0,.38f);
-                float wrinkle=1+.008f*sine(6*angle+7*s.t);
-                Vec rest=vec(c*s.width*width*wrinkle,
-                    (s.front+d*s.depth*(1+ease*c*c)*wrinkle)*width,s.t);
-                ring[n%3][j]=clearThighs(body->coat,add(rest,coatOffset(body,c,d,s.t,width)),d,width);
+                ring[n%3][j]=coatVertex(body,s,width,angle);
             }
             for(int pass=n-1;pass<=n-1+(i==count-1);pass++){
                 if(pass<0)continue;
@@ -928,7 +943,7 @@ static void jacketMesh(Rig *r,const Anatomy *body,const Section *p,int count,flo
     }
 }
 static void tailor(Rig *r,int longHair,float width,U32 coat,U32 trim,U32 pants,int sides,float yaw,
-                   Anatomy *body,Rig *stance,const BodyMotion *motion){
+                   Anatomy *body,Rig *stance,const BodyMotion *motion,const ArmPose *arms){
     Fabric *panel=NULL;
     if(r->outfit){
         panel=allocate(sizeof *panel);
@@ -961,7 +976,7 @@ static void tailor(Rig *r,int longHair,float width,U32 coat,U32 trim,U32 pants,i
         {1.463f,.143f,.077f,-.005f},{1.486f,.074f,.061f,-.002f},{1.49f,.04f,.045f,0}
     };
     Vec base=vec(0,0,0),up=vec(0,0,1);
-    sweep(r,base,up,seat,COUNT(seat),width,pants,CLOTH,sides);
+    if(!r->detail)sweep(r,base,up,seat,COUNT(seat),width,pants,CLOTH,sides);
     Section fitted[COUNT(torso)];
     for(int j=0;j<COUNT(torso);j++){
         Section s=torso[j];
@@ -1005,7 +1020,15 @@ static void tailor(Rig *r,int longHair,float width,U32 coat,U32 trim,U32 pants,i
             s->t+=.001f*body->clavicleLift*shoulder+.00048f*(body->sternumLift-3.5f)*chest;
         }
     }
-    jacketMesh(r,body,back,used,width,coat,r->detail==2?56:sides+6);
+    if(r->detail){
+        BodyFit fit={r,stance,motion,body,back,used,width};
+        for(int k=0;k<2;k++){
+            Vec socket=vec((k?1:-1)*.174f*width,-.002f,1.394f);
+            fit.arm[k].shoulder=add(socket,body->shoulder[k].socket);
+            fit.arm[k].elbow=arms[k].elbow;fit.arm[k].wrist=arms[k].wrist;
+        }
+        fittedBody(&fit,coat,trim,pants);
+    }else jacketMesh(r,body,back,used,width,coat,sides+6);
     U32 shirt=longHair?0xc3ad92:0x323e48;
     U32 skin=r->shape->skin?mixColor(r->shape->skin,0x452917,36):(longHair?0xd5a180:0xba8565);
     neckline(r,width,yaw,r->headDetail==2?40:sides,skin|SKIN,shirt,longHair?RIB:CLOTH,body);
@@ -1215,7 +1238,7 @@ static __declspec(noinline) void articulateBody(Rig *r,const Object *o,Pose pose
         Spine *spine=allocate(sizeof *spine);
         poseSpine(spine,&motion,r,chestTurn,cervical);
         r->spine=spine;
-        tailor(r,longHair,width,coat,trim,trousers,sides,cervical,&organs,&stance,&motion);
+        tailor(r,longHair,width,coat,trim,trousers,sides,cervical,&organs,&stance,&motion,arms);
         r->spine=NULL;
         release(spine);
     }
@@ -1253,7 +1276,7 @@ static __declspec(noinline) void articulateBody(Rig *r,const Object *o,Pose pose
             else hand(r,wrist,swing,k,arm,motion.effort,skin,a,patch,study->patch+(side>0));
             continue;
         }
-        if(!drop)dressArm(r,shoulder,elbow,wrist,k,joint,coat,trim);
+        if(!drop&&!r->detail)dressArm(r,shoulder,elbow,wrist,k,joint,coat,trim);
         if(anchored)hand(&stance,toLocal(&stance,world(r,wrist)),swing,k,arm,motion.effort,skin,NULL,contacts+(side>0),NULL);
         else if(!patch&&liftingHand(&r->load,side))
             loadHand(&stance,side,toLocal(&stance,world(r,wrist)),toLocal(&stance,world(r,elbow)),0,skin);

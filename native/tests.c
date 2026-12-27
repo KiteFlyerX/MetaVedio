@@ -1906,6 +1906,10 @@ static int movementTake(const WCHAR *stem,BOOL stride){
     U32 hash[N];
     for(int j=0;j<N;j++){
         render(&s,&p,j,0,W,H);
+        if(stride&&!checkDenseSurface(!j)){
+            WCHAR msg[96];wsprintfW(msg,L"Stride: surface check failed at %d\r\n",j);logLine(msg);
+            pauseMovie(&movie);pauseMovie(&study);release(strip);return 1;
+        }
         // Catch viewport clipping even between the reverse seek samples.
         int top=H,bottom=-1;
         for(int y=0;y<H;y++){
