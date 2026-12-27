@@ -391,6 +391,12 @@ static void reactivePose(BodyMotion *m,const BalanceFrame *a,float width,float h
         LegPose *leg=m->leg+k;
         leg->sole=sub(a->foot[k],mark);leg->sole.z/=height;
         leg->flight=a->lift[k];leg->reaction=a->load[k]/(9.81f*a->mass);
+        // rollFoot expects a point on the ground. The simulation already
+        // supplies the centre of the tilted sole in the air.
+        leg->pitch=a->pitch[k];
+        float edge=(leg->pitch>0?-.069f:.201f)*width;
+        leg->sole.y-=edge*(1-cosine(leg->pitch));
+        leg->sole.z+=edge*sine(leg->pitch);
         float fore=clamp(((m->pressure.y-leg->sole.y)/width+.06f)/.219f,0,1);
         float pad=.0042f*leg->reaction;
         leg->stancePhase=fore;

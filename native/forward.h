@@ -8,7 +8,7 @@ enum { BALANCE_HZ=240, BALANCE_SECONDS=4, BALANCE_TICKS=BALANCE_SECONDS*BALANCE_
 typedef struct {
     Vec com,velocity,force,push,pressure,spin,torque;
     Vec foot[2],trunk,hip,head,arm[2],elbow[2],recruit[2];
-    float mass,load[2],lift[2],response,drive[2];
+    float mass,load[2],lift[2],pitch[2],response;
     int steps;
     FibreField field;
 } BalanceFrame;

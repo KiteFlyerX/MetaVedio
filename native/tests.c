@@ -2217,7 +2217,7 @@ static int checkAnatomy(void){
     return 0;
 }
 int tests(void){
-    if(argument(L"--forward-check")){
+    if(argument(L"--forward-check")||argument(L"--forward-grid")){
         return balanceTracks();
     }
     if(argument(L"--stride-check")){

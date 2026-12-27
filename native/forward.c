@@ -4,7 +4,7 @@
 
 // The translation is a reduced centroidal model. The 14 rotating links
 // account for the moment of the very same two ground forces about the
-// mass centre. The shoe targets are the only position-controlled DOFs.
+// mass centre. A swing target specifies where to brake, not the foot pose.
 static const float dt=1.f/BALANCE_HZ;
 static float magnitude(Vec a){return root(dot(a,a));}
 static Vec flat(Vec a){a.z=0;return a;}
@@ -18,8 +18,8 @@ typedef struct {Vec offset,speed,tilt,spin;} Sense;
 typedef struct {
     LinkSystem body;
     Sense delay[REFLEX_TICKS];
-    Vec position,speed,foot[2],mark,from,to,ankle;
-    float mass,activity,flight,settle,interval;
+    Vec position,speed,foot[2],mark,from,to,ankle,swingVelocity;
+    float mass,activity,flight,settle,interval,impact;
     int steps,moving,closing,landed;
 } Posture;
 
@@ -42,7 +42,43 @@ static void beginStep(Posture *s,int foot,Vec landing,int closing){
     s->from=s->foot[foot];s->to=landing;
     s->closing=closing;
     s->flight=-5*dt; // transfer load before the shoe starts to travel
+    s->swingVelocity=vec(0,0,0);
     s->interval=.131f+.15f*magnitude(sub(landing,s->from));
+}
+// A reduced swing mass is driven at the distal end of the leg. Recompute
+// the braking acceleration from the measured error and velocity every
+// tick. Tendons can assist or oppose it. The paired hip impulse is internal.
+static void swingLeg(Posture *s,int k,float u){
+    if(s->flight<dt*.5f)return;
+    LinkSystem *b=&s->body;
+    float h=b->stature,w=b->breadth;
+    Vec *foot=s->foot+k,v=s->swingVelocity;
+    float time=clamp(s->interval-s->flight+dt,.014f,.4f);
+    Vec command=sub(mul(sub(s->to,*foot),6/(time*time)),mul(v,4/time));
+    if(u<.23f){
+        float clearance=h*(.041f+.034f*s->activity);
+        command.z=22*clearance/(s->interval*s->interval);
+    }else if(time>.014f)command.z+=.92f/time;
+    else command.z=62*(-.45f-v.z);
+    const float *moment=b->field.bank[k].moment;
+    float mass=.021f*s->mass,lever=.78f*h;
+    Vec assist=vec(-b->muscle[FEMUR_L+k].torque.y/lever,
+        moment[HIP_FLEX]/lever,(moment[KNEE_FLEX]-.21f*moment[ANKLE_FLEX])/(.34f*h));
+    Vec force=add(mul(add(command,vec(0,0,9.81f)),mass),mul(assist,.32f));
+    force=limited(force,w*w*(137+61*s->activity));
+    Vec angular=mul(cross(vec(0,0,-lever),force),.24f*dt);
+    b->momentum[FEMUR_L+k]=add(b->momentum[FEMUR_L+k],angular);
+    b->momentum[HIP_RING]=sub(b->momentum[HIP_RING],angular);
+    v=add(v,mul(force,dt/mass));v.z-=9.81f*dt;
+    *foot=add(*foot,mul(v,dt));s->swingVelocity=v;
+    if(foot->z<=0&&v.z<0){
+        // Only the ground normal is projected. Keep the actual landing
+        // point and spread the heel impulse over the next support ticks.
+        foot->z=0;s->moving=-1;s->steps++;
+        s->settle=0;s->landed=k;
+        s->impact=-v.z*.084f*s->mass;
+        s->mark=s->closing?mixV(s->foot[0],s->foot[1],.5f):sub(*foot,shoe(k,w));
+    }
 }
 // Select the free foot from the sensed escape direction. A second
 // transfer can narrow a wide stance once the leading foot is loaded.
@@ -82,13 +118,7 @@ static void foothold(Posture *s,Vec escape,Vec velocity){
         span.x=side*clamp(side*span.x,.17f*w,.21f*w+.38f*h);
         s->to=mixV(s->to,add(s->foot[!k],span),.19f);
     }
-    s->foot[k]=mixV(s->from,s->to,smooth(u));
-    s->foot[k].z=.081f*h*16*u*u*(1-u)*(1-u);
-    if(u>=1){
-        s->foot[k]=s->to;s->moving=-1;s->steps++;
-        s->settle=0;s->landed=k;
-        s->mark=sub(s->to,shoe(k,w));
-    }
+    swingLeg(s,k,u);
 }
 static void feedback(Posture *s,Sense sense,Vec escape,float gain){
     LinkSystem *b=&s->body;
@@ -134,7 +164,7 @@ static void contact(Posture *s,BalanceFrame *f,StanceDrive *drive,Sense sensed){
         Vec span=flat(sub(hip,s->foot[k]));
         float reach=clamp((dot(span,span)-.003f)/(1.71f*h),0,.17f*h);
         if(reach>lengthDrop)lengthDrop=reach;
-        float load=share[k],lift=s->foot[k].z/(.081f*h);
+        float load=share[k],lift=clamp(s->foot[k].z/(.081f*h),0,1);
         const float *moment=b->field.bank[k].moment;
         extension+=load*clamp(-moment[KNEE_FLEX]/(65*w*w),0,1);
         ankle-=load*moment[ANKLE_FLEX];
@@ -144,12 +174,16 @@ static void contact(Posture *s,BalanceFrame *f,StanceDrive *drive,Sense sensed){
         drive->extend[k]=load*clamp(.12f+.87f*s->activity+.6f*bend,0,1);
         drive->ankle[k]=load*clamp((cop.y-s->foot[k].y)/(.105f*w),-1,1);
         drive->swing[k]=lift;
-        f->drive[k]=drive->extend[k];f->lift[k]=lift;
+        f->lift[k]=lift;
+        float pitch=-.102f*s->swingVelocity.z+.002f*moment[ANKLE_FLEX];
+        f->pitch[k]=lift*clamp(pitch,-.20f,.19f);
     }
     // Extensor torque contributes to support, with passive compression
     // and damping. There is no reset of position or velocity at landing.
     float rest=.994f*h-lengthDrop-.068f*h*s->activity;
     float normal=m*clamp(9.81f+265*(rest-z)-27*s->speed.z+2.4f*(extension-.04f),0,22);
+    float heel=s->impact/(.032f+dt);
+    normal+=heel;s->impact-=heel*dt;
     float torqueScale=m*h/72;
     Vec spin=linkSpin(b);
     Vec restoring=add(mul(spin,-9.2f),mul(add(b->angle[HIP_RING],sensed.tilt),-69*torqueScale));
@@ -286,18 +320,26 @@ static BOOL removeFeedback(void){
 }
 BOOL forwardTests(void){
     if(!removeFeedback()||balanceFrame(4,2,1,1,0)||balanceFrame(1,0,1,1,0))return FALSE;
-    int trials=0;
-    for(int k=0;k<7;k++)for(int j=0;j<7;j++){
-        float w=.768f+k*.064f,h=(150+j*(55.f/6))/180.f;
+    int trials=0,failed=0;
+    BOOL grid=argument(L"--forward-grid");
+    int widths=grid?41:7,heights=grid?56:7;
+    for(int k=0;k<widths;k++)for(int j=0;j<heights;j++){
+        float w=grid?.96f*((80+k)*.01f):.768f+k*.064f;
+        float h=grid?(150+j)/180.f:(150+j*(55.f/6))/180.f;
         for(int d=0;d<DROP_DIRECTIONS;d++)for(int l=1;l<=3;l++){
             const BalanceFrame *a=balanceFrame(d,l,w,h,0);
             if(!checkTrial(a,l,w,h)){
                 WCHAR msg[90];
                 wsprintfW(msg,L"Forward failed at width %d height %d direction %d level %d\r\n",k,j,d,l);
-                logLine(msg);return FALSE;
+                if(failed++<12)logLine(msg);
             }
             trials++;
         }
+    }
+    if(failed){
+        WCHAR msg[80];
+        wsprintfW(msg,L"Forward %d of %d trials failed\r\n",failed,trials);logLine(msg);
+        return FALSE;
     }
     // A future perturbation must not leak into an earlier command.
     const BalanceFrame *a=balanceFrame(DROP_LEFT,3,1,1,0),*b=balanceFrame(DROP_RIGHT,1,1,1,0);
