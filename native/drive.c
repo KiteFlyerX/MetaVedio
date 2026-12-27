@@ -161,6 +161,29 @@ static void transmit(LinkSystem *s,const Joint *j,Vec delta,float dt){
     s->momentum[a]=sub(s->momentum[a],impulse);
     s->momentum[b]=add(s->momentum[b],impulse);
 }
+// Redistribute a fraction of the sagittal drive to routed paths. The
+// joint solver below deposits equal and opposite internal impulses.
+static void spanJoints(LinkSystem *s,int k,float dt){
+    Motor *lift=s->muscle+SHOULDER_L+k,*elbow=s->muscle+ELBOW_L+k;
+    Motor *hip=s->muscle+FEMUR_L+k,*knee=s->muscle+TIBIA_L+k;
+    float q[FLEX_AXES]={s->angle[SHOULDER_L+k].x-s->angle[THORAX].x,
+        .48f+s->angle[ELBOW_L+k].x-s->angle[SHOULDER_L+k].x,
+        s->angle[FEMUR_L+k].x-s->angle[HIP_RING].x,
+        .24f+s->flexion[k]+s->angle[FEMUR_L+k].x-s->angle[TIBIA_L+k].x,-s->angle[TIBIA_L+k].x};
+    float effort[PATH_COUNT]={
+        .68f*elbow->positive.x+.32f*lift->positive.x,.71f*elbow->negative.x+.29f*lift->negative.x,
+        elbow->positive.x,.63f*knee->positive.x+.37f*hip->positive.x,knee->positive.x,
+        .57f*knee->negative.x+.43f*hip->negative.x,.46f*knee->negative.x+.10f*s->load[k],
+        .14f*s->load[k],.06f*s->load[k],hip->negative.x
+    };
+    MuscleBank *bank=s->field.bank+k;
+    pullTendons(bank,q,effort,s->stature,s->breadth,dt);
+    const float *moment=bank->moment;
+    lift->torque.x=.91f*lift->torque.x+.09f*moment[ARM_RAISE];
+    elbow->torque.x=.85f*elbow->torque.x+.15f*moment[ARM_BEND];
+    hip->torque.x=.84f*hip->torque.x+.065f*moment[HIP_FLEX];
+    knee->torque.x=.84f*knee->torque.x-.063f*moment[KNEE_FLEX];
+}
 static void plant(LinkSystem *s,int side,float load,Vec braking,float dt){
     int j=TIBIA_L+side;
     float fraction=clamp(load,0,1);
@@ -175,6 +198,7 @@ static void plant(LinkSystem *s,int side,float load,Vec braking,float dt){
     float limit=fraction*72*s->scale;
     if(s->routed){
         request=add(request,s->plantar[side]);
+        request.x-=.11f*fraction*s->field.bank[side].moment[ANKLE_FLEX];
         float weight=72*s->breadth*s->breadth*s->stature*9.81f;
         limit+=fraction*s->prepare*.152f*weight;
     }
@@ -196,6 +220,7 @@ void turnLinks(LinkSystem *s,float left,float right,float dt){
         excite(s,j->child,delta[i],rate,balance,j->strength,dt);
     }
     excite(s,HIP_RING,s->angle[HIP_RING],velocity(s,HIP_RING),balance,38,dt);
+    if(s->routed)for(int k=0;k<2;k++)spanJoints(s,k,dt);
     s->cursor=(s->cursor+1)%REFLEX_TICKS;
     for(int i=0;i<COUNT(chain);i++)transmit(s,chain+i,delta[i],dt*.5f);
     // Dampen residual whole-body rotation through planted feet only.

@@ -1785,7 +1785,7 @@ static BOOL strideReadings(int index){
         // Single unladen actor. Reconstruct in the unscaled local frame
         // before the inspector maps hip, knee and ankle to world space.
         BodyMotion m=bodyMotion(&actor,mark,r.action,r.route,j,p.fps,study.width,study.height,r.seated,r.cushion);
-        FibreField field;
+        static FibreField field;
         poseFibres(&field,&trace,&r,&actor,mark,&m,j,p.fps,study.width,study.height);
         poseOutfit(suit,&trace,&field,study.width,study.height,m.fold);
         if(m.run>.98f)for(int side=0;side<2;side++){
@@ -2009,6 +2009,7 @@ static int checkAnatomy(void){
 }
 int tests(void){
     if(argument(L"--stride-check")){
+        CHECK(crossingTests());
         CHECK(motionTestCases());
         CHECK(spineTests());
         CHECK(fibreTests());

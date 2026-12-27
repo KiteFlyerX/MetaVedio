@@ -6,7 +6,19 @@
 enum { SOFT_UPPER, SOFT_FOREARM, SOFT_THIGH, SOFT_CALF, SOFT_COAT, SOFT_TRAP, FIBRE_REGIONS };
 typedef struct {Vec pull;float twist;} FibreLayer;
 typedef struct {FibreLayer muscle,fascia,fat,skin;} FibreBand;
-typedef struct {FibreBand side[2][FIBRE_REGIONS];} FibreField;
+// A shared tensile path can act on more than one joint. Flexion at
+// shoulder, elbow, hip and knee and dorsiflexion at the ankle are positive.
+enum { ARM_RAISE, ARM_BEND, HIP_FLEX, KNEE_FLEX, ANKLE_FLEX, FLEX_AXES };
+enum { LONG_BICEPS, LONG_TRICEPS, BRACHIALIS, RECTUS_FEMORIS, VASTI,
+       HAMSTRINGS, GASTROCNEMIUS, SOLEUS, TIBIALIS, GLUTEUS, PATH_COUNT };
+typedef struct {float length,force,belly;} TensilePath;
+typedef struct {
+    TensilePath path[PATH_COUNT];
+    float moment[FLEX_AXES]; // N m about each anatomical axis
+} MuscleBank;
+typedef struct {FibreBand side[2][FIBRE_REGIONS];MuscleBank bank[2];} FibreField;
+void pullTendons(MuscleBank *bank,const float *angle,const float *activation,float height,float width,float dt);
+BOOL crossingTests(void);
 void advanceBands(FibreBand *bands,const FibreLayer *target,float dt);
 Vec fibreOffset(const FibreLayer *layer,float t,float c,float d,float radius);
 BOOL fibreTests(void);

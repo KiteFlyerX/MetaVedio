@@ -56,7 +56,96 @@ float tendonMoment(LinkSystem *s,int link,float angle,float speed,float capacity
     }
     return torque;
 }
+// Reduced wrapping model in metres and newtons for the reference rig.
+// The length integral and moment arms use the same pulley law. A force
+// is calculated once even if the path contributes to two joint moments.
+typedef struct {
+    int primary,secondary;
+    float r1,r2,fibre,tendon,capacity;
+} Pulley;
+static const Pulley route[PATH_COUNT]={
+    {ARM_BEND,ARM_RAISE,.035f,.019f,.205f,.128f,410},   // long head of biceps
+    {ARM_BEND,ARM_RAISE,-.024f,-.022f,.207f,.122f,490}, // long head of triceps
+    {ARM_BEND,-1,.027f,0,.137f,.063f,380},
+    {KNEE_FLEX,HIP_FLEX,-.042f,.029f,.254f,.186f,680},
+    {KNEE_FLEX,-1,-.039f,0,.237f,.111f,1090},
+    {KNEE_FLEX,HIP_FLEX,.032f,-.048f,.261f,.175f,930},
+    {ANKLE_FLEX,KNEE_FLEX,-.049f,.021f,.159f,.276f,870},
+    {ANKLE_FLEX,-1,-.046f,0,.137f,.224f,920},
+    {ANKLE_FLEX,-1,.031f,0,.176f,.193f,400},
+    {HIP_FLEX,-1,-.053f,0,.205f,.086f,1050}
+};
+static float spanAt(const Pulley *p,const float *q,float h,float w,float arm[2]){
+    float length=(p->fibre+p->tendon)*h;
+    for(int j=0;j<2;j++){
+        int axis=j?p->secondary:p->primary;
+        if(axis<0){arm[j]=0;continue;}
+        float angle=q[axis]-(axis==KNEE_FLEX?.24f:axis==ARM_BEND?.48f:0);
+        float radius=w*(j?p->r2:p->r1);
+        length-=radius*(.74f*angle+.26f*sine(angle));
+        arm[j]=radius*(.74f+.26f*cosine(angle));
+    }
+    return length;
+}
+void pullTendons(MuscleBank *bank,const float *angle,const float *activation,float height,float width,float dt){
+    if(dt<=0)return;
+    memset(bank->moment,0,sizeof bank->moment);
+    for(int i=0;i<PATH_COUNT;i++){
+        TensilePath *path=bank->path+i;
+        const Pulley *p=route+i;
+        float arm[2],length=spanAt(p,angle,height,width,arm);
+        float optimum=p->fibre*height,limit=p->capacity*width*width;
+        float speed=path->length?(length-path->length)/(dt*optimum):0;
+        float elongation=p->tendon*height*(1+.04f*path->force/limit);
+        float stretch=(length-elongation)/optimum-1;
+        float excitation=clamp(activation[i],0,1);
+        float active=excitation*clamp(1-3.6f*stretch*stretch,.065f,1)*clamp(1+.13f*speed,.2f,1.32f);
+        float passive=clamp(stretch-.055f,0,.38f);
+        float target=limit*(active+3.1f*passive*passive);
+        path->length=length;
+        path->force+=(target-path->force)*dt/(dt+(target>path->force?.024f:.051f));
+        float belly=clamp(.64f*path->force/limit+.26f*excitation-.78f*stretch,0,1);
+        path->belly+=(belly-path->belly)*dt/(dt+(belly>path->belly?.035f:.088f));
+        bank->moment[p->primary]+=arm[0]*path->force;
+        if(p->secondary>=0)bank->moment[p->secondary]+=arm[1]*path->force;
+    }
+}
+BOOL crossingTests(void){
+    float q[FLEX_AXES]={.18f,.48f,.28f,.24f,.04f};
+    int paired=0;
+    for(int i=0;i<PATH_COUNT;i++){
+        const Pulley *p=route+i;
+        if(p->secondary>=0)paired++;
+        for(int k=0;k<2;k++){
+            int joint=k?p->secondary:p->primary;
+            if(joint<0)continue;
+            float saved=q[joint],arm[2],tmp[2];
+            spanAt(p,q,.93f,1.06f,arm);
+            q[joint]=saved+.003f;
+            float high=spanAt(p,q,.93f,1.06f,tmp);
+            q[joint]=saved-.003f;
+            float low=spanAt(p,q,.93f,1.06f,tmp);
+            q[joint]=saved;
+            float residual=arm[k]+(high-low)/.006f;
+            if(!(residual*residual<1.e-8f))return FALSE;
+        }
+    }
+    MuscleBank bank={0};
+    float excitation[PATH_COUNT]={0};
+    excitation[GASTROCNEMIUS]=.68f;
+    for(int i=0;i<60;i++)pullTendons(&bank,q,excitation,1,1,1.f/240);
+    if(!(bank.moment[ANKLE_FLEX]<-10&&bank.moment[KNEE_FLEX]>4))return FALSE;
+    float longCalf=bank.path[GASTROCNEMIUS].length,soleus=bank.path[SOLEUS].length;
+    q[KNEE_FLEX]+=1;
+    pullTendons(&bank,q,excitation,1,1,1.f/240);
+    if(bank.path[SOLEUS].length!=soleus||bank.path[GASTROCNEMIUS].length>=longCalf-.014f)return FALSE;
+    WCHAR msg[128];
+    wsprintfW(msg,L"Tendon paths: %d per side, %d cross two axes, virtual work PASS\r\n",PATH_COUNT,paired);
+    logLine(msg);
+    return paired==5;
+}
 BOOL tendonTests(void){
+    if(!crossingTests())return FALSE;
     static LinkSystem s;
     setupLinks(&s,1,1);
     const float dt=1.f/240;

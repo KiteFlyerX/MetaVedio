@@ -90,6 +90,27 @@ static void contract(MusclePair *pair,float front,float back,float dt){
     pair->back=excite(pair->back,back,dt);
 }
 static float magnitude(float v){return v<0?-v:v;}
+static float bendAngle(float cosineValue){
+    float c=clamp(magnitude(cosineValue),0,1);
+    float a=root(1-c)*(1.570729f+c*(-.2121144f+c*(.074261f-.0187293f*c)));
+    return cosineValue<0?PI-a:a;
+}
+static float sagittal(Vec segment){
+    float c=-segment.z/root(clamp(segment.y*segment.y+segment.z*segment.z,.000001f,1));
+    return (segment.y<0?-1.f:1.f)*bendAngle(c);
+}
+static void recruitPaths(MuscleBank *bank,MusclePair *tone,ArmAngles arm,Vec thigh,Vec shin,
+        const LegPose *leg,float lean,float height,float width,float dt){
+    float hip=sagittal(thigh)+lean;
+    float q[FLEX_AXES]={arm.upper,arm.fore-arm.upper,hip,bendAngle(dot(thigh,shin)),leg->pitch-sagittal(shin)};
+    float ext=tone[SOFT_THIGH].front,flex=tone[SOFT_THIGH].back,push=tone[SOFT_CALF].back;
+    float effort[PATH_COUNT]={
+        tone[SOFT_UPPER].front,tone[SOFT_UPPER].back,.64f*tone[SOFT_UPPER].front+.36f*tone[SOFT_FOREARM].front,
+        .75f*ext+.22f*leg->flight,ext,flex,.68f*push+.32f*flex,push,tone[SOFT_CALF].front,
+        .56f*ext+.29f*flex+.19f*leg->reaction
+    };
+    pullTendons(bank,q,effort,height,width,dt);
+}
 // Replay a bounded history in the current stage frame. Evaluation order
 // never changes excitation, relaxation or cloth inertia.
 void poseFibres(FibreField *field,PoseTrace *trace,const Rig *r,const Object *o,Pose pose,BodyMotion *motion,
@@ -150,6 +171,22 @@ void poseFibres(FibreField *field,PoseTrace *trace,const Rig *r,const Object *o,
                 .23f*plant+.38f*leg+.31f*flex+.17f*braking,dt);
             contract(pair+SOFT_CALF,.042f+.32f*l->flight+.16f*braking,
                 .81f*plant+.37f*braking+(.26f*clamp(vertical,0,1)+.44f*l->stancePhase*l->stancePhase)*support,dt);
+            BOOL ordinary=!m->load.kind&&!m->driven&&!braceMember(b,o->id);
+            MusclePair effective[4];
+            for(int j=0;j<4;j++)effective[j]=m->driven?m->limb[k][j]:pair[j];
+            if(ordinary){
+                MuscleBank *bank=field->bank+k;
+                recruitPaths(bank,pair,angles,thigh,shin,l,m->lean,height,width,dt);
+                const TensilePath *p=bank->path;
+                // Contractile shape lags neural recruitment. Feed the
+                // same belly state to fascia and the garment constraints.
+                effective[SOFT_UPPER].front=.38f*pair[0].front+.38f*p[LONG_BICEPS].belly+.24f*p[BRACHIALIS].belly;
+                effective[SOFT_UPPER].back=.34f*pair[0].back+.66f*p[LONG_TRICEPS].belly;
+                effective[SOFT_THIGH].front=.34f*pair[2].front+.26f*p[RECTUS_FEMORIS].belly+.40f*p[VASTI].belly;
+                effective[SOFT_THIGH].back=.34f*pair[2].back+.66f*p[HAMSTRINGS].belly;
+                effective[SOFT_CALF].back=.25f*pair[3].back+.43f*p[GASTROCNEMIUS].belly+.32f*p[SOLEUS].belly;
+                effective[SOFT_CALF].front=.36f*pair[3].front+.64f*p[TIBIALIS].belly;
+            }
             if(q){
                 Vec upper,fore;
                 swingBones(angles,side,width,gesture,seat*(1-gesture),0,(float)at/fps,&upper,&fore);
@@ -162,9 +199,8 @@ void poseFibres(FibreField *field,PoseTrace *trace,const Rig *r,const Object *o,
                 q->hip[k]=add(delta,turn(l->hip,yaw));
                 q->knee[k]=add(delta,turn(l->knee,yaw));
                 q->ankle[k]=add(delta,turn(l->ankle,yaw));
-                for(int j=0;j<4;j++)q->tone[k][j]=m->driven?m->limb[k][j]:pair[j];
+                for(int j=0;j<4;j++)q->tone[k][j]=effective[j];
             }
-            BOOL ordinary=!m->load.kind&&!m->driven&&!braceMember(b,o->id);
             if(!i&&ordinary){
                 motion->recruited=1;
                 for(int j=0;j<4;j++)motion->limb[k][j]=pair[j];
@@ -178,8 +214,8 @@ void poseFibres(FibreField *field,PoseTrace *trace,const Rig *r,const Object *o,
                 float level=clamp(load+.74f*magnitude(signal),0,1);
                 float pitch=j==SOFT_CALF?-signal:signal;
                 if(ordinary&&j<=SOFT_CALF){
-                    level=clamp(pair[j].front+pair[j].back,0,1);
-                    pitch=.38f*pitch+.62f*(pair[j].front-pair[j].back);
+                    level=clamp(effective[j].front+effective[j].back,0,1);
+                    pitch=.38f*pitch+.62f*(effective[j].front-effective[j].back);
                 }
                 target[j]=(FibreLayer){vec(side*.0021f*level,.0045f*(pitch+.31f*load),.014f*level),
                     .136f*(side*level+twist)};
@@ -664,7 +700,7 @@ static __declspec(noinline) BOOL seatedFibres(void){
         Pose pose=routePose(&rise,&route,frame,NULL);
         r.seated=seatWeight(&rise,frame);
         BodyMotion m=bodyMotion(&actor,pose,&rise,&route,frame,24,1,1,r.seated,r.cushion);
-        FibreField field;
+        static FibreField field;
         static PoseTrace trace;
         poseFibres(&field,&trace,&r,&actor,pose,&m,frame,24,1,1);
         poseOutfit(suit,&trace,&field,1,1,0);
