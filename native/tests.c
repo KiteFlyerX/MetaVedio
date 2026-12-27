@@ -1948,6 +1948,97 @@ static BOOL strideReadings(int index){
     CloseHandle(h);
     return FALSE;
 }
+static BOOL balanceReadings(int index){
+    static const char columns[]="frame,level,tick,push_N,advance_mm,height_mm,velocity_mm_s,lean_mrad,pressure_mm,"
+        "left_N,right_N,left_lift_mm,right_lift_mm,steps,activation_permille,left_quad_N,right_quad_N,left_ankle_Nm,right_ankle_Nm\r\n";
+    HANDLE file=CreateFileW(L"Balance.csv.part",GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
+    if(file==INVALID_HANDLE_VALUE)return FALSE;
+    BOOL ok=writeAll(file,columns,sizeof columns-1);
+    const Shape *shape=&p.profiles[index].shape;
+    float w=shape->build?.96f*(shape->build*.01f):(p.obj[index].appearance?.91f:1);
+    float h=shape->height?shape->height/180.f:(p.obj[index].appearance?.949f:1);
+    for(int i=0;i<3&&ok;i++){
+        const Beat *b=p.drama.beats+i;
+        float peak=0;
+        for(int j=b->first;j<=b->last&&ok;j++){
+            const BalanceFrame *a=balanceAt(b,p.routes+i,j,p.fps,w,h);
+            const MuscleBank *bank=a->field.bank;
+            if(a->velocity.y>peak)peak=a->velocity.y;
+            WCHAR line[224];char row[224];
+            int n=wsprintfW(line,L"%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\r\n",
+                j,i+1,(j-b->first)*BALANCE_HZ/p.fps,(int)(a->push.y+.5f),
+                (int)(1000*a->com.y),(int)(1000*a->com.z),(int)(1000*a->velocity.y),(int)(-1000*a->trunk.x),
+                (int)(1000*a->pressure.y),(int)(a->load[0]+.5f),(int)(a->load[1]+.5f),
+                (int)(1000*a->foot[0].z+.5f),(int)(1000*a->foot[1].z+.5f),a->steps,(int)(1000*a->response+.5f),
+                (int)bank[0].path[VASTI].force,(int)bank[1].path[VASTI].force,
+                (int)bank[0].moment[ANKLE_FLEX],(int)bank[1].moment[ANKLE_FLEX]);
+            for(int k=0;k<n;k++)row[k]=(char)line[k];
+            ok=writeAll(file,row,(U32)n);
+            if(j==b->last){
+                wsprintfW(line,L"Forward level %d, peak %d mm/s, %d steps, mark %d mm, final %d mm/s\r\n",i+1,
+                    (int)(1000*peak),a->steps,(int)(1000*(b->to.position.y-b->from.position.y)),
+                    (int)(1000*root(dot(a->velocity,a->velocity))));
+                logLine(line);
+            }
+        }
+    }
+    if(ok)return finishFile(file,L"Balance.csv.part",L"Balance.csv",FALSE);
+    CloseHandle(file);return FALSE;
+}
+static int balanceTake(void){
+    enum { W=640,H=540,SPAN=BALANCE_SECONDS*24+1,N=SPAN*3 };
+    setup(&p,0);
+    p.frames=p.cut=p.night=p.fog=N;
+    p.lightAngle=16;
+    CHECK(insertObject(&p,STREET,vec(0,0,0))==0);
+    int index=insertObject(&p,ACTOR,vec(-.80f,3.50f,0));
+    CHECK(index==1);
+    if(GetFileAttributesW(L"..\\Zhou-acting.ehp")!=INVALID_FILE_ATTRIBUTES){
+        CHECK(loadProject(L"..\\Zhou-acting.ehp",&copy));
+        CHECK(copy.count==1&&copy.obj[0].type==ACTOR&&copy.profiles[0].photo);
+        copyLook(&p,index,&copy,0);
+        p.drama.roles[index]=copy.drama.roles[0];
+    }else logLine(L"Forward using built-in actor without photo\r\n");
+    lstrcpyW(p.drama.direction,L"原地站立，依次承受向前的轻推、中推、重推。每次稳定后，从新站位接着排练。");
+    Camera *c=p.cam;
+    c->fov=46;c->yaw=120;c->pitch=-6.8f;
+    for(int i=0;i<3;i++){
+        int first=i*SPAN;
+        CHECK(planBalance(&p,index,first,DROP_FRONT,i+1));
+        Vec start=p.drama.beats[i].from.position;
+        c->eye=add(start,vec(2.21f,1.40f,1.24f));
+        CHECK(setKey(c->keys,&c->count,first,(Pose){c->eye,c->yaw,c->pitch},1)>=0);
+    }
+    p.cam[1]=*c;
+    CHECK(validProject(&p)&&saveProject(L"Balance.ehp",&p));
+    CHECK(balanceReadings(index));
+    CHECK(openMovie(&movie,L"Balance.avi",&p,W,H));
+    U32 hash[N];
+    for(int j=0;j<N;j++){
+        render(&s,&p,j,0,W,H);
+        int top=H,bottom=-1,left=W,right=-1;
+        for(int y=0;y<H;y++)for(int x=0;x<W;x++)if(s.ids[y*W+x]==p.obj[index].id){
+            top=minI(top,y);bottom=maxI(bottom,y);left=minI(left,x);right=maxI(right,x);
+        }
+        if(top<6||bottom>=H-6||bottom-top<H/2||left<6||right>=W-6||!checkDenseSurface(!j)){
+            WCHAR msg[128];wsprintfW(msg,L"Forward framing or surface error at %d: bounds %d %d %d %d\r\n",
+                j,left,top,right,bottom);logLine(msg);pauseMovie(&movie);return 1;
+        }
+        hash[j]=digest(s.pixels,W*H*4);
+        if(!appendMovie(&movie,s.pixels)){pauseMovie(&movie);return 1;}
+    }
+    CHECK(finishMovie(&movie)&&checkMovie(L"Balance.avi",W,H,p.fps,N));
+    clearTextureCache();
+    CHECK(loadProject(L"Balance.ehp",&copy));
+    const int seek[]={0,14,19,25,32,48,SPAN-1};
+    for(int i=2;i>=0;i--)for(int k=COUNT(seek)-1;k>=0;k--){
+        int j=i*SPAN+seek[k];
+        render(&s,&copy,j,0,W,H);
+        CHECK(hash[j]==digest(s.pixels,W*H*4));
+    }
+    logLine(L"Forward 291 framed poses and 21 reverse seeks after reload PASS\r\n");
+    return 0;
+}
 static int movementTake(const WCHAR *stem,BOOL stride){
     enum { W=960,H=540,N=168 };
     WCHAR path[64],clip[64];
@@ -2151,6 +2242,10 @@ int tests(void){
     CHECK(GlobalMemoryStatusEx(&memory));
     wsprintfW(msg,L"Host physical %u MiB, available %u MiB\r\n",
         (U32)(memory.ullTotalPhys>>20),(U32)(memory.ullAvailPhys>>20));logLine(msg);
+    if(argument(L"--forward")){
+        initSurface(&s);
+        return balanceTake();
+    }
     if(argument(L"--stride")){
         initSurface(&s);
         return movementTake(L"Zhou",TRUE);
