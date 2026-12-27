@@ -28,8 +28,12 @@ typedef struct {
     float gap,carry,skew;    // clearance, axial slip and circumferential slip
     float pressure,traction; // contact corrections, in metres
 } Swatch;
+enum { SKIN_STEP=3, SKIN_COLS=PANEL_X*SKIN_STEP, SKIN_ROWS=(PANEL_Y-1)*SKIN_STEP+1 };
 typedef struct Fabric {
     Swatch grid[PANEL_Y][PANEL_X];
+    // Resolved volume displacement in the panel frame. Store samples,
+    // never pointers into another actor's transient tetrahedral solve.
+    Vec transport[SKIN_ROWS][SKIN_COLS];
     Vec hip[2],thigh[2];
     float squat,lean;
 } Fabric;

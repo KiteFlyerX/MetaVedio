@@ -5,8 +5,11 @@
 // The same low-to-high diagonal is used on both sides of every cell face.
 enum { NX=35, NY=5, NZ=36, PLANE=NX*NY, NODES=PLANE*NZ, CELLS=1200 };
 typedef struct { int i[4]; } Tet;
+typedef struct {int a,b;float target,gain;} Fascicle;
 struct BodySolid {
     Tet tet[6*CELLS];
+    Fascicle link[NODES];
+    int links;
     int count,nodes,active[NODES];
     Vec rest[NODES],p[NODES],target[NODES];
     Vec transfer[NODES];
@@ -48,12 +51,81 @@ static float belly(const JointDrive *m,float t,float across,int arm){
     float shorten=arm?w*a+(1-w)*b:w*b+(1-w)*a;
     return u*u*(.5f-t)*shorten;
 }
+// A material edge follows a local bundle of fibres. Shortening is solved
+// with the same mobile nodes as external pressure and volume preservation.
+// The pre-existing joint drive remains available to non-routed fall poses.
+static float bundleProfile(float u,float centre,float radius){
+    float d=(u-centre)/radius,w=clamp(1-d*d,0,1);
+    return w*w;
+}
+static void attach(BodySolid *s,int a,int b,float length,float strength){
+    if(strength<=0)return;
+    if(s->links>=COUNT(s->link))ExitProcess(ERROR_BUFFER_OVERFLOW);
+    float strain=clamp(strength,0,1);
+    s->link[s->links++]=(Fascicle){a,b,length*(1-.165f*strain),.36f+.29f*strain};
+}
+static void fibreLinks(BodySolid *s,int i,int x,int y,int z,float dx,float dz,const FibreField *field){
+    int k=x>0,ax=k?x:-x;
+    const TensilePath *p=field->bank[k].path;
+    const FibreBand *band=field->side[k];
+    if(ax>4){
+        float u=(ax-4.5f)/7.f,front=.5f+.5f*y;
+        float strength;
+        if(ax<=11){
+            float elbow=p[BRACHIALIS].belly*bundleProfile(u,.73f,.31f);
+            float flex=p[LONG_BICEPS].belly*bundleProfile(u,.49f,.49f);
+            float extend=p[LONG_TRICEPS].belly*bundleProfile(u,.41f,.52f);
+            strength=front*(.89f*flex+.48f*elbow)+(1-front)*extend;
+            strength+=.31f*bundleProfile(u,.14f,.24f)*clamp(band[SOFT_TRAP].muscle.pull.z/.014f,0,1);
+        }else{
+            u=(ax-11.5f)/6.f;
+            strength=bundleProfile(u,.36f,.46f)*clamp(band[SOFT_FOREARM].muscle.pull.z/.017f,0,1);
+        }
+        attach(s,i,i+(k?-1:1),dx,strength);
+    }else if(z<18){
+        float front=.5f+.25f*y,outer=(ax-2.5f)/1.5f;
+        float strength;
+        if(z>=9){
+            float u=(17.5f-z)/9.f;
+            float quad=.62f*p[VASTI].belly*bundleProfile(u,.62f-.12f*outer,.47f)
+                      +.53f*p[RECTUS_FEMORIS].belly*bundleProfile(u,.46f,.44f);
+            float ham=p[HAMSTRINGS].belly*bundleProfile(u,.47f,.48f);
+            strength=front*quad+(1-front)*ham;
+        }else{
+            float u=(8.5f-z)/9.f;
+            float calf=.83f*p[GASTROCNEMIUS].belly*bundleProfile(u,.32f-.055f*outer,.34f)
+                      +.55f*p[SOLEUS].belly*bundleProfile(u,.53f,.4f);
+            strength=(1-front)*calf+front*p[TIBIALIS].belly*bundleProfile(u,.4f,.41f);
+        }
+        attach(s,i,i+PLANE,dz,strength);
+    }else if(z<29){
+        float t=(z-17.5f)/11.f;
+        float hip=p[GLUTEUS].belly*clamp(-.55f*y,0,1)*bundleProfile(t,.1f,.23f);
+        float chest=band[SOFT_COAT].muscle.pull.z*bundleProfile(t,.51f,.52f);
+        float shoulder=band[SOFT_TRAP].muscle.pull.z*bundleProfile(t,.87f,.2f);
+        attach(s,i,i+PLANE,dz,.8f*hip+28*chest+32*shoulder);
+    }
+}
+static void shorten(BodySolid *s,const Fascicle *f){
+    int a=f->a,b=f->b;
+    Vec d=sub(s->p[b],s->p[a]);
+    float length=root(dot(d,d));
+    if(length<=f->target)return;
+    float wa=s->mobility[a],wb=s->mobility[b];
+    Vec correction=mul(d,f->gain*(length-f->target)/(length*(wa+wb)));
+    s->p[a]=add(s->p[a],mul(correction,wa));
+    s->p[b]=sub(s->p[b],mul(correction,wb));
+}
 BodySolid *beginSolid(const DropMap *map){
     static BodySolid s;
     if(!s.count)connect(&s);
+    s.links=0;
     float dx=.046f*map->scene.width,dy=.047f*map->scene.width,dz=.05f*map->scene.height;
     s.sixVolume=dx*dy*dz;
     const DropSample *f=map->sample;
+    BOOL routed[2]={FALSE,FALSE};
+    for(int k=0;k<2;k++)for(int path=0;path<PATH_COUNT;path++)
+        if(f->field.bank[k].path[path].length>0)routed[k]=TRUE;
     for(int j=0;j<s.nodes;j++){
         int i=s.active[j],x=i%NX-17,y=i/NX%NY-2,z=i/PLANE;
         int side=x>0,ax=side?x:-x;
@@ -77,6 +149,11 @@ BodySolid *beginSolid(const DropMap *map){
             d=mul(band->muscle.pull,.37f*w*w);
             d.z*=1-2*t;
             if(!y&&ax<2)mobility=.16f;
+        }
+        if(routed[side]){
+            // Avoid duplicating envelope shortening on routed limbs.
+            if(ax>4||z<18)d=vec(0,0,0);
+            fibreLinks(&s,i,x,y,z,dx,dz,&f->field);
         }
         s.mobility[i]=mobility;
         s.transfer[i]=vec(0,0,0);s.weight[i]=0;
@@ -162,6 +239,7 @@ void relaxSolid(BodySolid *s,int passes){
             int i=s->active[j];
             s->p[i]=mixV(s->p[i],s->target[i],.061f);
         }
+        for(int j=0;j<s->links;j++)shorten(s,s->link+(k&1?s->links-1-j:j));
         for(int j=0;j<s->count;j++)restore(s,s->tet[k&1?s->count-1-j:j].i);
     }
 }
@@ -184,6 +262,46 @@ SolidStats measureSolid(const BodySolid *s){
     return r;
 }
 
+static BOOL bundleTests(DropMap *map){
+    // Isolate one posterior calf. Read across the axis of shortening,
+    // not at an endpoint of an actuated edge.
+    map->snapshot=(DropSample){0};
+    TensilePath *p=map->snapshot.field.bank[1].path;
+    p[GASTROCNEMIUS]=(TensilePath){.41f,780,.94f};
+    p[SOLEUS]=(TensilePath){.35f,670,.79f};
+    BodySolid *s=beginSolid(map);
+    if(!s->links)return FALSE;
+    relaxSolid(s,7);
+    int calf=indexOf(3,-2,6),opposite=indexOf(-3,-2,6),thigh=indexOf(3,-2,14);
+    float swell=s->rest[calf].y-s->p[calf].y;
+    Vec other=sub(s->p[opposite],s->rest[opposite]);
+    Vec above=sub(s->p[thigh],s->rest[thigh]);
+    SolidStats single=measureSolid(s);
+    // Stress all attachment regions together at two body proportions.
+    float error=0,lowest=1,highest=1;
+    for(int trial=0;trial<2;trial++){
+        map->scene.height=trial?1.14f:.83f;map->scene.width=trial?.78f:1.22f;
+        for(int k=0;k<2;k++){
+            for(int n=0;n<PATH_COUNT;n++)
+                map->snapshot.field.bank[k].path[n]=(TensilePath){.28f,620,1};
+            for(int n=0;n<FIBRE_REGIONS;n++)map->snapshot.field.side[k][n].muscle.pull.z=.014f;
+        }
+        s=beginSolid(map);
+        relaxSolid(s,7);
+        SolidStats v=measureSolid(s);
+        if(!(v.minJ>0&&v.volumeError>=0))return FALSE;
+        if(v.volumeError>error)error=v.volumeError;
+        if(v.minJ<lowest)lowest=v.minJ;
+        if(v.maxJ>highest)highest=v.maxJ;
+    }
+    WCHAR msg[192];
+    wsprintfW(msg,L"Fascicles: %d edges, calf %d um, opposite %d um, thigh %d um, J %d..%d permille, error %d ppm\r\n",
+        s->links,(int)(swell*1.e6f),(int)(1.e6f*root(dot(other,other))),(int)(1.e6f*root(dot(above,above))),
+        (int)(1000*lowest),(int)(1000*highest),(int)(error*1.e6f));
+    logLine(msg);
+    return swell>.0001f&&dot(other,other)<.01f*swell*swell&&dot(above,above)<.12f*swell*swell&&
+        single.volumeError<.005f&&lowest>.65f&&highest<1.35f&&error<.01f;
+}
 BOOL solidTests(void){
     static DropMap map;
     map.scene.width=map.scene.height=1;map.sample=&map.snapshot;
@@ -230,5 +348,5 @@ BOOL solidTests(void){
     wsprintfW(msg,L"Connected volume: %d nodes, %d tets, quadriceps bulge %d um, scratch %u KiB\r\n",
         s->nodes,s->count,(int)(1.e6f*(s->p[thigh].y-s->rest[thigh].y)),(U32)(sizeof *s/1024));
     logLine(msg);
-    return TRUE;
+    return bundleTests(&map);
 }
