@@ -39,6 +39,13 @@ static inline void sumImpulse(Vec *sum,Vec *rounding,Vec impulse){
 void setupLinks(LinkSystem *s,float width,float height);
 void applyMoment(LinkSystem *s,int part,Vec angularImpulse);
 void turnLinks(LinkSystem *s,float leftSupport,float rightSupport,float dt);
+// Measured ground moments replace the default ankle constraint. They
+// already include both pressure and tangential contact forces.
+typedef struct {
+    Vec moment[2];
+    float extend[2],ankle[2],swing[2];
+} StanceDrive;
+void stepSupported(LinkSystem *s,const StanceDrive *stance,float dt);
 Vec linkSpin(const LinkSystem *s);
 float motorLevel(const Motor *m);
 static inline float totalSpin(const LinkSystem *s){return linkSpin(s).z;}

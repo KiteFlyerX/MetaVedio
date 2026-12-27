@@ -1,4 +1,5 @@
 #include "contact.h"
+#include "forward.h"
 #include "tumble.h"
 #include "solid.h"
 #include "skid.h"
@@ -2067,6 +2068,10 @@ static int checkAnatomy(void){
     return 0;
 }
 int tests(void){
+    if(argument(L"--forward-check")){
+        CHECK(forwardTests());
+        return 0;
+    }
     if(argument(L"--stride-check")){
         CHECK(crossingTests());
         CHECK(motionTestCases());
@@ -2147,6 +2152,7 @@ int tests(void){
     logLine(L"Free box rotation, swept floor contact, friction and rest PASS\r\n");
     CHECK(slipTests());
     CHECK(dynamicsTests());
+    CHECK(forwardTests());
     logLine(L"Spatial momentum, delayed antagonists, preparation, grounded recovery and finger force limits PASS\r\n");
     CHECK(braceDynamicsTests());
     for(int event=PARTNER_PUSH;event<=OFF_AXIS_HIT;event++){

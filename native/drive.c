@@ -163,7 +163,7 @@ static void transmit(LinkSystem *s,const Joint *j,Vec delta,float dt){
 }
 // Redistribute a fraction of the sagittal drive to routed paths. The
 // joint solver below deposits equal and opposite internal impulses.
-static void spanJoints(LinkSystem *s,int k,float dt){
+static void spanJoints(LinkSystem *s,int k,const StanceDrive *stance,float dt){
     Motor *lift=s->muscle+SHOULDER_L+k,*elbow=s->muscle+ELBOW_L+k;
     Motor *hip=s->muscle+FEMUR_L+k,*knee=s->muscle+TIBIA_L+k;
     float q[FLEX_AXES]={s->angle[SHOULDER_L+k].x-s->angle[THORAX].x,
@@ -176,6 +176,17 @@ static void spanJoints(LinkSystem *s,int k,float dt){
         .57f*knee->negative.x+.43f*hip->negative.x,.46f*knee->negative.x+.10f*s->load[k],
         .14f*s->load[k],.06f*s->load[k],hip->negative.x
     };
+    if(stance){
+        float ext=stance->extend[k],ankle=stance->ankle[k],liftFoot=stance->swing[k];
+        effort[RECTUS_FEMORIS]+=.44f*ext+.38f*liftFoot;
+        effort[VASTI]+=.64f*ext;
+        effort[HAMSTRINGS]+=.48f*liftFoot+.18f*ext;
+        effort[GLUTEUS]+=.40f*ext;
+        effort[GASTROCNEMIUS]+=.39f*ankle;
+        effort[SOLEUS]+=.58f*ankle;
+        effort[TIBIALIS]+=.36f*liftFoot-.68f*ankle;
+        effort[LONG_BICEPS]+=.31f*s->guard[k];
+    }
     MuscleBank *bank=s->field.bank+k;
     pullTendons(bank,q,effort,s->stature,s->breadth,dt);
     const float *moment=bank->moment;
@@ -209,7 +220,7 @@ static void plant(LinkSystem *s,int side,float load,Vec braking,float dt){
     s->momentum[j]=add(s->momentum[j],impulse);
     sumImpulse(&s->ground,&s->rounding,impulse);
 }
-void turnLinks(LinkSystem *s,float left,float right,float dt){
+static void turnWithSupport(LinkSystem *s,float left,float right,const StanceDrive *stance,float dt){
     if(dt<=0)return;
     Vec delta[COUNT(chain)];
     Vec balance=balanceSignal(s);
@@ -220,15 +231,30 @@ void turnLinks(LinkSystem *s,float left,float right,float dt){
         excite(s,j->child,delta[i],rate,balance,j->strength,dt);
     }
     excite(s,HIP_RING,s->angle[HIP_RING],velocity(s,HIP_RING),balance,38,dt);
-    if(s->routed)for(int k=0;k<2;k++)spanJoints(s,k,dt);
+    if(s->routed)for(int k=0;k<2;k++)spanJoints(s,k,stance,dt);
     s->cursor=(s->cursor+1)%REFLEX_TICKS;
     for(int i=0;i<COUNT(chain);i++)transmit(s,chain+i,delta[i],dt*.5f);
     // Dampen residual whole-body rotation through planted feet only.
-    Vec braking=mul(linkSpin(s),-4.1f);
-    plant(s,0,left,braking,dt);plant(s,1,right,braking,dt);
+    if(stance){
+        for(int k=0;k<2;k++){
+            s->ankle[k]=stance->moment[k];
+            Vec impulse=mul(s->ankle[k],dt);
+            s->momentum[TIBIA_L+k]=add(s->momentum[TIBIA_L+k],impulse);
+            sumImpulse(&s->ground,&s->rounding,impulse);
+        }
+    }else{
+        Vec braking=mul(linkSpin(s),-4.1f);
+        plant(s,0,left,braking,dt);plant(s,1,right,braking,dt);
+    }
     for(int i=COUNT(chain)-1;i>=0;i--)transmit(s,chain+i,delta[i],dt*.5f);
     for(int i=0;i<ROTORS;i++)integrateLink(s,i,dt);
     if(s->routed)advanceFibres(s,dt);
+}
+void turnLinks(LinkSystem *s,float left,float right,float dt){
+    turnWithSupport(s,left,right,NULL,dt);
+}
+void stepSupported(LinkSystem *s,const StanceDrive *stance,float dt){
+    turnWithSupport(s,0,0,stance,dt);
 }
 
 BOOL driveTests(void){
