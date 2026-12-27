@@ -71,15 +71,19 @@ if ($template.Length -ne 2) { throw "Expected one movie data slot in $name.html"
 if ($Stride) {
     $lines = Get-Content -LiteralPath (Join-Path $Current 'Stride.csv') -Encoding UTF8
     $columns = 'frame,speed_mm_s,stance,pace,left_quad,right_quad,right_biceps,slip_um,contact_sites,lumbar_um'
-    if ($lines.Count -ne 169 -or $lines[0] -cne $columns) { throw 'Invalid stride table' }
+    $extended = $columns + ',left_rectus_N,right_rectus_N,left_gastroc_N,right_gastroc_N,left_knee_Nm,right_knee_Nm,left_ankle_Nm,right_ankle_Nm,left_heel_mBW,right_heel_mBW,left_forefoot_mBW,right_forefoot_mBW'
+    if ($lines.Count -ne 169 -or ($lines[0] -cne $columns -and $lines[0] -cne $extended)) { throw 'Invalid stride table' }
     $limits = @(167,20000,3,1000,1000,1000,1000,4001,520,100000)
+    if ($lines[0] -ceq $extended) { $limits += @(20000,20000,20000,20000,2500,2500,2500,2500,5000,5000,5000,5000) }
     $data = for ($i=0; $i -lt 168; $i++) {
         $line = $lines[$i+1]
-        if ($line -cnotmatch '^(0|[1-9][0-9]{0,5})(,(0|[1-9][0-9]{0,5})){9}$') { throw "Invalid sample $i" }
         $row = $line.Split(',')
-        if ([int]$row[0] -ne $i) { throw "Missing frame $i" }
+        if ($row.Count -ne $limits.Count -or $row[0] -cne [string]$i) { throw "Invalid sample $i" }
         for ($j=0; $j -lt $limits.Count; $j++) {
-            if ([int]$row[$j] -gt $limits[$j]) { throw "Invalid field $j at frame $i" }
+            $signed = $j -ge 14 -and $j -le 17
+            if ($row[$j] -cnotmatch '^(0|-?[1-9][0-9]{0,5})$' -or
+                (-not $signed -and [int]$row[$j] -lt 0) -or
+                [Math]::Abs([int]$row[$j]) -gt $limits[$j]) { throw "Invalid field $j at frame $i" }
         }
         "[$line]"
     }

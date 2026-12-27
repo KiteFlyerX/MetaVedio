@@ -1766,7 +1766,9 @@ static BOOL movementStudy(const Project *project,int index,int frame,U32 *strip)
     return TRUE;
 }
 static BOOL strideReadings(int index){
-    static const char columns[]="frame,speed_mm_s,stance,pace,left_quad,right_quad,right_biceps,slip_um,contact_sites,lumbar_um\r\n";
+    static const char columns[]="frame,speed_mm_s,stance,pace,left_quad,right_quad,right_biceps,slip_um,contact_sites,lumbar_um,"
+        "left_rectus_N,right_rectus_N,left_gastroc_N,right_gastroc_N,left_knee_Nm,right_knee_Nm,left_ankle_Nm,right_ankle_Nm,"
+        "left_heel_mBW,right_heel_mBW,left_forefoot_mBW,right_forefoot_mBW\r\n";
     HANDLE h=CreateFileW(L"Stride.csv.part",GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
     if(h==INVALID_HANDLE_VALUE)return FALSE;
     BOOL ok=writeAll(h,columns,sizeof columns-1);
@@ -1820,10 +1822,27 @@ static BOOL strideReadings(int index){
         Vec waist=sub(study.spine.joint[4].center,vec(0,0,vertebraHeight(4)));
         if(!stance)air++;
         sites=maxI(sites,contact);peak=maxI(peak,speed);
-        WCHAR line[160];char row[160];
-        int n=wsprintfW(line,L"%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\r\n",j,speed,stance,(int)(1000*m.run+.5f),
+        WCHAR line[288];char row[288];
+        int n=wsprintfW(line,L"%d,%d,%d,%d,%d,%d,%d,%d,%d,%d",j,speed,stance,(int)(1000*m.run+.5f),
             (int)(1000*m.limb[0][SOFT_THIGH].front+.5f),(int)(1000*m.limb[1][SOFT_THIGH].front+.5f),
             (int)(1000*m.limb[1][SOFT_UPPER].front+.5f),(int)(1.e6f*root(slip)+.5f),contact,(int)(1.e6f*root(dot(waist,waist))+.5f));
+        // Use the paths from this pose, including the force history.
+        // Signed moments: knee flexion and dorsiflexion are positive.
+        for(int track=0;track<6;track++)for(int k=0;k<2;k++){
+            const MuscleBank *bank=field.bank+k;
+            const LegPose *leg=m.leg+k;
+            float value;
+            if(track<2)value=bank->path[track?GASTROCNEMIUS:RECTUS_FEMORIS].force;
+            else if(track<4)value=bank->moment[track==2?KNEE_FLEX:ANKLE_FLEX];
+            else{
+                // Only the gait cycle has a rolling support distribution.
+                // Report thousandths of body weight, not pad indentation.
+                float heel=leg->cushion[0],fore=leg->cushion[1]+leg->cushion[2]+leg->cushion[3];
+                value=heel+fore>0?1000*leg->reaction*(track==4?heel:fore)/(heel+fore):0;
+            }
+            n+=wsprintfW(line+n,L",%d",(int)(value+(value<0?-.5f:.5f)));
+        }
+        line[n++]='\r';line[n++]='\n';
         for(int i=0;i<n;i++)row[i]=(char)line[i];
         ok=writeAll(h,row,(U32)n);
     }

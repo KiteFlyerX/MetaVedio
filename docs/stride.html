@@ -57,6 +57,10 @@ h2{font-size:16px;letter-spacing:.07em;font-weight:600;margin:0}
 .reading svg{width:100%;height:41px;overflow:visible;cursor:crosshair;display:block}
 .reading svg polyline{stroke-width:1.7;fill:none;vector-effect:non-scaling-stroke}
 .reading line{stroke:#e4efe9;opacity:.72;stroke-width:1;vector-effect:non-scaling-stroke}
+.reading path{stroke:#69808d;opacity:.5;stroke-width:1;vector-effect:non-scaling-stroke}
+.reading output.pair{font-size:clamp(15px,1.4vw,20px)}
+.reading .unit{font:12px Consolas,monospace;color:#88a0ab;margin-left:.5em}
+@media(max-width:720px){.row{flex-wrap:wrap}.row .note{width:100%}}
 footer{gap:16px;align-items:baseline;margin-top:14px;font-size:12px}
 summary{cursor:pointer;color:#cbd8dc;white-space:nowrap}
 details{max-width:720px}
@@ -92,11 +96,18 @@ details p{margin:7px 0}
   <nav id="beats" aria-label="按动作跳转"></nav>
  </div>
 </section>
-<div class="row"><h2>逐帧读数</h2><span class="note">绿色为左腿，橙色为右腿　·　点击曲线定位</span></div>
+<div class="row">
+ <h2 id="readoutTitle">逐帧读数</h2>
+ <div id="metrics" class="modes" role="group" aria-label="逐帧读数" hidden>
+  <button aria-pressed="true">步态与肌腱</button><button aria-pressed="false">动作与衣料</button>
+ </div>
+ <span class="note">绿色为左腿，橙色为右腿　·　点击曲线定位</span>
+</div>
 <section class="readings" aria-label="模拟读数"></section>
 <footer>
  <details><summary>读数说明</summary>
  <p>移动速度由舞台位置相邻两帧的距离计算。足底状态来自步态求解器。双脚离地表示两脚都在摆动期。</p>
+ <p id="forceNote" hidden>股直肌跨髋和膝，腓肠肌跨膝和踝。力矩是所建肌群在该轴上的合计值，正值表示屈膝或脚尖上抬。足底负荷按体重百分比显示，前掌包含脚趾。动作未启用滚动支撑时显示横线。</p>
  <p>大腿与上臂显示肌群激活的模型估计值。皮肤滑移取各部位皮肤相对筋膜的最大位移。腰椎偏移取第一腰椎相对刚性躯干的位移。</p>
  <p>衣物接触点统计五片衣料上法向修正量超过 1 微米的采样点，共 520 个候选点。所有数值均来自本片的计算模型，仅用于动画调试。</p>
  </details>
@@ -110,6 +121,7 @@ details p{margin:7px 0}
 'use strict'
 const get=id=>document.getElementById(id)
 const samples=JSON.parse(get('samples').textContent)
+const forces=samples[0]?.length===22
 const frames=Array.from(document.querySelectorAll('script[type="application/octet-stream"]'))
 const fps=24, end=frames.length-1, ctx=get('picture').getContext('2d',{alpha:false})
 const tracks=[
@@ -122,19 +134,37 @@ const tracks=[
 ]
 const beats=[['坐姿',0],['起身',18],['行走',38],['加速跑',63],['停步',95],['转身',108],['招手',133]]
 const views=[[0,1728,'成片'],[0,960,'成片'],[960,384,'骨骼'],[1344,384,'肌肉与器官']]
-const buttons=Array.from(document.querySelectorAll('.modes button'))
+const buttons=Array.from(document.querySelectorAll('header .modes button'))
 let index=0,mode=0,shown=-1,playing=false,origin=0,anchor=0,cycle=0,requestId=0
 const cache=new Map()
-const meter=tracks.map(([name,keys,format])=>{
+if(forces){
+  get('readoutTitle').hidden=true
+  get('metrics').hidden=get('forceNote').hidden=false
+  const pair=(name,k,unit)=>[name,[k,k+1],r=>{
+    const value=i=>k<18?r[i]:Math.round(r[i]/10)+'%'
+    if(k>=18&&r[2]&&!(r[18]+r[19]+r[20]+r[21]))return '—'
+    return '<b>'+value(k)+'</b> <i>'+value(k+1)+'</i>'
+  },unit]
+  tracks.unshift(pair('脚跟负荷',18,'体重比'),pair('前掌负荷',20,'体重比'),
+    pair('股直肌张力',10,'N'),pair('腓肠肌张力',12,'N'),
+    pair('膝关节力矩',14,'N·m'),pair('踝关节力矩',16,'N·m'))
+}
+const meter=tracks.map(([name,keys,format,unit],track)=>{
   const box=document.createElement('div')
   box.className='reading'
-  const max=keys[0]===4||keys[0]===6?1000:Math.max(1,...samples.flatMap(r=>keys.map(k=>r[k])))
+  box.hidden=track>=6
+  const values=samples.flatMap(r=>keys.map(k=>r[k]))
+  const max=keys[0]===4||keys[0]===6?1000:Math.max(1,...values)
+  const min=Math.min(0,...values)
+  const y=v=>(38-34*(v-min)/(max-min)).toFixed(2)
+  const zero=min<0?'<path d="M0 '+y(0)+' H167"/>':''
   const lines=keys.map((k,i)=>{
-    const points=samples.map(r=>r[0]+','+(38-34*r[k]/max).toFixed(2)).join(' ')
+    const points=samples.map(r=>r[0]+','+y(r[k])).join(' ')
     const color=keys.length===1?'var(--blue)':i?'var(--yellow)':'var(--green)'
     return '<polyline stroke="'+color+'" points="'+points+'"/>'
   }).join('')
-  box.innerHTML='<span>'+name+'</span><output></output><svg aria-hidden="true" viewBox="0 0 167 42" preserveAspectRatio="none">'+lines+'<line y1="0" y2="41"/></svg>'
+  const label=unit?name+'<span class="unit">'+unit+'</span>':name
+  box.innerHTML='<span>'+label+'</span><output class="'+(unit?'pair':'')+'"></output><svg aria-hidden="true" viewBox="0 0 167 42" preserveAspectRatio="none">'+zero+lines+'<line y1="0" y2="41"/></svg>'
   document.querySelector('.readings').appendChild(box)
   const chart=box.querySelector('svg'),cursor=box.querySelector('line'),value=box.querySelector('output')
   chart.onclick=e=>{
@@ -146,6 +176,11 @@ const meter=tracks.map(([name,keys,format])=>{
     cursor.setAttribute('x1',row[0])
     cursor.setAttribute('x2',row[0])
   }
+})
+const metrics=Array.from(get('metrics').querySelectorAll('button'))
+if(forces)metrics.forEach((button,i)=>button.onclick=()=>{
+  metrics.forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)))
+  document.querySelectorAll('.reading').forEach((box,j)=>box.hidden=Math.floor(j/6)!==i)
 })
 const stages=beats.map(([name,start],i)=>{
   const button=document.createElement('button')
