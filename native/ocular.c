@@ -66,10 +66,17 @@ void fitEyes(Rig *r,float opening){
     m->inverse[2]=mul(cross(x,y),inv);
     m->camera=mul(localVector(m,sub(r->eye,origin)),1000);
     m->key=unit(localVector(m,r->light));
+    // Measure foreshortening after head pitch, scale and the fall basis
+    // have all been applied. The orbit lies in front of the head pivot.
+    m->profile=unit(sub(m->camera,vec(0,70,m->eye))).y;
     m->opening=ease((opening-.20f)/.80f);
     m->aperture=clamp(r->features->lid*.6f,5,7);
     m->gazeX=r->expression.gazeX;m->gazeZ=r->expression.gazeZ;
     m->squint=r->expression.squint;
+    const Expression *e=&r->expression;
+    m->lipWidth=(float)r->features->mouth;
+    m->lipMotion=ease(2.2f*e->jaw+.85f*mag(e->smile)+.8f*mag(e->spread)+
+        .93f*e->round+.69f*e->press+.6f*e->purse);
     BOOL manual=r->preview&&(r->preview->aim||r->preview->x||r->preview->z);
     float focus=manual?0:r->expression.focusMeters;
     for(int side=0;side<2;side++){
@@ -153,11 +160,11 @@ static U32 scleraAt(const Makeup *m,const Iris *eye,float lateral,float z){
 }
 void traceEye(const Makeup *m,Vec ray,float x,float h,float *depth,float *diffuse,U32 *color){
     const Iris *eye=m->iris+(x>0);
-    if(!eye->valid||eye->center.y<1||m->profile<.27f)return;
+    if(!eye->valid||eye->center.y<1||m->profile<.02f)return;
     Margins lid=margins(m,eye,x);
     float t=clamp(.5f+.5f*h/m->aperture,0,1);
     float gap=lid.high-lid.low;
-    float show=ease((m->profile-.27f)/.38f)*ease((.84f-mag(lid.t))/.25f);
+    float show=ease((m->profile-.02f)/.34f)*ease((.84f-mag(lid.t))/.25f);
     show*=ease(gap*t/1.6f)*ease(gap*(1-t)/2.1f);
     if(show<=0)return;
     // The moving skin ring acts as an aperture. The globe cannot
@@ -272,8 +279,50 @@ static BOOL focusTest(void){
     return ok;
 }
 static BOOL lidTest(void);
+// Give the neutral profile a deliberately different colour. It should
+// still shape the bridge of the nose while being unable to paint a
+// second pupil, an open eye on the closed lid or a seam on moving lips.
+static BOOL profileTest(void){
+    const U32 front[]={0xdca384,0xdca384,0xdca384,0xdca384};
+    const U32 side[]={0x251d21,0x251d21,0x251d21,0x251d21};
+    Makeup m={0};
+    m.map[0]=(Projection){front,NULL,2,0,128,110,1};
+    m.map[2]=(Projection){side,NULL,2,0,120,110,1};
+    m.eye=110;m.nose=m.noseV=74;m.mouth=42;m.lipV=178;
+    m.lipWidth=24;m.length=113;m.span=m.eyeSpan=1;m.aperture=6;m.skin=front[0];
+    m.skinGain[0]=m.skinGain[1]=m.skinGain[2]=1;
+    m.trace.rows=110;
+    for(int i=0;i<=m.trace.rows;i++)m.trace.edge[i]=152;
+    for(int k=0;k<2;k++){
+        float x=k?31.f:-31.f;
+        Iris *iris=m.iris+k;
+        iris->valid=TRUE;iris->x=x;
+        for(int j=0;j<5;j++){
+            m.profile=.06f+j*.14f;
+            for(int b=0;b<=4;b++){
+                m.opening=.25f*b;
+                m.map[2].pixels=side;
+                U32 lid=sampleMakeup(&m,FACE_MAP,x,72,117,NULL,NULL);
+                U32 eye=sampleMakeup(&m,CORNEA_MAP,x,72,109,NULL,NULL);
+                m.map[2].pixels=front;
+                if(lid!=sampleMakeup(&m,FACE_MAP,x,72,117,NULL,NULL)||
+                    eye!=sampleMakeup(&m,CORNEA_MAP,x,72,109,NULL,NULL))return FALSE;
+            }
+        }
+    }
+    m.map[2].pixels=side;m.profile=.12f;
+    U32 bridge=sampleMakeup(&m,FACE_MAP,0,88,74,NULL,NULL);
+    int last=0;
+    for(int j=0;j<=8;j++){
+        m.lipMotion=j*.125f;
+        int lip=luma(sampleMakeup(&m,FACE_MAP,6,81,42,NULL,NULL));
+        if(lip<=last||bridge!=sampleMakeup(&m,FACE_MAP,0,88,74,NULL,NULL))return FALSE;
+        last=lip;
+    }
+    return last==luma(front[0])&&luma(bridge)<last-60;
+}
 BOOL globeTest(void){
-    if(!focusTest()||!lidTest())return FALSE;
+    if(!focusTest()||!lidTest()||!profileTest())return FALSE;
     if(fixation(1,32,0)!=1||fixation(0,32,1)>=fixation(0,32,2)||
        fixation(0,32,.01f)<-.641f||fixation(0,-32,.01f)!=-fixation(0,32,.01f))return FALSE;
     // Look straight down either optical axis. The 7.8 mm cap must sit
@@ -453,14 +502,22 @@ U32 shadeEye(const Makeup *m,U32 skin,float x,float y,float z,int part){
     Margins a=margins(m,eye,x);
     float h=z-m->eye,close=1-m->opening;
     float mask=a.weight*ease((y-29)/14);
-    float frontalView=ease((m->profile-.25f)/.34f);
+    float frontalView=ease((m->profile+.04f)/.35f);
     float rim=mag(h)-m->aperture;
     if(part==FACE_MAP){
         // Outside the opening the coordinates remain attached to the
         // moving skin. Do not interpolate the globe's posed Z into it.
         float w=close*ease((6-rim)/4);
         float source=(h>0?1.f:-1.f)*(7.95f+.55f*rim);
-        if(w>0)skin=mixColor(skin,frontal(m,x,source),(int)(256*mask*w));
+        if(w>0){
+            // Once stretched over the eye, the thin lid no longer has
+            // the same highlight as the photographed supratarsal fold.
+            U32 sheet=frontal(m,x,source);
+            float roll=ease(1-mag(rim-2.1f)*.25f);
+            U32 base=mixColor(sheet,m->skin,53);
+            sheet=mixColor(base,0x602f29,(int)(17+32*roll+21*eye->squeeze));
+            skin=mixColor(skin,sheet,(int)(256*mask*w));
+        }
         float line=ease((1.37f-rim)*.87f)*ease((1.01f-mag(a.t))/.32f);
         if(h>0){
             float crease=ease(1-sq((rim-foldLevel(m,eye,a.t))/.98f));

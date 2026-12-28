@@ -1418,12 +1418,6 @@ static __declspec(noinline) void articulateBody(Rig *r,const Object *o,Pose pose
         study->head.pivot.z+=1.553f;
         return;
     }
-    if(r->makeup){
-        Vec d=sub(r->eye,r->origin);
-        Vec view=vec(r->cs*d.x+r->sn*d.y,r->cs*d.y-r->sn*d.x,d.z);
-        if(drop)view=projectAxes(&drop->head,view);
-        r->makeup->profile=view.y/clamp(root(view.x*view.x+view.y*view.y),.001f,10000);
-    }
     r->scale.x*=shape->face?ratio(shape->face):(longHair?.97f:1.012f);
     r->scale.y*=shape->face?1:(longHair?.96f:1);
     U32 identity=r->makeup?(U32)r->makeup->frontId:(U32)o->id;

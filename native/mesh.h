@@ -61,6 +61,7 @@ typedef struct Makeup {
     Iris iris[2];
     Vec camera,key,inverse[3];
     float aperture,opening,squint,spark;
+    float lipMotion,lipWidth;
     ProfileTrace trace;
     float length,eyeSpan,eyeCenter,noseAdjust,chinAdjust;
     int cropped;

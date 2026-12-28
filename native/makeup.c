@@ -493,7 +493,7 @@ U32 sampleMakeup(const Makeup *m,int part,float x,float y,float z,float *diffuse
         return mixColor(back,c,(int)(front*248));
     }
     float u,v;frontUV(m,x,z,&u,&v);
-    U32 central=bilinear(a,u,v);
+    U32 neutral=bilinear(a,u,v),central=neutral;
     if(diffuse&&m->grain.pixels&&part==FACE_MAP&&y>38&&ax<56&&z>8&&z<m->eye+62){
         float lid=z-m->eye,lip=z-m->mouth;
         float guard=1-smooth((ax-3)*.22f)*smooth((55-ax)*.17f)*
@@ -574,11 +574,12 @@ U32 sampleMakeup(const Makeup *m,int part,float x,float y,float z,float *diffuse
         }
         central=mixColor(central,cheek,(int)(edge*256));
     }
+    const Iris *iris=m->iris+(x>0);
     if(side->pixels&&m->profile<.58f&&ax>8&&z>m->eye-27&&z<m->eye+33){
-        // At a grazing angle use the foreshortened lash/iris recorded
-        // in profile. Fade locally, leaving the cheek and mouth stable.
+        // A grazing view still benefits from the calibrated orbital rim.
         float w=smooth((.58f-m->profile)*2.7f)*smooth((ax-8)*.10f)*smooth((y-32)*.053f);
         w*=smooth((z-m->eye+27)*.079f)*smooth((m->eye+33-z)*.093f);
+        if(iris->valid)w*=smooth((square(z-m->eye)-46)*.006f);
         float su=side->u+(y+11)*side->scale;
         U32 lash=bilinear(side,su,side->v+(m->eye-z-2)*side->scale);
         central=mixColor(central,lash,(int)(w*256));
@@ -595,6 +596,25 @@ U32 sampleMakeup(const Makeup *m,int part,float x,float y,float z,float *diffuse
         float w=smooth((.64f-m->profile)*1.9f)*smooth((y-45)*.048f);
         w*=smooth((m->eye-z)*.052f)*smooth(z*.09f)*smooth((48-ax)*.062f);
         central=mixColor(central,col,(int)(w*243));
+    }
+    if(iris->valid&&y>29&&z>m->eye-20&&z<m->eye+20){
+        // Neither side photograph follows the moving iris. Keep its
+        // socket, but remove all duplicate lashes across the aperture
+        // and extend the guard onto the tendon as the eye closes.
+        float dx=x-iris->x,h=z-m->eye;
+        float reach=1-m->opening;
+        float w=smooth((1.5f+reach*.3f-square(dx/19.f)-square(h/13.f))*1.7f);
+        w*=smooth((y-29)*.073f);
+        central=mixColor(central,neutral,(int)(256*w));
+    }
+    if(y>42&&z>m->mouth-22&&z<m->mouth+20&&m->lipMotion>0){
+        // Reproject the mobile vermilion from the neutral lip rings.
+        // The coarser side capture can contain a closed-mouth seam,
+        // stubble or teeth at a different height from the animated jaw.
+        float dz=z-m->mouth;
+        float w=smooth((m->lipWidth+11-ax)*.082f)*smooth((310-dz*dz)*.0048f);
+        w*=m->lipMotion*smooth((y-42)*.056f);
+        central=mixColor(central,neutral,(int)(256*w));
     }
     if(y>29&&z>m->eye-13&&z<m->eye+13&&ax>5&&ax<59)
         central=shadeEye(m,central,x,y,z,part);

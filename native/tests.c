@@ -2826,15 +2826,18 @@ static BOOL crossingScene(Vec start,int index,WalkPlan *freePlan){
         p.fps/2,p.routes->walk.pause[firstPause(&p.routes->walk)]*250,p.frames);logLine(msg);
     return TRUE;
 }
-static BOOL takeStill(int frame,int width,int height){
-    WCHAR name[52];
-    wsprintfW(name,L"Pose-%03d.jpg",frame);
+static BOOL saveStill(const WCHAR *name,int width,int height){
     U8 *image=allocate(width*height*4);
     int n=jpegEncode(s.pixels,width,height,image,width*height*4);
     HANDLE file=CreateFileW(name,GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
     BOOL ok=file!=INVALID_HANDLE_VALUE&&n>0&&writeAll(file,image,(U32)n);
     if(file!=INVALID_HANDLE_VALUE)CloseHandle(file);
     release(image);return ok;
+}
+static BOOL takeStill(int frame,int width,int height){
+    WCHAR name[52];
+    wsprintfW(name,L"Pose-%03d.jpg",frame);
+    return saveStill(name,width,height);
 }
 static int stumbleScene(int *subject){
     setup(&p,0);
@@ -2968,6 +2971,38 @@ static BOOL stumbleReadings(int index){
     if(ok&&impulse>2&&impulse<60)return finishFile(file,L"Stumble.csv.part",L"Stumble.csv",FALSE);
     CloseHandle(file);return FALSE;
 }
+// Inspect the same performance from three angles. Only the camera on the
+// scratch project changes. No blink, jaw, focus or lighting overrides.
+static int identityViews(int index){
+    enum { SIDE=448 };
+    static const int delay[]={12,25,41},angle[]={0,41,-68};
+    copy=p;
+    Camera *c=copy.cam;
+    c->count=0;c->mode=FREE;c->fov=30;c->pitch=-1.5f;
+    for(int k=0;k<COUNT(delay);k++){
+        int frame=p.drama.beats[1].last+delay[k];
+        static Object actor;
+        Pose mark=stagePose(&p,p.obj+index,frame,&actor);
+        Rig r={.cs=1,.shape=&p.profiles[index].shape};
+        authoredCues(&r,&p,index,&actor,mark,frame);
+        CHECK(frame<p.frames&&r.drop&&r.drop->sample);
+        const DropSample *f=r.drop->sample;
+        Vec center=add(mark.position,turn(f->pos[D_HEAD],mark.angle));
+        float yaw=mark.angle+stageHeading(vec(0,0,0),f->head.front,0);
+        for(int v=0;v<COUNT(angle);v++){
+            c->eye=add(center,turn(vec(0,.655f,.017f),yaw+angle[v]));
+            c->yaw=yaw+angle[v]+180;
+            render(&s,&copy,frame,0,SIDE,SIDE);
+            int hits=0;
+            for(int i=0;i<SIDE*SIDE;i++)hits+=s.ids[i]==p.obj[index].id;
+            CHECK(hits>SIDE*SIDE/6&&s.ids[(SIDE/2)*(SIDE+1)]==p.obj[index].id);
+            WCHAR path[48];wsprintfW(path,L"Face-%03d-%02d.jpg",frame,angle[v]<0?-angle[v]:angle[v]);
+            CHECK(saveStill(path,SIDE,SIDE));
+        }
+    }
+    logLine(L"Stumble 3 x 3 portrait views PASS\r\n");
+    return 0;
+}
 static int stumbleFilm(BOOL preview){
     int index;
     CHECK(!stumbleScene(&index));
@@ -3002,7 +3037,7 @@ static int stumbleFilm(BOOL preview){
         hash[j]=digest(s.pixels,W*H*4);
         if(!appendMovie(&movie,s.pixels)){pauseMovie(&movie);return 1;}
     }
-    if(preview)return 0;
+    if(preview)return identityViews(index);
     CHECK(finishMovie(&movie)&&checkMovie(L"Stumble.avi",W,H,p.fps,p.frames));
     clearTextureCache();
     CHECK(loadProject(L"Stumble.ehp",&copy));
@@ -3016,7 +3051,7 @@ static int stumbleFilm(BOOL preview){
         CHECK(hash[j]==digest(s.pixels,W*H*4));
     }
     logLine(L"Stumble framing, second camera and 18 reverse seeks after reload PASS\r\n");
-    return 0;
+    return identityViews(index);
 }
 static int walkTake(BOOL crossing,BOOL continuous,BOOL autonomy){
     enum { W=960,H=540 };
