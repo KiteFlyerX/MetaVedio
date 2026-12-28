@@ -11,6 +11,8 @@
     .\scripts\export-movement.ps1 -Stride -Current out\test-D -ReferenceTake out\AnatomyMotion -OutputFile out\ActiveMotion.html
 .EXAMPLE
     .\scripts\export-movement.ps1 -Forward -Current out\test-E -OutputFile out\Balance.html
+.EXAMPLE
+    .\scripts\export-movement.ps1 -Walk -Current out\test-F -OutputFile out\IntentWalk.html
 #>
 [CmdletBinding()]
 param(
@@ -18,6 +20,7 @@ param(
     [Parameter(Mandatory,ParameterSetName='Anatomy')][switch]$Structure,
     [Parameter(Mandatory,ParameterSetName='Stride')][switch]$Stride,
     [Parameter(Mandatory,ParameterSetName='Forward')][switch]$Forward,
+    [Parameter(Mandatory,ParameterSetName='Walk')][switch]$Walk,
     [Parameter(ParameterSetName='Stride')][string]$ReferenceTake,
     [Parameter(Mandatory)][string]$Current,
     [Parameter(Mandatory)][string]$OutputFile
@@ -72,10 +75,31 @@ function Write-MovementTake([IO.StreamWriter]$Writer, [string]$File, [int]$Expec
     } finally { $reader.Dispose() }
 }
 
-$name = if ($Forward) { 'balance' } elseif ($Stride) { 'stride' } else { 'movement' }
+$name = if ($Walk) { 'walk' } elseif ($Forward) { 'balance' } elseif ($Stride) { 'stride' } else { 'movement' }
 $template = [IO.File]::ReadAllText("$PSScriptRoot\..\docs\$name.html") -split '@@FRAMES@@'
 if ($template.Length -ne 2) { throw "Expected one movie data slot in $name.html" }
-if ($Forward) {
+if ($Walk) {
+    $lines = Get-Content -LiteralPath (Join-Path $Current 'Walk.csv') -Encoding UTF8
+    $columns = 'frame,com_x_mm,com_y_mm,com_z_mm,speed_mm_s,left_x_mm,left_y_mm,left_z_mm,right_x_mm,right_y_mm,right_z_mm,left_N,right_N,friction_milli,footfalls,left_quad_N,right_quad_N,pressure_x_mm,pressure_y_mm,left_deg,right_deg'
+    $frameCount = $lines.Count-1
+    if ($frameCount -lt 2 -or $frameCount -gt 385 -or $lines[0] -cne $columns) { throw 'Invalid walk readings' }
+    $limits = @(384,6500,6500,2000,3000,6500,6500,1000,6500,6500,1000,4000,4000,1000,14,20000,20000,6500,6500,360,360)
+    $step = 0
+    $data = for ($i=0; $i -lt $frameCount; $i++) {
+        $row = $lines[$i+1].Split(',')
+        if ($row.Count -ne $limits.Count -or $row[0] -cne [string]$i) { throw "Invalid walk frame $i" }
+        for ($j=0; $j -lt $limits.Count; $j++) {
+            if ($row[$j] -cnotmatch '^(0|-?[1-9][0-9]{0,4})$' -or
+                ($j -in 3,4,11,12,13,14,15,16 -and [int]$row[$j] -lt 0) -or
+                [Math]::Abs([int]$row[$j]) -gt $limits[$j]) { throw "Invalid field $j at frame $i" }
+        }
+        if ([int]$row[14] -lt $step -or [int]$row[14] -gt $step+1 -or
+            [int]$row[11]+[int]$row[12] -le 0) { throw "Invalid support at frame $i" }
+        $step = [int]$row[14]
+        "[$($lines[$i+1])]"
+    }
+    $template[0] = $template[0].Replace('@@DATA@@',($data -join ("," + [Environment]::NewLine)))
+} elseif ($Forward) {
     $lines = Get-Content -LiteralPath (Join-Path $Current 'Balance.csv') -Encoding UTF8
     $columns = 'frame,level,tick,push_N,advance_mm,height_mm,velocity_mm_s,lean_mrad,pressure_mm,left_N,right_N,left_lift_mm,right_lift_mm,steps,activation_permille,left_quad_N,right_quad_N,left_ankle_Nm,right_ankle_Nm'
     if ($lines.Count -ne $frameCount+1 -or $lines[0] -cne $columns) { throw 'Invalid balance readings' }
@@ -134,7 +158,9 @@ try {
     $writer = [IO.StreamWriter]::new($stream,[Text.UTF8Encoding]::new($false))
     try {
         $writer.Write($template[0])
-        if ($Forward) {
+        if ($Walk) {
+            Write-MovementTake $writer (Join-Path $Current 'Walk.avi') 960
+        } elseif ($Forward) {
             Write-MovementTake $writer (Join-Path $Current 'Balance.avi') 640
         } elseif ($Stride) {
             Write-MovementTake $writer (Join-Path $Current 'Zhou-structure.avi')
