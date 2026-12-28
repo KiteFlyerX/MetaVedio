@@ -952,6 +952,26 @@ static int wallTests(void){
             for(int j=b->first;j<b->last;j++)CHECK(!life[j].bracing);
             copy.obj[wall].base.position.x=distance[n];
             CHECK(digest(lifeTrack(&copy,0),copy.frames*sizeof *life)==baseline);
+            copy.frames=copy.cut=b->last+1+2*copy.fps;
+            life=lifeTrack(&copy,0);
+            Vec sole[2];float headTravel=0;
+            for(int j=b->last;j<copy.frames;j++){
+                Object actor;
+                Pose mark=stagePose(&copy,copy.obj,j,&actor);
+                Rig r={.cs=1,.shape=&copy.profiles[0].shape};
+                authoredCues(&r,&copy,0,&actor,mark,j);
+                CHECK(r.drop&&life[j].held==(j>b->last));
+                const DropSample *q=r.drop->sample;
+                Vec neck=sub(q->pos[D_HEAD],mul(q->head.up,.113f));
+                CHECK(nearPoint(life[j].neck,add(mark.position,turn(neck,mark.angle)),.0001f));
+                for(int k=0;k<2;k++){
+                    if(j==b->last)sole[k]=q->pos[D_ANKLE+k];
+                    else CHECK(nearPoint(sole[k],q->pos[D_ANKLE+k],.00001f));
+                }
+                Vec delta=sub(life[j].neck,life[b->last].neck);
+                headTravel=clamp(root(dot(delta,delta)),headTravel,1);
+            }
+            CHECK(headTravel>.002f&&headTravel<.032f);
         }
     }
     return 0;
@@ -979,6 +999,7 @@ static int transitionTests(void){
             const DropSample *f=dropPose(&copy,0,b,b->first,&map);
             const DropEntry *e=&map.scene.entry;
             CHECK(f&&f->speed>.1f&&f->guard>0&&e->mass==72);
+            CHECK(dot(e->headUp,f->head.up)>.9999f&&dot(e->headRight,f->head.right)>.995f);
             CHECK(digest(&e->field,sizeof e->field)==digest(&f->field,sizeof f->field));
             CHECK(f->skinLag>.00001f&&f->skinLag<=.00901f);
             onFoot=clamp(f->skinLag,onFoot,.0091f);

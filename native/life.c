@@ -238,6 +238,20 @@ static void simulate(Track *t,const Project *p,int actor){
             s->finger[k]=quiet*(.037f*chest+touch*(k==hand?.245f:.046f));
         }
         s->shift=shift*quiet;s->pressure=cop*quiet;s->rate=speed*quiet;
+        // After the last exposure, hair remains attached to the landed
+        // neck. Only a completed rise can resume standing weight shifts.
+        if(!c&&n&&t->cue[n-1].action==TUMBLE){
+            const Cue *end=t->cue+n-1;
+            const LifeSample *rest=t->state+end->last;
+            s->held=TRUE;s->neck=rest->neck;s->heading=rest->heading;
+            if(end->balance.rise&&n>=2&&t->cue[n-2].action==WALK_TO&&t->cue[n-2].walk.interrupted){
+                float lift=quiet*chest*(.002f+.004f*s->pant);
+                s->neckShift=vec(.82f*s->shift,.006f*s->sigh-.32f*lift,lift-.003f*s->sigh);
+                s->nod=quiet*(.033f*chest*s->pant-.065f*s->sigh-.048f*s->swallow);
+                s->neck=add(s->neck,turn(s->neckShift,p->drama.beats[end->beat].to.angle));
+                s->heading+=s->restTurn/DEG;
+            }
+        }
     }
 }
 const LifeSample *lifeTrack(const Project *p,int actor){

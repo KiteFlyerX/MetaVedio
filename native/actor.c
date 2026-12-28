@@ -119,6 +119,11 @@ static void hand(Rig *r,Vec wrist,Vec swing,Vec forearm,float k,float pendulum,f
             flat=unit(flat);
             side=unit(mixV(side,flat,align));
         }
+        if(f->phase>=RISE_EXTEND&&r->drop->scene.entry.mass){
+            float release=clamp((f->pos[D_HAND+palm].z-.38f)*3,0,1)*(1-open);
+            float rollBack=release*(.16f+.26f*r->expression.finger[palm]);
+            side=unit(add(side,vec(k*rollBack,0,0)));
+        }
         if(f->reach[palm]>0){
             // Rotate the palm onto the surface before loading it. The
             // wrist stays with the forearm as the fingertips slide.
@@ -222,7 +227,7 @@ static void hand(Rig *r,Vec wrist,Vec swing,Vec forearm,float k,float pendulum,f
         float gap=.027f-.018f*i;
         Vec p=add(grip,mul(side,gap));
         float curl=(.24f+.062f*i+.14f*effort)*(1-.84f*wave)*(1-.58f*lap);
-        if(!patch&&!r->drop&&!r->load.kind)
+        if(!patch&&!r->load.kind&&(!r->drop||r->drop->sample->phase==RISE_BALANCE))
             curl+=r->expression.finger[k>0]*(.58f+.14f*i)*(1-wave)*(1-running);
         curl+=running*(.96f+.085f*i);
         float spread=gap*(.18f+.62f*wave);

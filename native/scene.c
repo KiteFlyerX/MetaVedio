@@ -206,7 +206,7 @@ static __declspec(noinline) void lockMotion(Rig *r,const Project *p,int i,Pose n
         Vec origin=add(turn(sub(pose.position,now.position),-now.angle),turn(pivot,pose.angle-now.angle));
         float yaw=(pose.angle-now.angle)*DEG+.045f*sine(time*1.81f)+twist;
         const LifeSample *life=history+limit(f,0,p->frames-1);
-        if(life->falling){
+        if(life->falling||life->held){
             origin=turn(sub(life->neck,now.position),-now.angle);
             yaw=(life->heading-now.angle)*DEG;
         }else if(p->drama.count)yaw+=focusYaw(p,i,f,pose);
@@ -273,6 +273,31 @@ void actorCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int frame){
     r->correction=result->actor[i];
     release(result);
 }
+// A standing hold keeps the solved feet and redirects a small fraction
+// of sway up the legs. Only the rendering snapshot is adjusted. Rotate
+// the head around the neck used for the hair, not around the floor mark.
+static void easeAfterRise(DropMap *map,const LifeSample *life){
+    DropSample *f=&map->snapshot;
+    Vec shift=life->neckShift;
+    for(int k=0;k<2;k++){
+        f->pos[D_KNEE+k].x+=.5f*life->shift;
+        f->pos[D_HIP+k].x+=life->shift;
+        f->pos[D_SHOULDER+k]=add(f->pos[D_SHOULDER+k],shift);
+        f->pos[D_ELBOW+k]=add(f->pos[D_ELBOW+k],shift);
+        Vec hand=add(shift,vec(-.10f*life->rate,.018f*life->finger[k],0));
+        f->pos[D_WRIST+k]=add(f->pos[D_WRIST+k],hand);
+        f->pos[D_HAND+k]=add(f->pos[D_HAND+k],hand);
+    }
+    f->pos[D_CHEST]=add(f->pos[D_CHEST],shift);
+    f->pos[D_BACK]=add(f->pos[D_BACK],shift);
+    Vec old=f->head.up;
+    float yaw=life->restTurn/DEG;
+    Vec up=turn(add(mul(old,cosine(life->nod)),mul(f->head.front,-sine(life->nod))),yaw);
+    f->head.right=turn(f->head.right,yaw);
+    f->head.up=up;f->head.front=cross(up,f->head.right);
+    Vec pivot=mul(sub(up,old),.113f*map->scene.height);
+    f->pos[D_HEAD]=add(f->pos[D_HEAD],add(shift,pivot));
+}
 static void bodyCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int frame,const LifeSample *life);
 void authoredCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int frame){
     const LifeSample *life=lifeTrack(p,i)+limit(frame,0,p->frames-1);
@@ -306,7 +331,10 @@ static void bodyCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int fr
         // The inspector may solve another actor before consuming this pose.
         static DropMap maps[OBJECTS];
         const DropSample *f=dropPose(p,i,drop,frame,maps+i);
-        if(f&&frame>=drop->last&&maps[i].scene.cue.rise)rebaseRise(maps+i,drop->to);
+        if(f&&frame>=drop->last&&maps[i].scene.cue.rise){
+            rebaseRise(maps+i,drop->to);
+            if(life->held&&maps[i].scene.entry.mass)easeAfterRise(maps+i,life);
+        }
         if(f){
             r->drop=maps+i;r->action=drop;r->route=p->routes+(drop-p->drama.beats);
             Expression *e=&r->expression;

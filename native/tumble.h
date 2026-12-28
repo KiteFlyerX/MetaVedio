@@ -44,6 +44,7 @@ typedef struct {
 typedef struct { Vec centre,half;float c,s; } SolidBox;
 typedef struct {
     Vec point[D_COUNT],velocity[D_COUNT],linear,spin,aim;
+    Vec headRight,headUp;
     float mass,load[2],alert,fatigue[2];
     FibreField field;
     TissueInertia lag;

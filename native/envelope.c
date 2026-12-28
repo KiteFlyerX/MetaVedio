@@ -103,6 +103,12 @@ static void trunk(Envelope *e,const DropMap *map,float breath){
                 if(i==TOP)offset.z+=.009f*c*c;
             }
             Vec p=add(hip,rotateAxes(a,offset));
+            // Match the shoulder sockets as the relaxed chest lifts and
+            // the hips shift over planted feet after a moving recovery.
+            if(map->scene.entry.mass&&f->phase==RISE_BALANCE){
+                Vec delta=sub(mid(f->pos+D_SHOULDER),add(hip,mul(a->up,.433f*h)));
+                p=add(p,mul(delta,clamp((v.along-.961f)/.433f,0,1)));
+            }
             // Follow the head independently, keeping the lower collar on
             // the chest even when the face turns away from the ground.
             if(neck){

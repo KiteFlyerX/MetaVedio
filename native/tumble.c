@@ -445,7 +445,7 @@ static void drapeStep(Drape *d,Vec velocity,const Cushion *pad){
         d->rate=sub(d->rate,mul(n,clamp(dot(d->rate,n),0,100)));
     }
 }
-static void finish(Body *b,const DropScene *s,DropSample *f){
+static void finish(Body *b,const DropScene *s,DropSample *f,int tick){
     Node *n=b->node;
     Vec acceleration[D_COUNT];
     f->contacts=f->blocks=0;f->speed=f->energy=f->normal=0;
@@ -477,6 +477,10 @@ static void finish(Body *b,const DropScene *s,DropSample *f){
     if(f->phase)turnAway*=1-ease((f->pos[D_HEAD].z/s->height-.15f)/.37f);
     Vec right=add(mul(f->head.right,cosine(turnAway)),mul(f->head.front,-sine(turnAway)));
     f->head.right=right;f->head.front=cross(f->head.up,right);
+    if(s->entry.mass&&tick<.145f*DROP_HZ){
+        float t=ease(tick/(.145f*DROP_HZ));
+        f->head=frame(mixV(s->entry.headRight,f->head.right,t),mixV(s->entry.headUp,f->head.up,t));
+    }
     moveTissue(&b->cheek,projectAxes(&f->head,acceleration[D_HEAD]),f->guard,
         f->pad[D_HEAD].force/210.f,DT);
     f->cheekLag=mul(b->cheek.skin,.31f);
@@ -687,7 +691,7 @@ static void enterFall(Body *b,const DropScene *s,DropSample *f){
         p[i].v=add(e->velocity[i],dv);p[i].old=sub(p[i].p,mul(p[i].v,DT));
         f->cloth[i].velocity=p[i].v;
     }
-    finish(b,s,f);
+    finish(b,s,f,0);
     b->lag=e->lag;
     f->field=e->field;
     f->skinLag=0;
@@ -709,7 +713,7 @@ static void step(Body *b,const DropScene *s,DropSample *f,int tick){
     if(!moving&&tick<=start){
         for(int i=0;i<D_COUNT;i++)p[i].old=p[i].p;
         muscleStep(b,s,f,FALSE);
-        finish(b,s,f);
+        finish(b,s,f,tick);
         // Before the disturbance both planted feet support the weight.
         for(int i=0;i<D_COUNT;i++)f->normal+=9.81f/p[i].inv;
         f->contacts=4;
@@ -761,7 +765,7 @@ static void step(Body *b,const DropScene *s,DropSample *f,int tick){
         for(int j=0;j<b->spans;j++)solveSpan(b,b->span+j,s->friction);
         for(int i=0;i<D_COUNT;i++)contact(p+i,s->friction);
     }
-    finish(b,s,f);
+    finish(b,s,f,tick);
 }
 
 // Cache the actual fixed-step solution rather than advancing one arbitrary

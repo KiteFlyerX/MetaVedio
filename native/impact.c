@@ -39,7 +39,7 @@ void deformDrop(const DropMap *m,Vec *point,Vec *normal){
 // Rebuild the two last locomotion poses in one fixed frame. Do not ask
 // the scene for authored cues here: that would re-enter the fall solver
 // via the breath track. The physical skeleton only needs the walk rig.
-static void sampleEntry(Vec *v,const Project *p,int index,int j,int frame){
+static void sampleEntry(Vec *v,const Project *p,int index,int j,int frame,DropEntry *entry){
     static StudyPose pose;
     const Beat *drop=p->drama.beats+j,*walk=drop-1;
     const Route *r=p->routes+j-1;
@@ -66,6 +66,15 @@ static void sampleEntry(Vec *v,const Project *p,int index,int j,int frame){
     v[D_CHEST]=add(chest,mul(front,.064f*pose.width));
     v[D_BACK]=sub(chest,mul(front,.066f*pose.width));
     v[D_HEAD]=world(&pose.head,vec(0,-.016f,1.666f));
+    if(entry){
+        // Carry the walking head frame independently of shoulder roll.
+        // Use differences so that the pivot and the actor's translation cancel.
+        Vec right=sub(world(&pose.head,vec(.1f,-.016f,1.666f)),v[D_HEAD]);
+        Vec headUp=sub(world(&pose.head,vec(0,-.016f,1.766f)),v[D_HEAD]);
+        float yaw=mark.angle-drop->from.angle;
+        entry->headRight=turn(unit(right),yaw);
+        entry->headUp=turn(unit(headUp),yaw);
+    }
     Vec origin=turn(sub(mark.position,drop->from.position),-drop->from.angle);
     for(int i=0;i<D_COUNT;i++)v[i]=add(origin,turn(v[i],mark.angle-drop->from.angle));
 }
@@ -75,8 +84,8 @@ void seedFromWalk(DropEntry *e,const Project *p,int index,int j){
     const Beat *b=p->drama.beats+j;
     const WalkPlan *plan=&p->routes[j-1].walk;
     Vec prev[D_COUNT];
-    sampleEntry(prev,p,index,j,b->first-1);
-    sampleEntry(e->point,p,index,j,b->first);
+    sampleEntry(prev,p,index,j,b->first-1,NULL);
+    sampleEntry(e->point,p,index,j,b->first,e);
     const WalkFrame *f=walkAt(plan,b->first-b[-1].first);
     float turnTo=b[-1].from.angle-b->from.angle;
     e->mass=f->body.mass;e->alert=f->startle;

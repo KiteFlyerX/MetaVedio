@@ -11,7 +11,9 @@ typedef struct {
     float flinch,bracing,pant;
     Vec neck;
     float heading;
-    BOOL falling;
+    BOOL falling,held;
+    Vec neckShift;
+    float nod;
 } LifeSample;
 const LifeSample *lifeTrack(const Project *p,int actor);
 void lifeFace(Expression *e,const LifeSample *life);
