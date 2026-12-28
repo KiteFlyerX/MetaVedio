@@ -589,7 +589,8 @@ static BOOL shootTest(Surface *s,const Project *p,int index){
 // Exercise migration without external test data. The layout of every legacy
 // prefix is asserted in core.h, including padding between consecutive shots.
 static BOOL legacyFormat(const Project *p,Project *copy,int version){
-    U32 size=version==4?FOURTH_PROJECT_BYTES:version==3?THIRD_PROJECT_BYTES:version==2?SECOND_PROJECT_BYTES:LEGACY_PROJECT_BYTES;
+    U32 size=version==5?FIFTH_PROJECT_BYTES:version==4?FOURTH_PROJECT_BYTES:
+        version==3?THIRD_PROJECT_BYTES:version==2?SECOND_PROJECT_BYTES:LEGACY_PROJECT_BYTES;
     WCHAR name[40];
     BOOL ok=TRUE;
     for(int multi=0;multi<=1;multi++){
@@ -599,25 +600,37 @@ static BOOL legacyFormat(const Project *p,Project *copy,int version){
         if(multi){
             int *head=(int *)raw;
             head[0]=2;head[1]=0;head[2]=head[3]=1;
-            memcpy(raw+FIELD_OFFSET(Book,shots),p,size);
-            memcpy(raw+FIELD_OFFSET(Book,shots)+size,p,size);
-        }else memcpy(raw,p,size);
+        }
+        U8 *shot=raw+(multi?FIELD_OFFSET(Book,shots):0);
+        if(version<3)memcpy(shot,p,size);
+        else{
+            memcpy(shot,p,SECOND_PROJECT_BYTES);
+            for(int j=0;j<BEATS;j++){
+                U8 *route=shot+SECOND_PROJECT_BYTES+128*j;
+                memcpy(route,p->routes+j,124);
+                memcpy(route+124,&p->routes[j].cushion,4);
+            }
+            U32 start=SECOND_PROJECT_BYTES+128*BEATS;
+            memcpy(shot+start,(const U8 *)p+FIELD_OFFSET(Project,prior),size-start);
+        }
+        if(multi)memcpy(shot+size,shot,size);
         U32 header[]={((0x30u+version)<<24)|(multi?0x424845u:0x504845u),1,bytes,digest(raw,bytes)};
         HANDLE f=CreateFileW(name,GENERIC_WRITE,0,NULL,CREATE_NEW,0,NULL);
         if(f==INVALID_HANDLE_VALUE){release(raw);return FALSE;}
         ok=writeAll(f,header,sizeof header)&&writeAll(f,raw,bytes);
-        if(version==4&&p->profiles[2].photo){
+        if(version>=4&&p->profiles[2].photo){
             int length;const U8 *png=getOriginal(p->profiles[2].photo,&length);
             ok=ok&&png&&writeAll(f,&length,sizeof length)&&writeAll(f,png,length);
         }
         CloseHandle(f);release(raw);
-        if(version==4)clearPhotoCache();
+        if(version>=4)clearPhotoCache();
         if(multi){
             Book *book=allocate(sizeof *book);
             ok=ok&&loadBook(name,book)&&book->count==2;
             *copy=book->shots[1];release(book);
         }else ok=ok&&loadProject(name,copy);
-        if(!ok||digest(p,size)!=digest(copy,size)||copy->profiles[1].photo||!validProject(copy))return FALSE;
+        U32 compare=size+(version>=3?ROUTE_GROWTH:0);
+        if(!ok||digest(p,compare)!=digest(copy,compare)||copy->profiles[1].photo||!validProject(copy))return FALSE;
     }
     return TRUE;
 }
@@ -786,6 +799,7 @@ int auditionTest(Surface *s){
     lstrcpyW(p->drama.roles[2].memory,L"哥哥临行前，把船钥匙交给了我。");
     U32 pngHash=digest(original,bytes);
     VERIFY(legacyFormat(p,&again,4)&&getPhoto(again.profiles[2].photo));
+    VERIFY(legacyFormat(p,&again,5)&&getPhoto(again.profiles[2].photo));
     VERIFY(again.faces[2].guides[FRONT_REF].enabled==real);
     for(int j=OBLIQUE_REF;j<VIEW_TOTAL;j++){
         // The cold v4 import restores the front only. Reopen these through
@@ -881,7 +895,7 @@ int auditionTest(Surface *s){
     }
     HANDLE file=CreateFileW(L"Broken-photo.ehp",GENERIC_WRITE,0,NULL,CREATE_NEW,0,NULL);
     VERIFY(file!=INVALID_HANDLE_VALUE);
-    U32 header[]={0x35504845,1,sizeof *p,digest(p,sizeof *p)};
+    U32 header[]={0x36504845,1,sizeof *p,digest(p,sizeof *p)};
     VERIFY(writeAll(file,header,sizeof header)&&writeAll(file,p,sizeof *p));
     CloseHandle(file);
     VERIFY(!loadProject(L"Broken-photo.ehp",&again)&&validProject(&again));
@@ -895,6 +909,6 @@ int auditionTest(Surface *s){
         }
         VERIFY(finishMovie(&movie)&&checkMovie(L"Casting.avi",1280,720,p->fps,p->frames));
     }
-    logLine(L"Design locks, PNG, calibration, moving mesh, EHP5 and EHB5 PASS\r\n");
+    logLine(L"Design locks, PNG, calibration, moving mesh, EHP1-6 and EHB1-6 PASS\r\n");
     return 0;
 }

@@ -85,7 +85,7 @@ static Vec station(const Course *c,float at){
     int end=1;
     while(end+1<c->points&&at>c->at[end])end++;
     float span=c->at[end]-c->at[end-1];
-    return mixV(c->node[end-1],c->node[end],(at-c->at[end-1])/clamp(span,.0001f,10));
+    return mixV(c->node[end-1],c->node[end],(at-c->at[end-1])/clamp(span,.0001f,17));
 }
 static float facing(const Course *c,float at){
     return 2.f*nearest(stageHeading(station(c,at-.23f),station(c,at+.23f),0)*.5f);
@@ -162,7 +162,7 @@ static BOOL footprints(Course *c,const Beat *b,const Route *path,WalkPlan *p,int
         c->at[k]=c->at[k-1]+distance(c->node[k],c->node[k-1]);
     }
     c->length=c->at[c->points-1];
-    if(c->length<.21f||c->length>5.81f)return FALSE;
+    if(c->length<.21f||c->length>16.01f)return FALSE;
     p->initialWet=0;
     for(int k=0;k<2;k++){
         Vec foot=walkFoot(k,c->width);
@@ -279,7 +279,7 @@ BOOL walkRecord(const Project *p,int j,int index){
        shape->height!=a->height||shape->build!=a->build)return FALSE;
     for(int k=0;k<a->count;k++){
         Landing point=a->goal[k];
-        if(absolute(point.x)>6100||absolute(point.y)>6100||absolute(point.z)>520||
+        if(absolute(point.x)>16500||absolute(point.y)>16500||absolute(point.z)>520||
             point.heading< -90||point.heading>90)return FALSE;
     }
     Vec goal=local(b,b->to.position);
@@ -313,25 +313,34 @@ static BOOL crossing(const Project *p,Beat *b,WalkPlan *plan,Course *course,int 
     Blockage hit;
     if(!duration(b,plan))return FALSE;
     if(freeCorridor(p,b,plan,course,&hit))return TRUE;
-    if(hit.index<0||p->obj[hit.index].count<2||plan->hold)return FALSE;
-    int k=plan->count-1;
-    while(k>keep&&walkStepStart(plan,k)>hit.tick-BALANCE_HZ/2)k--;
-    if(k<keep||walkStepStart(plan,k)>=hit.tick)return FALSE;
+    U8 saved[WALK_STEPS];memcpy(saved,plan->pause,sizeof saved);
     const int delay[]={4,7,10,13,15};
-    // If an obstacle reaches the waiting spot as well, stop one transfer
-    // earlier. Never move the start of a hold into the committed interval.
-    int earliest=maxI(keep,k-1);
-    for(;k>=earliest;k--){
-        int begin=walkStepStart(plan,k);
-        for(int i=0;i<COUNT(delay);i++){
-            plan->hold=(U8)(16*delay[i]+k);
-            if(!duration(b,plan))break;
-            if(freeCorridor(p,b,plan,course,&hit))return TRUE;
-            if(hit.tick>=0&&hit.tick<begin+delay[i]*(BALANCE_HZ/4))break;
+    // Resolve additional crossings only if the previous obstruction has
+    // cleared and the next one is later. Bound work even in dense crowds.
+    for(int pass=0;pass<4&&hit.index>=0&&p->obj[hit.index].count>=2;pass++){
+        int k=plan->count-1;
+        while(k>keep&&walkStepStart(plan,k)>hit.tick-BALANCE_HZ/2)k--;
+        if(k<keep||walkStepStart(plan,k)>=hit.tick)break;
+        int earliest=maxI(keep,k-1);
+        BOOL advanced=FALSE;
+        for(;k>=earliest&&!advanced;k--){
+            if(plan->pause[k])continue;
+            int begin=walkStepStart(plan,k);
+            for(int i=0;i<COUNT(delay);i++){
+                plan->pause[k]=(U8)delay[i];
+                if(!duration(b,plan))break;
+                Blockage next;
+                if(freeCorridor(p,b,plan,course,&next))return TRUE;
+                if(next.tick>=0&&next.tick<begin+delay[i]*(BALANCE_HZ/4))break;
+                if(next.index!=hit.index&&next.tick>hit.tick+delay[i]*(BALANCE_HZ/4)){
+                    hit=next;advanced=TRUE;keep=k+1;break;
+                }
+            }
+            if(!advanced)plan->pause[k]=0;
         }
-        plan->hold=0;
+        if(!advanced)break;
     }
-    plan->hold=0;return FALSE;
+    memcpy(plan->pause,saved,sizeof saved);return FALSE;
 }
 static BOOL choose(const Project *p,int i,Beat *b,WalkPlan *plan,int keep,int frame){
     const Shape *shape=&p->profiles[i].shape;
@@ -374,7 +383,7 @@ static BOOL destinationOf(const Project *p,int index,Beat *b,Vec destination,int
             else if(other->type!=GROUND&&!riser(other))gap=.58f+.5f*distance(other->size,vec(0,0,0));
         }else if(target<=SEAT_BASE)gap=.78f;
     }
-    if(!(length>gap+.20f&&length<gap+5.81f))return FALSE;
+    if(!(length>gap+.20f&&length<gap+16.01f))return FALSE;
     b->to.position=mixV(start.position,destination,1-gap/length);
     b->to.position.z=start.position.z;
     b->target=target;
@@ -439,7 +448,7 @@ static BOOL revise(Project *p,int index,int frame,const Vec *point,int target){
         release(course);
     }
     if(!ok){
-        if((plan.hold&15)>=keep)plan.hold=0;
+        memset(plan.pause+keep,0,WALK_STEPS-keep);
         if(!choose(p,index,&b,&plan,keep,maxI(frame,b.first)))return FALSE;
     }
     if(ticks>walkTicks(&plan)||(bytes&&digest(walkSamples(&plan),bytes)!=history))return FALSE;

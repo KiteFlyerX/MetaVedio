@@ -22,7 +22,7 @@ BOOL finishFile(HANDLE h,const WCHAR *temp,const WCHAR *dest,BOOL replace){
     return FALSE;
 }
 typedef struct { U32 magic,version,length,hash; } Header;
-enum { BOOK_MAGIC=0x35424845,PROJECT_MAGIC=0x35504845,ASSET_MAGIC=0x31414845 };
+enum { BOOK_MAGIC=0x36424845,PROJECT_MAGIC=0x36504845,ASSET_MAGIC=0x31414845 };
 // Proofs are immutable. Project copies and undo checkpoints carry only IDs.
 // Archive each used portrait once, even when a book contains repeated shots.
 enum { MAX_PROOFS=512, PHOTO_BYTES=PHOTO_PIXELS*sizeof(U32), PHOTO_BUDGET=128*1024*1024 };
@@ -111,17 +111,44 @@ static BOOL transferProofs(HANDLE h,U32 magic,const void *data,BOOL writing,LONG
     release(buffer);release(seen);
     return ok;
 }
+// EHP3 through EHP5 share a 128-byte route. Decode after verifying the
+// original bytes. Never use an untrusted beat count to move the suffix.
+static BOOL expandShot(Project *p,const U8 *raw,U32 stride){
+    memset(p,0,sizeof *p);
+    memcpy(p,raw,SECOND_PROJECT_BYTES);
+    if((U32)p->drama.count>BEATS)return FALSE;
+    const U8 *routes=raw+SECOND_PROJECT_BYTES;
+    for(int j=0;j<BEATS;j++){
+        const U8 *old=routes+128*j;
+        Route *r=p->routes+j;
+        memcpy(r,old,124);
+        memcpy(&r->cushion,old+124,4);
+        if(j<p->drama.count&&p->drama.beats[j].action==WALK_TO){
+            WalkPlan *w=&r->walk;
+            const U8 *header=old+116;
+            if(header[0]>14)return FALSE;
+            memset(&w->goal[14],0,8);
+            memcpy(&w->count,header,7);
+            int wait=header[7];
+            if(wait&&(!(wait>>4)||(wait&15)>=w->count))return FALSE;
+            if(wait)w->pause[wait&15]=(U8)(wait>>4);
+        }
+    }
+    U32 start=SECOND_PROJECT_BYTES+BEATS*128;
+    memcpy((U8 *)p+FIELD_OFFSET(Project,prior),raw+start,stride-start);
+    return TRUE;
+}
 static BOOL loadData(const WCHAR *path,U32 magic,void *target,U32 size){
     HANDLE h=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
     if(h==INVALID_HANDLE_VALUE)return FALSE;
     Header head={0};
     LARGE_INTEGER length;
     BOOL ok=GetFileSizeEx(h,&length)&&readAll(h,&head,sizeof head)&&head.version==1;
-    // Version 4 already carried trailing PNG records. Expand the old fixed
-    // records first, verify their original checksum, then read that annex.
-    BOOL old=ok&&((magic==BOOK_MAGIC&&head.magic==0x34424845)||
-                  (magic==PROJECT_MAGIC&&head.magic==0x34504845));
-    if(old)size=magic==BOOK_MAGIC?FIELD_OFFSET(Book,shots)+SHOTS*FOURTH_PROJECT_BYTES:FOURTH_PROJECT_BYTES;
+    int version=(int)(head.magic>>24)-'0';
+    BOOL old=ok&&(magic==BOOK_MAGIC||magic==PROJECT_MAGIC)&&version>=3&&version<=5&&
+        (head.magic&0xffffff)==(magic&0xffffff);
+    U32 stride=version==3?THIRD_PROJECT_BYTES:version==4?FOURTH_PROJECT_BYTES:FIFTH_PROJECT_BYTES;
+    if(old)size=magic==BOOK_MAGIC?FIELD_OFFSET(Book,shots)+SHOTS*stride:stride;
     U8 *raw=old?allocate(size):target;
     ok=ok&&(head.magic==magic||old)&&head.length==size&&
         length.QuadPart>=(LONGLONG)size+(LONGLONG)sizeof head&&
@@ -132,14 +159,12 @@ static BOOL loadData(const WCHAR *path,U32 magic,void *target,U32 size){
             U32 start=FIELD_OFFSET(Book,shots);
             memset(book,0,sizeof *book);
             memcpy(book,raw,start);
-            for(int i=0;i<SHOTS;i++)memcpy(&book->shots[i],raw+start+i*FOURTH_PROJECT_BYTES,FOURTH_PROJECT_BYTES);
-        }else if(ok){
-            memset(target,0,sizeof(Project));memcpy(target,raw,size);
-        }
+            for(int i=0;i<SHOTS&&ok;i++)ok=expandShot(&book->shots[i],raw+start+i*stride,stride);
+        }else if(ok)ok=expandShot(target,raw,stride);
         release(raw);
     }
     if(ok)ok=transferProofs(h,magic,target,FALSE,length.QuadPart-size-(LONGLONG)sizeof head);
-    if(ok&&old){
+    if(ok&&old&&version==4){
         // EHP4 stored a frontal original but no guide record. Restore its
         // projection without changing any saved measurements or colours.
         Book *book=target;
@@ -157,11 +182,7 @@ BOOL loadProject(const WCHAR *path,Project *p){
     BOOL ok=loadData(path,PROJECT_MAGIC,trial,sizeof *trial);
     if(!ok){
         memset(trial,0,sizeof *trial);
-        ok=loadData(path,0x33504845,trial,THIRD_PROJECT_BYTES);
-        if(!ok){
-            memset(trial,0,sizeof *trial);
-            ok=loadData(path,0x32504845,trial,SECOND_PROJECT_BYTES);
-        }
+        ok=loadData(path,0x32504845,trial,SECOND_PROJECT_BYTES);
         if(!ok){
             memset(trial,0,sizeof *trial);
             ok=loadData(path,0x31504845,trial,LEGACY_PROJECT_BYTES);
@@ -181,12 +202,12 @@ static BOOL validBook(const Book *book){
 BOOL loadBook(const WCHAR *path,Book *book){
     Book *candidate=allocate(sizeof *candidate);
     BOOL ok=loadData(path,BOOK_MAGIC,candidate,sizeof *candidate)&&validBook(candidate);
-    for(int version=3;!ok&&version>=1;version--){
+    for(int version=2;!ok&&version>=1;version--){
         // The previous books have the same header with shorter project records.
-        U32 stride=version==3?THIRD_PROJECT_BYTES:version==2?SECOND_PROJECT_BYTES:LEGACY_PROJECT_BYTES;
+        U32 stride=version==2?SECOND_PROJECT_BYTES:LEGACY_PROJECT_BYTES;
         U32 start=FIELD_OFFSET(Book,shots),size=start+SHOTS*stride;
         U8 *old=allocate(size);
-        if(loadData(path,version==3?0x33424845:version==2?0x32424845:0x31424845,old,size)){
+        if(loadData(path,version==2?0x32424845:0x31424845,old,size)){
             memset(candidate,0,sizeof *candidate);
             memcpy(candidate,old,start);
             for(int i=0;i<SHOTS;i++)memcpy(&candidate->shots[i],old+start+i*stride,stride);

@@ -108,16 +108,14 @@ typedef struct {
 typedef struct { int direction,level,rise; } DropCue;
 // Contact goals in millimetres relative to the initial mark. Recording
 // the floor measurements makes arbitrary seeks independent of the editor.
-enum { WALK_STEPS=14, WET_SHOE=128 };
+enum { WALK_STEPS=48, WET_SHOE=128 };
 typedef struct {short x,y,z;signed char heading;U8 surface;} Landing;
 typedef struct {
     Landing goal[WALK_STEPS];
-    // Formerly reserved. A zero byte keeps ordinary EHP5 walks compatible.
-    // High nibble gives quarter seconds of double support, low nibble the
-    // index of the swing which resumes the journey.
-    U8 count,lead,height,build,appearance,initialWet,fps,hold;
+    U8 count,lead,height,build,appearance,initialWet,fps,reserved;
+    U8 pause[WALK_STEPS]; // added double support before each swing, quarter seconds
 } WalkPlan;
-_Static_assert(sizeof(WalkPlan)==120,"walk must fit an EHP5 route");
+_Static_assert(sizeof(WalkPlan)==440,"EHP6 contact record");
 typedef struct {
     int peer,assist,wet;
     Vec offset;
@@ -143,7 +141,7 @@ typedef struct {
     };
     float cushion;
 } Route;
-_Static_assert(sizeof(Route)==128,"EHP route layout changed");
+_Static_assert(sizeof(Route)==448,"EHP6 route layout");
 static inline float cafeY(int table){return -1.8f+3.6f*table;}
 static inline Vec cafeChair(int seat){
     return vec(-2.60f,cafeY(seat/2)+(seat%2?.86f:-.86f),.093f);
@@ -221,11 +219,14 @@ typedef struct {
     FaceSet faces[OBJECTS];
 } Project;
 #define FOURTH_PROJECT_BYTES 450840
-_Static_assert(FIELD_OFFSET(Project,faces)==FOURTH_PROJECT_BYTES,"EHP4 project layout");
+#define FIFTH_PROJECT_BYTES 495384
+#define ROUTE_GROWTH ((448-128)*BEATS)
+_Static_assert(sizeof(Project)==FIFTH_PROJECT_BYTES+ROUTE_GROWTH,"EHP6 project layout");
+_Static_assert(FIELD_OFFSET(Project,faces)==FOURTH_PROJECT_BYTES+ROUTE_GROWTH,"EHP4 suffix layout");
 U64 referenceId(const Project *p,int index,int view);
 BOOL validFaceSet(const Project *p,int index);
 #define THIRD_PROJECT_BYTES 284952
-_Static_assert(FIELD_OFFSET(Project,profiles)==THIRD_PROJECT_BYTES,"EHP3 project layout");
+_Static_assert(FIELD_OFFSET(Project,profiles)==THIRD_PROJECT_BYTES+ROUTE_GROWTH,"EHP3 suffix layout");
 BOOL validShape(const Shape *shape);
 int actingChannel(const Project *p,int index);
 const WCHAR *currentGoal(const Project *p,int index,int frame);

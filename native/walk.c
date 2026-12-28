@@ -3,7 +3,7 @@
 
 // One continuous integration from the first weight shift to the last
 // double support. Only the contact goals and material enter the project.
-enum { WALK_LIMIT=BALANCE_HZ*16, PREPARE=96, FINISH=358, LOOK_TICKS=288 };
+enum { WALK_LIMIT=BALANCE_HZ*48, PREPARE=96, FINISH=358, LOOK_TICKS=288 };
 static const float dt=1.f/BALANCE_HZ;
 static float length(Vec a){return root(dot(a,a));}
 static Vec flat(Vec a){a.z=0;return a;}
@@ -45,7 +45,7 @@ static int schedule(const WalkPlan *p,Step *steps){
         wet[k]=goal.surface&WET_SHOE;
         BOOL slick=wet[0]||wet[1]||(i&&p->goal[i-1].surface&WET_SHOE);
         int shift=slick?83:i==0?48:rise>.012f?42:27;
-        int wait=(p->hold&15)==i?(p->hold>>4)*(BALANCE_HZ/4):0;
+        int wait=p->pause[i]*(BALANCE_HZ/4);
         if(wait)shift=maxI(shift,56)+wait;
         int flight=(int)(BALANCE_HZ*(.247f*root(h)+.135f*run+(slick?.063f:0)+.68f*rise));
         if(steps){
@@ -65,9 +65,10 @@ static int schedule(const WalkPlan *p,Step *steps){
 }
 int walkTicks(const WalkPlan *p){
     if(p->count<2||p->count>WALK_STEPS||p->lead>1||p->initialWet>3||p->appearance>1||
-       (p->hold&&(!(p->hold>>4)||(p->hold&15)>=p->count))||
+       p->reserved||
        (p->fps!=24&&p->fps!=25&&p->fps!=30)||(p->height&&(p->height<150||p->height>205))||
        (p->build&&(p->build<80||p->build>120)))return 0;
+    for(int j=0;j<WALK_STEPS;j++)if(p->pause[j]&&(p->pause[j]>15||j>=p->count))return 0;
     int ticks=schedule(p,NULL);
     return ticks<=WALK_LIMIT?ticks:0;
 }

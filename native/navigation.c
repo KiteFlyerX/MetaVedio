@@ -29,7 +29,7 @@ static Vec quayLocal(const Search *map,Vec p){
     return vec(q.x/map->street->size.x,q.y/map->street->size.y,0);
 }
 static void obstacle(Search *map,Vec p,float angle,float x,float y,float radius){
-    if(dist(map->origin,p)>7+x+y+radius)return;
+    if(dist(map->origin,p)>18+x+y+radius)return;
     map->obstacle[map->count++]=(Obstacle){p,cosine(angle*DEG),sine(angle*DEG),x+radius,y+radius};
 }
 static void district(Search *map,Vec point,float radius,float clearance){
@@ -158,7 +158,7 @@ static BOOL traceRoute(Search *map,const Target *target,Beat *beat,Route *route,
     int n=0;
     for(int i=cur;i!=CENTER;i=map->nodes[i].parent)map->trace[n++]=i;
     Vec prev=start;
-    float left=exact?5.8f:sit?1.86f:2.4f;
+    float left=exact?16.f:sit?1.86f:2.4f;
     for(;;){
         Vec next=goal;
         if(!arrived||!clear(map,prev,goal)){

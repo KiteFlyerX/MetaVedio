@@ -195,9 +195,13 @@ static void lookAhead(Expression *e,const Beat *b,const Route *r,int frame,Pose 
 // short anticipation fits inside the gait planner's committed horizon.
 static void watchCrossing(Expression *e,const Project *p,int i,int frame,Pose pose,
     const WalkPlan *walk,int first,float *eyeRemaining,float *neckRemaining){
-    int start=walkStepStart(walk,walk->hold&15);
+    int step=firstPause(walk);
+    if(step<0)return;
+    for(int j=step+1;j<walk->count;j++)if(walk->pause[j]&&
+        (frame-first)*BALANCE_HZ>=p->fps*(walkStepStart(walk,j)-140))step=j;
+    int start=walkStepStart(walk,step);
     float t=(float)(frame-first)/p->fps-(float)start/BALANCE_HZ;
-    float left=.25f*(walk->hold>>4)-t;
+    float left=.25f*walk->pause[step]-t;
     float eyes=ease((t+.58f)/.20f)*ease((left+.06f)/.29f);
     float neck=ease((t+.45f)/.34f)*ease((left+.24f)/.43f);
     if(eyes+neck<=0)return;
@@ -232,7 +236,7 @@ static void fixation(Expression *e,const Project *p,int i,int frame,Pose pose){
         float past=(float)(frame-b->last)/p->fps;
         if(past>.72f)break;
         BOOL hearing=b->actor!=role;
-        if(!hearing&&b->action==WALK_TO&&p->routes[j].walk.hold&&past<=0)
+        if(!hearing&&b->action==WALK_TO&&past<=0)
             watchCrossing(e,p,i,frame,pose,&p->routes[j].walk,b->first,&eyeRemaining,&neckRemaining);
         if(!hearing&&b->action==HAUL&&frame<=b->last){
             lookAhead(e,b,p->routes+j,frame,pose);break;

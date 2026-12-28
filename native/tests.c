@@ -577,11 +577,12 @@ static int replanTests(void){
         start=ticks();
         CHECK(adaptWalk(&copy,now)&&validProject(&copy));
         int wait=(int)(ticks()-start);
-        int pause=copy.routes->walk.hold>>4;
+        int stop=firstPause(&copy.routes->walk);CHECK(stop>=0);
+        int pause=copy.routes->walk.pause[stop];
         CHECK(pause>0&&copy.drama.beats[0].last>old);
         CHECK(nearPoint(copy.drama.beats[0].to.position,p.drama.beats[0].to.position,.001f));
         CHECK(stagePose(&copy,o,old,NULL).position.x>2);
-        int look=walkStepStart(&copy.routes->walk,copy.routes->walk.hold&15)*p.fps/BALANCE_HZ;
+        int look=walkStepStart(&copy.routes->walk,stop)*p.fps/BALANCE_HZ;
         CHECK(focusYaw(&copy,actor,look,stagePose(&copy,copy.obj+actor,look,NULL))>.12f);
         CHECK(focusYaw(&copy,actor,old,stagePose(&copy,copy.obj+actor,old,NULL))==0);
         CHECK(focusYaw(&copy,actor,now,stagePose(&copy,copy.obj+actor,now,NULL))==0);
@@ -590,15 +591,15 @@ static int replanTests(void){
         WalkPlan waiting=copy.routes->walk;
         int during=look+p.fps/3;
         CHECK(redirectWalk(&copy,actor,during,vec(-.65f,4.2f,0),0)&&validProject(&copy));
-        CHECK(copy.routes->walk.hold==waiting.hold);
+        CHECK(copy.routes->walk.pause[stop]==waiting.pause[stop]);
         CHECK(nearPoint(copy.drama.beats->to.position,vec(-.65f,4.2f,0),.001f));
         for(int j=0;j<=during;j++){
             const WalkFrame *a=walkAt(&waiting,j),*b=walkAt(&copy.routes->walk,j);
             CHECK(digest(a,sizeof *a)==digest(b,sizeof *b));
         }
-        WalkPlan broken=waiting;broken.hold=1;
+        WalkPlan broken=waiting;broken.pause[stop]=16;
         CHECK(!walkTicks(&broken));
-        broken.hold=(U8)(16+broken.count);
+        broken=waiting;broken.pause[broken.count]=1;
         CHECK(!walkTicks(&broken));
         stamp=digest(&copy,sizeof copy);
         CHECK(!redirectWalk(&copy,actor,copy.drama.beats->last-1,vec(0,3,0),0)&&stamp==digest(&copy,sizeof copy));
@@ -609,12 +610,31 @@ static int replanTests(void){
         copy.obj[box].size=vec(.5f,.35f,1.2f);
         CHECK(!validProject(&copy));
         CHECK(adaptWalk(&copy,now)&&validProject(&copy));
-        CHECK(!copy.routes->walk.hold&&nearPoint(copy.drama.beats->to.position,vec(0,3.8f,0),.001f));
+        CHECK(firstPause(&copy.routes->walk)<0&&nearPoint(copy.drama.beats->to.position,vec(0,3.8f,0),.001f));
     }
     return 0;
 }
 static int intentTests(void){
     CHECK(!replanTests());
+    setup(&p,0);insertObject(&p,ACTOR,vec(0,0,0));
+    CHECK(planWalk(&p,0,0,vec(0,15,0),0));
+    CHECK(p.routes->walk.count>=29&&validProject(&p));
+    WalkPlan *longWalk=&p.routes->walk;
+    longWalk->pause[6]=5;longWalk->pause[19]=7;
+    p.drama.beats->last=(walkTicks(longWalk)*p.fps+BALANCE_HZ-1)/BALANCE_HZ;
+    p.frames=maxI(p.frames,p.drama.beats->last+1);
+    CHECK(settledWalk(longWalk));CHECK(validProject(&p));
+    if(argument(L"--test")){
+        CHECK(saveProject(L"Long-walk.ehp",&p)&&loadProject(L"Long-walk.ehp",&copy));
+        CHECK(digest(&p,sizeof p)==digest(&copy,sizeof copy));
+    }
+    logLine(L"Continuous 15 m, pauses at steps 6 and 19, stable endpoint PASS\r\n");
+    const WCHAR *archive=L"..\\AdaptiveWalk\\Walk.ehp";
+    if(argument(L"--test")&&GetFileAttributesW(archive)!=INVALID_FILE_ATTRIBUTES){
+        CHECK(loadProject(archive,&copy)&&copy.routes->walk.pause[3]==7);
+        CHECK(copy.frames==196&&copy.profiles[2].photo&&getPhoto(copy.profiles[2].photo));
+        logLine(L"Legacy EHP5 crossing, 1750 ms hold, portrait and 196 frames PASS\r\n");
+    }
     for(int i=0;i<7;i++)CHECK(!checkIntent(i));
     setup(&p,0);
     CHECK(insertObject(&p,ACTOR,vec(0,0,0))==0);
@@ -2199,8 +2219,9 @@ static BOOL walkReadings(const WalkPlan *route,const WalkPlan *freePlan){
             milli(a->pressure.x),milli(a->pressure.y),(int)f->yaw[0],(int)f->yaw[1]);
         if(freePlan){
             int tick=j*BALANCE_HZ/p.fps;
-            int start=walkStepStart(route,route->hold&15);
-            int end=start+(route->hold>>4)*(BALANCE_HZ/4);
+            int stop=firstPause(route);
+            int start=walkStepStart(route,stop);
+            int end=start+route->pause[stop]*(BALANCE_HZ/4);
             int phase=tick<start?0:tick<end?1:2;
             Vec v0=walkAt(freePlan,j)->body.com;
             Vec peer=sub(stagePose(&p,p.obj+1,j,NULL).position,p.drama.beats->from.position);
@@ -2233,7 +2254,7 @@ static BOOL crossingScene(Vec start,int index,WalkPlan *freePlan){
     int last=p.drama.beats->last;
     if(setKey(o->keys,&o->count,0,o->base,0)<0||
         setKey(o->keys,&o->count,last,to,0)<0)return FALSE;
-    if(validProject(&p)||!adaptWalk(&p,p.fps/2)||!p.routes->walk.hold)return FALSE;
+    if(validProject(&p)||!adaptWalk(&p,p.fps/2)||firstPause(&p.routes->walk)<0)return FALSE;
     // Let the pedestrian leave the shot at the same speed, short of the rail.
     to.position.x+=.70f;
     if(setKey(o->keys,&o->count,last+last/6,to,0)<0)return FALSE;
@@ -2242,7 +2263,7 @@ static BOOL crossingScene(Vec start,int index,WalkPlan *freePlan){
     c->fov=39;c->pitch=-14.2f;c->yaw=70;
     WCHAR msg[120];
     wsprintfW(msg,L"Replan at frame %d, yield %d ms, %d frames of actor interaction\r\n",
-        p.fps/2,(p.routes->walk.hold>>4)*250,p.frames);logLine(msg);
+        p.fps/2,p.routes->walk.pause[firstPause(&p.routes->walk)]*250,p.frames);logLine(msg);
     return TRUE;
 }
 static int walkTake(BOOL crossing){

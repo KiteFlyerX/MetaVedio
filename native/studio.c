@@ -1374,7 +1374,7 @@ static BOOL localHaulTest(HWND w){
     U32 emptyStreet=digest(p,sizeof *p);
     dispatch(WALK,0,0);if(digest(p,sizeof *p)!=emptyStreet)return FALSE;
     dispatch(CHOOSE+1,0,0);paint();
-    if(!clickControl(w,WALK)||!pedestrian->walk||!p->routes->walk.hold||!validProject(p))return FALSE;
+    if(!clickControl(w,WALK)||!pedestrian->walk||firstPause(&p->routes->walk)<0||!validProject(p))return FALSE;
     U32 yielding=digest(p,sizeof *p);
     dispatch(UNDO,0,0);if(digest(p,sizeof *p)!=emptyStreet)return FALSE;
     dispatch(REDO,0,0);if(digest(p,sizeof *p)!=yielding)return FALSE;
