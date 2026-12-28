@@ -2973,19 +2973,22 @@ static BOOL stumbleReadings(int index){
 }
 // Inspect the same performance from three angles. Only the camera on the
 // scratch project changes. No blink, jaw, focus or lighting overrides.
-static int identityViews(int index){
+static int identityViews(int index,BOOL preview){
     enum { SIDE=448 };
-    static const int delay[]={12,25,41},angle[]={0,41,-68};
+    static const int angle[]={0,41,-68};
     copy=p;
     Camera *c=copy.cam;
     c->count=0;c->mode=FREE;c->fov=30;c->pitch=-1.5f;
-    for(int k=0;k<COUNT(delay);k++){
-        int frame=p.drama.beats[1].last+delay[k];
+    int standing=p.drama.beats[1].last;
+    CHECK(p.fps==24&&p.frames==standing+49);
+    for(int frame=standing+1;frame<p.frames;frame++){
+        int delay=frame-standing;
+        if(preview&&delay!=12&&delay!=25&&delay!=41)continue;
         static Object actor;
         Pose mark=stagePose(&p,p.obj+index,frame,&actor);
         Rig r={.cs=1,.shape=&p.profiles[index].shape};
         authoredCues(&r,&p,index,&actor,mark,frame);
-        CHECK(frame<p.frames&&r.drop&&r.drop->sample);
+        CHECK(r.drop&&r.drop->sample);
         const DropSample *f=r.drop->sample;
         Vec center=add(mark.position,turn(f->pos[D_HEAD],mark.angle));
         float yaw=mark.angle+stageHeading(vec(0,0,0),f->head.front,0);
@@ -3000,7 +3003,7 @@ static int identityViews(int index){
             CHECK(saveStill(path,SIDE,SIDE));
         }
     }
-    logLine(L"Stumble 3 x 3 portrait views PASS\r\n");
+    logLine(preview?L"Stumble 3 x 3 portrait views PASS\r\n":L"Stumble 48 x 3 portrait views PASS\r\n");
     return 0;
 }
 static int stumbleFilm(BOOL preview){
@@ -3037,7 +3040,7 @@ static int stumbleFilm(BOOL preview){
         hash[j]=digest(s.pixels,W*H*4);
         if(!appendMovie(&movie,s.pixels)){pauseMovie(&movie);return 1;}
     }
-    if(preview)return identityViews(index);
+    if(preview)return identityViews(index,TRUE);
     CHECK(finishMovie(&movie)&&checkMovie(L"Stumble.avi",W,H,p.fps,p.frames));
     clearTextureCache();
     CHECK(loadProject(L"Stumble.ehp",&copy));
@@ -3051,7 +3054,7 @@ static int stumbleFilm(BOOL preview){
         CHECK(hash[j]==digest(s.pixels,W*H*4));
     }
     logLine(L"Stumble framing, second camera and 18 reverse seeks after reload PASS\r\n");
-    return identityViews(index);
+    return identityViews(index,FALSE);
 }
 static int walkTake(BOOL crossing,BOOL continuous,BOOL autonomy){
     enum { W=960,H=540 };

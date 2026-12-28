@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>海港步道 · 演员近景与衣物对照</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--mint:#91dfc9;--dim:#a7b5b8;--stroke:#364041;--black:#101618;--text:#f4f4f1}
+body{margin:0;background:var(--black);color:var(--text);font:15px/1.55 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:1250px;padding:0 36px 36px;margin:auto}
+a{color:var(--mint);text-decoration:none}
+header,.row,.controls,nav,footer,.legend{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,footer,.row{justify-content:space-between}
+header{height:70px;border-bottom:1px solid var(--stroke)}
+.brand{display:flex;align-items:center;gap:10px;font-weight:600;letter-spacing:.1em}
+.brand svg{width:27px;height:27px;color:var(--mint)}
+small,footer,.note{color:var(--dim);font-size:13px;font-weight:400}
+.brand small{border-left:1px solid var(--stroke);margin-left:4px;padding-left:14px;letter-spacing:.03em}
+.num,output{font:14px/1.5 Consolas,monospace;font-variant-numeric:tabular-nums}
+h1,h2{margin:0;letter-spacing:.025em;font-size:25px;font-weight:600}
+h1 .num,h2 .num{font-size:16px;color:var(--mint);padding-right:12px}
+p{margin:5px 0 0}
+section{padding:28px 0 32px}
+section+section{border-top:1px solid var(--stroke)}
+nav{gap:4px}
+button,.watch{font:inherit;font-size:14px;font-weight:500;color:#d5ddde;border:1px solid var(--stroke);border-radius:7px;background:#192123;padding:8px 15px;cursor:pointer}
+button:hover,.watch:hover{border-color:var(--mint);color:var(--mint)}
+button[aria-pressed=true],.watch{background:var(--mint);color:#092822;border-color:var(--mint)}
+.watch:hover{background:#b4ecdc;color:var(--black)}
+button:focus-visible,.watch:focus-visible{outline:3px solid #ffbf76;outline-offset:2px}
+#prior{background:transparent;border-style:dashed}
+#prior[aria-pressed=true]{background:#eac293;color:#2e1e15;border-color:#eac293}
+.gallery{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:21px}
+figure{margin:0;position:relative;overflow:hidden;background:#202828;border-radius:8px}
+img{display:block;width:100%;user-select:none}
+.gallery img{aspect-ratio:1}
+figcaption,.label{position:absolute;background:#0f191cda;font-size:13px;left:12px;bottom:12px;padding:4px 10px;border-radius:5px;pointer-events:none}
+figcaption b{font-family:Consolas,monospace;margin-right:9px;color:var(--mint);font-weight:500}
+.legend{margin-top:16px;gap:20px}
+#frame{font-size:17px;font-weight:600;color:var(--mint)}
+.indicator{display:flex;align-items:center;gap:9px;font-size:13px}
+.indicator i{display:block;width:72px;height:5px;border-radius:1px;background:#3c4748;overflow:hidden}
+.indicator b{display:block;height:100%;background:var(--mint)}
+output{width:42px;color:#dce9e7}
+.legend .note{margin-left:auto}
+.transport{display:flex;align-items:center;gap:12px;margin-top:18px}
+.transport input{min-width:40px;flex:1;cursor:pointer;accent-color:var(--mint)}
+.transport button{font-size:13px;min-width:62px;padding:7px 10px}
+#play{min-width:102px;color:var(--mint);border-color:#56897d}
+#prior:disabled{color:var(--dim);cursor:default;border-color:var(--stroke)}
+#compare{margin:21px auto 0;aspect-ratio:16/9;--split:50%}
+#old,#handle,#slider{position:absolute;inset:0}
+#old{clip-path:inset(0 calc(100% - var(--split)) 0 0)}
+#handle{left:var(--split);width:2px;background:#faf5e8;box-shadow:0 0 4px #0006;transform:translateX(-1px)}
+#handle::before{position:absolute;top:50%;transform:translate(-50%,-50%);content:'‹  ›';font:600 22px/36px Arial;width:36px;border-radius:50%;text-align:center;background:#faf5e8;color:#152627;box-shadow:0 1px 5px #0004}
+#slider{width:100%;height:100%;border:0;margin:0;cursor:ew-resize;opacity:0}
+#compare:focus-within{outline:3px solid var(--mint);outline-offset:4px}
+.label{top:14px;bottom:auto;left:14px}
+.label.right{left:auto;right:14px;color:var(--mint)}
+footer{padding-top:20px;border-top:1px solid var(--stroke)}
+[hidden]{display:none!important}
+@media(max-width:900px){.legend .note{width:100%;margin:0}.gallery{gap:6px}.controls{gap:6px}main{padding:0 18px 26px}}
+@media(max-width:650px){
+ main{padding:0 14px 26px}header{height:60px}.brand small{display:none}
+ h1,h2{font-size:21px}section{padding:19px 0}button,.watch{font-size:13px;padding:7px 10px}
+ .legend{gap:6px 12px}.indicator{gap:6px}.indicator i{width:38px}.legend .note{font-size:12px}
+ .gallery{grid-template-columns:1fr 1fr;margin-top:14px}.gallery figure:first-child{grid-column:1/-1}
+ figcaption,.label{font-size:11px;left:6px;bottom:6px;padding:3px 6px}.label{top:6px;bottom:auto}.label.right{right:6px}
+}
+</style>
+<main id="start">
+<header>
+ <div class="brand"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M3 11V4h8m10 0h8v7m0 10v7h-8m-10 0H3v-7"/><circle cx="16" cy="16" r="7"/></svg>电子好莱坞<small>海港步道 · 演员试镜</small></div>
+ <a class="watch" href="Stumble.html" id="watch" hidden>▶　播放完整样片</a>
+</header>
+<section>
+ <div class="row">
+  <div><h1><span class="num">01</span>定妆人物近景</h1>
+   <p class="note">同一帧切换三个机位，观察眼睑、唇线和下颌。</p></div>
+  <div class="controls"><nav id="shots" aria-label="表演时刻"></nav><button id="prior" hidden>看调整前</button></div>
+ </div>
+ <div class="gallery">
+  <figure><img alt="正面近景"><figcaption><b>00°</b>正面</figcaption></figure>
+  <figure><img alt="斜侧面近景"><figcaption><b>41°</b>斜侧面</figcaption></figure>
+  <figure><img alt="另一侧的侧面近景"><figcaption><b>68°</b>另一侧</figcaption></figure>
+ </div>
+ <div class="legend" aria-live="polite"><span id="frame" class="num"></span><span class="note">读数为本帧动画控制量</span></div>
+ <div class="transport" id="transport" hidden>
+  <button id="play">▶ 同步播放</button><input id="seek" type="range" min="0" max="47" value="11" aria-label="三机位帧号">
+  <button id="slow" aria-pressed="false" aria-label="半速播放">0.5×</button>
+ </div>
+</section>
+<section>
+ <div class="row">
+  <div><h2><span class="num">02</span>体表与衣物</h2>
+   <p class="note" id="help">左右拖动分界线，对照同一帧的肩颈、衣领和袖口。</p></div>
+  <nav id="poses" aria-label="动作关键帧"></nav>
+ </div>
+ <figure id="compare">
+  <img id="now" alt="当前身体表面与服装">
+  <div id="wipe" hidden><img id="old" alt="调整前的体表与服装">
+   <div id="handle"></div>
+   <span class="label">调整前</span><span class="label right">本版</span>
+   <input id="slider" type="range" min="0" max="100" value="50" aria-label="调整前画面占比">
+  </div>
+ </figure>
+</section>
+<footer><span id="caption">近景保留原动作、光照和表情，仅改变摄影机位置。</span><a href="#start" id="top">回到顶部 ↑</a></footer>
+</main>
+<script>
+"use strict";
+const take=@@TAKE@@;
+const get=id=>document.getElementById(id);
+const image=data=>"data:image/jpeg;base64,"+data;
+get("watch").hidden=!take.movie;
+const buttons=(target,rows,label,view)=>{
+ const group=get(target);
+ function select(i){
+  [...group.children].forEach((b,n)=>b.setAttribute("aria-pressed",n===i));
+  view(rows[i]);
+ }
+ rows.forEach((row,i)=>{
+  const button=document.createElement("button");
+  button.textContent=label(row,i);
+  button.addEventListener("click",()=>select(i));
+  group.append(button);
+ });
+ select(0);
+};
+const indicators=["下颌开度","眼睑闭合","胸廓扩张"].map(label=>{
+ const item=document.createElement("span");
+ item.className="indicator";
+ item.innerHTML=label+"<i><b></b></i><output></output>";
+ document.querySelector(".legend").insertBefore(item,document.querySelector(".legend .note"));
+ return value=>{
+  item.querySelector("b").style.width=value/10+"%";
+  item.querySelector("output").textContent=Math.round(value/10)+"%";
+ };
+});
+const photos=document.querySelectorAll(".gallery img");
+const shots=take.shots,full=shots.length===48,keys=full?[11,24,40]:[0,1,2];
+const seek=get("seek"),play=get("play"),slow=get("slow"),previous=get("prior");
+get("transport").hidden=!full;
+previous.hidden=!shots.some(shot=>shot.prior.length);
+let index=keys[0],prior=false,task=0,last=0,delay=1000/24,firstPlay=true;
+function display(i){
+ index=i;
+ const shot=shots[i];
+ const show=prior&&shot.prior.length>0;
+ if(!task)play.textContent=index===shots.length-1?"↺ 重新播放":"▶ 同步播放";
+ previous.disabled=!shot.prior.length||!!task;
+ previous.textContent=show?"返回本版":"看调整前";
+ previous.title=previous.disabled?"先选上方三个时刻之一":"对比相同机位的近景";
+ previous.setAttribute("aria-pressed",show);
+ get("frame").textContent="F"+shot.frame+(show?" · 调整前":"");
+ [...get("shots").children].forEach((b,n)=>b.setAttribute("aria-pressed",keys[n]===i));
+ photos.forEach((p,k)=>p.src=image((show?shot.prior:shot.images)[k]));
+ [shot.jaw,shot.lids,shot.breath].forEach((value,k)=>indicators[k](value));
+ seek.value=i;
+ seek.setAttribute("aria-valuetext","第 "+shot.frame+" 帧");
+}
+function pauseViews(){
+ cancelAnimationFrame(task);
+ task=0;play.textContent=index===shots.length-1?"↺ 重新播放":"▶ 同步播放";
+ previous.disabled=!shots[index].prior.length;
+ get("frame").parentElement.setAttribute("aria-live","polite");
+}
+function tick(now){
+ if(now-last>=delay){
+  last+=delay;
+  if(now-last>delay)last=now;
+  display(index+1);
+  if(index===shots.length-1){pauseViews();return}
+ }
+ task=requestAnimationFrame(tick);
+}
+play.onclick=()=>{
+ if(task){pauseViews();return}
+ get("frame").parentElement.setAttribute("aria-live","off");
+ last=performance.now();task=requestAnimationFrame(tick);
+ prior=false;display(firstPlay||index===shots.length-1?0:index);
+ firstPlay=false;
+ play.textContent="Ⅱ 暂停";
+};
+document.addEventListener("visibilitychange",()=>{if(document.hidden)pauseViews()});
+slow.onclick=()=>{
+ const half=slow.getAttribute("aria-pressed")!=="true";
+ slow.setAttribute("aria-pressed",half);delay=1000/(half?12:24);
+};
+seek.oninput=()=>{pauseViews();prior=false;firstPlay=false;display(Number(seek.value))};
+previous.onclick=()=>{prior=!prior;display(index)};
+buttons("shots",keys,(k,i)=>["张口换气",shots[k].lids>830?"闭眼":"换气中","缓和"][i],k=>{pauseViews();display(k)});
+get("shots").addEventListener("click",()=>{firstPlay=false});
+buttons("poses",take.poses,(row,i)=>["肩颈","失衡","扶墙","落地","撑起"][i]+"  "+row.frame,row=>{
+ get("now").src=image(row.image);
+ get("wipe").hidden=!row.prior;
+ get("help").hidden=!row.prior;
+ if(row.prior)get("old").src=image(row.prior);
+});
+get("slider").oninput=event=>get("compare").style.setProperty("--split",event.target.value+"%");
+get("slider").oninput({target:get("slider")});
+if(take.poses[0].prior||take.shots[0].prior.length)
+ get("caption").textContent="对照画面使用相同的工程和逐帧动作数据。角度为相对头部朝向的水平机位偏角。";
+</script>
+</html>
