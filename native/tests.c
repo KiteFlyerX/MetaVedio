@@ -1002,6 +1002,13 @@ static int transitionTests(void){
             CHECK(dot(e->headUp,f->head.up)>.9999f&&dot(e->headRight,f->head.right)>.995f);
             CHECK(digest(&e->field,sizeof e->field)==digest(&f->field,sizeof f->field));
             CHECK(f->skinLag>.00001f&&f->skinLag<=.00901f);
+            for(int k=0;k<2;k++){
+                const ClothLag *g=e->garment.side[k];
+                CHECK(nearPoint(f->cloth[D_ELBOW+k].drift,g[0].drift,.000001f));
+                CHECK(nearPoint(f->cloth[D_KNEE+k].rate,g[1].rate,.000001f));
+                CHECK(nearPoint(f->cloth[D_SHOULDER+k].drift,g[2].drift,.000001f));
+                CHECK(dot(g[2].drift,g[2].drift)>.00000001f);
+            }
             onFoot=clamp(f->skinLag,onFoot,.0091f);
             // Same segment mass distribution as initBody. Integrate the
             // sampled velocities independently, about the new centroid.

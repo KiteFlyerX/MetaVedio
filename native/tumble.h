@@ -40,6 +40,7 @@ typedef struct {
     int contacts,blocks,strategy,phase;
     Pose stand;
 } DropSample;
+void fitDrape(DropSample *sample,const GarmentInertia *garment);
 
 typedef struct { Vec centre,half;float c,s; } SolidBox;
 typedef struct {
@@ -48,6 +49,7 @@ typedef struct {
     float mass,load[2],alert,fatigue[2];
     FibreField field;
     TissueInertia lag;
+    GarmentInertia garment;
 } DropEntry;
 typedef struct {
     float height,width,friction;

@@ -1,5 +1,22 @@
 #include "dynamics.h"
 
+// Attachment acceleration and gravity cancel in free flight. Increasing
+// contact damps motion, leaving a finite allowance for tangential slip.
+void advanceDrape(Vec *drift,Vec *rate,Vec impulse,float force,float dt){
+    float pressure=force/(force+140);
+    float spring=690+pressure*1200,damping=32+pressure*56;
+    impulse.z-=9.81f*dt;
+    Vec free=sub(add(*rate,mul(impulse,.39f)),mul(*drift,dt*spring));
+    *rate=mul(free,1/(1+dt*damping+dt*dt*spring));
+    *drift=add(*drift,mul(*rate,dt));
+    float size=root(dot(*drift,*drift));
+    if(size>.012f){
+        *drift=mul(*drift,.012f/size);
+        Vec n=unit(*drift);
+        *rate=sub(*rate,mul(n,clamp(dot(*rate,n),0,100)));
+    }
+}
+
 // Backward Euler keeps a sudden change of attachment velocity bounded
 // even at impact. Increasing normal load stiffens the local tissue.
 static void oscillate(Vec *p,Vec *v,Vec target,Vec impulse,float k,float damping,float dt,float radius){

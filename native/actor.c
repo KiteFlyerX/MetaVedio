@@ -1154,6 +1154,7 @@ static void walkingShell(Rig *r,Rig *stance,const BodyMotion *motion,const Anato
     map.sample=f;map.scene.width=w;map.scene.height=h;map.scene.cue.routed=1;
     const WalkFrame *walk=walkAt(&r->route->walk,frame-r->action->first);
     f->field=walk->body.field;f->guard=walk->startle;
+    fitDrape(f,&walk->garment);
     Vec *p=f->pos;
     for(int k=0;k<2;k++){
         float side=k?1.f:-1.f;

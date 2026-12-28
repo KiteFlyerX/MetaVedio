@@ -425,25 +425,20 @@ static void compress(Cushion *q,const Node *n,DropSample *f){
     Vec shear=sub(n->v,mul(q->normal,dot(q->normal,n->v)));
     q->drag=mixV(q->drag,mul(shear,-.35f*q->skin/(.28f+length(shear))),DT/(.036f+DT));
 }
-// Coarse inertia lives on the fixed simulation clock. Cloth feels the
-// acceleration of the attachment, including an impact between two frames.
-static void drapeStep(Drape *d,Vec velocity,const Cushion *pad){
-    float pressure=pad->force/(pad->force+140);
-    float spring=690+pressure*1200,damping=32+pressure*56;
-    Vec impulse=sub(d->velocity,velocity);
-    d->velocity=velocity;
-    // Implicit spring with a finite slack length. Gravity cancels the
-    // motion of the attachment during a ballistic interval.
-    impulse.z-=9.81f*DT;
-    Vec free=sub(add(d->rate,mul(impulse,.39f)),mul(d->drift,DT*spring));
-    d->rate=mul(free,1/(1+DT*damping+DT*DT*spring));
-    d->drift=add(d->drift,mul(d->rate,DT));
-    float size=length(d->drift);
-    if(size>.012f){
-        d->drift=mul(d->drift,.012f/size);
-        Vec n=unit(d->drift);
-        d->rate=sub(d->rate,mul(n,clamp(dot(d->rate,n),0,100)));
+// Transfer panel displacement and rate independently of the velocity
+// of the supporting limb. The inertial state must survive a camera seek.
+void fitDrape(DropSample *sample,const GarmentInertia *garment){
+    static const int panel[]={2,2,2,2,2,2,2,0,0,0,0,0,0,1,1,1,1,1,1};
+    _Static_assert(COUNT(panel)==D_COUNT,"cloth attachment table");
+    for(int i=0;i<D_COUNT;i++){
+        int k=i<D_CHEST?i&1:i>=D_ELBOW?(i-D_ELBOW)&1:0;
+        const ClothLag *g=garment->side[k]+panel[i];
+        sample->cloth[i].drift=g->drift;sample->cloth[i].rate=g->rate;
     }
+}
+static void drapeStep(Drape *d,Vec velocity,const Cushion *pad){
+    advanceDrape(&d->drift,&d->rate,sub(d->velocity,velocity),pad->force,DT);
+    d->velocity=velocity;
 }
 static void finish(Body *b,const DropScene *s,DropSample *f,int tick){
     Node *n=b->node;
@@ -774,6 +769,7 @@ static void enterFall(Body *b,const DropScene *s,DropSample *f){
         f->cloth[i].velocity=p[i].v;
     }
     finish(b,s,f,0);
+    if(s->cue.routed)fitDrape(f,&e->garment);
     b->lag=e->lag;
     f->field=e->field;
     f->skinLag=0;

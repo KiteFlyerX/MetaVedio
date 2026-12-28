@@ -524,8 +524,9 @@ static Vec disturbance(const WalkPlan *p,const WalkFrame *frames,int t){
 // should not drag the skin backwards. Keep the inertial contribution
 // separate from motor feedback and the next tick's active muscle field.
 static void gaitTissue(WalkFrame *f,int t){
-    if(!t){memset(&f->lag,0,sizeof f->lag);return;}
+    if(!t){memset(&f->lag,0,sizeof f->lag);memset(&f->garment,0,sizeof f->garment);return;}
     f->lag=f[-1].lag;
+    f->garment=f[-1].garment;
     const BalanceFrame *a=&f->body,*prev=&f[-1].body;
     float yaw=-f->root.angle;
     Vec delta=turn(sub(a->velocity,prev->velocity),yaw);
@@ -545,6 +546,13 @@ static void gaitTissue(WalkFrame *f,int t){
         moveTissue(q+1,mixV(delta,foot,.42f),f->pool[k].support,.12f*f->bearing[k],dt);
         moveTissue(q+2,add(delta,trunk),a->response,0,dt);
         offsetLayers(f->body.field.side[k],q,1);
+        Vec change[]={add(delta,arm),mixV(delta,foot,.42f),add(delta,trunk)};
+        float turnBy=f[-1].root.angle-f->root.angle;
+        for(int j=0;j<3;j++){
+            ClothLag *g=f->garment.side[k]+j;
+            g->drift=turn(g->drift,turnBy);g->rate=turn(g->rate,turnBy);
+            advanceDrape(&g->drift,&g->rate,mul(change[j],-1),j==1?.08f*a->load[k]:0,dt);
+        }
     }
 }
 static void simulate(Playback *out,const WalkPlan *p,int count){

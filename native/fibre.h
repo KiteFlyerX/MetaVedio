@@ -10,6 +10,9 @@ typedef struct {FibreLayer muscle,fascia,fat,skin;} FibreBand;
 // Each side has an upper limb, lower limb and trunk attachment.
 typedef struct {Vec deep,velocity,skin,rate;} TissueLag;
 typedef struct {TissueLag side[2][3];} TissueInertia;
+typedef struct {Vec drift,rate;} ClothLag;
+typedef struct {ClothLag side[2][3];} GarmentInertia;
+void advanceDrape(Vec *drift,Vec *rate,Vec impulse,float force,float dt);
 void moveTissue(TissueLag *q,Vec deltaV,float tension,float contact,float dt);
 void offsetLayers(FibreBand *bands,const TissueLag *lag,float weight);
 // A shared tensile path can act on more than one joint. Flexion at
