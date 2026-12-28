@@ -93,7 +93,7 @@ typedef struct {
     Vec middle,along;
     float radius,span,rise;
 } Footprint;
-static Footprint soles[OBJECTS*4];
+static Footprint soles[OBJECTS*16];
 static int soleCount;
 void supportShadow(Vec position,Vec along,float radius,float span){
     if(soleCount==COUNT(soles))return;

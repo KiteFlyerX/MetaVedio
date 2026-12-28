@@ -641,7 +641,7 @@ static void edit(int id){
                 tell(L"角色与排演已更新。按空格回放，Ctrl+S 保存工程。");
             }
             break;
-        case APPEARANCE:if(o&&o->type==ACTOR)o->appearance=!o->appearance;break;
+        case APPEARANCE:if(o&&(o->type==ACTOR||o->type==BOX))o->appearance=!o->appearance;break;
         case WALK:if(o)o->walk=!o->walk;break;
         case MODE:c->mode=(c->mode+1)%4;break;
         case BIND:if(o){c->target=o->id;if(!c->mode)c->mode=LOOK;}else tell(L"请先选中目标。");break;

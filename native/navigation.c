@@ -308,6 +308,7 @@ BOOL walkHarbour(const Object *street,const Beat *b,const WalkPlan *plan){
     Vec prev=map->origin;
     const WalkFrame *sample=walkSamples(plan);
     int count=walkTicks(plan);
+    if(plan->interrupted)count=((b->last+1-b->first)*BALANCE_HZ+plan->fps/2)/plan->fps;
     BOOL ok=TRUE;
     for(int t=0;t<=count;t++){
         Vec v=add(map->origin,turn(sample[t].root.position,b->from.angle));

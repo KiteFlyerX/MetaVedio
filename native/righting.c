@@ -128,7 +128,11 @@ static void arms(Righting *r,const DropScene *s,int k,float t,float up){
 // A feedback clock waits for purchase at the hands and feet. The goals
 // drive damped motors. The solver is free to miss them under constraints.
 BOOL directRise(Righting *r,const DropScene *s,DropSample *f,int elapsed){
-    if(elapsed==1)choose(r,s,f);
+    // A rolling shoulder can still be moving at the nominal start.
+    // Re-check support before committing to a path from a moving fall.
+    // Leave time to finish under the existing foot-force and speed limits.
+    if(elapsed==1||(s->entry.mass&&r->mode==RISE_WAIT&&elapsed<=DROP_HZ/3&&
+        elapsed%(DROP_HZ/20)==0&&f->contacts>=2&&f->speed<.45f))choose(r,s,f);
     f->strategy=r->mode;
     if(r->mode==RISE_WAIT)return FALSE;
     int back=r->mode==RISE_SEATED,wall=r->mode==RISE_BRACED;

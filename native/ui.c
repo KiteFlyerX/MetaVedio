@@ -219,6 +219,8 @@ static void properties(int bottom){
             else lstrcpyW(info,o->count?L"移动道具 · 不可入座":L"空位 · 可供演员入座");
             label(x,y+237,209,28,info,GREEN,app.regular,0);
         }
+        if(o->type==BOX&&o->size.z>.4f&&o->size.y>.5f)
+            button(x+110,y+206,100,27,o->appearance?L"切换为素面":L"切换为石墙",APPEARANCE,o->appearance);
         if(o->type==GROUND){
             if(!o->count)button(x+110,y+206,100,27,o->appearance?L"湿滑 · 擦干":L"干燥 · 打湿",HANDLE_WET,o->appearance);
             label(x,y+237,210,28,o->count?L"仅静态地面参与合抬摩擦计算":

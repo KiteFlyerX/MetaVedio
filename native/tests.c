@@ -882,7 +882,7 @@ static int wallTests(void){
     CHECK(planWalk(&p,0,0,vec(0,5,0),0));
     for(int d=0;d<2;d++)for(int n=0;n<4;n++){
         copy=p;
-        static const float distance[]={.59f,.89f,.95f,3.5f};
+        static const float distance[]={.59f,.95f,1.02f,3.5f};
         copy.obj[wall].base.position.x=distance[n]*(d?-1:1);
         U32 before=digest(&copy,sizeof copy);
         BOOL ok=pushWalkingActor(&copy,0,36,d?DROP_LEFT:DROP_RIGHT,6,TRUE);
@@ -908,7 +908,16 @@ static int wallTests(void){
                 CHECK(gap>.01f&&gap<.026f);
             }
         }
-        if(n==3){CHECK(!hit&&!lead&&!impulse);continue;}
+        if(n==3){
+            CHECK(!hit&&!lead&&!impulse);
+            int t=DROP_HZ*DROP_SECONDS;
+            const DropSample *land=dropAt(&map.scene,t);
+            if(land->speed>1.1f){
+                CHECK(dropAt(&map.scene,t+1)->strategy==RISE_WAIT);
+                CHECK(dropAt(&map.scene,t+DROP_HZ/2)->phase==RISE_REACH);
+            }
+            continue;
+        }
         WCHAR line[180];
         wsprintfW(line,L"Wall test %d x%d fall %d up %d lead %d hit %d for %d peak %d Ns x1000 %d head %d end %d,%d\r\n",
             d,n,b->first,copy.routes[1].drop.rise,lead,hit,contact,(int)pressure,(int)(1000*impulse),(int)(minHead*1000),
@@ -2789,6 +2798,94 @@ static BOOL crossingScene(Vec start,int index,WalkPlan *freePlan){
         p.fps/2,p.routes->walk.pause[firstPause(&p.routes->walk)]*250,p.frames);logLine(msg);
     return TRUE;
 }
+static BOOL takeStill(int frame,int width,int height){
+    WCHAR name[52];
+    wsprintfW(name,L"Pose-%03d.jpg",frame);
+    U8 *image=allocate(width*height*4);
+    int n=jpegEncode(s.pixels,width,height,image,width*height*4);
+    HANDLE file=CreateFileW(name,GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
+    BOOL ok=file!=INVALID_HANDLE_VALUE&&n>0&&writeAll(file,image,(U32)n);
+    if(file!=INVALID_HANDLE_VALUE)CloseHandle(file);
+    release(image);return ok;
+}
+static int stumbleScene(int *subject){
+    setup(&p,0);
+    p.frames=p.cut=p.night=p.fog=1;p.lightAngle=16;
+    Vec start=vec(-.32f,-2.4f,0);
+    CHECK(insertObject(&p,STREET,vec(0,0,0))==0);
+    int wall=insertObject(&p,BOX,add(start,vec(.89f,1.65f,0)));
+    p.obj[wall].size=vec(.14f,3.8f,1.52f);
+    p.obj[wall].color=0xb3ab98;p.obj[wall].appearance=1;
+    int index=insertObject(&p,ACTOR,start);
+    *subject=index;
+    p.obj[index].appearance=0;
+    if(GetFileAttributesW(L"..\\Zhou-acting.ehp")!=INVALID_FILE_ATTRIBUTES){
+        CHECK(loadProject(L"..\\Zhou-acting.ehp",&copy)&&copy.count==1&&copy.obj->type==ACTOR);
+        copyLook(&p,index,&copy,0);p.drama.roles[index]=copy.drama.roles[0];
+    }
+    lstrcpyW(p.drama.direction,L"沿堤岸往前走。感到侧推时尝试站稳，够得到就扶住身边的矮墙，落地后缓一口气再起身。");
+    p.profiles[index].physique=(Physique){72,104,98,91};
+    CHECK(planWalk(&p,index,0,add(start,vec(0,5,0)),0));
+    BOOL braced=FALSE;
+    for(int n=0;n<10&&!braced;n++){
+        copy=p;
+        copy.obj[wall].base.position.x=start.x+.92f+.025f*n;
+        BOOL ok=pushWalkingActor(&copy,index,36,DROP_RIGHT,6,TRUE);
+        if(!ok||copy.drama.count!=2||!copy.routes[1].drop.rise)continue;
+        static DropScene panel;
+        prepareDrop(&panel,&copy,index,copy.drama.beats+1);
+        const DropSample *last=dropAt(&panel,3*DROP_HZ);
+        float palm=0;
+        for(int t=1;t<3*DROP_HZ;t++)palm+=last[-t].palmWall[1]/DROP_HZ;
+        if(palm>2&&last->pos[D_HEAD].z<.45f){
+            p=copy;braced=TRUE;
+            WCHAR detail[88];
+            wsprintfW(detail,L"Stumble wall %d mm, palm impulse %d mNs\r\n",milli(p.obj[wall].base.position.x-start.x-.07f),milli(palm));logLine(detail);
+        }
+    }
+    CHECK(braced);
+    const Beat *b=p.drama.beats+1;
+    p.frames=b->last+1+2*p.fps;p.cut=p.fog=p.night=p.frames;
+    Vec rest=sub(b->to.position,start);
+    WCHAR line[210];
+    wsprintfW(line,L"Transition %d frames, fall %d stand %d @ (%d, %d), yaw %d, height %d build %d portrait %d\r\n",
+        p.frames,b->first,b->last,milli(rest.x),milli(rest.y),(int)b->to.angle,p.profiles[index].shape.height,
+        p.profiles[index].shape.build,p.profiles[index].photo!=0);logLine(line);
+    Camera *c=p.cam;
+    c->fov=41;c->pitch=-10;c->yaw=-150;
+    for(int j=0;j<p.frames;j+=12){
+        float y=j<b->first?walkAt(&p.routes->walk,j)->root.position.y:
+            b->from.position.y-start.y+clamp((j-b->first)/24.f,0,1)*.46f;
+        float up=clamp((j-b->first-105)/56.f,0,1);
+        y+=up*(rest.y-y);
+        float lower=clamp((j-b->first)/23.f,0,1)*(1-clamp((j-b->first-92)/50.f,0,1));
+        float closer=clamp((j-b->last+5)/48.f,0,1);
+        closer=closer*closer*(3-2*closer);
+        Vec eye=add(start,vec(-1.55f,y+2.75f,1.47f));
+        float yaw=c->yaw-19*closer,pitch=c->pitch-9.8f*lower+6.5f*closer;
+        Vec end=add(b->to.position,vec(-.17f,.935f,1.57f*walkHeight(&p.routes->walk)));
+        eye=mixV(eye,end,closer);
+        CHECK(setKey(c->keys,&c->count,j,(Pose){eye,yaw,pitch},0)>=0);
+    }
+    c->eye=c->keys[0].pose.position;
+    Camera *other=c+1;
+    other->eye=add(start,vec(-1.1f,1.25f,5.35f));
+    other->pitch=-76;other->fov=43;other->yaw=-90;
+    CHECK(validProject(&p));return 0;
+}
+static int stumbleFilm(BOOL preview){
+    int index;
+    CHECK(!stumbleScene(&index));
+    enum {W=960,H=540};
+    CHECK(saveProject(L"Stumble.ehp",&p));
+    for(int j=0;j<p.frames;j++){
+        if(preview&&j!=0&&j!=35&&j!=40&&j!=41&&j!=44&&j!=49&&j!=60&&j!=72&&j!=85&&j!=100&&
+            j!=116&&j!=135&&j!=155&&j!=170&&j!=188&&j!=208&&j!=226&&j!=250)continue;
+        render(&s,&p,j,0,W,H);
+        CHECK(takeStill(j,W,H));
+    }
+    return 0;
+}
 static int walkTake(BOOL crossing,BOOL continuous,BOOL autonomy){
     enum { W=960,H=540 };
     setup(&p,0);
@@ -3199,6 +3296,7 @@ int tests(void){
     CHECK(GlobalMemoryStatusEx(&memory));
     wsprintfW(msg,L"Host physical %u MiB, available %u MiB\r\n",
         (U32)(memory.ullTotalPhys>>20),(U32)(memory.ullAvailPhys>>20));logLine(msg);
+    if(argument(L"--stumble-preview")){initSurface(&s);return stumbleFilm(TRUE);}
     if(argument(L"--walk")||argument(L"--crossing")||argument(L"--continuous")||argument(L"--autonomy")){
         initSurface(&s);
         BOOL autonomy=argument(L"--autonomy"),continuous=!autonomy&&argument(L"--continuous");

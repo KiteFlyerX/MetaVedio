@@ -86,7 +86,7 @@ static void hand(Rig *r,Vec wrist,Vec swing,Vec forearm,float k,float pendulum,f
     // A protective reach straightens the relaxed wrist. Preserve the
     // palm orientation imposed by load handles and planted contacts.
     float guardHand=0;
-    BOOL freeHand=!patch&&!r->drop&&!r->load.kind&&r->timeline&&
+    BOOL freeHand=!patch&&!r->drop&&!r->load.kind&&(r->timeline||(r->action&&r->action->action==WALK_TO))&&
         (!r->action||r->action->action==WALK_TO||r->action->action==STAY||r->action->action==GREET);
     if(freeHand){
         guardHand=r->expression.startle;
@@ -384,7 +384,7 @@ static void leg(Rig *r,const LegPose *pose,float width,U32 trousers,int sides,co
         shoe.nodCos=shoe.nodSin=0;
     }
     shoe.tiltCos=1;
-    if(!r->drop)soleContact(&shoe,width);
+    soleContact(&shoe,width);
     r=&shoe;
     Vec floor={0},up=vec(0,0,1);
     surface(r,floor,up,upper,COUNT(upper),width,0x513328,LEATHER,18,pose->cushion);
@@ -1152,6 +1152,19 @@ static __declspec(noinline) void articulateBody(Rig *r,const Object *o,Pose pose
         correctMotion(&motion,fix);
         fallingLegs(&motion,drop,height);
         r->envelope=!study;
+        if(!study){
+            static const int parts[]={D_HIP,D_HIP+1,D_SHOULDER,D_SHOULDER+1,D_CHEST,D_HEAD,
+                D_ELBOW,D_ELBOW+1,D_HAND,D_HAND+1,D_KNEE,D_KNEE+1};
+            Vec forward=vec(-r->sn,r->cs,0);
+            for(int j=0;j<COUNT(parts);j++){
+                int i=parts[j];
+                float radius=drop->pad[i].radius;
+                Vec base=drop->pos[i];
+                base.z=clamp(base.z-radius,0,4);
+                if(base.z>.145f)continue;
+                supportShadow(world(r,base),forward,radius*.92f,radius*1.32f);
+            }
+        }
     }
     r->scale.z*=height;
     r->load=motion.load;

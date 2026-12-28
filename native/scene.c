@@ -64,6 +64,29 @@ void box(Rig *r,Vec center,Vec size,U32 color,int mat){
         quad(r,v[f[0]],v[f[1]],v[f[2]],v[f[3]],color,mat,u*.35f,(i>=4?size.y:size.z)*.35f);
     }
 }
+// Dressed stone course and cap kept inside the same physical panel.
+// The broad faces line up with the contact solver's two support planes.
+static void parapet(Rig *r,const Object *o){
+    float h=o->size.z,w=o->size.y;
+    int rows=limit((int)(h/.255f),2,12),columns=limit((int)(w/.55f),2,22);
+    float joint=.007f/w,grout=.008f/h,cap=.094f/h;
+    U32 stone=o->color;
+    box(r,vec(0,0,.5f),vec(.94f,.998f,.997f),mixColor(stone,0x302d28,134),STONE);
+    for(int i=0;i<=rows;i++){
+        BOOL top=i==rows;
+        float step=(1-cap)/rows,z=top?1-cap/2:step*(i+.5f);
+        float height=(top?cap:step)-grout;
+        float start=-.5f;
+        for(int j=0;j<=columns&&start<.4999f;j++){
+            float stop=clamp(-.5f+(j+1-(i%2?.48f:0))/columns,-.5f,.5f);
+            float noise=sine(i*93.48f+j*73.16f);
+            U32 tone=mixColor(stone,top?0xf6eee1:i==0?0x605847:noise>0?0xfff0cf:0x646060,
+                top?86:i==0?68:15+(int)(23*noise*noise));
+            box(r,vec(0,.5f*(start+stop),z),vec(1,stop-start-joint,height),tone,top?PAVER:STONE);
+            start=stop;
+        }
+    }
+}
 // Axially tapered tubes with separate cap normals, also used for thin curved details.
 void rod(Rig *r,Vec a,Vec b,float ra,float rb,U32 color,int mat,int sides){
     Vec axis=sub(b,a),n=unit(axis);
@@ -661,7 +684,10 @@ static void drawScene(Surface *s,const Project *p,int frame,int which,int w,int 
                 sceneProp(&r,CARGO);break;
             }
             case WORKBENCH:sceneProp(&r,WORKBENCH);break;
-            case BOX:box(&r,vec(0,0,.5f),vec(1,1,1),o->color,PLASTER);break;
+            case BOX:
+                if(o->appearance&&o->size.z>.4f&&o->size.y>.5f)parapet(&r,o);
+                else box(&r,vec(0,0,.5f),vec(1,1,1),o->color,PLASTER);
+                break;
             case GROUND:
                 box(&r,vec(0,0,-.025f),vec(1,1,.05f),o->color,STONE);
                 if(o->appearance)wetFilm(&r,o);

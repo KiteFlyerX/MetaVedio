@@ -232,6 +232,31 @@ static void braceWall(Body *b,const DropScene *s,DropSample *f,int tick){
         recruit(p+D_WRIST+k,hand,add(up,mul(axis,.31f)),gate*1800);
     }
 }
+// The initial disturbance may be lateral even when the chest is now
+// pitching toward the ground. Free the unoccupied arm for a palm plant.
+static void braceFloor(Body *b,const DropScene *s,const DropSample *f){
+    Node *p=b->node;
+    float h=s->height;
+    for(int k=0;k<2;k++){
+        Node *shoulder=p+D_SHOULDER+k,*elbow=p+D_ELBOW+k,*wrist=p+D_WRIST+k;
+        float predicted=shoulder->p.z+clamp(shoulder->v.z,-3,0)*.21f;
+        float gate=ease((.91f-predicted/h)/.38f)*ease((.13f-f->torso.front.z)/.39f)*(1-f->reach[k]);
+        if(gate<.002f)continue;
+        float side=k?1.f:-1.f;
+        Vec right=f->torso.right;
+        Vec forward=f->torso.up;forward.z=0;
+        if(dot(forward,forward)<.04f)forward=f->torso.front;
+        forward.z=0;forward=unit(forward);
+        float bent=ease((.55f-shoulder->p.z/h)/.37f);
+        Vec upper=add(mul(right,.42f*side),mul(forward,-.16f-.67f*bent));
+        upper.z=-.91f+.48f*bent;
+        Vec fore=add(mul(right,-.23f*side),mul(forward,.74f+.26f*bent));
+        fore.z=-.80f+.69f*bent;
+        recruit(shoulder,elbow,upper,gate*840);
+        recruit(elbow,wrist,fore,gate*1250);
+        recruit(wrist,p+D_HAND+k,add(forward,vec(0,0,-.16f)),gate*1400);
+    }
+}
 // Resolve contacts concurrently with bone lengths. Project tangential
 // displacement using the same correction budget as the normal impulse.
 static void environment(Node *n,const DropScene *s,float indent){
@@ -711,7 +736,10 @@ static void step(Body *b,const DropScene *s,DropSample *f,int tick){
     f->guard+=shield*(1-f->guard);
     if(!active)reflex(b,&f->torso,f->guard);
     else driveRise(b,s,f);
-    if(moving)braceWall(b,s,f,tick);
+    if(moving){
+        braceWall(b,s,f,tick);
+        if(!active)braceFloor(b,s,f);
+    }
     muscleStep(b,s,f,active);
     for(int i=0;i<D_COUNT;i++){
         Node *n=p+i;
