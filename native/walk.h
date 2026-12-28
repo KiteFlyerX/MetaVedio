@@ -28,6 +28,10 @@ static inline float walkAngle(float degrees){
     return degrees;
 }
 int walkTicks(const WalkPlan *p);
+int committedSteps(const WalkPlan *p,int frame);
+int walkStepStart(const WalkPlan *p,int step);
+BOOL redirectWalk(Project *p,int index,int frame,Vec destination,int target);
+BOOL adaptWalk(Project *p,int frame);
 BOOL settledWalk(const WalkPlan *p);
 const WalkFrame *walkAt(const WalkPlan *p,int frame);
 const WalkFrame *walkSamples(const WalkPlan *p);

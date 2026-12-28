@@ -78,14 +78,23 @@ static void changed(void){
     if(!reconcileSeats()){
         app.project=before;tell(L"已录制的座位与动作绑定。请先选中演员按 A 清空本镜头排演。");invalidate();return;
     }
-    if(!validProject(&app.project)){
+    BOOL valid=validProject(&app.project);
+    if(!valid&&before.drama.count==app.project.drama.count&&app.selected>=0&&app.selected<app.project.count&&
+        app.project.obj[app.selected].type!=ACTOR&&adaptWalk(&app.project,app.frame)){
+        valid=TRUE;
+        tell(L"路线有变化，已保留走过的步子并调整后续落脚。按 Ctrl+Z 可撤销。");
+    }
+    if(!valid){
         app.project=before;
         for(int j=0;j<before.drama.count;j++)if(before.drama.beats[j].action==HAUL||
             before.drama.beats[j].action==TEAM_LIFT||before.drama.beats[j].action==STUMBLE){
             tell(L"本次修改已撤回。请检查参数范围、搬运路线和演员体格，或选中演员按 A 清空排演。");
             invalidate();return;
         }
-        tell(L"已到参数范围或场景上限，原工程已保留。");return;
+        int last=before.drama.count-1;
+        tell(last>=0&&before.drama.beats[last].action==WALK_TO?
+            L"无法保留当前站位并找到可通行路线，已撤回修改。请提前几帧调整障碍或改道。":
+            L"已到参数范围或场景上限，原工程已保留。");invalidate();return;
     }
     remember(history,&app.history,&before);app.future=0;app.dirty=1;pendingRecovery=TRUE;
 }
@@ -175,6 +184,7 @@ static void guide(void){
         L"11  选中演员按 F3。Ctrl+方向键施加冲击，Ctrl+T 切换力度。Ctrl+R 可在自主起身（七秒）和保持落姿（三秒）间切换。\n\n"
         L"12  选中站立演员按 F4。在干燥平地上用 Ctrl+T 选力度，Ctrl+方向键施加推力。每次排演四秒，演员自行调整支撑或补步。\n\n"
         L"13  选中演员按 F5，再点地面或另一位演员。自动规划绕行、跨台和湿地步伐。再次按 F5 或 Esc 取消选点。\n\n"
+            L"14  走位中按 F6，点击新的目标。保留已播放的动作和即将落下的脚，重新计算后续路线。\n\n"
         L"快捷键    左右键逐帧，Home 回到开头，Ctrl+Z 撤销，Ctrl+Y 重做，Ctrl+S 保存，Esc 停止导出。\n"
         L"资产文件包含所选对象和动画。发布时会写入 Windows 用户名，请只分享你有权分发的内容。",
         L"使用指南   /   电子好莱坞",MB_OK);
@@ -766,7 +776,8 @@ static void pickWalkGoal(Project *p,int u,int v,int index){
     Object *o=selected();
     if(!o||o->type!=ACTOR||index==app.selected){tell(L"请在地面上选择落脚位置，或点选另一位演员。");return;}
     int n=p->drama.count;
-    int first=n?maxI(app.frame,p->drama.beats[n-1].last+1):app.frame;
+    BOOL redirect=app.walkPick==2;
+    int first=n&&!redirect?maxI(app.frame,p->drama.beats[n-1].last+1):app.frame;
     Vec ray=add(s->forward,add(mul(s->right,(u+.5f-s->w*.5f)/s->focal),
         mul(s->up,(s->h*.5f-v-.5f)/s->focal)));
     int target=0;
@@ -783,6 +794,14 @@ static void pickWalkGoal(Project *p,int u,int v,int index){
         goal=add(s->eye,mul(ray,height/ray.z));
     }
     before=*p;
+    if(redirect){
+        if(!redirectWalk(p,app.selected,first,goal,target)){
+            tell(L"剩余步数或转弯空间不足。请换一个较近的落点，或按 Esc 保留原路线。");return;
+        }
+        app.walkPick=0;changed();
+        wsprintfW(app.notice,L"已在第 %d 帧改道，保留原动作历史。预计第 %d 帧站稳。",first,p->drama.beats[n-1].last);
+        return;
+    }
     if(!planWalk(p,app.selected,first,goal,target)){
         tell(L"未找到可站稳的路线。请选择更近的空地，避开台阶边缘，或按 Esc 取消。");return;
     }
@@ -797,7 +816,16 @@ void dispatch(int id,int x,int y){
     }
     if(!id)return;
     if(studyAction(id,x,y))return;
-    if(id==WALK_POINT||(app.walkPick&&id==STOP_JOB)){
+    if(id==WALK_REDIRECT&&!app.walkPick){
+        int n=app.project.drama.count;
+        const Beat *b=n?app.project.drama.beats+n-1:NULL;
+        if(!b||!selected()||b->actor!=selected()->id||b->action!=WALK_TO||app.frame<b->first||app.frame>=b->last){
+            tell(L"请选择正在执行最后一段走位的演员。按 F5 可以新建走位。");invalidate();return;
+        }
+        app.walkPick=2;app.dropMenu=0;
+        tell(L"途中改道   ·   点击新的目标，或按 Esc 取消。");invalidate();return;
+    }
+    if(id==WALK_POINT||id==WALK_REDIRECT||(app.walkPick&&id==STOP_JOB)){
         if(!selected()||selected()->type!=ACTOR){tell(L"请先选中站立演员。");invalidate();return;}
         app.walkPick=!app.walkPick;app.dropMenu=0;app.playing=0;
         tell(app.walkPick?L"走到   ·   点选地面、台面或另一位演员。按 Esc 取消。":L"已取消选点。");
@@ -884,7 +912,11 @@ void dispatch(int id,int x,int y){
             int v=(y-a.top)*app.viewport.h/(a.bottom-a.top);
             if(u>=0&&v>=0&&u<app.viewport.w&&v<app.viewport.h){
                 int i=findObject(p,app.viewport.ids[v*app.viewport.w+u]);
-                if(app.walkPick)pickWalkGoal(p,u,v,i);
+                if(app.walkPick){
+                    BOOL resume=wasPlaying&&app.walkPick==2;
+                    pickWalkGoal(p,u,v,i);
+                    if(resume&&!app.walkPick){app.started=ticks();app.startFrame=app.frame;app.playing=1;}
+                }
                 else if(i>=0){selectRow(i);app.tab=0;}
             }
             break;
@@ -955,6 +987,7 @@ static int shortcut(WPARAM key,BOOL control){
         case VK_F3:return DROP_MENU;
         case VK_F4:return BALANCE_MENU;
         case VK_F5:return WALK_POINT;
+        case VK_F6:return WALK_REDIRECT;
         case VK_F2:return INSPECT;
         case 'F':return app.studying?(app.body.follow?STUDY_REST:STUDY_FOLLOW):0;
         case 'A':return AI_CAST;
@@ -1311,6 +1344,23 @@ static BOOL localHaulTest(HWND w){
     dispatch(UNDO,0,0);if(digest(p,sizeof *p)!=idle)return FALSE;
     dispatch(REDO,0,0);if(!validProject(p)||p->drama.count!=1)return FALSE;
     logLine(L"Walking point picker, cancel, ground projection and undo/redo PASS\r\n");
+    U32 straight=digest(p,sizeof *p);
+    seekTo(5);paint();
+    if(shortcut(VK_F6,FALSE)!=WALK_REDIRECT||!clickControl(w,WALK_REDIRECT)||app.walkPick!=2)return FALSE;
+    dispatch(STOP_JOB,0,0);
+    if(app.walkPick||digest(p,sizeof *p)!=straight)return FALSE;
+    dispatch(PLAY,0,0);dispatch(WALK_REDIRECT,0,0);
+    if(!app.playing||app.walkPick!=2)return FALSE;
+    targetPoint=sub(vec(1.2f,3.3f,0),screen->eye);
+    scale=screen->focal/dot(screen->forward,targetPoint);
+    x=(int)(screen->w*.5f+scale*dot(targetPoint,screen->right));
+    y=(int)(screen->h*.5f-scale*dot(targetPoint,screen->up));
+    dispatch(VIEWPORT,area.left+x*(area.right-area.left)/screen->w,area.top+y*(area.bottom-area.top)/screen->h);
+    if(!app.playing||app.walkPick||p->drama.count!=1||p->drama.beats->to.position.x<1||!validProject(p))return FALSE;
+    U32 turned=digest(p,sizeof *p);
+    dispatch(UNDO,0,0);if(digest(p,sizeof *p)!=straight)return FALSE;
+    dispatch(REDO,0,0);if(digest(p,sizeof *p)!=turned)return FALSE;
+    logLine(L"Replan F6 while playing, cancel, seamless redirect and undo/redo PASS\r\n");
     setup(p,0);insertObject(p,ACTOR,vec(0,0,0));insertObject(p,ACTOR,vec(0,1.5f,0));
     resetEditor();dispatch(CHOOSE,0,0);paint();
     if(shortcut('9',TRUE)!=LOCAL_BRACE||shortcut('0',TRUE)!=LOCAL_RECOVER)return FALSE;

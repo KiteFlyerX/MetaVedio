@@ -112,7 +112,10 @@ enum { WALK_STEPS=14, WET_SHOE=128 };
 typedef struct {short x,y,z;signed char heading;U8 surface;} Landing;
 typedef struct {
     Landing goal[WALK_STEPS];
-    U8 count,lead,height,build,appearance,initialWet,fps,reserved;
+    // Formerly reserved. A zero byte keeps ordinary EHP5 walks compatible.
+    // High nibble gives quarter seconds of double support, low nibble the
+    // index of the swing which resumes the journey.
+    U8 count,lead,height,build,appearance,initialWet,fps,hold;
 } WalkPlan;
 _Static_assert(sizeof(WalkPlan)==120,"walk must fit an EHP5 route");
 typedef struct {

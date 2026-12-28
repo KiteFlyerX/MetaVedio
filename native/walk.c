@@ -3,7 +3,7 @@
 
 // One continuous integration from the first weight shift to the last
 // double support. Only the contact goals and material enter the project.
-enum { WALK_LIMIT=BALANCE_HZ*16, PREPARE=96, FINISH=358 };
+enum { WALK_LIMIT=BALANCE_HZ*16, PREPARE=96, FINISH=358, LOOK_TICKS=288 };
 static const float dt=1.f/BALANCE_HZ;
 static float length(Vec a){return root(dot(a,a));}
 static Vec flat(Vec a){a.z=0;return a;}
@@ -16,7 +16,7 @@ static float smooth(float t){t=clamp(t,0,1);return t*t*(3-2*t);}
 typedef struct {
     Vec target;
     float angle,apex,push,strike;
-    int k,begin,lift,land,wet;
+    int k,begin,lift,land,wet,wait;
 } Step;
 typedef struct {
     Vec pivot,reference,velocity;
@@ -44,6 +44,8 @@ static int schedule(const WalkPlan *p,Step *steps){
         wet[k]=goal.surface&WET_SHOE;
         BOOL slick=wet[0]||wet[1]||(i&&p->goal[i-1].surface&WET_SHOE);
         int shift=slick?83:i==0?48:rise>.012f?42:27;
+        int wait=(p->hold&15)==i?(p->hold>>4)*(BALANCE_HZ/4):0;
+        if(wait)shift=maxI(shift,56)+wait;
         int flight=(int)(BALANCE_HZ*(.247f*root(h)+.135f*run+(slick?.063f:0)+.68f*rise));
         if(steps){
             float high=a.z>foot[k].z?a.z:foot[k].z;
@@ -53,7 +55,7 @@ static int schedule(const WalkPlan *p,Step *steps){
             float reach=smooth(forward/(.66f*h))*(slick?.48f:1);
             float push=-.243f*reach*(i?1:.52f);
             float strike=.142f*reach*(rise>.04f?.56f:1);
-            steps[i]=(Step){a,angle,apex,push,strike,k,tick,tick+shift,tick+shift+flight,slick};
+            steps[i]=(Step){a,angle,apex,push,strike,k,tick,tick+shift,tick+shift+flight,slick,wait};
         }
         foot[k]=a;
         tick+=shift+flight;
@@ -61,11 +63,26 @@ static int schedule(const WalkPlan *p,Step *steps){
     return tick+FINISH;
 }
 int walkTicks(const WalkPlan *p){
-    if(p->count<2||p->count>WALK_STEPS||p->lead>1||p->initialWet>3||p->reserved||p->appearance>1||
+    if(p->count<2||p->count>WALK_STEPS||p->lead>1||p->initialWet>3||p->appearance>1||
+       (p->hold&&(!(p->hold>>4)||(p->hold&15)>=p->count))||
        (p->fps!=24&&p->fps!=25&&p->fps!=30)||(p->height&&(p->height<150||p->height>205))||
        (p->build&&(p->build<80||p->build>120)))return 0;
     int ticks=schedule(p,NULL);
     return ticks<=WALK_LIMIT?ticks:0;
+}
+int committedSteps(const WalkPlan *p,int frame){
+    Step steps[WALK_STEPS];
+    if(!walkTicks(p)||frame<0)return 0;
+    schedule(p,steps);
+    int cutoff=(frame*BALANCE_HZ+p->fps/2)/p->fps+LOOK_TICKS;
+    for(int i=0;i<p->count;i++)if(steps[i].begin>cutoff)return i;
+    return p->count;
+}
+int walkStepStart(const WalkPlan *p,int step){
+    Step steps[WALK_STEPS];
+    if(!walkTicks(p)||(U32)step>=p->count)return -1;
+    schedule(p,steps);
+    return steps[step].begin;
 }
 
 static float rocker(float y,float pitch,float width){
@@ -88,7 +105,7 @@ static void anticipate(const WalkPlan *p,Step *steps,Preview *ref,int count){
             foot[last->k]=last->target;
             yaw[last->k]=last->angle;
         }
-        float right=.5f,u=0,roll=0;
+        float right=.5f,u=0,roll=0,travel=1;
         q->step=-1;
         if(j){
             const Step *land=steps+j-1;
@@ -97,9 +114,15 @@ static void anticipate(const WalkPlan *p,Step *steps,Preview *ref,int count){
         if(t>=PREPARE&&j<p->count){
             Step *s=steps+j;
             u=clamp((float)(t-s->lift)/(s->land-s->lift),0,1);
-            float shift=smooth((float)(t-s->begin)/(s->lift-s->begin));
+            int resume=s->begin+s->wait;
+            float shift=smooth((float)(t-resume)/(s->lift-resume));
             q->pitch[s->k]=s->push*shift*(1-smooth(u/.43f))+s->strike*smooth((u-.58f)/.42f);
             float old=j?(float)s->k:.5f;
+            if(s->wait){
+                float stop=smooth((t-s->begin)/56.f);
+                old+=(.5f-old)*stop;
+                travel=1-stop*(1-smooth((t-resume)/84.f));
+            }
             right=old+((float)!s->k-old)*shift;
             q->step=j;
             roll=w*(s->wet?.044f:.052f)*shift*(2*u-1);
@@ -112,13 +135,16 @@ static void anticipate(const WalkPlan *p,Step *steps,Preview *ref,int count){
         for(int k=0;k<2;k++)
             pad[k]=add(foot[k],turn(vec(medial,rocker(roll,q->pitch[k],w),0),yaw[k]));
         q->pivot=mixV(pad[0],pad[1],right);
-        q->travel=smooth((t-24.f)/122)*smooth((count-t-124.f)/118);
+        q->travel=travel*smooth((t-24.f)/122)*smooth((count-t-124.f)/118);
     }
     float omega=root(9.81f/(.97f*h));
     float mix=dt*omega/(1+dt*omega);
-    Vec xi=flat(ref[count].pivot);
-    for(int i=count;i>=0;i--){
-        xi=mixV(xi,flat(ref[i].pivot),mix);
+    // Bounded preview. A change after the commitment horizon must not
+    // alter the estimated state or muscle history of an already seen tick.
+    for(int i=0;i<=count;i++){
+        int end=minI(count,i+LOOK_TICKS);
+        Vec xi=flat(ref[end].pivot);
+        for(int t=end-1;t>=i;t--)xi=mixV(xi,flat(ref[t].pivot),mix);
         ref[i].reference=xi;
     }
     Vec x={0};

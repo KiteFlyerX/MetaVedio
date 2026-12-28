@@ -543,7 +543,57 @@ static BOOL walkReply(Rehearsal *job,const WCHAR *request,WCHAR *response){
     }
     return TRUE;
 }
+static int replanTests(void){
+    WCHAR msg[144];
+    for(int i=0;i<3;i++){
+        setup(&p,0);
+        p.fps=i==0?24:i==1?25:30;
+        int actor=insertObject(&p,ACTOR,vec(0,0,0));
+        p.obj[actor].appearance=0;
+        int now=p.fps/2;
+        CHECK(planWalk(&p,actor,0,vec(0,3.8f,0),0));
+        int old=p.drama.beats[0].last;
+        int keep=committedSteps(&p.routes->walk,now);
+        CHECK(keep>=2&&keep<7);
+        copy=p;
+        U64 start=ticks();
+        CHECK(redirectWalk(&copy,actor,now,vec(1.45f,3.4f,0),0));
+        int cost=(int)(ticks()-start);
+        CHECK(nearPoint(copy.drama.beats[0].to.position,vec(1.45f,3.4f,0),.001f));
+        CHECK(copy.drama.count==1&&validProject(&copy));
+        for(int k=0;k<=now;k++){
+            const WalkFrame *a=walkAt(&p.routes->walk,k),*b=walkAt(&copy.routes->walk,k);
+            CHECK(digest(a,sizeof *a)==digest(b,sizeof *b));
+        }
+        U32 stamp=digest(&copy,sizeof copy);
+        CHECK(!redirectWalk(&copy,actor,now,vec(20,0,0),0)&&stamp==digest(&copy,sizeof copy));
+        copy=p;
+        int extra=insertObject(&copy,ACTOR,vec(-2.1f,2.6f,0));
+        Object *o=copy.obj+extra;
+        o->walk=1;o->base.angle=-90;
+        CHECK(setKey(o->keys,&o->count,0,o->base,0)>=0);
+        CHECK(setKey(o->keys,&o->count,old,(Pose){vec(2.1f,2.6f,0),-90},0)>=0);
+        CHECK(!validProject(&copy));
+        start=ticks();
+        CHECK(adaptWalk(&copy,now)&&validProject(&copy));
+        int wait=(int)(ticks()-start);
+        int pause=copy.routes->walk.hold>>4;
+        CHECK(pause>0&&copy.drama.beats[0].last>old);
+        CHECK(nearPoint(copy.drama.beats[0].to.position,p.drama.beats[0].to.position,.001f));
+        CHECK(stagePose(&copy,o,old,NULL).position.x>2);
+        wsprintfW(msg,L"Replan %d fps kept %d contacts, redirect %d ms, crossing %d ms, yield %d ms, no history drift\r\n",
+            p.fps,keep,cost,wait,250*pause);logLine(msg);
+        copy=p;
+        int box=insertObject(&copy,BOX,vec(0,2.8f,0));
+        copy.obj[box].size=vec(.5f,.35f,1.2f);
+        CHECK(!validProject(&copy));
+        CHECK(adaptWalk(&copy,now)&&validProject(&copy));
+        CHECK(!copy.routes->walk.hold&&nearPoint(copy.drama.beats->to.position,vec(0,3.8f,0),.001f));
+    }
+    return 0;
+}
 static int intentTests(void){
+    CHECK(!replanTests());
     for(int i=0;i<7;i++)CHECK(!checkIntent(i));
     setup(&p,0);
     CHECK(insertObject(&p,ACTOR,vec(0,0,0))==0);

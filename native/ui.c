@@ -390,7 +390,11 @@ static void timeline(int y){
         }
         if(!exchange&&!app.dropMenu){
             button(left+(slots-2)*step,y+9,step-6,29,compact?L"平衡 F4":L"受力站稳 F4",BALANCE_MENU,2);
-            button(left+(slots-1)*step,y+9,step-6,29,app.walkPick?L"取消 F5":L"走到 F5",WALK_POINT,app.walkPick?2:1);
+            const Beat *active=speakingAt(p,app.frame);
+            BOOL steer=app.walkPick==2||(!app.walkPick&&active&&active->action==WALK_TO&&active->actor==o->id&&
+                active==p->drama.beats+p->drama.count-1&&app.frame<active->last);
+            button(left+(slots-1)*step,y+9,step-6,29,app.walkPick?L"取消 Esc":steer?L"改道 F6":L"走到 F5",
+                steer?WALK_REDIRECT:WALK_POINT,app.walkPick?2:1);
             button(left+2*step,y+9,step-6,29,compact?L"搬重箱":L"搬重箱 Ctrl+3",LOCAL_CRATE,0);
             button(left+3*step,y+9,step-6,29,compact?L"摆台放箱":L"摆台放箱 Ctrl+4",CARRY_SET,1);
             int last=p->drama.count-1;

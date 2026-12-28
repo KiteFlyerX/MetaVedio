@@ -147,7 +147,15 @@ static BOOL advance(Course *c,WalkPlan *p,float at,float heading){
     }
     return FALSE;
 }
-static BOOL footprints(Course *c,const Beat *b,const Route *path,WalkPlan *p,int lead){
+static Vec supportMark(const WalkPlan *p){
+    Landing last=p->goal[p->count-1];
+    int side=p->lead^((p->count-1)&1);
+    Vec offset=vec((side?.076f:-.076f)*walkWidth(p),0,0);
+    return sub(landingPoint(last),turn(offset,2.f*last.heading));
+}
+static BOOL footprints(Course *c,const Beat *b,const Route *path,WalkPlan *p,int lead,int keep){
+    p->count=(U8)keep;p->lead=(U8)lead;
+    c->node[0]=keep?supportMark(p):vec(0,0,0);
     c->points=path->count+2;c->budget=640;
     for(int k=1;k<c->points;k++){
         c->node[k]=local(b,k<=path->count?path->via[k-1]:b->to.position);
@@ -155,17 +163,19 @@ static BOOL footprints(Course *c,const Beat *b,const Route *path,WalkPlan *p,int
     }
     c->length=c->at[c->points-1];
     if(c->length<.21f||c->length>5.81f)return FALSE;
-    p->count=0;p->lead=(U8)lead;p->initialWet=0;
+    p->initialWet=0;
     for(int k=0;k<2;k++){
         Vec foot=walkFoot(k,c->width);
         int wet=0;
         if(!plant(c,&foot,0,&wet)||absolute(foot.z)>.002f)return FALSE;
         if(wet)p->initialWet|=(U8)(1<<k);
     }
-    float heading=facing(c,0),yaw=0;
-    while(absolute(heading-yaw)>42){
-        yaw+=heading>0?42.f:-42.f;
-        if(!record(c,p,vec(0,0,0),yaw,TRUE)||!record(c,p,vec(0,0,0),yaw,TRUE))return FALSE;
+    float heading=facing(c,0),yaw=keep?2.f*p->goal[keep-1].heading:0;
+    if(keep&&absolute(walkAngle(heading-yaw))>14&&
+       !record(c,p,c->node[0],yaw,TRUE))return FALSE;
+    while(absolute(walkAngle(heading-yaw))>(keep?78:42)){
+        yaw=walkAngle(yaw+(walkAngle(heading-yaw)>0?42.f:-42.f));
+        if(!record(c,p,c->node[0],yaw,TRUE)||!record(c,p,c->node[0],yaw,TRUE))return FALSE;
     }
     if(!advance(c,p,0,yaw))return FALSE;
     for(int i=p->count;i<WALK_STEPS;i++)p->goal[i]=(Landing){0};
@@ -182,7 +192,13 @@ static BOOL matchFloor(const Course *c,const WalkPlan *plan){
     }
     return TRUE;
 }
-static BOOL freeCorridor(const Project *p,const Beat *b,const WalkPlan *plan,const Course *c){
+typedef struct {int tick,index;} Blockage;
+static BOOL obstructed(Blockage *hit,int tick,int index){
+    if(hit)*hit=(Blockage){tick,index};
+    return FALSE;
+}
+static BOOL freeCorridor(const Project *p,const Beat *b,const WalkPlan *plan,const Course *c,Blockage *hit){
+    if(hit)*hit=(Blockage){-1,-1};
     if(!matchFloor(c,plan)||!settledWalk(plan))return FALSE;
     int count=walkTicks(plan);
     const WalkFrame *a=walkSamples(plan);
@@ -210,8 +226,22 @@ static BOOL freeCorridor(const Project *p,const Beat *b,const WalkPlan *plan,con
         }
         float radius=o->type==ACTOR?.34f:o->type==CHAIR?.22f:.5f;
         Pose obstacle=stagePose(p,o,b->first,NULL);
+        Pose from=obstacle,to=obstacle;
+        int last=-1;
         for(int t=0;t<=count;t++){
-            if(o->count&&o->type!=ACTOR)obstacle=atFrame(o,b->first+t*p->fps/BALANCE_HZ);
+            if(o->count&&(o->type!=ACTOR||o->walk)){
+                int frame=b->first+t*p->fps/BALANCE_HZ;
+                if(frame!=last){
+                    from=stagePose(p,o,frame,NULL);
+                    to=stagePose(p,o,frame+1,NULL);
+                    for(int key=0;key+1<o->count;key++)
+                        if(o->keys[key].hold&&o->keys[key+1].frame==frame+1)to=from;
+                    last=frame;
+                }
+                float part=(float)(t*p->fps%BALANCE_HZ)/BALANCE_HZ;
+                obstacle.position=mixV(from.position,to.position,part);
+                obstacle.angle=from.angle+walkAngle(to.angle-from.angle)*part;
+            }
             Vec pos=local(b,obstacle.position);
             Vec center=a[t].root.position;
             float top=pos.z+o->size.z*(o->type==ACTOR?1.8f:1);
@@ -219,7 +249,7 @@ static BOOL freeCorridor(const Project *p,const Beat *b,const WalkPlan *plan,con
             Vec d=turn(sub(center,pos),b->from.angle-obstacle.angle);
             float clearance=.32f*w+.025f;
             float x=o->size.x*radius,y=o->size.y*radius;
-            if(top>center.z+.01f&&absolute(d.x)<x+clearance&&absolute(d.y)<y+clearance)return FALSE;
+            if(top>center.z+.01f&&absolute(d.x)<x+clearance&&absolute(d.y)<y+clearance)return obstructed(hit,t,i);
             if(absolute(d.x)>x+1.45f||absolute(d.y)>y+1.45f)continue;
             // A swinging shoe can go farther sideways than the torso,
             // particularly on turns. Test both toe and heel independently.
@@ -229,7 +259,7 @@ static BOOL freeCorridor(const Project *p,const Beat *b,const WalkPlan *plan,con
                 for(int j=0;j<3;j++){
                     Vec v=add(foot,turn(vec(0,(-.02f+j*.09f)*w,0),a[t].yaw[k]));
                     Vec q=turn(sub(v,pos),b->from.angle-obstacle.angle);
-                    if(absolute(q.x)<x+.066f*w&&absolute(q.y)<y+.066f*w)return FALSE;
+                    if(absolute(q.x)<x+.066f*w&&absolute(q.y)<y+.066f*w)return obstructed(hit,t,i);
                 }
             }
         }
@@ -266,33 +296,107 @@ BOOL walkClear(const Project *p,int j){
     const WalkPlan *plan=&p->routes[j].walk;
     Course *course=allocate(sizeof *course);
     survey(course,p,b,walkWidth(plan));
-    BOOL ok=freeCorridor(p,b,plan,course);
+    BOOL ok=freeCorridor(p,b,plan,course,NULL);
     release(course);
     return ok;
 }
-static BOOL choose(const Project *p,int i,Beat *b,WalkPlan *plan){
+static BOOL duration(Beat *b,const WalkPlan *plan){
+    int ticks=walkTicks(plan);
+    if(!ticks)return FALSE;
+    b->last=b->first+(ticks*plan->fps+BALANCE_HZ-1)/BALANCE_HZ;
+    return b->last<60*plan->fps;
+}
+// Search in time as well as in space. Brake onto two planted shoes at
+// the last safe transfer, then retest both the wait and the full exit.
+// Longer waits occupy no extra frames in the saved contact plan.
+static BOOL crossing(const Project *p,Beat *b,WalkPlan *plan,Course *course,int keep){
+    Blockage hit;
+    if(!duration(b,plan))return FALSE;
+    if(freeCorridor(p,b,plan,course,&hit))return TRUE;
+    if(hit.index<0||p->obj[hit.index].count<2||plan->hold)return FALSE;
+    int k=plan->count-1;
+    while(k>keep&&walkStepStart(plan,k)>hit.tick-BALANCE_HZ/2)k--;
+    if(k<keep||walkStepStart(plan,k)>=hit.tick)return FALSE;
+    const int delay[]={4,7,10,13,15};
+    // If an obstacle reaches the waiting spot as well, stop one transfer
+    // earlier. Never move the start of a hold into the committed interval.
+    int earliest=maxI(keep,k-1);
+    for(;k>=earliest;k--){
+        int begin=walkStepStart(plan,k);
+        for(int i=0;i<COUNT(delay);i++){
+            plan->hold=(U8)(16*delay[i]+k);
+            if(!duration(b,plan))break;
+            if(freeCorridor(p,b,plan,course,&hit))return TRUE;
+            if(hit.tick>=0&&hit.tick<begin+delay[i]*(BALANCE_HZ/4))break;
+        }
+        plan->hold=0;
+    }
+    plan->hold=0;return FALSE;
+}
+static BOOL choose(const Project *p,int i,Beat *b,WalkPlan *plan,int keep,int frame){
     const Shape *shape=&p->profiles[i].shape;
     plan->appearance=(U8)p->obj[i].appearance;
     plan->height=(U8)shape->height;plan->build=(U8)shape->build;plan->fps=(U8)p->fps;
     Course *course=allocate(sizeof *course);
     survey(course,p,b,walkWidth(plan));
+    Beat tail=*b;
+    if(keep){
+        plan->count=(U8)keep;
+        Vec mark=supportMark(plan);
+        tail.from.position=add(b->from.position,turn(mark,b->from.angle));
+        tail.first=frame;
+    }
     BOOL ok=FALSE;
+    int first=keep?plan->lead:0;
     for(int detour=0;detour<2&&!ok;detour++){
         Route path;
-        if(!walkPath(p,i,b,&path,detour))continue;
-        for(int lead=0;lead<2&&!ok;lead++){
-            if(!footprints(course,b,&path,plan,lead))continue;
-            int ticks=walkTicks(plan);
-            if(!ticks)continue;
-            b->last=b->first+(ticks*p->fps+BALANCE_HZ-1)/BALANCE_HZ;
-            if(b->last>=60*p->fps)continue;
+        if(!walkPath(p,i,&tail,&path,detour))continue;
+        for(int lead=first;lead<=(keep?first:1)&&!ok;lead++){
+            if(!footprints(course,b,&path,plan,lead,keep))continue;
             Landing last=plan->goal[plan->count-1];
             b->to.angle=walkAngle(b->from.angle+2.f*last.heading);
             b->to.position.z=b->from.position.z+.001f*last.z;
-            ok=freeCorridor(p,b,plan,course);
+            ok=crossing(p,b,plan,course,keep);
         }
     }
     release(course);return ok;
+}
+static BOOL destinationOf(const Project *p,int index,Beat *b,Vec destination,int target){
+    Pose start=b->from;
+    float length=distance(start.position,destination),gap=0;
+    if(target){
+        int i=findObject(p,target);
+        if(i==index||(target>0&&i<0))return FALSE;
+        if(i>=0){
+            const Object *other=p->obj+i;
+            if(other->type==ACTOR)gap=1.14f;
+            else if(other->type==CHAIR)gap=.78f;
+            else if(other->type!=GROUND&&!riser(other))gap=.58f+.5f*distance(other->size,vec(0,0,0));
+        }else if(target<=SEAT_BASE)gap=.78f;
+    }
+    if(!(length>gap+.20f&&length<gap+5.81f))return FALSE;
+    b->to.position=mixV(start.position,destination,1-gap/length);
+    b->to.position.z=start.position.z;
+    b->target=target;
+    return TRUE;
+}
+static BOOL install(Project *p,int n,const Beat *b,const WalkPlan *plan){
+    Project *trial=allocate(sizeof *trial);*trial=*p;
+    trial->drama.beats[n]=*b;
+    if(n==p->drama.count){
+        trial->drama.count++;
+        trial->reactions[n]=(Reaction){0};
+    }
+    trial->routes[n]=(Route){0};trial->routes[n].walk=*plan;
+    if(b->last>=p->frames){
+        if(p->cut==p->frames)trial->cut=b->last+1;
+        if(p->night==p->frames)trial->night=b->last+1;
+        if(p->fog==p->frames)trial->fog=b->last+1;
+        trial->frames=b->last+1;
+    }
+    BOOL ok=validProject(trial);
+    if(ok)*p=*trial;
+    release(trial);return ok;
 }
 // The editor sends a floor point. A model sends a visible target, with a
 // stopping distance for its silhouette. Neither supplies stride or timing.
@@ -306,32 +410,45 @@ BOOL planWalk(Project *p,int index,int first,Vec destination,int target){
     Pose start=stagePose(p,o,first,NULL);
     start.pose=0;
     Beat b={o->id,target,WALK_TO,first,first,start,start};
-    float length=distance(start.position,destination),gap=0;
-    if(target){
-        int i=findObject(p,target);
-        if(i==index||(target>0&&i<0))return FALSE;
-        if(i>=0){
-            const Object *other=p->obj+i;
-            if(other->type==ACTOR)gap=1.14f;
-            else if(other->type==CHAIR)gap=.78f;
-            else if(other->type!=GROUND&&!riser(other))gap=.58f+.5f*distance(other->size,vec(0,0,0));
-        }else if(target<=SEAT_BASE)gap=.78f;
+    WalkPlan plan={0};
+    return destinationOf(p,index,&b,destination,target)&&choose(p,index,&b,&plan,0,first)&&install(p,n,&b,&plan);
+}
+// Retarget only the unfinished last walk. A new command may replace
+// uncommitted contacts, never the pose already seen by the director.
+static BOOL revise(Project *p,int index,int frame,const Vec *point,int target){
+    int n=p->drama.count-1;
+    if(n<0||(U32)index>=(U32)p->count)return FALSE;
+    Beat b=p->drama.beats[n];
+    if(b.action!=WALK_TO||b.actor!=p->obj[index].id||frame>=b.last||
+       (p->fps!=24&&p->fps!=25&&p->fps!=30)||!walkRecord(p,n,index))return FALSE;
+    int seen=frame-b.first;
+    WalkPlan plan=p->routes[n].walk;
+    int keep=committedSteps(&plan,seen);
+    if(keep+2>WALK_STEPS||keep==plan.count)return FALSE;
+    int ticks=seen<0?0:(seen*BALANCE_HZ+p->fps/2)/p->fps+1;
+    if(ticks>walkTicks(&plan))return FALSE;
+    U32 bytes=(U32)ticks*sizeof(WalkFrame);
+    U32 history=bytes?digest(walkSamples(&plan),bytes):0;
+    BOOL ok=FALSE;
+    if(point){
+        if(!destinationOf(p,index,&b,*point,target))return FALSE;
+    }else{
+        Course *course=allocate(sizeof *course);
+        survey(course,p,&b,walkWidth(&plan));
+        ok=crossing(p,&b,&plan,course,keep);
+        release(course);
     }
-    if(!(length>gap+.20f&&length<gap+5.81f))return FALSE;
-    b.to.position=mixV(start.position,destination,1-gap/length);
-    b.to.position.z=start.position.z;
-    Route r={0};
-    if(!choose(p,index,&b,&r.walk))return FALSE;
-    Project *trial=allocate(sizeof *trial);*trial=*p;
-    trial->drama.beats[n]=b;trial->drama.count++;
-    trial->routes[n]=r;trial->reactions[n]=(Reaction){0};
-    if(b.last>=p->frames){
-        if(p->cut==p->frames)trial->cut=b.last+1;
-        if(p->night==p->frames)trial->night=b.last+1;
-        if(p->fog==p->frames)trial->fog=b.last+1;
-        trial->frames=b.last+1;
+    if(!ok){
+        if((plan.hold&15)>=keep)plan.hold=0;
+        if(!choose(p,index,&b,&plan,keep,maxI(frame,b.first)))return FALSE;
     }
-    BOOL ok=validProject(trial);
-    if(ok)*p=*trial;
-    release(trial);return ok;
+    if(ticks>walkTicks(&plan)||(bytes&&digest(walkSamples(&plan),bytes)!=history))return FALSE;
+    return install(p,n,&b,&plan);
+}
+BOOL redirectWalk(Project *p,int index,int frame,Vec point,int target){
+    return revise(p,index,frame,&point,target);
+}
+BOOL adaptWalk(Project *p,int frame){
+    int n=p->drama.count-1;
+    return n>=0&&revise(p,findObject(p,p->drama.beats[n].actor),frame,NULL,0);
 }

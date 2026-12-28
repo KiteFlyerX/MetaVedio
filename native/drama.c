@@ -328,13 +328,21 @@ Pose stagePose(const Project *p,const Object *o,int frame,Object *body){
     const Drama *d=&p->drama;
     if(!d->count||frame<d->beats[0].first)return atFrame(o,frame);
     if(body){body->walk=0;body->count=0;}
+    BOOL crossing=FALSE;
     for(int j=d->count-1;j>=0;j--){
         const Beat *b=&d->beats[j];
         if(frame<b->first)continue;
+        if(b->action==WALK_TO)crossing=TRUE;
         if(teamMember(b,p->routes+j,o->id))return teamActor(b,p->routes+j,o->id,beatPhase(b,frame));
         if(b->actor!=o->id)continue;
         if(frame>=b->last)return beatEnd(p,b);
         return routePose(b,&p->routes[j],frame,body);
+    }
+    // A keyed extra keeps walking through a crossing until given its
+    // own performance. Characters already playing a beat keep its mark.
+    if(crossing&&o->walk&&o->count>1){
+        if(body)*body=*o;
+        return atFrame(o,frame);
     }
     return atFrame(o,d->beats[0].first);
 }
