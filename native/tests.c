@@ -2873,17 +2873,115 @@ static int stumbleScene(int *subject){
     other->pitch=-76;other->fov=43;other->yaw=-90;
     CHECK(validProject(&p));return 0;
 }
+// The wall load is a mean and a peak over the preceding shutter interval.
+// Heights, vertical reaction, tissue offsets and facial cues are point samples.
+static BOOL stumbleReadings(int index){
+    HANDLE file=CreateFileW(L"Stumble.csv.part",GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
+    if(file==INVALID_HANDLE_VALUE)return FALSE;
+    static const char columns[]="frame,phase,push_N,palm_mean_N,vertical_N,head_mm,hip_mm,reach_milli,guard_milli,pant_milli,breath_milli,jaw_milli,lids_milli,skin_um,cheek_um,palm_peak_N\r\n";
+    BOOL ok=writeAll(file,columns,sizeof columns-1);
+    const Beat *drop=p.drama.beats+1;
+    // The rendering map rebases its boxes at the final standing mark.
+    // Integrate forces in the original frame through the last substep.
+    static DropScene physics;
+    prepareDrop(&physics,&p,index,drop);
+    float impulse=0;
+    static Makeup makeup;
+    U32 seed=bindMakeup(&makeup,&p,index,360)?(U32)makeup.frontId:(U32)p.obj[index].id;
+    const LifeSample *life=lifeTrack(&p,index);
+    for(int j=0;j<p.frames&&ok;j++){
+        static Object actor;
+        Pose mark=stagePose(&p,p.obj+index,j,&actor);
+        Rig r={.cs=1,.shape=&p.profiles[index].shape};
+        authoredCues(&r,&p,index,&actor,mark,j);
+        const Expression *e=&r.expression;
+        float lids=1-blinkAperture((float)j/p.fps,seed,actor.appearance)*(1-e->lidDrop);
+        float chest=anatomyAt(e,j,p.fps,actor.appearance).breath;
+        float push=0,palm=0,peak=0,vertical,head,hip,reach=0,guard,skin=0,cheek=0;
+        int phase=0;
+        if(j<drop->first){
+            static StudyPose pose;
+            capturePose(&r,&actor,mark,j,p.fps,&pose);
+            const WalkFrame *f=walkAt(&p.routes->walk,j);
+            push=f->body.push.x;vertical=f->body.load[0]+f->body.load[1];guard=f->startle;
+            head=world(&pose.head,vec(0,-.016f,1.666f)).z;
+            hip=(pose.motion.leg[0].hip.z+pose.motion.leg[1].hip.z)*.5f;
+            for(int k=0;k<2;k++)for(int i=0;i<3;i++){
+                Vec v=f->lag.side[k][i].skin;
+                float length=root(dot(v,v));
+                if(length>skin)skin=length;
+            }
+        }else{
+            if(!r.drop||!r.drop->sample){ok=FALSE;break;}
+            const DropSample *f=r.drop->sample;
+            phase=1+f->phase;
+            guard=f->guard;vertical=f->normal;head=f->pos[D_HEAD].z;
+            hip=.5f*(f->pos[0].z+f->pos[1].z);skin=f->skinLag;
+            reach=f->reach[1];cheek=root(dot(f->cheekLag,f->cheekLag));
+            if(j>drop->first&&j<=drop->last){
+                int ticks=DROP_HZ/p.fps;
+                const DropSample *end=dropAt(&physics,(j-drop->first)*ticks);
+                for(int t=0;t<ticks;t++){
+                    float load=end[-t].palmWall[1];
+                    palm+=load/ticks;if(load>peak)peak=load;
+                }
+                if(peak>4200||(phase==1+RISE_BALANCE&&peak>0)){ok=FALSE;break;}
+                impulse+=palm/p.fps;
+            }
+        }
+        WCHAR line[256];char row[256];
+        int n=wsprintfW(line,L"%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\r\n",
+            j,phase,rounded(push),rounded(palm),rounded(vertical),milli(head+mark.position.z),milli(hip+mark.position.z),
+            milli(reach),milli(guard),milli(life[j].pant),milli(chest),milli(e->jaw),milli(lids),
+            rounded(skin*1e6f),rounded(cheek*1e6f),rounded(peak));
+        for(int k=0;k<n;k++)row[k]=(char)line[k];
+        ok=writeAll(file,row,(U32)n);
+    }
+    if(ok&&impulse>2&&impulse<60)return finishFile(file,L"Stumble.csv.part",L"Stumble.csv",FALSE);
+    CloseHandle(file);return FALSE;
+}
 static int stumbleFilm(BOOL preview){
     int index;
     CHECK(!stumbleScene(&index));
     enum {W=960,H=540};
-    CHECK(saveProject(L"Stumble.ehp",&p));
+    CHECK(saveProject(L"Stumble.ehp",&p)&&stumbleReadings(index));
+    if(!preview)CHECK(openMovie(&movie,L"Stumble.avi",&p,W,H));
+    static U32 hash[MAX_FRAMES];
+    static const int stills[]={0,35,40,41,44,49,60,72,85,100,116,135,155,170,188,208,226,250};
     for(int j=0;j<p.frames;j++){
-        if(preview&&j!=0&&j!=35&&j!=40&&j!=41&&j!=44&&j!=49&&j!=60&&j!=72&&j!=85&&j!=100&&
-            j!=116&&j!=135&&j!=155&&j!=170&&j!=188&&j!=208&&j!=226&&j!=250)continue;
+        BOOL still=FALSE;
+        for(int k=0;k<COUNT(stills);k++)if(j==stills[k])still=TRUE;
+        if(preview&&!still)continue;
         render(&s,&p,j,0,W,H);
-        CHECK(takeStill(j,W,H));
+        int top=H,bottom=-1,left=W,right=-1;
+        for(int y=0;y<H;y++)for(int x=0;x<W;x++)if(s.ids[y*W+x]==p.obj[index].id){
+            top=minI(top,y);bottom=maxI(bottom,y);left=minI(left,x);right=maxI(right,x);
+        }
+        if(top<4||bottom-top<80||left<4||right>=W-4||(j<=p.drama.beats[1].last&&bottom>=H-4)){
+            WCHAR note[120];
+            wsprintfW(note,L"Bounds at %d: %d %d %d %d\r\n",j,left,top,right,bottom);logLine(note);
+            if(!preview)pauseMovie(&movie);
+            return 1;
+        }
+        if(still)CHECK(takeStill(j,W,H));
+        if(preview)continue;
+        hash[j]=digest(s.pixels,W*H*4);
+        if(!appendMovie(&movie,s.pixels)){pauseMovie(&movie);return 1;}
     }
+    if(preview)return 0;
+    CHECK(finishMovie(&movie)&&checkMovie(L"Stumble.avi",W,H,p.fps,p.frames));
+    clearTextureCache();
+    CHECK(loadProject(L"Stumble.ehp",&copy));
+    render(&s,&copy,p.drama.beats[1].first+4,1,W,H);
+    int visible=0;
+    for(int j=0;j<W*H;j++)visible+=s.ids[j]==p.obj[index].id;
+    CHECK(visible>1000);
+    for(int k=COUNT(stills)-1;k>=0;k--){
+        int j=stills[k];
+        render(&s,&copy,j,0,W,H);
+        CHECK(hash[j]==digest(s.pixels,W*H*4));
+    }
+    logLine(L"Stumble framing, second camera and 18 reverse seeks after reload PASS\r\n");
     return 0;
 }
 static int walkTake(BOOL crossing,BOOL continuous,BOOL autonomy){
@@ -3296,7 +3394,9 @@ int tests(void){
     CHECK(GlobalMemoryStatusEx(&memory));
     wsprintfW(msg,L"Host physical %u MiB, available %u MiB\r\n",
         (U32)(memory.ullTotalPhys>>20),(U32)(memory.ullAvailPhys>>20));logLine(msg);
-    if(argument(L"--stumble-preview")){initSurface(&s);return stumbleFilm(TRUE);}
+    if(argument(L"--stumble-preview")||argument(L"--stumble")){
+        initSurface(&s);return stumbleFilm(argument(L"--stumble-preview"));
+    }
     if(argument(L"--walk")||argument(L"--crossing")||argument(L"--continuous")||argument(L"--autonomy")){
         initSurface(&s);
         BOOL autonomy=argument(L"--autonomy"),continuous=!autonomy&&argument(L"--continuous");
