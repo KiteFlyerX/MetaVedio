@@ -585,6 +585,23 @@ static int replanTests(void){
         CHECK(focusYaw(&copy,actor,look,stagePose(&copy,copy.obj+actor,look,NULL))>.12f);
         CHECK(focusYaw(&copy,actor,old,stagePose(&copy,copy.obj+actor,old,NULL))==0);
         CHECK(focusYaw(&copy,actor,now,stagePose(&copy,copy.obj+actor,now,NULL))==0);
+        // While waiting, change the goal again. Later steering must preserve
+        // both the first redirection and the partially executed transfer.
+        WalkPlan waiting=copy.routes->walk;
+        int during=look+p.fps/3;
+        CHECK(redirectWalk(&copy,actor,during,vec(-.65f,4.2f,0),0)&&validProject(&copy));
+        CHECK(copy.routes->walk.hold==waiting.hold);
+        CHECK(nearPoint(copy.drama.beats->to.position,vec(-.65f,4.2f,0),.001f));
+        for(int j=0;j<=during;j++){
+            const WalkFrame *a=walkAt(&waiting,j),*b=walkAt(&copy.routes->walk,j);
+            CHECK(digest(a,sizeof *a)==digest(b,sizeof *b));
+        }
+        WalkPlan broken=waiting;broken.hold=1;
+        CHECK(!walkTicks(&broken));
+        broken.hold=(U8)(16+broken.count);
+        CHECK(!walkTicks(&broken));
+        stamp=digest(&copy,sizeof copy);
+        CHECK(!redirectWalk(&copy,actor,copy.drama.beats->last-1,vec(0,3,0),0)&&stamp==digest(&copy,sizeof copy));
         wsprintfW(msg,L"Replan %d fps kept %d contacts, redirect %d ms, crossing %d ms, yield %d ms, no history drift\r\n",
             p.fps,keep,cost,wait,250*pause);logLine(msg);
         copy=p;

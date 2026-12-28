@@ -68,6 +68,16 @@ canvas{position:absolute;width:100%;height:100%;object-fit:contain}
 .force b{font-weight:500}
 .bar{height:7px;display:flex;background:var(--orange);border-radius:5px;overflow:hidden}
 .bar div{background:var(--teal)}
+#lab:not([hidden]){margin-top:16px;display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:15px}
+#lab section{padding:16px 19px;background:white;border:1px solid var(--line);border-radius:14px}
+#lab h2{margin-bottom:10px}
+#lab .row{gap:6px;justify-content:space-between;line-height:1.9}
+#pads{display:grid;grid-template-columns:auto repeat(4,1fr);gap:8px;text-align:center;align-items:center}
+#pads b{position:relative;padding-bottom:4px}
+#pads b:after{content:"";position:absolute;bottom:0;left:0;width:100%;height:4px;border-radius:3px;background:linear-gradient(to right,var(--c) var(--load),#eef1ee var(--load))}
+#pads .side{font-weight:600;padding-right:2px}
+#closest button{color:var(--teal);font-weight:600;text-decoration:underline;text-underline-offset:3px}
+#closest .meta{margin-top:6px}
 footer{margin-top:19px;padding:13px 0;border-top:1px solid #d5dcd8;display:flex;gap:6px 20px;justify-content:space-between;flex-wrap:wrap;color:var(--muted);font-size:13px}
 @media(max-width:1120px){
   main{padding:0 23px}.layout{gap:14px;grid-template-columns:minmax(0,1fr) 270px}
@@ -76,11 +86,13 @@ footer{margin-top:19px;padding:13px 0;border-top:1px solid #d5dcd8;display:flex;
   .stats{padding:7px 0}.stats b{font-size:19px}
 }
 @media(max-width:900px){
+  #lab:not([hidden]){grid-template-columns:1fr 1fr;gap:10px}#lab section:first-child{grid-column:1/-1}
   main{max-width:790px}.layout{display:block}.heading{margin:18px 0;display:block}.heading p{font-size:14px;margin-top:8px}
   h1{font-size:26px}aside{margin-top:15px;padding:18px;gap:12px}.map{height:300px}
   .chapters button{justify-content:center}.stats{text-align:center}.legend{justify-content:space-around}
 }
 @media(max-width:580px){
+  #lab:not([hidden]){grid-template-columns:1fr;margin-top:10px}
   main{padding:0 12px}.desk,#position,.chapters small{display:none}.tools{gap:3px}
   header{height:51px}.heading p{font-size:13px}.deck{padding:2px 9px 8px}
   #clock{font-size:12px;margin:0}.tools button{width:26px}select{padding:4px 2px}
@@ -133,6 +145,24 @@ footer{margin-top:19px;padding:13px 0;border-top:1px solid #d5dcd8;display:flex;
 </div>
 </aside>
 </div>
+<div id="lab" hidden>
+<section>
+<h2>足底分区受力 <span class="meta">· N</span></h2>
+<div id="pads"><span></span><span>脚跟</span><span>内侧</span><span>外侧</span><span>脚趾</span></div>
+</section>
+<section>
+<h2>身体协调</h2>
+<div class="row">胸廓相对骨盆转角<b id="twist"></b></div>
+<div class="row">肩胛前伸差 · 左减右<b id="blade"></b></div>
+<div class="row">鞋底俯仰 · 左 / 右<b id="pitch"></b></div>
+</section>
+<section id="closest">
+<h2>最近水平间距 <span class="meta">· 点击定位</span></h2>
+<div class="row">保持原步速<button id="before"></button></div>
+<div class="row">主动让行后<button id="after"></button></div>
+<p class="meta">按主角重心与行人位置的水平投影计算。</p>
+</section>
+</div>
 <footer><span>空格播放或暂停，← → 逐帧查看。点击阶段可跳转。</span><span>动力学以 240 Hz 计算，数值来自模拟。虚线为后续重心路径。</span></footer>
 </main>
 <script>
@@ -146,8 +176,11 @@ const images=document.querySelectorAll('script[type="application/octet-stream"]'
 const n=rows.length,fps=24,last=n-1;
 const time=i=>'00:'+String(Math.floor(i/fps)).padStart(2,'0')+'.'+String(Math.floor(i%fps*100/fps)).padStart(2,'0');
 const at=(condition,fraction)=>{const i=rows.findIndex(condition);return i>=0?i:Math.floor(fraction*n)};
-const cuts=[0,at(r=>r[2]>=850,.22),at(r=>r[13]<710,.48),at(r=>r[14]===rows[last][14],.85)];
-const buttons=['跨上矮台','绕过木椅','湿地减速','到达停稳'].map((label,k)=>{
+const crossing=rows[0].length===38;
+const cuts=[0,crossing?at(r=>r[25]===1,.22):at(r=>r[2]>=850,.22),
+  crossing?at(r=>r[25]===2,.48):at(r=>r[13]<710,.48),at(r=>r[14]===rows[last][14],.85)];
+const stages=crossing?['起步','主动让行','恢复行走','到达停稳']:['跨上矮台','绕过木椅','湿地减速','到达停稳'];
+const buttons=stages.map((label,k)=>{
   const b=document.createElement('button');
   b.innerHTML='<i>0'+(k+1)+'</i><div>'+label+'<small>'+time(cuts[k])+'</small></div>';
   b.onclick=()=>go(cuts[k]);
@@ -156,8 +189,33 @@ const buttons=['跨上矮台','绕过木椅','湿地减速','到达停稳'].map(
 });
 const c=$('plan').getContext('2d');
 c.scale(2,2);
-const X=x=>130+.073*x,Y=y=>279-.073*y;
+const scale=crossing ? .052 : .073,goal=crossing?3800:3400;
+const X=x=>130+scale*x,Y=y=>279-scale*y;
 const color=['#007868','#c15527'];
+const distance=(r,k)=>Math.hypot(r[21]-r[k],r[22]-r[k+1])/1000;
+const degrees=v=>(v*180/(1000*Math.PI)).toFixed(1)+'°';
+const pads=[];
+if(crossing){
+  document.title='遇人让行 · 电子好莱坞';
+  document.querySelector('h1').textContent='遇人让行';
+  document.querySelector('.heading p').textContent='目标在正前方 3.8 米。演员发现有人横穿步道，减速让行 '+((cuts[2]-cuts[1])/fps).toFixed(2)+' 秒，再迈步走向原定位置。';
+  $('height').previousElementSibling.textContent='两人间距';
+  $('plan').setAttribute('aria-label','蓝点是行人，空心圆为保持原步速时的位置，实线为已走过的重心路径');
+  $('lab').hidden=false;
+  for(const [k,id] of [[23,'before'],[1,'after']]){
+    const closest=rows.reduce((a,r)=>distance(a,k)<=distance(r,k)?a:r);
+    $(id).textContent=distance(closest,k).toFixed(2)+' m · 帧 '+closest[0];
+    $(id).onclick=()=>go(closest[0]);
+  }
+  for(let k=0;k<2;k++){
+    const name=document.createElement('span');name.className='side';
+    name.textContent=k?'右脚':'左脚';name.style.color=color[k];$('pads').append(name);
+    for(let j=0;j<4;j++){
+      const b=document.createElement('b');b.style.setProperty('--c',color[k]);
+      $('pads').append(b);pads.push(b);
+    }
+  }
+}
 function label(text,x,y,ink='#485858'){
   c.fillStyle=ink;c.font='12px "Microsoft YaHei",sans-serif';c.fillText(text,x,y);
 }
@@ -168,7 +226,7 @@ function dot(x,y,r,fill,stroke='#fff'){
 function shoe(r,k,opacity){
   c.save();
   c.translate(X(r[5+3*k]),Y(r[6+3*k]));
-  c.rotate(-r[19+k]*Math.PI/180);c.scale(k?1:-1,1);c.globalAlpha=opacity;
+  c.rotate(-r[19+k]*Math.PI/180);c.scale((k?1:-1)*scale/.073,scale/.073);c.globalAlpha=opacity;
   c.fillStyle=color[k];c.strokeStyle='white';c.lineWidth=.85;
   c.beginPath();c.moveTo(-3,3);c.bezierCurveTo(-2,-2,-6,-7,-4,-12);
   c.bezierCurveTo(-2,-18,5,-15,5,-9);c.lineTo(3,3);
@@ -183,18 +241,27 @@ function draw(i){
   const r=rows[i];
   c.clearRect(0,0,260,310);
   // Dimensions of the fixed --walk street take, in the actor's initial frame.
-  c.fillStyle='#e9e3d6';c.fillRect(X(-1200),Y(1225),2400*.073,910*.073);
-  c.fillStyle='#d8e9ed';c.fillRect(X(-1300),Y(3410),2600*.073,820*.073);
+  if(!crossing){
+    c.fillStyle='#e9e3d6';c.fillRect(X(-1200),Y(1225),2400*.073,910*.073);
+    c.fillStyle='#d8e9ed';c.fillRect(X(-1300),Y(3410),2600*.073,820*.073);
+  }
   c.beginPath();
-  for(let x=-1500;x<=1500;x+=500){c.moveTo(X(x),12);c.lineTo(X(x),298)}
-  for(let y=0;y<=3500;y+=500){c.moveTo(17,Y(y));c.lineTo(243,Y(y))}
+  for(let x=-2000;x<=2000;x+=500){c.moveTo(X(x),12);c.lineTo(X(x),298)}
+  for(let y=0;Y(y)>=12;y+=500){c.moveTo(17,Y(y));c.lineTo(243,Y(y))}
   c.lineWidth=.7;c.strokeStyle='#516e671e';c.stroke();
-  c.save();c.translate(X(0),Y(1650));c.rotate(-25*Math.PI/180);
-  c.fillStyle='#927056';c.fillRect(-16,-15,32,30);c.fillStyle='#624830';c.fillRect(-18,12,36,5);
-  c.restore();
-  label('湿地',45,62,'#416977');label('木椅',57,162);label('矮台',52,217);label('+12 cm',52,233,'#7c6d52');
-  label('起点',78,Y(0)+4);label('目标',78,Y(3400)+4);
-  dot(X(0),Y(3400),6,'#fff','#172b2a');dot(X(0),Y(0),4,'#fff','#647979');
+  if(crossing){
+    dot(25,33,5,'#376da8');label('行人',37,37,'#376da8');
+    dot(125,33,5,'#fff','#778784');label('保持原步速',137,37);
+    c.beginPath();c.moveTo(X(rows[0][21]),Y(rows[0][22]));c.lineTo(252,Y(r[22]));
+    c.lineWidth=1.6;c.strokeStyle='#aec6db';c.stroke();
+  }else{
+    c.save();c.translate(X(0),Y(1650));c.rotate(-25*Math.PI/180);
+    c.fillStyle='#927056';c.fillRect(-16,-15,32,30);c.fillStyle='#624830';c.fillRect(-18,12,36,5);
+    c.restore();
+    label('湿地',45,62,'#416977');label('木椅',57,162);label('矮台',52,217);label('+12 cm',52,233,'#7c6d52');
+  }
+  label('起点',78,Y(0)+4);label('目标',78,Y(goal)+4);
+  dot(X(0),Y(goal),6,'#fff','#172b2a');dot(X(0),Y(0),4,'#fff','#647979');
   for(const [j,k] of landings)shoe(rows[j],k,j>i?.13:.42);
   function path(start,end,ink,dash){
     c.beginPath();c.strokeStyle=ink;c.lineWidth=2.3;c.setLineDash(dash);
@@ -203,6 +270,10 @@ function draw(i){
     c.stroke();c.setLineDash([]);
   }
   path(i,last,'#738683',[3,4]);path(0,i,'#1a3736',[]);
+  if(crossing){
+    dot(X(r[23]),Y(r[24]),9,'#ffffff77','#778784');
+    if(X(r[21])<260)dot(X(r[21]),Y(r[22]),6.8,'#376da8');
+  }
   for(let k=0;k<2;k++)shoe(r,k,r[11+k]?1:.55);
   dot(X(r[1]),Y(r[2]),5.6,'#182829');
   c.save();c.translate(X(r[17]),Y(r[18]));c.rotate(Math.PI/4);
@@ -217,10 +288,17 @@ function show(i){
   $('seek').value=frame;$('seek').style.setProperty('--pct',frame/last*100+'%');
   $('now').textContent=time(frame);$('position').textContent='帧 '+frame+' / '+last;
   $('speed').textContent=(r[4]/1000).toFixed(2);$('steps').textContent=r[14];
-  $('height').textContent=(r[3]/1000).toFixed(2);
+  $('height').textContent=(crossing?distance(r,1):r[3]/1000).toFixed(2);
   $('left').textContent=r[11];$('right').textContent=r[12];
   $('share').style.width=(100*r[11]/(r[11]+r[12]))+'%';
-  $('grip').textContent='摩擦系数 '+(r[13]/1000).toFixed(3);
+  $('grip').textContent=crossing?'原步速下相距 '+distance(r,23).toFixed(2)+' m':'摩擦系数 '+(r[13]/1000).toFixed(3);
+  if(crossing){
+    pads.forEach((b,k)=>{
+      b.textContent=r[k+26];b.style.setProperty('--load',Math.min(100,r[k+26]/10)+'%');
+    });
+    $('twist').textContent=degrees(r[34]);$('blade').textContent=r[35]+' mm';
+    $('pitch').textContent=degrees(r[36])+' / '+degrees(r[37]);
+  }
   $('quad0').textContent=r[15];$('quad1').textContent=r[16];
   buttons.forEach((b,k)=>b.setAttribute('aria-current',String(frame>=cuts[k]&&frame<(cuts[k+1]||n))));
   draw(frame);
@@ -257,6 +335,6 @@ document.addEventListener('keydown',e=>{
 document.addEventListener('visibilitychange',()=>{if(document.hidden)state(false)});
 const address=()=>Number.parseInt(location.hash.slice(1),10)||0;
 addEventListener('hashchange',()=>go(address()));
-state(false);show(poster?cuts[1]+12:address());
+state(false);show(poster?cuts[1]+(crossing?6:12):address());
 </script>
 </html>
