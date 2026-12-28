@@ -1,5 +1,6 @@
 #include "ui.h"
 #include "forward.h"
+#include "walk.h"
 #include "tumble.h"
 #include "drama.h"
 #include "slip.h"
@@ -94,7 +95,7 @@ static void seekTo(int frame){
 }
 static void resetEditor(void){
     app.history=app.future=app.frame=app.first=app.playing=app.dirty=app.tab=0;
-    app.cam=-1;app.autoWidth=640;app.dropMenu=app.holdDrop=0;
+    app.cam=-1;app.autoWidth=640;app.dropMenu=app.holdDrop=app.walkPick=0;
     selectRow(app.project.count?minI(1,app.project.count-1):-1);
     tell(L"点击画面选中对象，滚轮变焦。选择「按时间轴」播放完整镜头。");
     invalidate();
@@ -173,6 +174,7 @@ static void guide(void){
         L"     Ctrl+H 突然斜推，Ctrl+B 提前绷紧承受同一斜推。以上五项加按 Shift 可换侧。\n\n"
         L"11  选中演员按 F3。Ctrl+方向键施加冲击，Ctrl+T 切换力度。Ctrl+R 可在自主起身（七秒）和保持落姿（三秒）间切换。\n\n"
         L"12  选中站立演员按 F4。在干燥平地上用 Ctrl+T 选力度，Ctrl+方向键施加推力。每次排演四秒，演员自行调整支撑或补步。\n\n"
+        L"13  选中演员按 F5，再点地面或另一位演员。自动规划绕行、跨台和湿地步伐。再次按 F5 或 Esc 取消选点。\n\n"
         L"快捷键    左右键逐帧，Home 回到开头，Ctrl+Z 撤销，Ctrl+Y 重做，Ctrl+S 保存，Esc 停止导出。\n"
         L"资产文件包含所选对象和动画。发布时会写入 Windows 用户名，请只分享你有权分发的内容。",
         L"使用指南   /   电子好莱坞",MB_OK);
@@ -759,6 +761,35 @@ static BOOL studyAction(int id,int x,int y){
     }
     invalidate();return TRUE;
 }
+static void pickWalkGoal(Project *p,int u,int v,int index){
+    Surface *s=&app.viewport;
+    Object *o=selected();
+    if(!o||o->type!=ACTOR||index==app.selected){tell(L"请在地面上选择落脚位置，或点选另一位演员。");return;}
+    int n=p->drama.count;
+    int first=n?maxI(app.frame,p->drama.beats[n-1].last+1):app.frame;
+    Vec ray=add(s->forward,add(mul(s->right,(u+.5f-s->w*.5f)/s->focal),
+        mul(s->up,(s->h*.5f-v-.5f)/s->focal)));
+    int target=0;
+    Vec goal;
+    const Object *object=index>=0?p->obj+index:NULL;
+    if(object&&object->type!=STREET&&object->type!=GROUND&&
+        !(object->type==BOX&&object->size.z<=.17f)){
+        goal=stagePose(p,object,first,NULL).position;target=object->id;
+    }else if(object&&s->depth[v*s->w+u]>0){
+        goal=add(s->eye,mul(ray,1/s->depth[v*s->w+u]));
+    }else{
+        float height=stagePose(p,o,first,NULL).position.z-s->eye.z;
+        if(ray.z>=-.001f||height>=0){tell(L"请点选视野内的地面。");return;}
+        goal=add(s->eye,mul(ray,height/ray.z));
+    }
+    before=*p;
+    if(!planWalk(p,app.selected,first,goal,target)){
+        tell(L"未找到可站稳的路线。请选择更近的空地，避开台阶边缘，或按 Esc 取消。");return;
+    }
+    app.walkPick=0;app.frame=first;changed();
+    wsprintfW(app.notice,L"走到目的地   ·   %d 次落脚，第 %d 至 %d 帧。空格播放，F2 跟随表演，Ctrl+Z 撤销。",
+        p->routes[n].walk.count,first,p->drama.beats[n].last);
+}
 void dispatch(int id,int x,int y){
     if(app.mode){
         if(id==STOP_JOB)endJob(L"已停止。视频可用原工程和原文件名续作，序列保留已完成的图片。");
@@ -766,6 +797,13 @@ void dispatch(int id,int x,int y){
     }
     if(!id)return;
     if(studyAction(id,x,y))return;
+    if(id==WALK_POINT||(app.walkPick&&id==STOP_JOB)){
+        if(!selected()||selected()->type!=ACTOR){tell(L"请先选中站立演员。");invalidate();return;}
+        app.walkPick=!app.walkPick;app.dropMenu=0;app.playing=0;
+        tell(app.walkPick?L"走到   ·   点选地面、台面或另一位演员。按 Esc 取消。":L"已取消选点。");
+        invalidate();return;
+    }
+    if(id!=VIEWPORT)app.walkPick=0;
     if(id==DROP_ENDING){
         if(app.dropMenu==BALANCE_MENU)return;
         app.holdDrop=!app.holdDrop;
@@ -846,7 +884,8 @@ void dispatch(int id,int x,int y){
             int v=(y-a.top)*app.viewport.h/(a.bottom-a.top);
             if(u>=0&&v>=0&&u<app.viewport.w&&v<app.viewport.h){
                 int i=findObject(p,app.viewport.ids[v*app.viewport.w+u]);
-                if(i>=0){selectRow(i);app.tab=0;}
+                if(app.walkPick)pickWalkGoal(p,u,v,i);
+                else if(i>=0){selectRow(i);app.tab=0;}
             }
             break;
         }
@@ -915,6 +954,7 @@ static int shortcut(WPARAM key,BOOL control){
         case VK_F1:return GUIDE;
         case VK_F3:return DROP_MENU;
         case VK_F4:return BALANCE_MENU;
+        case VK_F5:return WALK_POINT;
         case VK_F2:return INSPECT;
         case 'F':return app.studying?(app.body.follow?STUDY_REST:STUDY_FOLLOW):0;
         case 'A':return AI_CAST;
@@ -1014,8 +1054,9 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
                 app.turnX=x;app.turnY=y;app.drag=3;SetCapture(hwnd);return 0;
             }
             if(id==SEEK){SetCapture(hwnd);app.drag=1;}
+            BOOL wasPicking=app.walkPick;
             action(id,x,y);
-            if(id==VIEWPORT)beginDrag(x,y);
+            if(id==VIEWPORT&&!wasPicking)beginDrag(x,y);
             return 0;
         }
         case WM_LBUTTONUP:
@@ -1254,6 +1295,22 @@ static BOOL localHaulTest(HWND w){
     dispatch(REDO,0,0);if(!validProject(p)||p->routes[0].drop.direction!=DROP_RIGHT)return FALSE;
     dispatch(UNDO,0,0);dispatch(BALANCE_MENU,0,0);
     logLine(L"Forward balance menu and undo/redo PASS\r\n");
+    paint();
+    if(shortcut(VK_F5,FALSE)!=WALK_POINT||!clickControl(w,WALK_POINT)||!app.walkPick)return FALSE;
+    dispatch(shortcut(VK_ESCAPE,FALSE),0,0);
+    if(app.walkPick||digest(p,sizeof *p)!=idle)return FALSE;
+    dispatch(WALK_POINT,0,0);
+    Surface *screen=&app.viewport;
+    Vec targetPoint=sub(vec(0,2.1f,0),screen->eye);
+    float scale=screen->focal/dot(screen->forward,targetPoint);
+    int x=(int)(screen->w*.5f+scale*dot(targetPoint,screen->right));
+    int y=(int)(screen->h*.5f-scale*dot(targetPoint,screen->up));
+    RECT area=app.area;
+    dispatch(VIEWPORT,area.left+x*(area.right-area.left)/screen->w,area.top+y*(area.bottom-area.top)/screen->h);
+    if(app.walkPick||p->drama.count!=1||p->drama.beats->action!=WALK_TO||!validProject(p))return FALSE;
+    dispatch(UNDO,0,0);if(digest(p,sizeof *p)!=idle)return FALSE;
+    dispatch(REDO,0,0);if(!validProject(p)||p->drama.count!=1)return FALSE;
+    logLine(L"Walking point picker, cancel, ground projection and undo/redo PASS\r\n");
     setup(p,0);insertObject(p,ACTOR,vec(0,0,0));insertObject(p,ACTOR,vec(0,1.5f,0));
     resetEditor();dispatch(CHOOSE,0,0);paint();
     if(shortcut('9',TRUE)!=LOCAL_BRACE||shortcut('0',TRUE)!=LOCAL_RECOVER)return FALSE;

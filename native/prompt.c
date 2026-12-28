@@ -35,6 +35,7 @@ static const WCHAR instructions[]=
     L"只回答一个 JSON 对象，必须包含四个字段，例如 "
     L"{\"action\":\"wait\",\"target\":0,\"line\":\"你听见了吗？\",\"memory\":\"我听到了船笛。\"}。"
     L"常规 action 为 wait 原地、face 转向、approach 靠近、greet 抬手致意、sit 入座、stand 起身。"
+    L"站立时可用 walk_to 走到附近可见的人、物或地点，target 填目标 id，自动绕障、调整步长并停稳，约需三至十六秒。"
     L"地面搬运箱 on_floor 为 true 时，可用 offer_lift 提议合抬，target 填箱子 id、next 填六米内可见的另一位站立演员 id、line 填邀请。"
     L"只有刚收到邀请的角色可用 pair_lift 接受，target 填带有 invited_by 的箱子 id。也可用 wait 拒绝或提醒同伴。"
     L"wet_floor 表示可见的湿滑地面。合抬横移时可能打滑，pair_lift 会尝试补步稳住，改用 pair_lift_safe 接受则在明显打滑时先放箱。"
@@ -152,8 +153,15 @@ BOOL makeRequest(const Project *p,const Observation *s,const WCHAR *model,WCHAR 
         append(&data,L",\"name\":");quoted(&data,dr->roles[findObject(p,b->actor)].name);
         append(&data,L",\"line\":");quoted(&data,heard?b->line:L"");
         if(seen){
-            append(&data,L",\"action\":");quoted(&data,((const WCHAR *[]){L"wait",L"face",L"approach",L"greet",L"sit",L"stand",
-                L"lift_cup",L"lift_bottle",L"lift_crate",L"haul",L"pair_lift",L"offer_lift",L"stumble",L"unsteady",L"ask_spot"})[b->action]);
+            static const WCHAR *const actions[]={L"wait",L"face",L"approach",L"greet",L"sit",L"stand",
+                L"lift_cup",L"lift_bottle",L"lift_crate",L"haul",L"pair_lift",L"offer_lift",L"stumble",L"unsteady",L"ask_spot",
+                L"tumble",L"steady_self",L"walk_to"};
+            _Static_assert(COUNT(actions)==ACTIONS,"missing action in observation");
+            append(&data,L",\"action\":");quoted(&data,actions[b->action]);
+            if(b->action==WALK_TO){
+                append(&data,L",\"footfalls\":");number(&data,p->routes[i].walk.count);
+                append(&data,L",\"arrived_xy\":");coordinates(&data,b->to.position);
+            }
             if(b->action==STUMBLE){
                 int event=p->routes[i].brace.event;
                 if(event){
@@ -351,6 +359,7 @@ static BOOL decision(Reader *r,Decision *d){
             if(!lstrcmpW(kind,L"wait"))d->action=STAY;
             else if(!lstrcmpW(kind,L"face"))d->action=FACE_ACTOR;
             else if(!lstrcmpW(kind,L"approach"))d->action=APPROACH;
+            else if(!lstrcmpW(kind,L"walk_to"))d->action=WALK_TO;
             else if(!lstrcmpW(kind,L"greet"))d->action=GREET;
             else if(!lstrcmpW(kind,L"sit"))d->action=SIT_DOWN;
             else if(!lstrcmpW(kind,L"stand"))d->action=STAND_UP;

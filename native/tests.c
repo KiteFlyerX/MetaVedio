@@ -426,6 +426,116 @@ static int checkBalanceTrack(int fps,int direction,int height,int build){
     CHECK(nearPoint(p.drama.beats[1].from.position,b->to.position,.00001f));
     return 0;
 }
+static int checkIntent(int which){
+    setup(&p,0);
+    p.fps=which==5?25:which==6?30:24;
+    Vec start=vec(0,0,0),end=vec(0,3.4f,0);
+    int actor=insertObject(&p,ACTOR,start);
+    p.obj[actor].appearance=0;
+    if(which==1||which==4){
+        int box=insertObject(&p,BOX,vec(0,1.65f,0));
+        p.obj[box].size=vec(.55f,.45f,1.20f);
+    }
+    if(which==2||which==4){
+        int tile=insertObject(&p,GROUND,vec(0,which==4?3.f:1.55f,0));
+        p.obj[tile].size=vec(4,.82f,1);p.obj[tile].appearance=1;
+    }
+    if(which==3||which==4){
+        int step=insertObject(&p,BOX,vec(0,which==4?.77f:1.64f,0));
+        p.obj[step].size=vec(3,.91f,.12f);
+    }
+    if(which==5)end=vec(2.7f,-1.5f,0);
+    if(which==6){
+        p.profiles[0].shape.height=165;p.profiles[0].shape.build=92;
+        p.obj[0].base.angle=64;
+        end=turn(vec(0,2.6f,0),64);
+    }
+    WCHAR msg[148];wsprintfW(msg,L"Intent case %d\r\n",which);logLine(msg);
+    if(!planWalk(&p,actor,0,end,0)){
+        logLine(L"Intent plan FAILED\r\n");
+        return 1;
+    }
+    const Beat *b=p.drama.beats;
+    const WalkPlan *route=&p.routes[0].walk;
+    int wet=0,high=0,offset=0;
+    for(int k=0;k<route->count;k++){
+        Landing g=route->goal[k];
+        if(g.surface&WET_SHOE)wet++;
+        if(g.z>0)high++;
+        offset=maxI(offset,maxI(g.x,-g.x));
+    }
+    wsprintfW(msg,L"Intent %d: %d frames, %d landings, %d on wet, %d raised, lateral extent %d mm\r\n",
+        which,b->last+1,route->count,wet,high,offset);logLine(msg);
+    CHECK(validProject(&p)&&nearPoint(b->to.position,end,.001f));
+    CHECK(which!=0||b->last<6*p.fps);
+    CHECK((which!=1&&which!=4)||offset>730);
+    CHECK((which!=2&&which!=4)||(wet>=2&&b->last>7*p.fps));
+    CHECK((which!=3&&which!=4)||high>=2);
+    copy=p;copy.routes->walk.lead=2;CHECK(!validProject(&copy));
+    copy=p;copy.routes->walk.count=0;CHECK(!validProject(&copy));
+    copy=p;copy.routes->walk.goal[0].z+=35;CHECK(!validProject(&copy));
+    copy=p;copy.drama.beats->to.position.x+=.05f;CHECK(!validProject(&copy));
+    copy=p;copy.profiles[actor].shape.height=152;CHECK(!validProject(&copy));
+    copy=p;
+    int wall=insertObject(&copy,BOX,end);
+    copy.obj[wall].size=vec(1,.5f,2);CHECK(!validProject(&copy));
+    Vec prev[2]={0};int fixed[2]={0};
+    static Object body;
+    static StudyPose study;
+    int planted=0;
+    for(int frame=b->last;frame>=0;frame--){
+        Pose rootPose=stagePose(&p,p.obj+actor,frame,&body);
+        const WalkFrame *sample=walkAt(route,frame);
+        Rig rig={.cs=1,.shape=&p.profiles[actor].shape};
+        authoredCues(&rig,&p,actor,&body,rootPose,frame);
+        capturePose(&rig,&body,rootPose,frame,p.fps,&study);
+        CHECK(study.motion.driven&&study.hasField&&rig.action==b);
+        CHECK(digest(&sample->body.field,sizeof study.field)==digest(&study.field,sizeof study.field));
+        for(int k=0;k<2;k++){
+            LegPose leg=study.motion.leg[k];
+            Vec actual=add(rootPose.position,turn(leg.sole,rootPose.angle));
+            Vec expected=add(start,turn(sample->body.foot[k],b->from.angle));
+            CHECK(nearPoint(actual,expected,.00008f));
+            if(fixed[k]&&leg.reaction>0){
+                CHECK(nearPoint(prev[k],actual,.00008f));planted++;
+            }
+            Vec hip=sub(leg.hip,leg.knee),ankle=sub(leg.ankle,leg.knee);
+            hip.z/=study.height;ankle.z/=study.height;
+            CHECK(nearPoint(vec(root(dot(hip,hip)),root(dot(ankle,ankle)),0),vec(.455f,.455f,0),.0003f));
+            prev[k]=actual;fixed[k]=leg.reaction>0;
+        }
+    }
+    CHECK(planted>b->last/2);
+    if(which==0){
+        CHECK(planBalance(&p,actor,b->last+1,DROP_FRONT,2));
+        CHECK(nearPoint(p.drama.beats[1].from.position,end,.001f));
+    }
+    return 0;
+}
+static int intentTests(void){
+    for(int i=0;i<7;i++)CHECK(!checkIntent(i));
+    static Observation observation;
+    static WCHAR request[REQUEST_CHARS];
+    Decision decision;
+    setup(&p,0);
+    CHECK(insertObject(&p,ACTOR,vec(0,0,0))==0);
+    CHECK(insertObject(&p,ACTOR,vec(0,3.8f,0))==1);
+    observeScene(&p,0,0,&observation);
+    CHECK(readDecision(L"{\"choices\":[{\"message\":{\"content\":\"{\\\"action\\\":\\\"walk_to\\\",\\\"target\\\":2,\\\"line\\\":\\\"等一下。\\\",\\\"memory\\\":\\\"我想问问他。\\\"}\"}}]}",&decision));
+    CHECK(decision.action==WALK_TO&&planBeat(&p,&observation,&decision));
+    CHECK(validProject(&p)&&p.drama.count==1&&p.drama.beats->target==2);
+    CHECK(p.drama.beats->to.position.y>2.6f&&*p.drama.beats->line);
+    observeScene(&p,1,p.drama.beats->last+1,&observation);
+    CHECK(makeRequest(&p,&observation,L"test",request)&&contains(request,L"footfalls")&&
+        contains(request,L"arrived_xy")&&!contains(request,L"我想问问他"));
+    setup(&p,0);insertObject(&p,ACTOR,vec(0,0,0));
+    int block=insertObject(&p,BOX,vec(0,1.45f,0));p.obj[block].size=vec(18,.2f,2);
+    U32 stamp=digest(&p,sizeof p);
+    CHECK(!planWalk(&p,0,0,vec(0,3,0),0)&&!planWalk(&p,0,60*p.fps-3,vec(1,0,0),0));
+    CHECK(digest(&p,sizeof p)==stamp);
+    logLine(L"Intent observation, privacy, obstruction, re-seek, planted soles and next mark PASS\r\n");
+    return 0;
+}
 static int balanceTracks(void){
     CHECK(forwardTests());
     CHECK(!checkBalanceTrack(24,DROP_FRONT,180,100));
@@ -2218,7 +2328,7 @@ static int checkAnatomy(void){
     return 0;
 }
 int tests(void){
-    if(argument(L"--walk-check")){CHECK(walkTests());return 0;}
+    if(argument(L"--walk-check")){CHECK(walkTests());return intentTests();}
     if(argument(L"--forward-check")||argument(L"--forward-grid")){
         return balanceTracks();
     }
@@ -2307,6 +2417,7 @@ int tests(void){
     CHECK(slipTests());
     CHECK(dynamicsTests());
     CHECK(!balanceTracks());
+    CHECK(!intentTests());
     CHECK(walkTests());
     logLine(L"Spatial momentum, delayed antagonists, preparation, grounded recovery and finger force limits PASS\r\n");
     CHECK(braceDynamicsTests());

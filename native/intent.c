@@ -1,0 +1,310 @@
+#include "walk.h"
+#include "drama.h"
+#include "tumble.h"
+
+// All path and support probes are in the actor's fixed starting frame.
+typedef struct {
+    Vec center;
+    float x,y,cs,sn,top;
+    int wet;
+} Patch;
+typedef struct {
+    Patch floor[OBJECTS];
+    int count;
+    float base,width;
+    Vec node[VIA_POINTS+2];
+    float at[VIA_POINTS+2],length;
+    int points,budget;
+} Course;
+static float distance(Vec a,Vec b){
+    Vec v=sub(a,b);return root(v.x*v.x+v.y*v.y);
+}
+static float absolute(float x){return x<0?-x:x;}
+static int nearest(float x){return (int)(x+(x<0?-.5f:.5f));}
+static Vec local(const Beat *b,Vec v){return turn(sub(v,b->from.position),-b->from.angle);}
+static BOOL inside(const Patch *p,Vec v,float radius){
+    Vec a=sub(v,p->center);
+    return absolute(a.x*p->cs+a.y*p->sn)<=p->x+radius&&absolute(a.y*p->cs-a.x*p->sn)<=p->y+radius;
+}
+static BOOL riser(const Object *o){
+    return o->type==BOX&&!o->count&&!o->walk&&o->size.z<=.17f;
+}
+static void survey(Course *c,const Project *p,const Beat *b,float w){
+    memset(c,0,sizeof *c);
+    c->width=w;
+    for(int j=0;j<p->count;j++){
+        const Object *o=p->obj+j;
+        Vec pos=local(b,o->base.position);
+        if(o->type==STREET){
+            c->base=pos.z;
+            continue;
+        }
+        if(!riser(o)&&(o->type!=GROUND||o->count))continue;
+        float a=(o->base.angle-b->from.angle)*DEG;
+        Patch tile={pos,o->size.x*.5f,o->size.y*.5f,cosine(a),sine(a),
+            pos.z+(o->type==BOX?o->size.z:0),o->type==GROUND&&o->appearance};
+        if(inside(&tile,vec(0,0,0),0)&&absolute(tile.top)<.002f&&pos.z<c->base)c->base=pos.z;
+        c->floor[c->count++]=tile;
+    }
+}
+static float surface(const Course *c,Vec v,int *wet){
+    float top=c->base;
+    int damp=0;
+    for(int j=0;j<c->count;j++){
+        const Patch *q=c->floor+j;
+        if(q->top<top-.001f||!inside(q,v,0))continue;
+        if(q->top>top+.001f)damp=0;
+        if(q->top>top)top=q->top;
+        damp|=q->wet;
+    }
+    if(wet)*wet|=damp;
+    return top;
+}
+// Sample both sides at the heel, midsole and toe. A contact goal may
+// neither straddle an edge nor stand on a tiny isolated point.
+static BOOL plant(const Course *c,Vec *point,float angle,int *wet){
+    float top=surface(c,*point,wet);
+    if(absolute(top)>.52f)return FALSE;
+    for(int j=0;j<6;j++){
+        Vec pad=vec(j%2?.061f:-.061f,-.081f+.147f*(j/2),0);
+        Vec probe=add(*point,turn(mul(pad,c->width),angle));
+        if(absolute(surface(c,probe,wet)-top)>.001f)return FALSE;
+    }
+    point->z=top;
+    return TRUE;
+}
+static Vec station(const Course *c,float at){
+    at=clamp(at,0,c->length);
+    int end=1;
+    while(end+1<c->points&&at>c->at[end])end++;
+    float span=c->at[end]-c->at[end-1];
+    return mixV(c->node[end-1],c->node[end],(at-c->at[end-1])/clamp(span,.0001f,10));
+}
+static float facing(const Course *c,float at){
+    return 2.f*nearest(stageHeading(station(c,at-.23f),station(c,at+.23f),0)*.5f);
+}
+static Vec footAt(const WalkPlan *p,int k){
+    int i=p->count-1;
+    if(i>=0&&(p->lead^(i&1))!=k)i--;
+    return i<0?walkFoot(k,walkWidth(p)):landingPoint(p->goal[i]);
+}
+static BOOL record(const Course *c,WalkPlan *p,Vec center,float yaw,BOOL rest){
+    int i=p->count,k=p->lead^(i&1),wet=0;
+    float side=k?1.f:-1.f,h=walkHeight(p);
+    Vec delta=rest?walkFoot(k,c->width):vec(side*.076f*c->width,0,0);
+    Vec at=add(center,turn(delta,yaw)),from=footAt(p,k),other=footAt(p,!k);
+    if(i>=WALK_STEPS||distance(from,at)>1.22f*h||distance(other,at)>.72f*h+.085f)return FALSE;
+    if(!plant(c,&at,yaw,&wet)||absolute(at.z-other.z)>.171f||absolute(at.z-from.z)>.251f)return FALSE;
+    // Reject a crossing of the stance foot even at a tight corner.
+    float high=at.z>from.z?at.z:from.z,peak=high;
+    for(int j=1;j<15;j++){
+        Vec v=mixV(from,at,j/15.f);
+        if(distance(v,other)<.115f*c->width)return FALSE;
+        float z=surface(c,v,NULL);
+        if(z>peak)peak=z;
+    }
+    if(peak-high>.168f)return FALSE;
+    int flags=nearest(500*(peak-high))|(wet?WET_SHOE:0);
+    p->goal[i]=(Landing){(short)nearest(at.x*1000),(short)nearest(at.y*1000),(short)nearest(at.z*1000),
+        (signed char)nearest(walkAngle(yaw)*.5f),(U8)flags};
+    p->count++;
+    return TRUE;
+}
+// Bounded backtracking shortens an earlier stride when the next heel
+// would land on the lip of a step. No step times or joint keys are stored.
+static BOOL advance(Course *c,WalkPlan *p,float at,float heading){
+    int count=p->count;
+    if(count+2>WALK_STEPS||--c->budget<0)return FALSE;
+    float left=c->length-at,h=walkHeight(p);
+    int damp=0;
+    for(int j=0;j<4;j++)surface(c,station(c,at+.18f*j),&damp);
+    if((count&&p->goal[count-1].surface&WET_SHOE)||(!count&&p->initialWet))damp=1;
+    float length=(damp?.278f:.51f)*h;
+    if(left<length+.08f){
+        float yaw=facing(c,c->length);
+        Vec end=station(c,c->length);
+        if(record(c,p,end,yaw,TRUE)&&record(c,p,end,yaw,TRUE)&&
+            p->goal[p->count-2].z==p->goal[p->count-1].z)return TRUE;
+        p->count=(U8)count;
+    }
+    static const float adjust[]={0,-.045f,.048f,-.09f,-.15f,-.21f,-.28f,-.34f};
+    if(left<length+.18f)length=.5f*left;
+    for(int j=0;j<COUNT(adjust)&&c->budget>0;j++){
+        float stride=length+adjust[j]*h,along=at+stride;
+        if(stride<.12f||along>c->length-.105f)continue;
+        float yaw=facing(c,along);
+        float bend=walkAngle(yaw-heading);
+        if(absolute(bend)>49)yaw=walkAngle(heading+(bend>0?48:-48));
+        if(record(c,p,station(c,along),yaw,FALSE)&&advance(c,p,along,yaw))return TRUE;
+        p->count=(U8)count;
+    }
+    return FALSE;
+}
+static BOOL footprints(Course *c,const Beat *b,const Route *path,WalkPlan *p,int lead){
+    c->points=path->count+2;c->budget=640;
+    for(int k=1;k<c->points;k++){
+        c->node[k]=local(b,k<=path->count?path->via[k-1]:b->to.position);
+        c->at[k]=c->at[k-1]+distance(c->node[k],c->node[k-1]);
+    }
+    c->length=c->at[c->points-1];
+    if(c->length<.21f||c->length>5.81f)return FALSE;
+    p->count=0;p->lead=(U8)lead;p->initialWet=0;
+    for(int k=0;k<2;k++){
+        Vec foot=walkFoot(k,c->width);
+        int wet=0;
+        if(!plant(c,&foot,0,&wet)||absolute(foot.z)>.002f)return FALSE;
+        if(wet)p->initialWet|=(U8)(1<<k);
+    }
+    float heading=facing(c,0),yaw=0;
+    while(absolute(heading-yaw)>42){
+        yaw+=heading>0?42.f:-42.f;
+        if(!record(c,p,vec(0,0,0),yaw,TRUE)||!record(c,p,vec(0,0,0),yaw,TRUE))return FALSE;
+    }
+    if(!advance(c,p,0,yaw))return FALSE;
+    for(int i=p->count;i<WALK_STEPS;i++)p->goal[i]=(Landing){0};
+    return TRUE;
+}
+static BOOL matchFloor(const Course *c,const WalkPlan *plan){
+    for(int j=-2;j<plan->count;j++){
+        int k=j+2,wet=0;
+        Vec foot=j<0?walkFoot(k,c->width):landingPoint(plan->goal[j]);
+        float height=foot.z;
+        float yaw=j<0?0:2.f*plan->goal[j].heading;
+        BOOL material=j<0?(plan->initialWet>>k)&1:!!(plan->goal[j].surface&WET_SHOE);
+        if(!plant(c,&foot,yaw,&wet)||wet!=material||absolute(height-foot.z)>.001f)return FALSE;
+    }
+    return TRUE;
+}
+static BOOL freeCorridor(const Project *p,const Beat *b,const WalkPlan *plan,const Course *c){
+    if(!matchFloor(c,plan)||!settledWalk(plan))return FALSE;
+    int count=walkTicks(plan);
+    const WalkFrame *a=walkSamples(plan);
+    float w=walkWidth(plan);
+    for(int t=0;t<=count;t+=4){
+        const WalkFrame *f=a+t;
+        for(int k=0;k<2;k++){
+            Vec foot=f->body.foot[k];
+            // Sweep the heel, toe and instep over the actual terrain.
+            for(int j=0;j<6;j++){
+                float y=(-.067f+.133f*(j/2))*w;
+                Vec v=add(foot,turn(vec((j%2?.051f:-.051f)*w,y,y*sine(f->body.pitch[k])),f->yaw[k]));
+                if(v.z+.005f<surface(c,v,NULL))return FALSE;
+            }
+        }
+    }
+    for(int i=0;i<p->count;i++){
+        const Object *o=p->obj+i;
+        if(o->id==b->actor||o->type==STREET||o->type==GROUND||riser(o))continue;
+        float radius=o->type==ACTOR?.34f:o->type==CHAIR?.22f:.5f;
+        Pose obstacle=stagePose(p,o,b->first,NULL);
+        for(int t=0;t<=count;t+=4){
+            if(o->count)obstacle=atFrame(o,b->first+t*p->fps/BALANCE_HZ);
+            Vec pos=local(b,obstacle.position);
+            Vec center=a[t].root.position;
+            if(pos.z>center.z+1.85f*walkHeight(plan)||pos.z+o->size.z<center.z+.01f)continue;
+            Vec d=turn(sub(center,pos),b->from.angle-obstacle.angle);
+            float clearance=.32f*w+.025f;
+            if(absolute(d.x)<o->size.x*radius+clearance&&absolute(d.y)<o->size.y*radius+clearance)return FALSE;
+        }
+    }
+    return TRUE;
+}
+BOOL walkRecord(const Project *p,int j,int index){
+    const Beat *b=p->drama.beats+j;
+    const Route *r=p->routes+j;
+    const WalkPlan *a=&r->walk;
+    const Shape *shape=&p->profiles[index].shape;
+    const Object *actor=p->obj+index;
+    int ticks=walkTicks(a);
+    if(!ticks||a->fps!=p->fps||r->count||r->cushion||b->from.pose||b->to.pose||
+       b->last-b->first!=(ticks*p->fps+BALANCE_HZ-1)/BALANCE_HZ||b->last>=p->frames||
+       actor->size.x!=1||actor->size.y!=1||actor->size.z!=1||actor->appearance!=a->appearance||
+       shape->height!=a->height||shape->build!=a->build)return FALSE;
+    for(int k=0;k<a->count;k++){
+        Landing point=a->goal[k];
+        if(absolute(point.x)>6100||absolute(point.y)>6100||absolute(point.z)>520||
+            point.heading< -90||point.heading>90)return FALSE;
+    }
+    Vec goal=local(b,b->to.position);
+    for(int jEnd=a->count-2;jEnd<a->count;jEnd++){
+        Landing last=a->goal[jEnd];
+        Vec v=add(goal,turn(walkFoot(a->lead^(jEnd&1),walkWidth(a)),2.f*last.heading));
+        Vec delta=sub(v,landingPoint(last));
+        if(dot(delta,delta)>.000002f||absolute(walkAngle(b->to.angle-b->from.angle-2.f*last.heading))>.01f)return FALSE;
+    }
+    return TRUE;
+}
+BOOL walkClear(const Project *p,int j){
+    const Beat *b=p->drama.beats+j;
+    const WalkPlan *plan=&p->routes[j].walk;
+    Course *course=allocate(sizeof *course);
+    survey(course,p,b,walkWidth(plan));
+    BOOL ok=freeCorridor(p,b,plan,course);
+    release(course);
+    return ok;
+}
+static BOOL choose(const Project *p,int i,Beat *b,WalkPlan *plan){
+    const Shape *shape=&p->profiles[i].shape;
+    plan->appearance=(U8)p->obj[i].appearance;
+    plan->height=(U8)shape->height;plan->build=(U8)shape->build;plan->fps=(U8)p->fps;
+    Course *course=allocate(sizeof *course);
+    survey(course,p,b,walkWidth(plan));
+    BOOL ok=FALSE;
+    for(int detour=0;detour<2&&!ok;detour++){
+        Route path;
+        if(!walkPath(p,i,b,&path,detour))continue;
+        for(int lead=0;lead<2&&!ok;lead++){
+            if(!footprints(course,b,&path,plan,lead))continue;
+            int ticks=walkTicks(plan);
+            if(!ticks)continue;
+            b->last=b->first+(ticks*p->fps+BALANCE_HZ-1)/BALANCE_HZ;
+            if(b->last>=60*p->fps)continue;
+            Landing last=plan->goal[plan->count-1];
+            b->to.angle=walkAngle(b->from.angle+2.f*last.heading);
+            b->to.position.z=b->from.position.z+.001f*last.z;
+            ok=freeCorridor(p,b,plan,course);
+        }
+    }
+    release(course);return ok;
+}
+// The editor sends a floor point. A model sends a visible target, with a
+// stopping distance for its silhouette. Neither supplies stride or timing.
+BOOL planWalk(Project *p,int index,int first,Vec destination,int target){
+    int n=p->drama.count;
+    if((U32)index>=(U32)p->count||n>=BEATS||first<0||first>=p->fps*60||
+       (n&&p->drama.beats[n-1].last>=first))return FALSE;
+    const Object *o=p->obj+index;
+    const Beat *drop=lastDrop(p,o->id,first);
+    if(o->type!=ACTOR||seatAt(p,o->id,first)||(drop&&!p->routes[drop-p->drama.beats].drop.rise))return FALSE;
+    Pose start=stagePose(p,o,first,NULL);
+    start.pose=0;
+    Beat b={o->id,target,WALK_TO,first,first,start,start};
+    float length=distance(start.position,destination),gap=0;
+    if(target){
+        int i=findObject(p,target);
+        if(i==index||(target>0&&i<0))return FALSE;
+        if(i>=0){
+            const Object *other=p->obj+i;
+            if(other->type==ACTOR)gap=1.14f;
+            else if(other->type==CHAIR)gap=.78f;
+            else if(other->type!=GROUND&&!riser(other))gap=.58f+.5f*distance(other->size,vec(0,0,0));
+        }else if(target<=SEAT_BASE)gap=.78f;
+    }
+    if(!(length>gap+.20f&&length<gap+5.81f))return FALSE;
+    b.to.position=mixV(start.position,destination,1-gap/length);
+    b.to.position.z=start.position.z;
+    Route r={0};
+    if(!choose(p,index,&b,&r.walk))return FALSE;
+    Project *trial=allocate(sizeof *trial);*trial=*p;
+    trial->drama.beats[n]=b;trial->drama.count++;
+    trial->routes[n]=r;trial->reactions[n]=(Reaction){0};
+    if(b.last>=p->frames){
+        if(p->cut==p->frames)trial->cut=b.last+1;
+        if(p->night==p->frames)trial->night=b.last+1;
+        if(p->fog==p->frames)trial->fog=b.last+1;
+        trial->frames=b.last+1;
+    }
+    BOOL ok=validProject(trial);
+    if(ok)*p=*trial;
+    release(trial);return ok;
+}

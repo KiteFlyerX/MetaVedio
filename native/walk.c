@@ -323,6 +323,19 @@ BOOL settledWalk(const WalkPlan *p){
     }
     return TRUE;
 }
+const WalkFrame *walkSamples(const WalkPlan *p){
+    return walkTicks(p)?walkTick(p,0):NULL;
+}
+Pose walkMark(const Beat *b,const WalkPlan *p,int frame){
+    if(frame<=b->first)return b->from;
+    if(frame>=b->last)return b->to;
+    const WalkFrame *sample=walkAt(p,frame-b->first);
+    if(!sample)return b->from;
+    Pose a=b->from;
+    a.position=add(a.position,turn(sample->root.position,a.angle));
+    a.angle=walkAngle(a.angle+sample->root.angle);
+    return a;
+}
 static BOOL measure(const WalkPlan *p,int label){
     int n=walkTicks(p);
     const WalkFrame *a=walkTick(p,0);

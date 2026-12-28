@@ -1,5 +1,6 @@
 #include "active.h"
 #include "forward.h"
+#include "walk.h"
 #include "cargo.h"
 #include "team.h"
 #include "solid.h"
@@ -245,6 +246,8 @@ void poseFibres(FibreField *field,PoseTrace *trace,const Rig *r,const Object *o,
     }
     if(r->action&&r->action->action==STEADY_SELF&&r->action->actor==o->id)
         *field=balanceAt(r->action,r->route,frame,fps,width,height)->field;
+    if(r->action&&r->action->action==WALK_TO&&r->action->actor==o->id)
+        *field=walkAt(&r->route->walk,frame-r->action->first)->body.field;
 }
 static float distance(Vec a,Vec b){
     Vec d=sub(a,b);return root(dot(d,d));

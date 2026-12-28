@@ -1,4 +1,5 @@
 #include "drama.h"
+#include "walk.h"
 #include "cargo.h"
 #include "team.h"
 
@@ -37,9 +38,10 @@ static void district(Search *map,Vec point,float radius,float clearance){
     Vec center=add(map->quay.position,turn(v,map->quay.angle));
     obstacle(map,center,map->quay.angle,radius*scale.x,radius*scale.y,clearance);
 }
-static void prepare(Search *map,const Project *p,const Observation *s,int seat){
+static void prepare(Search *map,const Project *p,const Observation *s,int seat,int terrain){
     map->origin=s->self.position;
     float width=clamp(.29f*p->obj[s->index].size.x,.18f,2);
+    if(terrain)width=.48f;
     for(int i=0;i<p->count;i++){
         if(i==s->index)continue;
         const Object *o=&p->obj[i];
@@ -53,6 +55,7 @@ static void prepare(Search *map,const Project *p,const Observation *s,int seat){
             for(int j=0;j<6;j++)district(map,vec(2.8f,-2.26f+8.05f*j,0),.185f,width);
         }else if(o->type!=GROUND&&o->id!=seat){
             float z=a.position.z-map->origin.z;
+            if(terrain==1&&o->type==BOX&&!o->count&&!o->walk&&v.z<=.17f&&z+v.z<=.51f)continue;
             if(z>1.8f*p->obj[s->index].size.z||z+(o->type==ACTOR?1.8f:1)*v.z<.04f)continue;
             float extent=o->type==ACTOR?.34f:o->type==CHAIR?.22f:.5f;
             obstacle(map,a.position,a.angle,extent*v.x,extent*v.y,width);
@@ -189,7 +192,7 @@ BOOL planRoute(const Project *p,const Observation *s,const Target *target,Beat *
     beat->to.angle=stageHeading(beat->from.position,target->position,beat->from.angle);
     if(beat->action!=APPROACH&&beat->action!=SIT_DOWN)return TRUE;
     Search *map=allocate(sizeof *map);
-    prepare(map,p,s,beat->action==SIT_DOWN?target->id:0);
+    prepare(map,p,s,beat->action==SIT_DOWN?target->id:0,0);
     BOOL ok=traceRoute(map,target,beat,route,FALSE);
     release(map);return ok;
 }
@@ -201,7 +204,7 @@ BOOL teamWalk(const Project *p,int i,Pose goal,int frame,Beat *b,Route *r){
     *b=(Beat){.from=s->self,.to=s->self,.action=APPROACH,.actor=p->obj[i].id,.first=frame};
     *r=(Route){0};
     Search *map=allocate(sizeof *map);
-    prepare(map,p,s,0);
+    prepare(map,p,s,0,0);
     release(s);
     Target target={.position=goal.position};
     BOOL ok=traceRoute(map,&target,b,r,TRUE);
@@ -220,7 +223,7 @@ BOOL teamWalk(const Project *p,int i,Pose goal,int frame,Beat *b,Route *r){
 }
 BOOL planStand(const Project *p,const Observation *s,Beat *b){
     Search *map=allocate(sizeof *map);
-    prepare(map,p,s,s->seated);
+    prepare(map,p,s,s->seated,0);
     BOOL ok=FALSE;
     for(int j=0;j<3&&!ok;j++){
         Vec side=turn(vec(.74f,0,0),b->from.angle);
@@ -253,6 +256,7 @@ float walkProgress(const Beat *b,int frame){
     return (u-.5f*ramp)/(1-ramp);
 }
 Pose routePose(const Beat *b,const Route *r,int frame,Object *body){
+    if(b->action==WALK_TO)return walkMark(b,&r->walk,frame);
     if(b->action==HAUL)return carrierAt(b,r,(float)(frame-b->first)/(b->last-b->first));
     return routeSample(b,r,walkProgress(b,frame),(float)(frame-b->first)/(b->last-b->first),body);
 }
@@ -291,4 +295,18 @@ Pose routeSample(const Beat *b,const Route *r,float walk,float time,Object *body
         }
     }
     return a;
+}
+// The actor can use a low surface if a whole shoe fits. If the step
+// planner finds no safe landing, try the same search with a detour.
+BOOL walkPath(const Project *p,int index,const Beat *b,Route *route,BOOL avoidLow){
+    Observation *s=allocate(sizeof *s);
+    s->index=index;s->self=b->from;s->frame=b->first;
+    Search *map=allocate(sizeof *map);
+    prepare(map,p,s,0,avoidLow?2:1);
+    release(s);
+    Target target={.position=b->to.position};
+    Beat temp=*b;
+    *route=(Route){0};
+    BOOL ok=traceRoute(map,&target,&temp,route,TRUE);
+    release(map);return ok;
 }

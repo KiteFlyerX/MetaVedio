@@ -22,4 +22,10 @@ static inline float walkAngle(float degrees){
 int walkTicks(const WalkPlan *p);
 BOOL settledWalk(const WalkPlan *p);
 const WalkFrame *walkAt(const WalkPlan *p,int frame);
+const WalkFrame *walkSamples(const WalkPlan *p);
+Pose walkMark(const Beat *b,const WalkPlan *p,int frame);
+BOOL walkPath(const Project *p,int index,const Beat *b,Route *route,BOOL avoidLow);
+BOOL walkClear(const Project *p,int j);
+BOOL planWalk(Project *p,int index,int first,Vec destination,int target);
+BOOL walkRecord(const Project *p,int j,int index);
 BOOL walkTests(void);

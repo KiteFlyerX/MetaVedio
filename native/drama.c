@@ -6,6 +6,7 @@
 #include "brace.h"
 #include "tumble.h"
 #include "motion.h"
+#include "walk.h"
 
 static BOOL textOK(const WCHAR *s,int cap){
     for(int i=0;i<cap;i++){
@@ -25,7 +26,7 @@ static BOOL poseOK(Pose a){
 }
 const WCHAR *actionLabel(int action){
     static const WCHAR *const labels[]={L"停留",L"转向",L"靠近",L"致意",L"入座",L"起身",
-        L"拿空杯",L"拿瓶装水",L"搬重箱",L"搬运箱子",L"双人合抬",L"邀请合抬",L"失衡",L"求扶",L"请人接应",L"自由跌倒",L"受力站稳"};
+        L"拿空杯",L"拿瓶装水",L"搬重箱",L"搬运箱子",L"双人合抬",L"邀请合抬",L"失衡",L"求扶",L"请人接应",L"自由跌倒",L"受力站稳",L"走到"};
     _Static_assert(COUNT(labels)==ACTIONS,"missing action label");
     return (U32)action<ACTIONS?labels[action]:L"";
 }
@@ -148,6 +149,8 @@ BOOL validDrama(const Project *p){
             int other=findObject(p,b->target);
             if(other<0||other==i||p->obj[other].type!=ACTOR||p->reactions[j].next!=b->target||
                seats[i]||seats[other]||route->count||!*b->line)return FALSE;
+        }else if(b->action==WALK_TO){
+            if(seats[i]||!walkRecord(p,j,i))return FALSE;
         }else if(b->action==TUMBLE||b->action==STEADY_SELF){
             if(seats[i]||!validDrop(p,j,i))return FALSE;
         }else if(b->action==STUMBLE){
@@ -544,6 +547,13 @@ BOOL planBeat(Project *p,const Observation *s,const Decision *d){
         if(!present)return FALSE;
     }
     if(d->action==SPOT||d->action==STAND_CLEAR)return answerSpot(p,s,d,target);
+    if(d->action==WALK_TO){
+        int j=dr->count;
+        if(!target||!planWalk(p,s->index,s->frame,target->position,target->id))return FALSE;
+        lstrcpyW(dr->beats[j].line,d->line);lstrcpyW(dr->beats[j].memory,d->memory);
+        p->reactions[j]=d->reaction;
+        return TRUE;
+    }
     if(d->action==OFFER_SPOT&&(!target||!*d->line||!d->reaction.next||
        d->reaction.next!=availableSpotter(p,s,d->target)))return FALSE;
     if(d->target&&(!target||d->action==STAY||lifting(d->action)))return FALSE;

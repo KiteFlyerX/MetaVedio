@@ -5,6 +5,7 @@
 #include "team.h"
 #include "brace.h"
 #include "forward.h"
+#include "walk.h"
 
 // Work in path distance, not elapsed wall time. At any frame both targets
 // can be recovered from the authored keys, even after a cut or reverse seek.
@@ -372,11 +373,10 @@ static void carrySteps(BodyMotion *m){
     m->twist=p->twist+.023f*transfer;
     m->effort=p->effort;
 }
-static void reactivePose(BodyMotion *m,const BalanceFrame *a,float width,float height,BOOL end){
-    // The stage consumes the final foot midpoint on the last frame.
-    // Remove it once from all local coordinates, including pressure.
-    Vec mark=end?mixV(a->foot[0],a->foot[1],.5f):vec(0,0,0);
-    m->center=sub(a->com,mark);
+static void reactivePose(BodyMotion *m,const BalanceFrame *a,float width,float height,Pose rootPose,const WalkFrame *walk){
+    Vec mark=rootPose.position;
+    float yaw=-rootPose.angle;
+    m->center=turn(sub(a->com,mark),yaw);
     m->center.x-=.009f;
     m->center.z/=height;
     m->lean=-a->trunk.x;m->roll=a->trunk.y;m->twist=a->trunk.z;
@@ -384,19 +384,31 @@ static void reactivePose(BodyMotion *m,const BalanceFrame *a,float width,float h
     m->headPitch=a->head.x-a->trunk.x;m->neckYaw=a->head.z-a->trunk.z;
     m->bank=a->head.y-a->trunk.y;
     m->driven=m->recruited=m->walking=1;
-    m->effort=a->response;m->pressure=sub(a->pressure,mark);
+    m->effort=a->response;m->pressure=turn(sub(a->pressure,mark),yaw);
+    if(walk){
+        Vec tilt=turn(a->trunk,yaw);
+        float travel=walk->travel;
+        float speed=horizontal(a->velocity,vec(0,0,0));
+        float stride=turn(sub(a->foot[0],a->foot[1]),yaw).y+.09f;
+        m->lean=-tilt.x+.048f*speed;
+        m->roll=tilt.y+.042f*turn(a->velocity,yaw).x;
+        m->twist-=.15f*stride*travel;
+        m->pelvis+=.13f*stride*travel;
+        m->pelvicRoll+=.034f*travel*(a->load[1]-a->load[0])/a->force.z;
+        m->effort=clamp(a->response+.65f*travel,0,1);
+    }
     m->rightSupport=a->load[1]/clamp(a->force.z,1,10000);
     for(int k=0;k<2;k++){
         float side=k?1.f:-1.f;
         LegPose *leg=m->leg+k;
-        leg->sole=sub(a->foot[k],mark);leg->sole.z/=height;
+        leg->sole=turn(sub(a->foot[k],mark),yaw);leg->sole.z/=height;
+        if(walk)leg->yaw=walkAngle(walk->yaw[k]+yaw);
         leg->flight=a->lift[k];leg->reaction=a->load[k]/(9.81f*a->mass);
         // rollFoot expects a point on the ground. The simulation already
         // supplies the centre of the tilted sole in the air.
         leg->pitch=a->pitch[k];
         float edge=(leg->pitch>0?-.069f:.201f)*width;
-        leg->sole.y-=edge*(1-cosine(leg->pitch));
-        leg->sole.z+=edge*sine(leg->pitch);
+        leg->sole=sub(leg->sole,turn(vec(0,edge*(1-cosine(leg->pitch)),-edge*sine(leg->pitch)),leg->yaw));
         float fore=clamp(((m->pressure.y-leg->sole.y)/width+.06f)/.219f,0,1);
         float pad=.0042f*leg->reaction;
         leg->stancePhase=fore;
@@ -425,7 +437,16 @@ BodyMotion bodyMotion(const Object *o,Pose pose,const Beat *beat,const Route *ro
     BOOL team=teamMember(beat,route,o->id);
     BOOL own=beat&&(beat->actor==o->id||team)&&beat->last>beat->first;
     if(own&&beat->action==STEADY_SELF){
-        reactivePose(&m,balanceAt(beat,route,frame,fps,width,height),width,height,frame>=beat->last);
+        const BalanceFrame *a=balanceAt(beat,route,frame,fps,width,height);
+        Pose rootPose={0};
+        if(frame>=beat->last)rootPose.position=mixV(a->foot[0],a->foot[1],.5f);
+        reactivePose(&m,a,width,height,rootPose,NULL);
+        return m;
+    }
+    if(own&&beat->action==WALK_TO){
+        const WalkFrame *f=walkAt(&route->walk,frame-beat->first);
+        Pose rootPose={turn(sub(pose.position,beat->from.position),-beat->from.angle),pose.angle-beat->from.angle,0};
+        reactivePose(&m,&f->body,width,height,rootPose,f);
         return m;
     }
     BOOL sit=own&&beat->action==SIT_DOWN,rise=own&&beat->action==STAND_UP;
