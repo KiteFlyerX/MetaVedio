@@ -12,6 +12,7 @@ typedef struct {
     Vec correction; // limited additional horizontal acceleration, m/s^2
     Vec placement; // swing-foot correction retained until the next lift, m
     float bearing[2],slipRisk[2],startle; // delayed afferents and protective response
+    TissueInertia lag;
 } WalkFrame;
 // The fixed foot mark is an unrolled reference. Offset the visible sole
 // so that the contacting edge stays fixed through the roll.

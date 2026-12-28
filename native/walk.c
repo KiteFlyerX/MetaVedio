@@ -520,6 +520,33 @@ static Vec disturbance(const WalkPlan *p,const WalkFrame *frames,int t){
     }
     return vec(0,0,0);
 }
+// Use changes of velocity, not the actor's speed. A steady translation
+// should not drag the skin backwards. Keep the inertial contribution
+// separate from motor feedback and the next tick's active muscle field.
+static void gaitTissue(WalkFrame *f,int t){
+    if(!t){memset(&f->lag,0,sizeof f->lag);return;}
+    f->lag=f[-1].lag;
+    const BalanceFrame *a=&f->body,*prev=&f[-1].body;
+    float yaw=-f->root.angle;
+    Vec delta=turn(sub(a->velocity,prev->velocity),yaw);
+    for(int k=0;k<2;k++){
+        Vec arm={0},foot={0},trunk={0};
+        if(t>1){
+            const BalanceFrame *old=&f[-2].body;
+            Vec da=sub(sub(a->arm[k],prev->arm[k]),sub(prev->arm[k],old->arm[k]));
+            Vec ds=sub(sub(a->trunk,prev->trunk),sub(prev->trunk,old->trunk));
+            Vec df=sub(sub(a->foot[k],prev->foot[k]),sub(prev->foot[k],old->foot[k]));
+            arm=turn(cross(mul(da,1/dt),vec(0,0,-.36f)),yaw);
+            trunk=turn(cross(mul(ds,1/dt),vec(k?.13f:-.13f,0,.27f)),yaw);
+            foot=turn(mul(df,1/dt),yaw);
+        }
+        TissueLag *q=f->lag.side[k];
+        moveTissue(q,add(delta,arm),f->startle,0,dt);
+        moveTissue(q+1,mixV(delta,foot,.42f),f->pool[k].support,.12f*f->bearing[k],dt);
+        moveTissue(q+2,add(delta,trunk),a->response,0,dt);
+        offsetLayers(f->body.field.side[k],q,1);
+    }
+}
 static void simulate(Playback *out,const WalkPlan *p,int count){
     Step steps[WALK_STEPS];
     schedule(p,steps);
@@ -542,6 +569,7 @@ static void simulate(Playback *out,const WalkPlan *p,int count){
             }
         }
         drive(a,out->frame+t,preview+t,steps,1,disturbance(p,out->frame,t));
+        gaitTissue(out->frame+t,t);
     }
     lookAhead(out->frame,count);
     release(preview);release(a);

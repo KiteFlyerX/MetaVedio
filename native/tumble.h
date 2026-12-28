@@ -35,6 +35,8 @@ typedef struct {
     Drape cloth[D_COUNT];
     float guard,normal,travel,energy,speed;
     float palmWall[2],reach[2];
+    Vec cheekLag;
+    float skinLag;
     int contacts,blocks,strategy,phase;
     Pose stand;
 } DropSample;
@@ -44,6 +46,7 @@ typedef struct {
     Vec point[D_COUNT],velocity[D_COUNT],linear,spin,aim;
     float mass,load[2],alert,fatigue[2];
     FibreField field;
+    TissueInertia lag;
 } DropEntry;
 typedef struct {
     float height,width,friction;

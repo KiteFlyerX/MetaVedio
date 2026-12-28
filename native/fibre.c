@@ -1,5 +1,40 @@
 #include "dynamics.h"
 
+// Backward Euler keeps a sudden change of attachment velocity bounded
+// even at impact. Increasing normal load stiffens the local tissue.
+static void oscillate(Vec *p,Vec *v,Vec target,Vec impulse,float k,float damping,float dt,float radius){
+    Vec force=mul(sub(target,*p),dt*k);
+    *v=mul(add(add(*v,impulse),force),1/(1+dt*damping+dt*dt*k));
+    *p=add(*p,mul(*v,dt));
+    float length=root(dot(*p,*p));
+    if(length>radius){
+        Vec normal=mul(*p,1/length);
+        *p=mul(normal,radius);
+        *v=sub(*v,mul(normal,clamp(dot(*v,normal),0,100)));
+    }
+}
+void moveTissue(TissueLag *q,Vec deltaV,float tension,float contact,float dt){
+    float tone=clamp(tension,0,1),press=clamp(contact,0,1);
+    float stiff=1+.75f*tone+1.7f*press;
+    float drag=1+.29f*tone+1.3f*press;
+    oscillate(&q->deep,&q->velocity,vec(0,0,0),mul(deltaV,-.14f),
+        1540*stiff,38*drag,dt,.006f);
+    oscillate(&q->skin,&q->rate,q->deep,mul(deltaV,-.19f),
+        845*stiff,26*drag,dt,.009f);
+}
+void offsetLayers(FibreBand *bands,const TissueLag *lag,float weight){
+    for(int i=0;i<FIBRE_REGIONS;i++){
+        const TissueLag *q=lag+i/2;
+        FibreBand *b=bands+i;
+        float scale=weight*(i==SOFT_THIGH?1.f:i==SOFT_FOREARM||i==SOFT_TRAP?.57f:.79f);
+        Vec a=mul(q->deep,scale),s=mul(q->skin,scale);
+        b->muscle.pull=add(b->muscle.pull,mul(a,.35f));
+        b->fascia.pull=add(b->fascia.pull,a);
+        b->fat.pull=add(b->fat.pull,mixV(a,s,.68f));
+        b->skin.pull=add(b->skin.pull,s);
+    }
+}
+
 // Sample a curved, twisting fascicle at a material station. The same
 // station is used for muscle, fascia, subcutaneous fat and dermis.
 // Both displacement and its slope vanish at the bony attachments.

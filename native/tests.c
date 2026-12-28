@@ -921,6 +921,7 @@ static int transitionTests(void){
     static DropMap map;
     int recovered=0,fallen=0,rose=0;
     float seam=0,translation=0,rotation=0;
+    float onFoot=0,skin=0,cheek=0,rest=0;
     for(int rate=0;rate<3;rate++){
         setup(&p,0);p.fps=rate==0?24:rate==1?25:30;
         insertObject(&p,ACTOR,vec(0,0,0));p.obj->appearance=0;
@@ -940,6 +941,8 @@ static int transitionTests(void){
             const DropEntry *e=&map.scene.entry;
             CHECK(f&&f->speed>.1f&&f->guard>0&&e->mass==72);
             CHECK(digest(&e->field,sizeof e->field)==digest(&f->field,sizeof f->field));
+            CHECK(f->skinLag>.00001f&&f->skinLag<=.00901f);
+            onFoot=clamp(f->skinLag,onFoot,.0091f);
             // Same segment mass distribution as initBody. Integrate the
             // sampled velocities independently, about the new centroid.
             static const float kg[]={8,8,4.3f,4.3f,10,10,5.1f,1.8f,1.8f,.93f,.93f,.48f,.48f,
@@ -960,6 +963,14 @@ static int transitionTests(void){
             rotation=clamp(root(dot(dw,dw)),rotation,100);
             f=dropPose(&copy,0,b,b->first+3*p.fps,&map);
             CHECK(f&&f->pos[D_HEAD].z<.45f&&f->contacts>=2);
+            rest=clamp(f->skinLag,rest,1);
+            const DropSample *samples=dropAt(&map.scene,0);
+            for(int t=1;t<=3*DROP_HZ;t++){
+                const DropSample *z=samples+t;
+                CHECK(z->skinLag<=.00901f);
+                skin=clamp(z->skinLag,skin,1);
+                cheek=clamp(root(dot(z->cheekLag,z->cheekLag)),cheek,1);
+            }
             f=dropPose(&copy,0,b,b->last,&map);
             CHECK(f&&f->phase==RISE_BALANCE&&f->torso.up.z>.985f);
             rose++;
@@ -981,6 +992,14 @@ static int transitionTests(void){
     wsprintfW(line,L"Transition 36 trials, %d recovered %d fell %d rose, joint projection %d um, velocity %d um/s, spin %d micro Nms\r\n",
         recovered,fallen,rose,(int)(seam*1e6f),(int)(translation*1e6f),(int)(rotation*1e6f));logLine(line);
     CHECK(recovered&&fallen&&fallen==rose&&translation<.0001f&&rotation<.001f&&seam<.005f);
+    wsprintfW(line,L"Contact track maximum entry/skin/cheek/rest %d/%d/%d/%d um\r\n",
+        (int)(onFoot*1e6f),(int)(skin*1e6f),(int)(cheek*1e6f),(int)(rest*1e6f));logLine(line);
+    CHECK(cheek>.0003f&&cheek<.0028f&&skin>onFoot&&rest<.002f);
+    TissueLag lag={0};
+    moveTissue(&lag,vec(1,0,0),0,0,1.f/240);
+    CHECK(lag.skin.x<lag.deep.x&&lag.deep.x<0);
+    for(int t=0;t<240;t++)moveTissue(&lag,vec(0,0,0),0,0,1.f/240);
+    CHECK(nearPoint(lag.skin,vec(0,0,0),.00001f));
     return 0;
 }
 static int intentTests(void){

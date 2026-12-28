@@ -81,7 +81,7 @@ void seedFromWalk(DropEntry *e,const Project *p,int index,int j){
     float turnTo=b[-1].from.angle-b->from.angle;
     e->mass=f->body.mass;e->alert=f->startle;
     e->linear=turn(f->body.velocity,turnTo);e->spin=turn(f->body.spin,turnTo);
-    e->field=f->body.field;
+    e->field=f->body.field;e->lag=f->lag;
     for(int k=0;k<2;k++){e->load[k]=f->body.load[k];e->fatigue[k]=f->fatigue[k];}
     for(int i=0;i<D_COUNT;i++)e->velocity[i]=mul(sub(e->point[i],prev[i]),(float)p->fps);
     int last=0;

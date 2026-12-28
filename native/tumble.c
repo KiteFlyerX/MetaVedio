@@ -21,6 +21,8 @@ typedef struct {
     Vec aim;
     float shield;
     float reaching[2];
+    TissueInertia lag;
+    TissueLag cheek;
     Righting rise;
 } Body;
 
@@ -420,11 +422,13 @@ static void drapeStep(Drape *d,Vec velocity,const Cushion *pad){
 }
 static void finish(Body *b,const DropScene *s,DropSample *f){
     Node *n=b->node;
+    Vec acceleration[D_COUNT];
     f->contacts=f->blocks=0;f->speed=f->energy=f->normal=0;
     f->palmWall[0]=f->palmWall[1]=0;
     for(int i=0;i<D_COUNT;i++){
         Node *a=n+i;
         a->v=mul(sub(a->p,a->old),1/DT);
+        acceleration[i]=sub(a->v,f->cloth[i].velocity);
         float speed=length(a->v);
         if(speed>f->speed)f->speed=speed;
         f->energy+=.5f*speed*speed/a->inv;
@@ -448,6 +452,10 @@ static void finish(Body *b,const DropScene *s,DropSample *f){
     if(f->phase)turnAway*=1-ease((f->pos[D_HEAD].z/s->height-.15f)/.37f);
     Vec right=add(mul(f->head.right,cosine(turnAway)),mul(f->head.front,-sine(turnAway)));
     f->head.right=right;f->head.front=cross(f->head.up,right);
+    moveTissue(&b->cheek,projectAxes(&f->head,acceleration[D_HEAD]),f->guard,
+        f->pad[D_HEAD].force/210.f,DT);
+    f->cheekLag=mul(b->cheek.skin,.31f);
+    f->skinLag=0;
     for(int k=0;k<2;k++){
         Vec leg=sub(n[D_KNEE+k].p,n[D_ANKLE+k].p);
         Vec toe=unit(sub(n[D_TOE+k].p,n[D_ANKLE+k].p));
@@ -467,7 +475,20 @@ static void finish(Body *b,const DropScene *s,DropSample *f){
             target[i]=(FibreLayer){vec((k?1:-1)*tone*.004f,clamp(v.y,-2,2)*.002f,tone*.014f),
                 .045f*clamp(v.x,-3,3)};
         }
+        // The preceding field includes the visible displacement. Remove
+        // it before advancing active tissue so it cannot feed itself.
+        TissueLag *lag=b->lag.side[k];
+        offsetLayers(f->field.side[k],lag,-1);
         advanceBands(f->field.side[k],target,DT);
+        for(int i=0;i<3;i++){
+            int a=driver[2*i]+k,c=driver[2*i+1]+k;
+            Vec delta=projectAxes(&f->torso,mean(acceleration[a],acceleration[c]));
+            float load=f->pad[a].force+f->pad[c].force;
+            moveTissue(lag+i,delta,f->guard,load/(load+170),DT);
+            float lagMetres=length(lag[i].skin);
+            if(lagMetres>f->skinLag)f->skinLag=lagMetres;
+        }
+        offsetLayers(f->field.side[k],lag,1);
     }
 }
 // The motors may change shape, but cannot inject net momentum into the
@@ -642,7 +663,11 @@ static void enterFall(Body *b,const DropScene *s,DropSample *f){
         f->cloth[i].velocity=p[i].v;
     }
     finish(b,s,f);
+    b->lag=e->lag;
     f->field=e->field;
+    f->skinLag=0;
+    for(int k=0;k<2;k++)for(int i=0;i<3;i++)
+        f->skinLag=clamp(length(b->lag.side[k][i].skin),f->skinLag,.009f);
     for(int k=0;k<2;k++)if(e->load[k]>0){
         f->normal+=e->load[k];
         for(int i=D_ANKLE+k;i<D_COUNT;i+=2){
