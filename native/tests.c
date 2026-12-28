@@ -2457,32 +2457,43 @@ static BOOL strideReadings(int index){
     CloseHandle(h);
     return FALSE;
 }
-static int milli(float value){return (int)(1000*value+(value<0?-.5f:.5f));}
-// The control has the same actor, contacts, timing and camera, with
-// only the pushes removed. Read standing posture from the filmed rig.
-static int autonomyRow(WCHAR *line,int j,const WalkPlan *route,const WalkPlan *freePlan){
-    static StudyPose pose;
+static int rounded(float value){return (int)(value+(value<0?-.5f:.5f));}
+static int milli(float value){return rounded(1000*value);}
+typedef struct { Vec com; float bank; } BalanceReading;
+// Sample both takes through the greeting. After touchdown, differences
+// in effort can still change breathing and weight transfer. Cache one
+// pass of the control so the two histories never alternate per frame.
+static BalanceReading sampleBalance(const Project *take,int i,int j,Rig *r,StudyPose *pose,Vec *at){
     static Object actor;
+    Pose mark=stagePose(take,take->obj+i,j,&actor);
+    *r=(Rig){.cs=1,.shape=&take->profiles[i].shape};
+    authoredCues(r,take,i,&actor,mark,j);
+    capturePose(r,&actor,mark,j,take->fps,pose);
+    *at=sub(mark.position,take->drama.beats->from.position);
+    if(j<=take->drama.beats->last){
+        const BalanceFrame *b=&walkAt(&take->routes->walk,j)->body;
+        return (BalanceReading){b->com,b->trunk.y};
+    }
+    Vec com=add(*at,vec(lifeTrack(take,i)[j].shift,0,pose->motion.center.z*pose->height));
+    return (BalanceReading){com,pose->motion.roll};
+}
+static int autonomyRow(WCHAR *line,int j,const WalkPlan *route,BalanceReading twin){
+    static StudyPose pose;
     static Rig r;
     int i=findObject(&p,p.drama.beats->actor);
-    Pose mark=stagePose(&p,p.obj+i,j,&actor);
-    r=(Rig){.cs=1,.shape=&p.profiles[i].shape};
-    authoredCues(&r,&p,i,&actor,mark,j);
-    capturePose(&r,&actor,mark,j,p.fps,&pose);
+    Vec at;
+    BalanceReading reading=sampleBalance(&p,i,j,&r,&pose,&at);
     const LifeSample *life=lifeTrack(&p,i)+j;
-    Anatomy organs=anatomyAt(&r.expression,j,p.fps,actor.appearance);
-    const WalkFrame *f=walkAt(route,j),*twin=walkAt(freePlan,j);
+    Anatomy organs=anatomyAt(&r.expression,j,p.fps,p.obj[i].appearance);
+    const WalkFrame *f=walkAt(route,j);
     const BalanceFrame *a=&f->body;
     int phase=j<=p.drama.beats->last?0:j<p.drama.beats[1].first?1:2;
-    Vec com=a->com,v=a->velocity,left=a->foot[0],right=a->foot[1],cop=a->pressure,ref=twin->body.com;
-    float load[2]={a->load[0],a->load[1]},bank=a->trunk.y,control=twin->body.trunk.y;
+    Vec com=reading.com,v=a->velocity,left=a->foot[0],right=a->foot[1],cop=a->pressure;
+    float load[2]={a->load[0],a->load[1]};
     if(phase){
         const BodyMotion *m=&pose.motion;
-        Vec at=sub(mark.position,p.drama.beats->from.position);
-        com=ref=add(at,vec(life->shift,0,m->center.z*pose.height));
         v=vec(life->rate,0,0);cop=add(at,m->pressure);
         left=add(at,m->leg[0].sole);right=add(at,m->leg[1].sole);
-        bank=control=m->roll;
         for(int k=0;k<2;k++)load[k]=9.81f*a->mass*m->leg[k].reaction;
     }
     Physique traits=route->physique;
@@ -2493,11 +2504,11 @@ static int autonomyRow(WCHAR *line,int j,const WalkPlan *route,const WalkPlan *f
         (int)pose.field.bank[0].path[VASTI].force,(int)pose.field.bank[1].path[VASTI].force,
         milli(cop.x),milli(cop.y),(int)f->yaw[0],(int)f->yaw[1]);
     return n+wsprintfW(line+n,L",%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\r\n",
-        phase,milli(a->push.x*.001f),milli(a->push.y*.001f),milli(ref.x),milli(ref.y),
+        phase,rounded(a->push.x),rounded(a->push.y),milli(twin.com.x),milli(twin.com.y),
         milli(f->placement.x),milli(f->placement.y),milli(f->startle),milli(life->work),milli(organs.breath),
         milli(organs.swallow),milli(life->shift),milli(life->finger[0]),traits.kg,traits.strength,traits.cadence,traits.endurance,
         milli(phase?pose.motion.leg[0].reaction:f->bearing[0]),milli(phase?pose.motion.leg[1].reaction:f->bearing[1]),
-        milli(bank),milli(control),milli(r.greeting));
+        milli(reading.bank),milli(twin.bank),milli(r.greeting));
 }
 static BOOL autonomyScene(int index,Vec start,WalkPlan *freePlan){
     lstrcpyW(p.drama.direction,L"沿着海边往前走。受到两次侧推后站稳，稍歇片刻，向等候的人招手。");
@@ -2527,6 +2538,17 @@ static BOOL walkReadings(const WalkPlan *route,const WalkPlan *freePlan,BOOL con
         "right_x_mm,right_y_mm,right_z_mm,left_N,right_N,friction_milli,footfalls,left_quad_N,right_quad_N,"
         "pressure_x_mm,pressure_y_mm,left_deg,right_deg\r\n";
     static const char crossing[]=",extra_x_mm,extra_y_mm,free_x_mm,free_y_mm,phase,left_heel_N,left_inner_N,left_outer_N,left_toe_N,right_heel_N,right_inner_N,right_outer_N,right_toe_N,trunk_hip_mrad,blade_delta_mm,left_pitch_mrad,right_pitch_mrad\r\n";
+    static BalanceReading reference[MAX_FRAMES];
+    if(autonomy){
+        static StudyPose pose;
+        static Rig rig;
+        Vec at;
+        copy=p;copy.routes->walk=*freePlan;
+        int i=findObject(&copy,copy.drama.beats->actor);
+        if(i<0||!validProject(&copy))return FALSE;
+        for(int j=0;j<copy.frames;j++)
+            reference[j]=sampleBalance(&copy,i,j,&rig,&pose,&at);
+    }
     HANDLE file=CreateFileW(L"Walk.csv.part",GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
     if(file==INVALID_HANDLE_VALUE)return FALSE;
     BOOL ok=writeAll(file,columns,freePlan?sizeof columns-3:sizeof columns-1);
@@ -2545,7 +2567,7 @@ static BOOL walkReadings(const WalkPlan *route,const WalkPlan *freePlan,BOOL con
             (int)(a->load[0]+.5f),(int)(a->load[1]+.5f),milli(f->friction),a->steps,
             (int)a->field.bank[0].path[VASTI].force,(int)a->field.bank[1].path[VASTI].force,
             milli(a->pressure.x),milli(a->pressure.y),(int)f->yaw[0],(int)f->yaw[1]);
-        if(autonomy)n=autonomyRow(line,j,route,freePlan);
+        if(autonomy)n=autonomyRow(line,j,route,reference[j]);
         else if(continuous){
             const Synergy *l=f->pool,*r=l+1;
             Vec stop=walkAt(freePlan,j)->body.velocity;

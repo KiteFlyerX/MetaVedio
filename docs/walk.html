@@ -22,6 +22,8 @@ header svg{width:30px;height:30px;color:var(--teal)}
 .badge{display:inline-flex;align-items:center;gap:7px;font-size:13px}
 .badge:before{content:"";width:7px;height:7px;background:var(--teal);border-radius:50%}
 .heading{display:flex;align-items:baseline;gap:23px;margin:24px 0 20px}
+#traits{color:var(--muted);font-size:13px;white-space:nowrap}
+@media(max-width:830px){#traits{display:none}}
 h1,h2,p{margin:0}
 h1{font-size:32px;letter-spacing:1px;line-height:1.28}
 h2{font-size:16px}
@@ -86,6 +88,21 @@ canvas{position:absolute;width:100%;height:100%;object-fit:contain}
 #pool b{line-height:21px;font-weight:500;color:#243c3a;background:linear-gradient(var(--dir),var(--paint) var(--size),#f2f4f3 var(--size));border-radius:4px}
 #trace{display:block;position:static;width:100%;height:91px;cursor:crosshair}
 #flow .meta{line-height:1.65}
+#recovery:not([hidden]){display:grid;grid-template-columns:1.55fr 1fr 1fr;gap:16px;margin-top:16px}
+#recovery section{padding:14px 18px;background:#fff;border:1px solid var(--line);border-radius:14px;min-width:0}
+#recovery .row{justify-content:space-between;gap:4px;line-height:2}
+#recovery button{color:var(--teal);font-size:13px;text-decoration:underline;text-underline-offset:3px}
+#metric{color:var(--teal);background:#e6f4ef;border-radius:7px;padding:4px}
+#comparison{display:block;position:static;width:100%;height:auto;cursor:crosshair}
+@media(max-width:1080px){
+  #recovery:not([hidden]){grid-template-columns:1fr 1fr}
+  #recovery section:first-child{grid-column:1/-1}
+}
+@media(max-width:620px){
+  #recovery:not([hidden]){grid-template-columns:1fr;gap:10px}
+  #recovery section{padding:11px 14px}
+  #recovery .row{font-size:13px;flex-wrap:wrap}
+}
 @media(max-width:980px){
   #flow:not([hidden]){grid-template-columns:1fr 1fr}
   #flow section:first-child{grid-column:1/-1}
@@ -117,6 +134,7 @@ footer{margin-top:19px;padding:13px 0;border-top:1px solid #d5dcd8;display:flex;
 <header>
 <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M2 5h12v5H7v12h7v5H2zM30 5v22H18v-5h7V10h-7V5zM12 10.5 21 16l-9 5.5z"/></svg>
 <b>电子好莱坞</b><span class="desk">/　动作回看</span><div class="spacer"></div>
+<span id="traits" hidden></span>
 <span class="badge">本地回放</span><span class="desk"> ·　960 × 540　 24 fps</span>
 </header>
 <div class="heading"><h1>走到目的地</h1><p>目标在正前方 3.4 米。演员自行选择落脚点，跨上矮台、绕过木椅，再经过湿地停稳。</p></div>
@@ -157,6 +175,27 @@ footer{margin-top:19px;padding:13px 0;border-top:1px solid #d5dcd8;display:flex;
 <strong>右腿</strong><b id="right"></b><b id="quad1"></b>
 </div>
 </aside>
+</div>
+<div id="recovery" hidden>
+<section>
+<div class="row"><h2>同一路线对照</h2><select id="metric" aria-label="对照指标"><option value="40">躯干侧倾角</option><option value="1">重心横向位置</option><option value="29">动作负荷与呼吸</option></select></div>
+<canvas width="960" height="194" id="comparison" aria-label="点击对照曲线定位到指定帧"></canvas>
+<div class="row"><b style="color:var(--teal)" id="affected"></b><span style="color:#996432" id="reference"></span><button id="deviation">定位最大差异</button></div>
+</section>
+<section>
+<div class="row"><h2>接触与平衡</h2><span class="meta" id="stage"></span></div>
+<div class="row">横向推力<b id="shove"></b></div>
+<div class="row">重心偏移 <span class="meta">相对无推力</span><b id="error"></b></div>
+<div class="row">落脚横向修正<b id="place"></b></div>
+<div class="row">防护反应<b id="guard"></b></div>
+</section>
+<section>
+<div class="row"><h2>动作与恢复</h2><button id="lookCloser">定位吞咽</button></div>
+<div class="row">动作负荷<b id="work"></b></div>
+<div class="row">胸廓扩张<b id="chest"></b></div>
+<div class="row">吞咽幅度<b id="swallow"></b></div>
+<div class="row">站立重心转移<b id="sway"></b></div>
+</section>
 </div>
 <div id="flow" hidden>
 <section>
@@ -208,13 +247,14 @@ const images=document.querySelectorAll('script[type="application/octet-stream"]'
 const n=rows.length,fps=24,last=n-1;
 const time=i=>'00:'+String(Math.floor(i/fps)).padStart(2,'0')+'.'+String(Math.floor(i%fps*100/fps)).padStart(2,'0');
 const at=(condition,fraction)=>{const i=rows.findIndex(condition);return i>=0?i:Math.floor(fraction*n)};
-const crossing=rows[0].length===38,flow=rows[0].length===39;
+const crossing=rows[0].length===38,flow=rows[0].length===39,autonomy=rows[0].length===43;
 const cafe=r=>Math.hypot(r[1]+1300,r[2]-3700);
 const via=rows.reduce((a,r)=>cafe(a)<cafe(r)?a:r)[0];
-const cuts=flow?[0,via,at(r=>r[24]+r[29]>65,.80),at(r=>r[14]===rows[last][14],.9)]:
+const cuts=autonomy?[at(r=>r[22]<0,.05),at(r=>r[22]>0,.2),at(r=>r[21]===1,.5),at(r=>r[21]===2,.8)]:
+  flow?[0,via,at(r=>r[24]+r[29]>65,.80),at(r=>r[14]===rows[last][14],.9)]:
   [0,crossing?at(r=>r[25]===1,.22):at(r=>r[2]>=850,.22),
   crossing?at(r=>r[25]===2,.48):at(r=>r[13]<710,.48),at(r=>r[14]===rows[last][14],.85)];
-const stages=flow?['起步','经过咖啡馆','提前制动','收步站稳']:
+const stages=autonomy?['向左受力','向右受力','停步换气','招手致意']:flow?['起步','经过咖啡馆','提前制动','收步站稳']:
   crossing?['起步','主动让行','恢复行走','到达停稳']:['跨上矮台','绕过木椅','湿地减速','到达停稳'];
 const buttons=stages.map((label,k)=>{
   const b=document.createElement('button');
@@ -225,13 +265,64 @@ const buttons=stages.map((label,k)=>{
 });
 const c=$('plan').getContext('2d');
 c.scale(2,2);
-const scale=flow ? .027 : crossing ? .052 : .073,goal=flow?9100:crossing?3800:3400;
+const scale=autonomy ? .056 : flow ? .027 : crossing ? .052 : .073,goal=autonomy?4200:flow?9100:crossing?3800:3400;
 const X=x=>(flow?152:130)+scale*x,Y=y=>279-scale*y;
 const color=['#007868','#c15527'];
 const distance=(r,k)=>Math.hypot(r[21]-r[k],r[22]-r[k+1])/1000;
 const degrees=v=>(v*180/(1000*Math.PI)).toFixed(1)+'°';
 const pads=[];
 const groups=[];
+const peak=fn=>rows.reduce((a,b)=>fn(b)>fn(a)?b:a)[0];
+if(autonomy){
+  document.title='行走中的平衡恢复 · 电子好莱坞';
+  document.querySelector('h1').textContent='行走中的平衡恢复';
+  document.querySelector('.heading p').textContent='沿步道走 4.2 米，先后受到向左和向右的推力。观察脚步调整、停步换气和招手。';
+  $('recovery').hidden=false;
+  const r=rows[0];
+  $('traits').hidden=false;
+  $('traits').textContent=r[34]+' kg　肌力 '+r[35]+'%　步频 '+r[36]+'%　耐力 '+r[37]+'%';
+  $('metric').onchange=()=>compareMotion(frame,rows[frame]);
+  $('comparison').onclick=e=>{
+    const box=e.currentTarget.getBoundingClientRect();
+    go(Math.round(((e.clientX-box.left)*960/box.width-57)/882*last));
+  };
+  $('lookCloser').onclick=()=>go(peak(r=>r[31]));
+  $('deviation').onclick=()=>{
+    const key=+$('metric').value;
+    go(peak(r=>key===29?r[29]:Math.abs(r[key]-r[key===40?41:24])));
+  };
+  document.querySelector('footer span:last-child').textContent='推力由导演输入。角度与位置的虚线来自同一演员无推力的模拟，恢复指标为动画参数。';
+}
+function compareMotion(i,r){
+  const signed=v=>v?(v<0?'左 ':'右 ')+Math.abs(v):'0',percent=v=>Math.round(v/10)+'%';
+  $('stage').textContent=r[21]===2?'招手':r[21]===1?'站立恢复':r[22]?'受力中':r[28]>65?'调整平衡':r[14]===rows[last][14]?'收步':'行走';
+  $('shove').textContent=signed(r[22])+' N';
+  $('error').textContent=signed(r[1]-r[24])+' mm';
+  $('place').textContent=signed(r[26])+' mm';
+  $('guard').textContent=percent(r[28]);$('work').textContent=percent(r[29]);
+  $('chest').textContent=percent(r[30]);$('swallow').textContent=percent(r[31]);
+  $('sway').textContent=signed(r[32])+' mm';
+  const key=+$('metric').value,rest=key===29,bank=key===40,other=rest?30:bank?41:24;
+  const format=v=>rest?percent(v):bank?degrees(v):v+' mm';
+  $('affected').textContent=(rest?'负荷　':'受推　')+format(r[key]);
+  $('reference').textContent=(rest?'扩张　':'无推力　')+format(r[other]);
+  $('deviation').textContent=rest?'定位最大负荷':'定位最大差异';
+  const t=$('comparison').getContext('2d'),x=j=>57+882*j/last;
+  const cap=rest?1000:bank?350:60;
+  const y=v=>rest?174-v*.15:97-v*76/cap;
+  t.clearRect(0,0,960,194);t.font='24px Segoe UI,sans-serif';
+  for(const v of rest?[0,500,1000]:[-cap,0,cap]){
+    t.fillStyle='#5f7473';t.fillText(rest?String(v/10):bank?String(Math.round(v*.18/Math.PI)):String(v),4,y(v)+8);
+    t.fillStyle=v?'#e8ecea':'#c5d1cc';t.fillRect(x(0),y(v),882,2);
+  }
+  for(const j of cuts.slice(0,2)){t.fillStyle='#f6e1da';t.fillRect(x(j),10,10,168)}
+  for(const k of [other,key]){
+    t.strokeStyle=k===key?'#007868':'#af7236';t.setLineDash(k===key?[]:[10,6]);t.lineWidth=4;
+    t.beginPath();rows.forEach((a,j)=>t.lineTo(x(j),y(a[k])));t.stroke();
+    t.fillStyle=t.strokeStyle;t.beginPath();t.arc(x(i),y(r[k]),7,0,Math.PI*2);t.fill();
+  }
+  t.fillStyle='#203838';t.fillRect(x(i),8,2,173);
+}
 if(flow){
   document.title='连续走位 · 电子好莱坞';
   document.querySelector('h1').textContent='连续走位';
@@ -319,7 +410,7 @@ function draw(i){
   const r=rows[i];
   c.clearRect(0,0,260,310);
   // Dimensions of the fixed --walk street take, in the actor's initial frame.
-  if(!crossing&&!flow){
+  if(!crossing&&!flow&&!autonomy){
     c.fillStyle='#e9e3d6';c.fillRect(X(-1200),Y(1225),2400*.073,910*.073);
     c.fillStyle='#d8e9ed';c.fillRect(X(-1300),Y(3410),2600*.073,820*.073);
   }
@@ -333,6 +424,16 @@ function draw(i){
     dot(125,33,5,'#fff','#778784');label('保持原步速',137,37);
     c.beginPath();c.moveTo(X(rows[0][21]),Y(rows[0][22]));c.lineTo(252,Y(r[22]));
     c.lineWidth=1.6;c.strokeStyle='#aec6db';c.stroke();
+  }else if(autonomy){
+    for(const j of cuts.slice(0,2)){
+      const row=rows[j],left=row[22]<0;
+      c.save();c.globalAlpha=i>=j&&i<j+22?1:.54;
+      label(left?'推力向左':'推力向右',left?175:24,Y(row[2])+4,'#9f4930');
+      c.beginPath();c.moveTo(left?168:91,Y(row[2]));c.lineTo(left?140:119,Y(row[2]));
+      c.lineWidth=2;c.strokeStyle='#b65b3b';c.stroke();
+      c.fillStyle='#b65b3b';c.beginPath();const x=left?139:120,y=Y(row[2]);
+      c.moveTo(x,y);c.lineTo(x+(left?7:-7),y-4);c.lineTo(x+(left?7:-7),y+4);c.fill();c.restore();
+    }
   }else if(flow){
     label('咖啡馆',35,Y(3700)+4,'#855929');
     dot(X(-1300),Y(3700),10,'#efcea755','#b07639');
@@ -384,6 +485,10 @@ function show(i){
   }
   $('quad0').textContent=r[15];$('quad1').textContent=r[16];
   if(flow)controls(frame,r);
+  if(autonomy){
+    compareMotion(frame,r);
+    $('grip').textContent=r[21]?'双脚支撑':'地面摩擦系数 '+(r[13]/1000).toFixed(2);
+  }
   buttons.forEach((b,k)=>b.setAttribute('aria-current',String(frame>=cuts[k]&&frame<(cuts[k+1]||n))));
   draw(frame);
 }
@@ -419,6 +524,6 @@ document.addEventListener('keydown',e=>{
 document.addEventListener('visibilitychange',()=>{if(document.hidden)state(false)});
 const address=()=>Number.parseInt(location.hash.slice(1),10)||0;
 addEventListener('hashchange',()=>go(address()));
-state(false);show(poster?cuts[1]+(crossing||flow?6:12):address());
+state(false);show(poster?(autonomy?peak(r=>Math.abs(r[40]-r[41])):cuts[1]+(crossing||flow?6:12)):address());
 </script>
 </html>

@@ -16,6 +16,9 @@
 .EXAMPLE
     # Use the directory produced by --crossing to compare the original and revised gait.
     .\scripts\export-movement.ps1 -Walk -Current out\test-G -OutputFile out\AdaptiveWalk.html
+.EXAMPLE
+    # Use the directory produced by --autonomy for side pushes and recovery.
+    .\scripts\export-movement.ps1 -Walk -Current out\test-H -OutputFile out\Autonomous.html
 #>
 [CmdletBinding()]
 param(
@@ -87,10 +90,12 @@ if ($Walk) {
     $frameCount = $lines.Count-1
     $crossing = $lines[0] -ceq ($columns + ',extra_x_mm,extra_y_mm,free_x_mm,free_y_mm,phase,left_heel_N,left_inner_N,left_outer_N,left_toe_N,right_heel_N,right_inner_N,right_outer_N,right_toe_N,trunk_hip_mrad,blade_delta_mm,left_pitch_mrad,right_pitch_mrad')
     $continuous = $lines[0] -ceq ($columns + ',left_support,left_propel,left_clear,left_brake,left_stabilize,right_support,right_propel,right_clear,right_brake,right_stabilize,left_loss,right_loss,capture_error_mm,correction_mm_s2,trunk_hip_mrad,blade_delta_mm,locomotion,stop_speed_mm_s')
-    if ($frameCount -lt 2 -or $frameCount -gt 1153 -or (!$continuous -and !$crossing -and $lines[0] -cne $columns)) { throw 'Invalid walk readings' }
+    $autonomy = $lines[0] -ceq ($columns + ',phase,push_x_N,push_y_N,unforced_x_mm,unforced_y_mm,retarget_x_mm,retarget_y_mm,guard_milli,work_milli,breath_milli,swallow_milli,sway_mm,curl_mrad,mass_kg,strength_pct,cadence_pct,endurance_pct,sensed_left_milli,sensed_right_milli,bank_mrad,unforced_bank_mrad,greeting_milli')
+    if ($frameCount -lt 2 -or $frameCount -gt 1153 -or (!$autonomy -and !$continuous -and !$crossing -and $lines[0] -cne $columns)) { throw 'Invalid walk readings' }
     $limits = @(1152,17000,17000,2000,3000,17000,17000,1000,17000,17000,1000,4000,4000,1000,48,20000,20000,17000,17000,360,360)
     if ($continuous) { $limits += @(1000,1000,1000,1000,1000,1000,1000,1000,1000,1000,380,380,3000,300,4000,1000,1000,3000) }
     if ($crossing) { $limits += @(6500,6500,6500,6500,2,4000,4000,4000,4000,4000,4000,4000,4000,4000,1000,1000,1000) }
+    if ($autonomy) { $limits += @(2,500,500,17000,17000,300,300,1000,1000,1000,1000,100,500,120,130,110,130,3000,3000,1000,1000,1000) }
     $phase = 0
     $step = 0
     $data = for ($i=0; $i -lt $frameCount; $i++) {
@@ -99,12 +104,22 @@ if ($Walk) {
         for ($j=0; $j -lt $limits.Count; $j++) {
             if ($row[$j] -cnotmatch '^(0|-?[1-9][0-9]{0,4})$' -or
                 (($j -in 3,4,11,12,13,14,15,16 -or ($crossing -and $j -ge 25 -and $j -le 33) -or
+                    ($autonomy -and $j -in 21,28,29,30,31,34,35,36,37,38,39,42) -or
                     ($continuous -and $j -ge 21 -and $j -notin 35,36)) -and [int]$row[$j] -lt 0) -or
                 [Math]::Abs([int]$row[$j]) -gt $limits[$j]) { throw "Invalid field $j at frame $i" }
         }
         if ([int]$row[14] -lt $step -or [int]$row[14] -gt $step+1 -or
             [int]$row[11]+[int]$row[12] -le 0) { throw "Invalid support at frame $i" }
         $step = [int]$row[14]
+        if ($autonomy) {
+            if ([int]$row[21] -lt $phase -or [int]$row[21] -gt $phase+1 -or (!$i -and [int]$row[21])) {
+                throw "Invalid movement phase at frame $i"
+            }
+            $phase = [int]$row[21]
+            if ($phase -and ([int]$row[22] -or [int]$row[23] -or [Math]::Abs([int]$row[11]+[int]$row[12]-9.81*[int]$row[34]) -gt 1)) {
+                throw "Invalid standing force at frame $i"
+            }
+        }
         if ($crossing) {
             if ([int]$row[25] -lt $phase -or [int]$row[25] -gt $phase+1 -or (!$i -and [int]$row[25])) {
                 throw "Invalid crossing phase at frame $i"
@@ -119,6 +134,7 @@ if ($Walk) {
         "[$($lines[$i+1])]"
     }
     if ($crossing -and $phase -ne 2) { throw 'Incomplete crossing' }
+    if ($autonomy -and $phase -ne 2) { throw 'Incomplete autonomous walk' }
     $template[0] = $template[0].Replace('@@DATA@@',($data -join ("," + [Environment]::NewLine)))
 } elseif ($Forward) {
     $lines = Get-Content -LiteralPath (Join-Path $Current 'Balance.csv') -Encoding UTF8
