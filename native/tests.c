@@ -656,6 +656,10 @@ static int throughTests(void){
     float nearest=10;
     for(int i=0;i<p.drama.beats->last;i++){
         Vec v=sub(stagePose(&p,p.obj+actor,i,NULL).position,vec(-1.18f,1.8f,0));
+        if(dot(v,v)<.25f){
+            Vec speed=walkAt(&p.routes->walk,i)->body.velocity;
+            CHECK(speed.x*speed.x+speed.y*speed.y>.45f*.45f);
+        }
         nearest=clamp(root(dot(v,v)),0,nearest);
     }
     CHECK(nearest<.25f);
@@ -2244,7 +2248,8 @@ static BOOL strideReadings(int index){
     return FALSE;
 }
 static int milli(float value){return (int)(1000*value+(value<0?-.5f:.5f));}
-static BOOL walkReadings(const WalkPlan *route,const WalkPlan *freePlan){
+static BOOL walkReadings(const WalkPlan *route,const WalkPlan *freePlan,BOOL continuous){
+    static const char control[]=",left_support,left_propel,left_clear,left_brake,left_stabilize,right_support,right_propel,right_clear,right_brake,right_stabilize,left_loss,right_loss,capture_error_mm,correction_mm_s2,trunk_hip_mrad,blade_delta_mm,locomotion,stop_speed_mm_s\r\n";
     static const char columns[]="frame,com_x_mm,com_y_mm,com_z_mm,speed_mm_s,left_x_mm,left_y_mm,left_z_mm,"
         "right_x_mm,right_y_mm,right_z_mm,left_N,right_N,friction_milli,footfalls,left_quad_N,right_quad_N,"
         "pressure_x_mm,pressure_y_mm,left_deg,right_deg\r\n";
@@ -2252,7 +2257,8 @@ static BOOL walkReadings(const WalkPlan *route,const WalkPlan *freePlan){
     HANDLE file=CreateFileW(L"Walk.csv.part",GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
     if(file==INVALID_HANDLE_VALUE)return FALSE;
     BOOL ok=writeAll(file,columns,freePlan?sizeof columns-3:sizeof columns-1);
-    if(ok&&freePlan)ok=writeAll(file,crossing,sizeof crossing-1);
+    if(ok&&continuous)ok=writeAll(file,control,sizeof control-1);
+    else if(ok&&freePlan)ok=writeAll(file,crossing,sizeof crossing-1);
     for(int j=0;j<p.frames&&ok;j++){
         const WalkFrame *f=walkAt(route,j);
         const BalanceFrame *a=&f->body;
@@ -2265,7 +2271,17 @@ static BOOL walkReadings(const WalkPlan *route,const WalkPlan *freePlan){
             (int)(a->load[0]+.5f),(int)(a->load[1]+.5f),milli(f->friction),a->steps,
             (int)a->field.bank[0].path[VASTI].force,(int)a->field.bank[1].path[VASTI].force,
             milli(a->pressure.x),milli(a->pressure.y),(int)f->yaw[0],(int)f->yaw[1]);
-        if(freePlan){
+        if(continuous){
+            const Synergy *l=f->pool,*r=l+1;
+            Vec stop=walkAt(freePlan,j)->body.velocity;
+            n-=2;
+            n+=wsprintfW(line+n,L",%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\r\n",
+                milli(l->support),milli(l->propel),milli(l->clear),milli(l->brake),milli(l->stabilize),
+                milli(r->support),milli(r->propel),milli(r->clear),milli(r->brake),milli(r->stabilize),
+                milli(f->fatigue[0]),milli(f->fatigue[1]),milli(f->captureError),
+                milli(root(dot(f->correction,f->correction))),milli(a->trunk.z-a->hip.z),
+                milli(a->blade[0].x-a->blade[1].x),milli(f->travel),milli(root(stop.x*stop.x+stop.y*stop.y)));
+        }else if(freePlan){
             int tick=j*BALANCE_HZ/p.fps;
             int stop=firstPause(route);
             int start=walkStepStart(route,stop);
@@ -2314,11 +2330,11 @@ static BOOL crossingScene(Vec start,int index,WalkPlan *freePlan){
         p.fps/2,p.routes->walk.pause[firstPause(&p.routes->walk)]*250,p.frames);logLine(msg);
     return TRUE;
 }
-static int walkTake(BOOL crossing){
+static int walkTake(BOOL crossing,BOOL continuous){
     enum { W=960,H=540 };
     setup(&p,0);
     p.frames=p.cut=p.night=p.fog=1;p.lightAngle=16;
-    Vec start=crossing?vec(.35f,-1.45f,0):vec(-.90f,2.50f,0);
+    Vec start=continuous?vec(.12f,-1.90f,0):crossing?vec(.35f,-1.45f,0):vec(-.90f,2.50f,0);
     CHECK(insertObject(&p,STREET,vec(0,0,0))==0);
     // The shared surface buffers still contain the last actor at audit time.
     if(crossing){
@@ -2336,7 +2352,23 @@ static int walkTake(BOOL crossing){
     WalkPlan freePlan;
     const WalkPlan *route=&p.routes->walk;
     WCHAR note[140];
-    if(crossing){
+    if(continuous){
+        lstrcpyW(p.drama.direction,L"经过咖啡馆，继续沿着步道往前走，到树荫下停稳。");
+        copy=p;
+        CHECK(planWalk(&copy,index,0,vec(-1.18f,1.8f,0),-1));
+        freePlan=copy.routes->walk;
+        CHECK(promenade(&p,index));
+        wsprintfW(note,L"Continuous %d frames, %d landings through the cafe waypoint\r\n",p.frames,route->count);
+        logLine(note);
+        Camera *c=p.cam;
+        c->fov=41;c->yaw=127;c->pitch=-10.4f;
+        for(int j=0;j<p.frames;j+=14){
+            Vec aim=walkAt(route,j)->root.position;
+            c->eye=add(start,vec(2.36f+aim.x,1.8f+aim.y,1.46f));
+            CHECK(setKey(c->keys,&c->count,j,(Pose){c->eye,c->yaw,c->pitch},0)>=0);
+        }
+        c->eye=c->keys[0].pose.position;
+    }else if(crossing){
         CHECK(crossingScene(start,index,&freePlan));
     }else{
         lstrcpyW(p.drama.direction,L"走到三米四外的路面，经过矮台、椅子和积水，在目标处停稳。");
@@ -2367,8 +2399,18 @@ static int walkTake(BOOL crossing){
     }
     p.cam[1].eye=add(start,vec(1.52f,1.7f,5.3f));
     p.cam[1].pitch=-78;p.cam[1].yaw=90;p.cam[1].fov=42;
+    if(continuous){
+        Camera *top=p.cam+1;
+        top->pitch=-70;top->fov=43;
+        for(int j=0;j<p.frames;j+=14){
+            Vec aim=walkAt(route,j)->root.position;
+            top->eye=add(start,vec(1.4f+aim.x,aim.y,4.55f));
+            CHECK(setKey(top->keys,&top->count,j,(Pose){top->eye,top->yaw,top->pitch},0)>=0);
+        }
+        top->eye=top->keys[0].pose.position;
+    }
     CHECK(validProject(&p)&&saveProject(L"Walk.ehp",&p));
-    CHECK(walkReadings(route,crossing?&freePlan:NULL));
+    CHECK(walkReadings(route,(crossing||continuous)?&freePlan:NULL,continuous));
     CHECK(openMovie(&movie,L"Walk.avi",&p,W,H));
     static U32 hash[MAX_FRAMES];
     for(int j=0;j<p.frames;j++){
@@ -2694,9 +2736,10 @@ int tests(void){
     CHECK(GlobalMemoryStatusEx(&memory));
     wsprintfW(msg,L"Host physical %u MiB, available %u MiB\r\n",
         (U32)(memory.ullTotalPhys>>20),(U32)(memory.ullAvailPhys>>20));logLine(msg);
-    if(argument(L"--walk")||argument(L"--crossing")){
+    if(argument(L"--walk")||argument(L"--crossing")||argument(L"--continuous")){
         initSurface(&s);
-        return walkTake(argument(L"--crossing"));
+        BOOL continuous=argument(L"--continuous");
+        return walkTake(!continuous&&argument(L"--crossing"),continuous);
     }
     if(argument(L"--forward")){
         initSurface(&s);

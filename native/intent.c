@@ -15,6 +15,7 @@ typedef struct {
     Vec node[VIA_POINTS+2];
     float at[VIA_POINTS+2],length;
     int points,budget;
+    BOOL through;
 } Course;
 static float distance(Vec a,Vec b){
     Vec v=sub(a,b);return root(v.x*v.x+v.y*v.y);
@@ -95,10 +96,10 @@ static Vec footAt(const WalkPlan *p,int k){
     if(i>=0&&(p->lead^(i&1))!=k)i--;
     return i<0?walkFoot(k,walkWidth(p)):landingPoint(p->goal[i]);
 }
-static BOOL record(const Course *c,WalkPlan *p,Vec center,float yaw,BOOL rest){
+static BOOL recordWidth(const Course *c,WalkPlan *p,Vec center,float yaw,BOOL rest,float width){
     int i=p->count,k=p->lead^(i&1),wet=0;
     float side=k?1.f:-1.f,h=walkHeight(p);
-    Vec delta=rest?walkFoot(k,c->width):vec(side*.076f*c->width,0,0);
+    Vec delta=rest?walkFoot(k,c->width):vec(side*width*c->width,0,0);
     Vec at=add(center,turn(delta,yaw)),from=footAt(p,k),other=footAt(p,!k);
     if(i>=WALK_STEPS||distance(from,at)>1.22f*h||distance(other,at)>.72f*h+.085f)return FALSE;
     if(!plant(c,&at,yaw,&wet)||absolute(at.z-other.z)>.171f||absolute(at.z-from.z)>.251f)return FALSE;
@@ -116,6 +117,15 @@ static BOOL record(const Course *c,WalkPlan *p,Vec center,float yaw,BOOL rest){
         (signed char)nearest(walkAngle(yaw)*.5f),(U8)flags};
     p->count++;
     return TRUE;
+}
+static BOOL record(const Course *c,WalkPlan *p,Vec center,float yaw,BOOL rest){
+    if(recordWidth(c,p,center,yaw,rest,.076f))return TRUE;
+    if(!c->through||rest||!p->count)return FALSE;
+    // Give the outside shoe room to pass the planted shoe on a bend.
+    // Each wider placement repeats reach, terrain and swing clearance tests.
+    for(int j=1;j<=5;j++)
+        if(recordWidth(c,p,center,yaw,rest,.076f+.036f*j))return TRUE;
+    return FALSE;
 }
 // Bounded backtracking shortens an earlier stride when the next heel
 // would land on the lip of a step. No step times or joint keys are stored.
@@ -153,8 +163,8 @@ static Vec supportMark(const WalkPlan *p){
     Vec offset=vec((side?.076f:-.076f)*walkWidth(p),0,0);
     return sub(landingPoint(last),turn(offset,2.f*last.heading));
 }
-static BOOL footprints(Course *c,const Beat *b,const Route *path,WalkPlan *p,int lead,int keep){
-    p->count=(U8)keep;p->lead=(U8)lead;
+static BOOL footprints(Course *c,const Beat *b,const Route *path,WalkPlan *p,int lead,int keep,BOOL through){
+    p->count=(U8)keep;p->lead=(U8)lead;c->through=through;
     c->node[0]=keep?supportMark(p):vec(0,0,0);
     c->points=path->count+2;c->budget=640;
     for(int k=1;k<c->points;k++){
@@ -171,7 +181,7 @@ static BOOL footprints(Course *c,const Beat *b,const Route *path,WalkPlan *p,int
         if(wet)p->initialWet|=(U8)(1<<k);
     }
     float heading=facing(c,0),yaw=keep?2.f*p->goal[keep-1].heading:0;
-    if(keep&&absolute(walkAngle(heading-yaw))>14&&
+    if(keep&&absolute(walkAngle(heading-yaw))>(through?42:14)&&
        !record(c,p,c->node[0],yaw,TRUE))return FALSE;
     while(absolute(walkAngle(heading-yaw))>(keep?78:42)){
         yaw=walkAngle(yaw+(walkAngle(heading-yaw)>0?42.f:-42.f));
@@ -342,7 +352,7 @@ static BOOL crossing(const Project *p,Beat *b,WalkPlan *plan,Course *course,int 
     }
     memcpy(plan->pause,saved,sizeof saved);return FALSE;
 }
-static BOOL choose(const Project *p,int i,Beat *b,WalkPlan *plan,int keep,int frame){
+static BOOL choose(const Project *p,int i,Beat *b,WalkPlan *plan,int keep,int frame,BOOL through){
     const Shape *shape=&p->profiles[i].shape;
     plan->appearance=(U8)p->obj[i].appearance;
     plan->height=(U8)shape->height;plan->build=(U8)shape->build;plan->fps=(U8)p->fps;
@@ -361,7 +371,7 @@ static BOOL choose(const Project *p,int i,Beat *b,WalkPlan *plan,int keep,int fr
         Route path;
         if(!walkPath(p,i,&tail,&path,detour))continue;
         for(int lead=first;lead<=(keep?first:1)&&!ok;lead++){
-            if(!footprints(course,b,&path,plan,lead,keep))continue;
+            if(!footprints(course,b,&path,plan,lead,keep,through))continue;
             Landing last=plan->goal[plan->count-1];
             b->to.angle=walkAngle(b->from.angle+2.f*last.heading);
             b->to.position.z=b->from.position.z+.001f*last.z;
@@ -420,7 +430,7 @@ BOOL planWalk(Project *p,int index,int first,Vec destination,int target){
     start.pose=0;
     Beat b={o->id,target,WALK_TO,first,first,start,start};
     WalkPlan plan={0};
-    return destinationOf(p,index,&b,destination,target)&&choose(p,index,&b,&plan,0,first)&&install(p,n,&b,&plan);
+    return destinationOf(p,index,&b,destination,target)&&choose(p,index,&b,&plan,0,first,FALSE)&&install(p,n,&b,&plan);
 }
 // Retarget only the unfinished last walk. A new command may replace
 // uncommitted contacts, never the pose already seen by the director.
@@ -452,7 +462,11 @@ static BOOL revise(Project *p,int index,int frame,const Vec *point,int target,BO
     }
     if(!ok){
         memset(plan.pause+keep,0,WALK_STEPS-keep);
-        if(!choose(p,index,&b,&plan,keep,maxI(frame,b.first)))return FALSE;
+        if(!choose(p,index,&b,&plan,keep,maxI(frame,b.first),through)){
+            // A through step still has to pass all the reach, clearance
+            // and balance tests. Restore double support on a tight turn.
+            if(!through||!choose(p,index,&b,&plan,keep,maxI(frame,b.first),FALSE))return FALSE;
+        }
     }
     if(ticks>walkTicks(&plan)||(bytes&&digest(walkSamples(&plan),bytes)!=history))return FALSE;
     return install(p,n,&b,&plan);
