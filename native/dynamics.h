@@ -44,6 +44,7 @@ void turnLinks(LinkSystem *s,float leftSupport,float rightSupport,float dt);
 // already include both pressure and tangential contact forces.
 typedef struct {
     Vec moment[2];
+    Synergy pool[2];
     float extend[2],ankle[2],swing[2];
     // Anatomical axes follow the moving support frame. Angular momentum
     // and the ground reaction always stay in the original world frame.

@@ -7,6 +7,9 @@ typedef struct {
     float yaw[2],friction,travel;
     float lookTurn,watchGround; // relative radians and attention weight
     float pad[2][4]; // normal forces (N) under heel, both metatarsals and toe
+    Synergy pool[2];
+    float fatigue[2],captureError; // muscle capacity loss and forecast error in metres
+    Vec correction; // limited additional horizontal acceleration, m/s^2
 } WalkFrame;
 // The fixed foot mark is an unrolled reference. Offset the visible sole
 // so that the contacting edge stays fixed through the roll.

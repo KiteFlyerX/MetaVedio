@@ -111,6 +111,23 @@ static void excite(LinkSystem *s,int i,Vec stretch,Vec speed,Vec balance,float c
     if(i==ELBOW_L||i==ELBOW_L+1)correction.x-=1.52f*driveAbs(balance.x);
     m->delay[s->cursor]=correction;
     float ready=.52f*clamp(s->prepare,0,1);
+    if(stance){
+        const Synergy *l=stance->pool,*r=l+1;
+        float stop=l->brake+r->brake;
+        if(i==THORAX||i==LUMBAR){
+            prior.y+=.16f*(r->stabilize-l->stabilize);
+            prior.x-=.046f*stop;
+            ready+=.09f*stop;
+        }else if(i>=SHOULDER_L&&i<ELBOW_L){
+            // The opposite arm checks the forward swing during braking.
+            const Synergy *other=stance->pool+1-(i-SHOULDER_L);
+            prior.x+=.14f*other->brake-.08f*other->propel;
+            ready+=.085f*other->stabilize;
+        }else if(i>=FEMUR_L&&i<NECK){
+            const Synergy *g=stance->pool+((i-FEMUR_L)&1);
+            ready+=.12f*g->stabilize+.09f*g->brake;
+        }
+    }
     if(stance&&stance->travel&&(i==LUMBAR||i==THORAX)){
         // The oblique pair opposes the leading hip. Lateral stabilisers
         // respond to unilateral support. Both act across internal joints.
@@ -208,6 +225,16 @@ static void spanJoints(LinkSystem *s,int k,const StanceDrive *stance,float dt){
         effort[SOLEUS]+=.58f*ankle;
         effort[TIBIALIS]+=.36f*liftFoot-.68f*ankle;
         effort[LONG_BICEPS]+=.31f*s->guard[k];
+        // A single recruitment envelope spans several muscle paths. The
+        // simultaneous flexor/extensor drive stiffens a braking knee.
+        const Synergy *g=stance->pool+k;
+        effort[GLUTEUS]+=.21f*g->support+.19f*g->propel+.22f*g->brake;
+        effort[VASTI]+=.15f*g->support+.24f*g->brake+.08f*g->stabilize;
+        effort[HAMSTRINGS]+=.16f*g->brake+.13f*g->clear+.09f*g->stabilize;
+        effort[RECTUS_FEMORIS]+=.15f*g->clear+.08f*g->support;
+        effort[SOLEUS]+=.21f*g->propel+.065f*g->stabilize;
+        effort[GASTROCNEMIUS]+=.14f*g->propel;
+        effort[TIBIALIS]+=.22f*g->clear+.15f*g->brake+.065f*g->stabilize;
     }
     MuscleBank *bank=s->field.bank+k;
     pullTendons(bank,q,effort,s->stature,s->breadth,dt);

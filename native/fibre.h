@@ -16,6 +16,9 @@ typedef struct {
     TensilePath path[PATH_COUNT];
     float moment[FLEX_AXES]; // N m about each anatomical axis
 } MuscleBank;
+typedef struct {
+    float support,propel,clear,brake,stabilize;
+} Synergy;
 typedef struct {FibreBand side[2][FIBRE_REGIONS];MuscleBank bank[2];} FibreField;
 void pullTendons(MuscleBank *bank,const float *angle,const float *activation,float height,float width,float dt);
 BOOL crossingTests(void);
