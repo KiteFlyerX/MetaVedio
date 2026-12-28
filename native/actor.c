@@ -764,6 +764,10 @@ static ArmPose solveArm(const Rig *r,Anatomy *body,const BodyMotion *motion,
         fore+=clamp(angles[ELBOW_L+(side>0)].x-angles[THORAX].x,-.32f,.32f);
     }
     *q=shoulderAt(restingSocket(r,body,side),width,side,arm,fore-arm,velocity*(1-lap));
+    Vec blade=motion->blade[side>0];
+    q->socket=add(q->socket,vec(-side*.26f*blade.x*width,blade.x*width,blade.y));
+    q->rotation+=blade.z;
+    q->protraction+=blade.x/.043f;
     if(motion->recruited){
         const MusclePair *tone=motion->limb[side>0];
         q->flexor=tone[0].front;q->extensor=tone[0].back;

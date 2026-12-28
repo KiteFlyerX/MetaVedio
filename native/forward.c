@@ -220,12 +220,27 @@ void integratePosture(Posture *s,BalanceFrame *f,const StanceDrive *drive,Vec pu
     f->com=s->position;f->velocity=s->speed;f->mass=s->mass;f->push=push;
     f->spin=linkSpin(b);f->torque=add(hit,add(drive->moment[0],drive->moment[1]));
     f->trunk=b->angle[THORAX];f->hip=b->angle[HIP_RING];f->head=b->angle[NECK];
+    f->lumbar=b->angle[LUMBAR];
     f->response=s->activity;f->steps=s->steps;
     for(int k=0;k<2;k++){
         f->foot[k]=s->foot[k];f->arm[k]=b->angle[SHOULDER_L+k];f->elbow[k]=b->angle[ELBOW_L+k];
         const Motor *arm=b->muscle+SHOULDER_L+k,*elbow=b->muscle+ELBOW_L+k;
         f->recruit[k]=vec(arm->positive.x-arm->negative.x,arm->negative.y-arm->positive.y,
             elbow->positive.x-elbow->negative.x);
+        // Compliant scapulothoracic glide. Protraction (m), elevation (m)
+        // and upward rotation (rad) follow the loaded humerus with inertia.
+        float side=k?1.f:-1.f;
+        Vec joint=turn(sub(f->arm[k],f->trunk),-drive->heading);
+        float reach=clamp(1.7f*joint.x+f->recruit[k].x,-1,1);
+        float raise=clamp(-side*joint.y+side*f->recruit[k].y,0,1);
+        float brace=clamp(s->activity+.20f*motorLevel(arm),0,1);
+        float counter=side*(f->trunk.z-f->hip.z);
+        Vec rest=vec(.025f*reach+.016f*counter,.010f*brace+.011f*raise+.003f*reach,
+            .09f*reach+.11f*raise-.046f*side*f->trunk.y);
+        Vec spring=mul(sub(rest,s->blade[k]),235+125*brace);
+        s->bladeRate[k]=mul(add(s->bladeRate[k],mul(spring,dt)),1/(1+24*dt));
+        s->blade[k]=add(s->blade[k],mul(s->bladeRate[k],dt));
+        f->blade[k]=s->blade[k];
     }
     f->field=b->field;
 }

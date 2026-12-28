@@ -9,6 +9,7 @@ typedef struct {
     LinkSystem body;
     Sense delay[REFLEX_TICKS];
     Vec position,speed,foot[2],mark,from,to,ankle,swingVelocity;
+    Vec blade[2],bladeRate[2];
     float mass,activity,flight,settle,interval,impact;
     int steps,moving,closing,landed;
 } Posture;

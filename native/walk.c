@@ -179,6 +179,7 @@ static void drive(Walker *a,WalkFrame *frame,const Preview *q,const Step *steps)
     float mu[2]={a->wet[0]?.058f:.72f,a->wet[1]?.058f:.72f};
     float traction=weight[0]*mu[0]+weight[1]*mu[1];
     float yaw=a->yaw[0]+.5f*walkAngle(a->yaw[1]-a->yaw[0]);
+    drive.heading=yaw;drive.travel=q->travel;
     Vec origin=mixV(s->foot[0],s->foot[1],q->right);
     float depth=s->position.z-origin.z;
     int cursor=b->cursor;
@@ -224,6 +225,15 @@ static void drive(Walker *a,WalkFrame *frame,const Preview *q,const Step *steps)
             pitch=clamp(pitch,-clearance/.201f,clearance/.069f);
         }
         f->pitch[k]=pitch;
+        // Estimate the flexion measured along the loaded leg. The two
+        // equal links close on the ankle, so knee bend changes both hip
+        // and ankle excursion. The next motor tick reads these tensions.
+        Vec line=turn(sub(reach,vec(0,0,.092f*h)),-yaw);
+        line.z/=h;
+        float half=2*root(clamp((.91f-length(line))/1.82f,0,.33f));
+        float fore=clamp(-line.y/clamp(length(line),.32f,1),-.85f,.85f);
+        fore*=1+.20f*fore*fore;
+        drive.gaitAngles[k]=vec(fore+half,2*half,pitch-fore+half);
     }
     a->fatigue=clamp(a->fatigue+dt*(.017f*work-.26f*(1-q->travel)*a->fatigue),0,.42f);
     float goal=origin.z+.993f*h-.026f*h*q->travel-drop-.028f*h*s->activity;
@@ -360,12 +370,15 @@ static BOOL measure(const WalkPlan *p,int label){
     const WalkFrame *a=walkTick(p,0);
     const BalanceFrame *last=&a[n].body;
     Vec goal=mixV(landingPoint(p->goal[p->count-2]),landingPoint(p->goal[p->count-1]),.5f);
-    float peak=0,rot=0,offset=0;
+    float peak=0,rot=0,offset=0,twist=0,glide=0,bend=0;
     for(int i=1;i<=n;i++){
         const BalanceFrame *f=&a[i].body,*prev=&a[i-1].body;
         float v=length(f->velocity),r=length(f->trunk);
         if(v>peak)peak=v;
         if(r>rot)rot=r;
+        twist+=absolute(f->trunk.z-f->hip.z);
+        glide+=absolute(f->blade[0].x-f->blade[1].x);
+        bend+=length(sub(f->lumbar,mixV(f->hip,f->trunk,.5f)));
         Vec net=f->force;net.z-=9.81f*f->mass;
         if(!(length(sub(sub(f->spin,prev->spin),mul(f->torque,dt)))<.0002f&&
             length(sub(sub(f->velocity,prev->velocity),mul(net,dt/f->mass)))<.00001f&&
@@ -382,11 +395,18 @@ static BOOL measure(const WalkPlan *p,int label){
         }
     }
     float error=length(flat(sub(goal,last->com))),speed=length(last->velocity);
+    if(!label){
+        WCHAR note[128];
+        wsprintfW(note,L"Spine mean relative turn %d mrad, lumbar residual %d urad, blade difference %d um\r\n",
+            (int)(1000*twist/n),(int)(1000000*bend/n),(int)(1000000*glide/n));logLine(note);
+        if(!(twist>.012f*n&&glide>.002f*n&&bend>.0001f*n))return FALSE;
+    }
     WCHAR msg[192];wsprintfW(msg,L"Walking %d ticks %d steps %d rot %d mrad peak %d foot %d mm err %d mm end %d mm/s\r\n",
         label,n,last->steps,(int)(1000*rot),(int)(1000*peak),(int)(1000*offset),(int)(1000*error),(int)(1000*speed));logLine(msg);
     return settledWalk(p);
 }
 BOOL walkTests(void){
+    if(!jointTests())return FALSE;
     for(int test=0;test<6;test++){
         WalkPlan p={.count=9,.height=180,.fps=24};
         if(test==4){p.height=150;p.build=120;}

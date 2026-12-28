@@ -20,6 +20,7 @@ typedef struct {
     Vec center;
     float twist,lean,swing,effort,bank,pelvis,kneeTurn[2];
     float roll,pelvicRoll,headPitch,neckYaw;
+    Vec lumbar,blade[2]; // curvature residual, scapular travel (m) and rotation (rad)
     float fold; // deep protective crouch
     int driven,recruited,walking;
     // Additional rotations about the shoulder and elbow, in radians.

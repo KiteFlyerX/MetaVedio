@@ -45,12 +45,17 @@ void turnLinks(LinkSystem *s,float leftSupport,float rightSupport,float dt);
 typedef struct {
     Vec moment[2];
     float extend[2],ankle[2],swing[2];
+    // Anatomical axes follow the moving support frame. Angular momentum
+    // and the ground reaction always stay in the original world frame.
+    float heading,travel;
+    Vec gaitAngles[2]; // hip, knee, ankle flexion from hip-to-shoe reach
 } StanceDrive;
 void stepSupported(LinkSystem *s,const StanceDrive *stance,float dt);
 Vec linkSpin(const LinkSystem *s);
 float motorLevel(const Motor *m);
 static inline float totalSpin(const LinkSystem *s){return linkSpin(s).z;}
 BOOL driveTests(void);
+BOOL jointTests(void);
 float tendonMoment(LinkSystem *s,int link,float angle,float speed,float capacity,float dt);
 BOOL tendonTests(void);
 

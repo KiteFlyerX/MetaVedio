@@ -125,6 +125,13 @@ void poseSpine(Spine *spine,const BodyMotion *m,const Rig *r,float yaw,float nec
         float t=transition((h-vertebraHeight(0))/(vertebraHeight(SHOULDER)-vertebraHeight(0)));
         float c=transition((h-vertebraHeight(CERVICAL))/(vertebraHeight(ATLAS)-vertebraHeight(CERVICAL)));
         Vec across=mixV(right,x,t),axis=mixV(up,z,t);
+        // Apply the integrated lumbar departure from the hip/chest arc
+        // inside the chain. Keep both hip and shoulder sockets fixed.
+        if(t>0&&t<1){
+            Vec bend=mul(m->lumbar,4*t*(1-t));
+            across=add(across,cross(bend,across));
+            axis=add(axis,cross(bend,axis));
+        }
         if(c>0){
             float turnHead=clamp(neck,-.9f,.9f)*c;
             across=vec(cosine(turnHead),sine(turnHead),0);

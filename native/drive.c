@@ -98,7 +98,7 @@ static Vec balanceSignal(const LinkSystem *s){
     Vec sensed=add(s->angle[NECK],mul(velocity(s,NECK),.085f));
     return mul(sensed,clamp((root(dot(sensed,sensed))-.012f)*24,0,1));
 }
-static void excite(LinkSystem *s,int i,Vec stretch,Vec speed,Vec balance,float capacity,float dt){
+static void excite(LinkSystem *s,int i,Vec stretch,Vec speed,Vec balance,float capacity,float dt,const StanceDrive *stance){
     Motor *m=s->muscle+i;
     Vec prior=m->delay[s->cursor];
     Vec correction=add(mul(stretch,2.15f),mul(speed,.057f));
@@ -111,6 +111,16 @@ static void excite(LinkSystem *s,int i,Vec stretch,Vec speed,Vec balance,float c
     if(i==ELBOW_L||i==ELBOW_L+1)correction.x-=1.52f*driveAbs(balance.x);
     m->delay[s->cursor]=correction;
     float ready=.52f*clamp(s->prepare,0,1);
+    if(stance&&stance->travel&&(i==LUMBAR||i==THORAX)){
+        // The oblique pair opposes the leading hip. Lateral stabilisers
+        // respond to unilateral support. Both act across internal joints.
+        float split=s->stride[1]-s->stride[0];
+        float tilt=(s->load[1]-s->load[0])*stance->travel;
+        prior.z-=split*(i==LUMBAR?.89f:1.18f);
+        prior.y-=tilt*(i==LUMBAR?.71f:.48f);
+        prior.x+=.16f*(s->flexion[0]+s->flexion[1])*stance->travel;
+        capacity*=1+.42f*stance->travel;
+    }
     if(i>=SHOULDER_L&&i<FEMUR_L){
         int side=(i-SHOULDER_L)&1;
         if(i<ELBOW_L)prior.x-=s->stride[side];
@@ -144,7 +154,7 @@ static Vec strain(const LinkSystem *s,const Joint *j){
 // Implicit passive tissue plus active muscle torque. Co-contraction
 // increases short-range stiffness even at zero net drive. Each impulse
 // is deposited once with opposite signs, including the motor component.
-static void transmit(LinkSystem *s,const Joint *j,Vec delta,float dt){
+static void transmit(LinkSystem *s,const Joint *j,Vec delta,float dt,float heading){
     int a=j->child,b=j->parent;
     const Motor *m=s->muscle+a;
     Vec rate=sub(velocity(s,a),velocity(s,b));
@@ -159,8 +169,9 @@ static void transmit(LinkSystem *s,const Joint *j,Vec delta,float dt){
     float inv=1/(1+dt*c*(s->axial[a]+s->axial[b]));
     float side=1/(1+2.95f*dt*c*(s->transverse[a]+s->transverse[b]));
     Vec restoring=add(mul(delta,k),mul(rate,c));
-    Vec impulse=vec((2.95f*restoring.x-m->torque.x)*side*dt,
-        (2.95f*restoring.y-m->torque.y)*side*dt,(restoring.z-m->torque.z)*inv*dt);
+    Vec motor=heading?turn(m->torque,heading):m->torque;
+    Vec impulse=vec((2.95f*restoring.x-motor.x)*side*dt,
+        (2.95f*restoring.y-motor.y)*side*dt,(restoring.z-motor.z)*inv*dt);
     s->momentum[a]=sub(s->momentum[a],impulse);
     s->momentum[b]=add(s->momentum[b],impulse);
 }
@@ -169,10 +180,18 @@ static void transmit(LinkSystem *s,const Joint *j,Vec delta,float dt){
 static void spanJoints(LinkSystem *s,int k,const StanceDrive *stance,float dt){
     Motor *lift=s->muscle+SHOULDER_L+k,*elbow=s->muscle+ELBOW_L+k;
     Motor *hip=s->muscle+FEMUR_L+k,*knee=s->muscle+TIBIA_L+k;
-    float q[FLEX_AXES]={s->angle[SHOULDER_L+k].x-s->angle[THORAX].x,
-        .48f+s->angle[ELBOW_L+k].x-s->angle[SHOULDER_L+k].x,
-        s->angle[FEMUR_L+k].x-s->angle[HIP_RING].x,
-        .24f+s->flexion[k]+s->angle[FEMUR_L+k].x-s->angle[TIBIA_L+k].x,-s->angle[TIBIA_L+k].x};
+    float yaw=stance?-stance->heading:0;
+    float shoulder=turn(s->angle[SHOULDER_L+k],yaw).x,thigh=turn(s->angle[FEMUR_L+k],yaw).x;
+    float shin=turn(s->angle[TIBIA_L+k],yaw).x;
+    float q[FLEX_AXES]={shoulder-turn(s->angle[THORAX],yaw).x,
+        .48f+turn(s->angle[ELBOW_L+k],yaw).x-shoulder,
+        thigh-turn(s->angle[HIP_RING],yaw).x,.24f+s->flexion[k]+thigh-shin,-shin};
+    if(stance&&stance->travel){
+        Vec joint=stance->gaitAngles[k];
+        q[HIP_FLEX]+=stance->travel*joint.x;
+        q[KNEE_FLEX]+=stance->travel*(joint.y-.24f-s->flexion[k]);
+        q[ANKLE_FLEX]+=stance->travel*joint.z;
+    }
     float effort[PATH_COUNT]={
         .68f*elbow->positive.x+.32f*lift->positive.x,.71f*elbow->negative.x+.29f*lift->negative.x,
         elbow->positive.x,.63f*knee->positive.x+.37f*hip->positive.x,knee->positive.x,
@@ -223,20 +242,78 @@ static void plant(LinkSystem *s,int side,float load,Vec braking,float dt){
     s->momentum[j]=add(s->momentum[j],impulse);
     sumImpulse(&s->ground,&s->rounding,impulse);
 }
+// Bounds are for the residual rotation about the active limb pose, in
+// the parent's axes. Flexion is asymmetric, swing and twist share a cone.
+// Project velocity, not Euler angles: opposing impulses cannot introduce
+// net angular momentum, even when a foot is being unloaded.
+typedef struct {float back,front,side,twist;} Limit;
+static Limit rangeOf(int child){
+    if(child==LUMBAR)return (Limit){.30f,.26f,.25f,.30f};
+    if(child==THORAX)return (Limit){.35f,.25f,.27f,.39f};
+    if(child==NECK)return (Limit){.55f,.54f,.43f,.68f};
+    if(child>=TIBIA_L)return (Limit){.84f,.19f,.074f,.11f};
+    if(child>=FEMUR_L)return (Limit){.42f,.91f,.49f,.43f};
+    if(child>=WRIST_L)return (Limit){.69f,.67f,.35f,.46f};
+    if(child>=ELBOW_L)return (Limit){.34f,1.25f,.12f,.39f};
+    return (Limit){.72f,1.2f,.95f,.71f};
+}
+static Vec rotateAxis(Rotation r,Vec point){
+    Vec t=mul(cross(r.v,point),2);
+    return add(point,add(mul(t,r.w),cross(r.v,t)));
+}
+static Vec boundary(Limit limit,Vec u){
+    float x=u.x>0?limit.front:limit.back;
+    return vec(u.x/(x*x),u.y/(limit.side*limit.side),u.z/(limit.twist*limit.twist));
+}
+static float mobility(const LinkSystem *s,int i,Vec n){
+    float axial=dot(n,s->axis[i]);
+    return s->transverse[i]+axial*axial*(s->axial[i]-s->transverse[i]);
+}
+static void constrainLinks(LinkSystem *s,float heading,float dt){
+    for(int pass=0;pass<10;pass++){
+        int hits=0;
+        for(int i=0;i<COUNT(chain);i++){
+            const Joint *j=chain+(pass&1?COUNT(chain)-1-i:i);
+            int child=j->child,parent=j->parent;
+            Vec rate=sub(velocity(s,child),velocity(s,parent));
+            Vec r=strain(s,j),future=add(r,mul(rate,dt));
+            if(dot(future,future)<.073f*.073f)continue;
+            Rotation basis=s->pose[parent],inverse=basis;
+            inverse.v=mul(inverse.v,-1);
+            Vec local=rotateAxis(inverse,future);
+            if(heading)local=turn(local,-heading);
+            Vec gradient=boundary(rangeOf(child),local);
+            float level=dot(local,gradient);
+            if(level<=1)continue;
+            Vec normal=unit(rotateAxis(basis,heading?turn(gradient,heading):gradient));
+            float cap=dot(future,normal)/root(level);
+            float remaining=cap-dot(r,normal);
+            float closing=dot(rate,normal)-remaining*(remaining<0?.34f:1)/dt;
+            if(closing<=0)continue;
+            float mass=1/(mobility(s,child,normal)+mobility(s,parent,normal));
+            Vec impulse=mul(normal,closing*mass);
+            s->momentum[child]=sub(s->momentum[child],impulse);
+            s->momentum[parent]=add(s->momentum[parent],impulse);
+            hits++;
+        }
+        if(!hits)break;
+    }
+}
 static void turnWithSupport(LinkSystem *s,float left,float right,const StanceDrive *stance,float dt){
     if(dt<=0)return;
     Vec delta[COUNT(chain)];
-    Vec balance=balanceSignal(s);
+    float heading=stance?stance->heading:0;
+    Vec balance=turn(balanceSignal(s),-heading);
     for(int i=0;i<COUNT(chain);i++){
         const Joint *j=chain+i;
         delta[i]=strain(s,j);
         Vec rate=sub(velocity(s,j->child),velocity(s,j->parent));
-        excite(s,j->child,delta[i],rate,balance,j->strength,dt);
+        excite(s,j->child,turn(delta[i],-heading),turn(rate,-heading),balance,j->strength,dt,stance);
     }
-    excite(s,HIP_RING,s->angle[HIP_RING],velocity(s,HIP_RING),balance,38,dt);
+    excite(s,HIP_RING,turn(s->angle[HIP_RING],-heading),turn(velocity(s,HIP_RING),-heading),balance,38,dt,stance);
     if(s->routed)for(int k=0;k<2;k++)spanJoints(s,k,stance,dt);
     s->cursor=(s->cursor+1)%REFLEX_TICKS;
-    for(int i=0;i<COUNT(chain);i++)transmit(s,chain+i,delta[i],dt*.5f);
+    for(int i=0;i<COUNT(chain);i++)transmit(s,chain+i,delta[i],dt*.5f,heading);
     // Dampen residual whole-body rotation through planted feet only.
     if(stance){
         for(int k=0;k<2;k++){
@@ -249,7 +326,8 @@ static void turnWithSupport(LinkSystem *s,float left,float right,const StanceDri
         Vec braking=mul(linkSpin(s),-4.1f);
         plant(s,0,left,braking,dt);plant(s,1,right,braking,dt);
     }
-    for(int i=COUNT(chain)-1;i>=0;i--)transmit(s,chain+i,delta[i],dt*.5f);
+    for(int i=COUNT(chain)-1;i>=0;i--)transmit(s,chain+i,delta[i],dt*.5f,heading);
+    constrainLinks(s,heading,dt);
     for(int i=0;i<ROTORS;i++)integrateLink(s,i,dt);
     if(s->routed)advanceFibres(s,dt);
 }
@@ -260,7 +338,34 @@ void stepSupported(LinkSystem *s,const StanceDrive *stance,float dt){
     turnWithSupport(s,0,0,stance,dt);
 }
 
+BOOL jointTests(void){
+    static LinkSystem body;
+    for(int i=0;i<COUNT(chain);i++)for(int k=0;k<3;k++){
+        setupLinks(&body,.90f,1.07f);
+        int part=chain[i].child;
+        Vec n=turn(k==0?vec(1,0,0):k==1?vec(0,1,0):vec(0,0,1),37);
+        Vec axis=turn(n,-37);
+        float radius=1/root(dot(axis,boundary(rangeOf(part),axis)));
+        Vec kick=mul(n,1.45f*radius*240/mobility(&body,part,n));
+        applyMoment(&body,part,kick);
+        float work=dot(kick,velocity(&body,part));
+        constrainLinks(&body,37,1.f/240);
+        float after=0;
+        for(int j=0;j<ROTORS;j++)after+=dot(body.momentum[j],velocity(&body,j));
+        float error=peak(sub(kick,linkSpin(&body)));
+        Vec d=turn(mul(sub(velocity(&body,part),velocity(&body,chain[i].parent)),1.f/240),-37);
+        float cone=dot(d,boundary(rangeOf(part),d));
+        if(!(after<work&&error<.0003f&&cone<1.02f)){
+            WCHAR msg[120];wsprintfW(msg,L"Joint %d axis %d work %d impulse error %d micro cone %d per mille\r\n",
+                part,k,(int)(after-work),(int)(error*1000000),(int)(1000*cone));logLine(msg);
+            return FALSE;
+        }
+    }
+    logLine(L"Joint limits: 13 links x 3 directions, passive work and angular impulse PASS\r\n");
+    return TRUE;
+}
 BOOL driveTests(void){
+    if(!jointTests())return FALSE;
     if(!tendonTests()||!fibreTests())return FALSE;
     static LinkSystem a,b;
     const float dt=1.f/240;

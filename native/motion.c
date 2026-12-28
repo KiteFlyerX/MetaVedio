@@ -379,22 +379,19 @@ static void reactivePose(BodyMotion *m,const BalanceFrame *a,float width,float h
     m->center=turn(sub(a->com,mark),yaw);
     m->center.x-=.009f;
     m->center.z/=height;
-    m->lean=-a->trunk.x;m->roll=a->trunk.y;m->twist=a->trunk.z;
-    m->pelvis=a->hip.z;m->pelvicRoll=a->hip.y;
-    m->headPitch=a->head.x-a->trunk.x;m->neckYaw=a->head.z-a->trunk.z;
-    m->bank=a->head.y-a->trunk.y;
+    Vec trunk=turn(a->trunk,yaw),hip=turn(a->hip,yaw),neck=turn(sub(a->head,a->trunk),yaw);
+    m->lean=-trunk.x;m->roll=trunk.y;m->twist=trunk.z;
+    m->pelvis=hip.z;m->pelvicRoll=hip.y;
+    m->lumbar=sub(turn(a->lumbar,yaw),mixV(hip,trunk,.5f));
+    m->headPitch=neck.x;m->neckYaw=neck.z;
+    m->bank=neck.y;
     m->driven=m->recruited=m->walking=1;
     m->effort=a->response;m->pressure=turn(sub(a->pressure,mark),yaw);
     if(walk){
-        Vec tilt=turn(a->trunk,yaw);
         float travel=walk->travel;
         float speed=horizontal(a->velocity,vec(0,0,0));
-        float stride=turn(sub(a->foot[0],a->foot[1]),yaw).y+.09f;
-        m->lean=-tilt.x+.048f*speed;
-        m->roll=tilt.y+.042f*turn(a->velocity,yaw).x;
-        m->twist-=.15f*stride*travel;
-        m->pelvis+=.13f*stride*travel;
-        m->pelvicRoll+=.034f*travel*(a->load[1]-a->load[0])/a->force.z;
+        m->lean+=.048f*speed;
+        m->roll+=.042f*turn(a->velocity,yaw).x;
         m->effort=clamp(a->response+.65f*travel,0,1);
     }
     m->rightSupport=a->load[1]/clamp(a->force.z,1,10000);
@@ -422,9 +419,11 @@ static void reactivePose(BodyMotion *m,const BalanceFrame *a,float width,float h
         tone[SOFT_CALF]=(MusclePair){p[TIBIALIS].belly,.42f*p[SOLEUS].belly+.58f*p[GASTROCNEMIUS].belly};
         leg->thighDrive=tone[SOFT_THIGH].front;leg->calfDrive=tone[SOFT_CALF].back;
         Vec action=a->recruit[k];
-        m->shoulderLift[k]=a->arm[k].x-a->trunk.x+.92f*action.x+.37f*a->response;
-        m->elbowFlex[k]=a->elbow[k].x-a->arm[k].x+.51f*action.z+.37f*a->response;
-        m->abduction[k]=clamp(1.24f*a->response+side*(action.y+a->trunk.y-a->arm[k].y),0,1.72f);
+        Vec arm=turn(sub(a->arm[k],a->trunk),yaw);
+        m->blade[k]=a->blade[k];
+        m->shoulderLift[k]=arm.x+.92f*action.x+.37f*a->response;
+        m->elbowFlex[k]=turn(sub(a->elbow[k],a->arm[k]),yaw).x+.51f*action.z+.37f*a->response;
+        m->abduction[k]=clamp(1.24f*a->response+side*(action.y-arm.y),0,1.72f);
     }
     solveLegs(m,width,0);
 }
@@ -698,12 +697,13 @@ BOOL motionTestCases(void){
     BodyMotion hold=bodyMotion(&o,o.keys[1].pose,NULL,NULL,70,24,1,1,0,0);
     if(hold.effort||hold.leg[0].flight||hold.leg[1].flight)return FALSE;
     o.keys[1].hold=0;
-    BodyMotion f=bodyMotion(&o,atFrame(&o,37),NULL,NULL,37,24,1,1,0,0);
+    static BodyMotion f,a,c,again;
+    f=bodyMotion(&o,atFrame(&o,37),NULL,NULL,37,24,1,1,0,0);
     for(int i=1;i<3;i++)o.keys[i].frame=o.keys[i].frame*30/24;
-    BodyMotion a=bodyMotion(&o,atFrame(&o,45),NULL,NULL,45,30,1,1,0,0);
+    a=bodyMotion(&o,atFrame(&o,45),NULL,NULL,45,30,1,1,0,0);
     o.keys[1].frame=48;o.keys[2].frame=96;
-    BodyMotion c=bodyMotion(&o,atFrame(&o,36),NULL,NULL,36,24,1,1,0,0);
-    BodyMotion again=bodyMotion(&o,atFrame(&o,37),NULL,NULL,37,24,1,1,0,0);
+    c=bodyMotion(&o,atFrame(&o,36),NULL,NULL,36,24,1,1,0,0);
+    again=bodyMotion(&o,atFrame(&o,37),NULL,NULL,37,24,1,1,0,0);
     return horizontal(a.leg[0].ankle,c.leg[0].ankle)<.00001f&&
         absF(a.center.z-c.center.z)<.00001f&&digest(&f,sizeof f)==digest(&again,sizeof again);
 }
