@@ -665,7 +665,59 @@ static int throughTests(void){
     CHECK(nearest<.25f);
     logLine(L"Continuous offline actor decision via cafe to promenade PASS\r\n");return 0;
 }
+static int physiqueTests(void){
+    setup(&p,0);insertObject(&p,ACTOR,vec(0,0,0));
+    p.obj[0].appearance=0;
+    p.profiles[0].physique=(Physique){72,100,100,100};
+    CHECK(planWalk(&p,0,0,vec(0,4,0),0));
+    WalkPlan plan=p.routes->walk;
+    int reference=walkTicks(&plan);
+    const WalkFrame *sample=walkSamples(&plan);
+    float rested=sample[reference].fatigue[0];
+    int slow=0,fast=0;
+    for(int i=0;i<8;i++){
+        Physique a={(U8)(i&1?120:45),(U8)(i&2?130:70),(U8)(i&4?110:80),100};
+        plan.physique=a;
+        int n=walkTicks(&plan);
+        CHECK(n>0&&settledWalk(&plan));
+        const BalanceFrame *f=&walkSamples(&plan)[n].body;
+        CHECK(f->mass==a.kg&&f->force.z>9.65f*a.kg&&f->force.z<9.98f*a.kg);
+        if(i==2)slow=n;
+        if(i==6)fast=n;
+    }
+    CHECK(slow>reference&&fast<reference);
+    plan=p.routes->walk;plan.physique.endurance=70;
+    float tired=walkSamples(&plan)[reference].fatigue[0];
+    plan.physique.endurance=130;
+    float fit=walkSamples(&plan)[reference].fatigue[0];
+    CHECK(tired>rested&&rested>fit);
+    plan.physique.cadence=111;CHECK(!walkTicks(&plan));
+    p.profiles[0].physique=(Physique){82,112,94,110};
+    int next=p.drama.beats->last+1;
+    copy=p;CHECK(planWalk(&p,0,next,vec(0,7,0),0));
+    CHECK(planWalk(&copy,0,next+5*p.fps,vec(0,7,0),0));
+    const WalkPlan *second=&p.routes[1].walk;
+    CHECK(p.routes->walk.physique.kg==72&&second->physique.kg==82&&
+          second->initialLoss[0]>copy.routes[1].walk.initialLoss[0]&&copy.routes[1].walk.initialLoss[0]>0);
+    CHECK(planBalance(&p,0,p.drama.beats[1].last+1,DROP_FRONT,2));
+    CHECK(balanceAt(p.drama.beats+2,p.routes+2,p.drama.beats[2].first,p.fps,1,1)->mass==82);
+    if(argument(L"--test")){
+        CHECK(saveProject(L"Physique.ehp",&p)&&loadProject(L"Physique.ehp",&copy));
+        CHECK(digest(&p,sizeof p)==digest(&copy,sizeof copy));
+        const WCHAR *old=L"..\\ContinuousWalk\\Walk.ehp";
+        if(GetFileAttributesW(old)!=INVALID_FILE_ATTRIBUTES){
+            CHECK(loadProject(old,&copy)&&copy.routes->walk.count==20&&copy.frames==282);
+            CHECK(!copy.routes->walk.physique.kg&&!copy.profiles[1].physique.kg);
+            logLine(L"Legacy EHP6 continuous walk and clean physique defaults PASS\r\n");
+        }
+    }
+    WCHAR msg[136];
+    wsprintfW(msg,L"Physique 8 extremes, cadence %d -> %d ticks, endurance loss %d / %d / %d bp, carry %d bp PASS\r\n",
+        slow,fast,(int)(10000*tired),(int)(10000*rested),(int)(10000*fit),second->initialLoss[0]);logLine(msg);
+    return 0;
+}
 static int intentTests(void){
+    CHECK(!physiqueTests());
     CHECK(!throughTests());
     CHECK(!replanTests());
     setup(&p,0);insertObject(&p,ACTOR,vec(0,0,0));

@@ -62,6 +62,7 @@ void copyLook(Project *dest,int to,const Project *src,int from){
     dest->obj[to].appearance=src->obj[from].appearance;
     dest->obj[to].color=src->obj[from].color;
     dest->profiles[to].shape=src->profiles[from].shape;
+    dest->profiles[to].physique=src->profiles[from].physique;
     dest->profiles[to].photo=src->profiles[from].photo;
     dest->faces[to]=src->faces[from];
     lstrcpynW(dest->profiles[to].style,src->profiles[from].style,COUNT(dest->profiles[to].style));

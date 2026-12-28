@@ -14,4 +14,5 @@ typedef struct {
     int steps,moving,closing,landed;
 } Posture;
 void standing(Posture *s,float width,float height);
+void personalize(Posture *s,Physique a);
 void integratePosture(Posture *s,BalanceFrame *f,const StanceDrive *drive,Vec push);

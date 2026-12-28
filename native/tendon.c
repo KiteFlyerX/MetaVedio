@@ -87,14 +87,14 @@ static float spanAt(const Pulley *p,const float *q,float h,float w,float arm[2])
     }
     return length;
 }
-void pullTendons(MuscleBank *bank,const float *angle,const float *activation,float height,float width,float dt){
+void pullTendons(MuscleBank *bank,const float *angle,const float *activation,float height,float width,float strength,float dt){
     if(dt<=0)return;
     memset(bank->moment,0,sizeof bank->moment);
     for(int i=0;i<PATH_COUNT;i++){
         TensilePath *path=bank->path+i;
         const Pulley *p=route+i;
         float arm[2],length=spanAt(p,angle,height,width,arm);
-        float optimum=p->fibre*height,limit=p->capacity*width*width;
+        float optimum=p->fibre*height,limit=p->capacity*width*width*strength;
         float speed=path->length?(length-path->length)/(dt*optimum):0;
         float elongation=p->tendon*height*(1+.04f*path->force/limit);
         float stretch=(length-elongation)/optimum-1;
@@ -133,11 +133,11 @@ BOOL crossingTests(void){
     MuscleBank bank={0};
     float excitation[PATH_COUNT]={0};
     excitation[GASTROCNEMIUS]=.68f;
-    for(int i=0;i<60;i++)pullTendons(&bank,q,excitation,1,1,1.f/240);
+    for(int i=0;i<60;i++)pullTendons(&bank,q,excitation,1,1,1,1.f/240);
     if(!(bank.moment[ANKLE_FLEX]<-10&&bank.moment[KNEE_FLEX]>4))return FALSE;
     float longCalf=bank.path[GASTROCNEMIUS].length,soleus=bank.path[SOLEUS].length;
     q[KNEE_FLEX]+=1;
-    pullTendons(&bank,q,excitation,1,1,1.f/240);
+    pullTendons(&bank,q,excitation,1,1,1,1.f/240);
     if(bank.path[SOLEUS].length!=soleus||bank.path[GASTROCNEMIUS].length>=longCalf-.014f)return FALSE;
     WCHAR msg[128];
     wsprintfW(msg,L"Tendon paths: %d per side, %d cross two axes, virtual work PASS\r\n",PATH_COUNT,paired);

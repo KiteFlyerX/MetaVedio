@@ -112,7 +112,7 @@ BOOL validDrama(const Project *p){
         const Profile *a=&p->profiles[i];
         if(!validFaceSet(p,i)||(U32)a->acting>=CHANNELS||(U32)a->design>CHANNELS||(U32)a->image>=CHANNELS||
             (U32)a->locks>15||!TEXT_OK(a->publicFacts)||!TEXT_OK(a->privateFacts)||
-            !TEXT_OK(a->persona)||!TEXT_OK(a->style)||!validShape(&a->shape)||
+            !TEXT_OK(a->persona)||!TEXT_OK(a->style)||!validShape(&a->shape)||!validPhysique(a->physique)||
             (a->photo&&(p->obj[i].type!=ACTOR||!getPhoto(a->photo))))return FALSE;
         if(!TEXT_OK(r->name)||!TEXT_OK(r->identity)||!TEXT_OK(r->goal)||!TEXT_OK(r->memory))return FALSE;
     }

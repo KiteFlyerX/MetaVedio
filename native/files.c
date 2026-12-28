@@ -22,7 +22,7 @@ BOOL finishFile(HANDLE h,const WCHAR *temp,const WCHAR *dest,BOOL replace){
     return FALSE;
 }
 typedef struct { U32 magic,version,length,hash; } Header;
-enum { BOOK_MAGIC=0x36424845,PROJECT_MAGIC=0x36504845,ASSET_MAGIC=0x31414845 };
+enum { BOOK_MAGIC=0x37424845,PROJECT_MAGIC=0x37504845,ASSET_MAGIC=0x31414845 };
 // Proofs are immutable. Project copies and undo checkpoints carry only IDs.
 // Archive each used portrait once, even when a book contains repeated shots.
 enum { MAX_PROOFS=512, PHOTO_BYTES=PHOTO_PIXELS*sizeof(U32), PHOTO_BUDGET=128*1024*1024 };
@@ -111,19 +111,23 @@ static BOOL transferProofs(HANDLE h,U32 magic,const void *data,BOOL writing,LONG
     release(buffer);release(seen);
     return ok;
 }
-// EHP3 through EHP5 share a 128-byte route. Decode after verifying the
+// EHP3 through EHP5 use 128 bytes per route, EHP6 uses 448. Verify the
 // original bytes. Never use an untrusted beat count to move the suffix.
 static BOOL expandShot(Project *p,const U8 *raw,U32 stride){
     memset(p,0,sizeof *p);
     memcpy(p,raw,SECOND_PROJECT_BYTES);
     if((U32)p->drama.count>BEATS)return FALSE;
     const U8 *routes=raw+SECOND_PROJECT_BYTES;
+    U32 bytes=stride==SIXTH_PROJECT_BYTES?448:128;
     for(int j=0;j<BEATS;j++){
-        const U8 *old=routes+128*j;
+        const U8 *old=routes+bytes*j;
         Route *r=p->routes+j;
-        memcpy(r,old,124);
-        memcpy(&r->cushion,old+124,4);
-        if(j<p->drama.count&&p->drama.beats[j].action==WALK_TO){
+        memcpy(r,old,bytes-4);
+        memcpy(&r->cushion,old+bytes-4,4);
+        if(j>=p->drama.count)continue;
+        int action=p->drama.beats[j].action;
+        if(action==STEADY_SELF||action==TUMBLE)r->drop.physique=(Physique){0};
+        if(bytes==128&&action==WALK_TO){
             WalkPlan *w=&r->walk;
             const U8 *header=old+116;
             if(header[0]>14)return FALSE;
@@ -134,8 +138,9 @@ static BOOL expandShot(Project *p,const U8 *raw,U32 stride){
             if(wait)w->pause[wait&15]=(U8)(wait>>4);
         }
     }
-    U32 start=SECOND_PROJECT_BYTES+BEATS*128;
+    U32 start=SECOND_PROJECT_BYTES+BEATS*bytes;
     memcpy((U8 *)p+FIELD_OFFSET(Project,prior),raw+start,stride-start);
+    for(int i=0;i<OBJECTS;i++)p->profiles[i].physique=(Physique){0};
     return TRUE;
 }
 static BOOL loadData(const WCHAR *path,U32 magic,void *target,U32 size){
@@ -145,9 +150,10 @@ static BOOL loadData(const WCHAR *path,U32 magic,void *target,U32 size){
     LARGE_INTEGER length;
     BOOL ok=GetFileSizeEx(h,&length)&&readAll(h,&head,sizeof head)&&head.version==1;
     int version=(int)(head.magic>>24)-'0';
-    BOOL old=ok&&(magic==BOOK_MAGIC||magic==PROJECT_MAGIC)&&version>=3&&version<=5&&
+    BOOL old=ok&&(magic==BOOK_MAGIC||magic==PROJECT_MAGIC)&&version>=3&&version<=6&&
         (head.magic&0xffffff)==(magic&0xffffff);
-    U32 stride=version==3?THIRD_PROJECT_BYTES:version==4?FOURTH_PROJECT_BYTES:FIFTH_PROJECT_BYTES;
+    U32 stride=version==3?THIRD_PROJECT_BYTES:version==4?FOURTH_PROJECT_BYTES:
+        version==5?FIFTH_PROJECT_BYTES:SIXTH_PROJECT_BYTES;
     if(old)size=magic==BOOK_MAGIC?FIELD_OFFSET(Book,shots)+SHOTS*stride:stride;
     U8 *raw=old?allocate(size):target;
     ok=ok&&(head.magic==magic||old)&&head.length==size&&

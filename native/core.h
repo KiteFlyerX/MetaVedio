@@ -11,7 +11,7 @@ typedef unsigned char U8;
 typedef unsigned long long U64;
 typedef struct { float x,y,z; } Vec;
 #define COUNT(a) ((int)(sizeof(a)/sizeof((a)[0])))
-#define RENDER_VERSION 0x20270124u
+#define RENDER_VERSION 0x20270125u
 #define PI 3.14159265f
 #define DEG (PI/180.f)
 static inline int minI(int a,int b){return a<b?a:b;}
@@ -105,17 +105,31 @@ typedef struct {
     float wall;       // Signed inner face of the side wall in mark space.
     float soleGrip;   // First landing, zero preserves previously staged shots.
 } Brace;
-typedef struct { int direction,level,rise; } DropCue;
+// Zero selects the geometric mass estimate or a 100% reference value.
+typedef struct {U8 kg,strength,cadence,endurance;} Physique;
+static inline BOOL validPhysique(Physique a){
+    return (!a.kg||(a.kg>=45&&a.kg<=120))&&
+        (!a.strength||(a.strength>=70&&a.strength<=130))&&
+        (!a.cadence||(a.cadence>=80&&a.cadence<=110))&&
+        (!a.endurance||(a.endurance>=70&&a.endurance<=130));
+}
+static inline float relativeLevel(U8 value){return value?.01f*value:1;}
+static inline float bodyMass(Physique a,float w,float h){return a.kg?(float)a.kg:72*w*w*h;}
+typedef struct { int direction,level,rise; Physique physique; } DropCue;
 // Contact goals in millimetres relative to the initial mark. Recording
 // the floor measurements makes arbitrary seeks independent of the editor.
 enum { WALK_STEPS=48, WET_SHOE=128 };
 typedef struct {short x,y,z;signed char heading;U8 surface;} Landing;
+typedef struct {unsigned short tick; U8 direction,level;} WalkPush;
 typedef struct {
     Landing goal[WALK_STEPS];
     U8 count,lead,height,build,appearance,initialWet,fps,reserved;
     U8 pause[WALK_STEPS]; // added double support before each swing, quarter seconds
+    Physique physique; // immutable for this take, even when the role is edited later
+    unsigned short initialLoss[2]; // remaining fatigue in ten-thousandths
+    WalkPush pushes[4];
 } WalkPlan;
-_Static_assert(sizeof(WalkPlan)==440,"EHP6 contact record");
+_Static_assert(sizeof(WalkPlan)==464,"EHP7 contact record");
 typedef struct {
     int peer,assist,wet;
     Vec offset;
@@ -141,7 +155,7 @@ typedef struct {
     };
     float cushion;
 } Route;
-_Static_assert(sizeof(Route)==448,"EHP6 route layout");
+_Static_assert(sizeof(Route)==472,"EHP7 route layout");
 static inline float cafeY(int table){return -1.8f+3.6f*table;}
 static inline Vec cafeChair(int seat){
     return vec(-2.60f,cafeY(seat/2)+(seat%2?.86f:-.86f),.093f);
@@ -173,8 +187,10 @@ typedef struct {
     WCHAR publicFacts[192],privateFacts[192],persona[160],style[192];
     int acting,design,image,locks;
     Shape shape;
+    Physique physique; // EHP1-6 alignment gap, cleared on import
     U64 photo;
 } Profile;
+_Static_assert(sizeof(Profile)==1536&&FIELD_OFFSET(Profile,photo)==1528,"Profile photo offset");
 typedef struct {
     int next;
     WCHAR goal[96],mood[40];
@@ -220,8 +236,9 @@ typedef struct {
 } Project;
 #define FOURTH_PROJECT_BYTES 450840
 #define FIFTH_PROJECT_BYTES 495384
-#define ROUTE_GROWTH ((448-128)*BEATS)
-_Static_assert(sizeof(Project)==FIFTH_PROJECT_BYTES+ROUTE_GROWTH,"EHP6 project layout");
+#define SIXTH_PROJECT_BYTES 515864
+#define ROUTE_GROWTH ((472-128)*BEATS)
+_Static_assert(sizeof(Project)==FIFTH_PROJECT_BYTES+ROUTE_GROWTH,"EHP7 project layout");
 _Static_assert(FIELD_OFFSET(Project,faces)==FOURTH_PROJECT_BYTES+ROUTE_GROWTH,"EHP4 suffix layout");
 U64 referenceId(const Project *p,int index,int view);
 BOOL validFaceSet(const Project *p,int index);

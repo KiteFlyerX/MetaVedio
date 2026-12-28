@@ -124,7 +124,7 @@ BOOL validDrop(const Project *p,int j,int index){
     if((U32)r->drop.rise>1||(r->drop.rise&&b->last>=p->frames))return FALSE;
     Vec delta=sub(b->from.position,b->to.position);
     BOOL balance=b->action==STEADY_SELF;
-    if(balance&&(r->drop.rise||b->last>=p->frames))return FALSE;
+    if(balance&&(r->drop.rise||b->last>=p->frames||!validPhysique(r->drop.physique)))return FALSE;
     int seconds=balance?BALANCE_SECONDS:DROP_SECONDS+RISE_SECONDS*r->drop.rise;
     return !b->target&&!r->count&&!r->cushion&&b->last-b->first==seconds*p->fps&&
         (U32)r->drop.direction<DROP_DIRECTIONS&&r->drop.level>=1&&r->drop.level<=3&&
@@ -215,6 +215,7 @@ static BOOL rehearse(Project *p,int i,int first,int direction,int level,int acti
     Project *trial=allocate(sizeof *trial);*trial=*p;
     trial->drama.beats[n]=(Beat){id,0,action,first,last,mark,mark};
     trial->routes[n]=(Route){.drop={direction,level,rise}};
+    if(action==STEADY_SELF)trial->routes[n].drop.physique=p->profiles[i].physique;
     trial->reactions[n]=(Reaction){0};
     trial->drama.count++;
     if(last>=p->frames){

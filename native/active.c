@@ -135,7 +135,7 @@ static Vec reachable(const BodyMotion *base,Vec shift,Vec *release){
 }
 void drivePose(ActiveState *state,BodyMotion *motion,FibreField *field,
         const MusclePair tone[2][4],const ArmAngles arm[2],float wave,float seat,
-        float height,float width,float dt){
+        float height,float width,Physique traits,float dt){
     BodyMotion base=*motion;
     float ref[2][FLEX_AXES],input[2][PATH_COUNT],stiff[2][4];
     for(int k=0;k<2;k++){
@@ -144,7 +144,7 @@ void drivePose(ActiveState *state,BodyMotion *motion,FibreField *field,
         for(int j=0;j<4;j++)stiff[k][j]=resistance(tone[k][j],&field->side[k][j]);
     }
     if(!state->ready)memcpy(state->guide,ref,sizeof ref);
-    float mass=width*width*height,inertia=mass*height*height;
+    float mass=traits.kg?traits.kg/72.f:width*width*height,inertia=mass*height*height;
     float transfer=4*seat*(1-seat);
     float stride=base.walking?base.effort:0;
     float legGain=clamp(stride+transfer,0,1);
@@ -159,7 +159,7 @@ void drivePose(ActiveState *state,BodyMotion *motion,FibreField *field,
                 q[j]=start+(ref[k][j]-start)*tick/ticks+state->offset[k][j];
             }
             MuscleBank *bank=field->bank+k;
-            pullTendons(bank,q,input[k],height,width,h);
+            pullTendons(bank,q,input[k],height,width,relativeLevel(traits.strength),h);
             Response *r=state->joint[k];
             const float *m=bank->moment;
             swingPair(r,m,q[ARM_BEND],inertia,h,stiff[k][0],stiff[k][1],FALSE);
@@ -227,7 +227,7 @@ static BOOL isolateActuators(const BodyMotion *base){
         tone[0][0]=trial?(MusclePair){0,.92f}:(MusclePair){.92f,0};
         for(int j=0;j<9;j++){
             BodyMotion m=*base;
-            drivePose(&state,&m,&field,tone,guide,0,0,1,1,1.f/30);
+            drivePose(&state,&m,&field,tone,guide,0,0,1,1,(Physique){0},1.f/30);
             other[trial]=m.elbowFlex[1];
             bend[trial]=m.elbowFlex[0];
         }

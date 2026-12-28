@@ -35,6 +35,12 @@ static int schedule(const WalkPlan *p,Step *steps){
     float w=walkWidth(p),h=walkHeight(p);
     Vec foot[2]={walkFoot(0,w),walkFoot(1,w)};
     int wet[2]={p->initialWet&1,p->initialWet&2};
+    // Swing acceleration is force-limited. Allow a longer flight when
+    // the selected cadence exceeds the leg's strength-to-mass reserve.
+    float demand=bodyMass(p->physique,w,h)/(72*w*w*h*relativeLevel(p->physique.strength));
+    float duration=1/relativeLevel(p->physique.cadence);
+    float feasible=root(.74f*demand);
+    if(feasible>duration)duration=feasible;
     int tick=PREPARE;
     for(int i=0;i<p->count;i++){
         int k=p->lead^(i&1);
@@ -47,7 +53,7 @@ static int schedule(const WalkPlan *p,Step *steps){
         int shift=slick?83:i==0?48:rise>.012f?42:27;
         int wait=p->pause[i]*(BALANCE_HZ/4);
         if(wait)shift=maxI(shift,56)+wait;
-        int flight=(int)(BALANCE_HZ*(.247f*root(h)+.135f*run+(slick?.063f:0)+.68f*rise));
+        int flight=(int)(BALANCE_HZ*(.247f*root(h)+.135f*run+(slick?.063f:0)+.68f*rise)*duration);
         if(steps){
             float high=a.z>foot[k].z?a.z:foot[k].z;
             float apex=high+.002f*(goal.surface&127)+h*(slick?.044f:.064f);
@@ -65,10 +71,11 @@ static int schedule(const WalkPlan *p,Step *steps){
 }
 int walkTicks(const WalkPlan *p){
     if(p->count<2||p->count>WALK_STEPS||p->lead>1||p->initialWet>3||p->appearance>1||
-       p->reserved||
+       p->reserved||!validPhysique(p->physique)||p->initialLoss[0]>3800||p->initialLoss[1]>3800||
        (p->fps!=24&&p->fps!=25&&p->fps!=30)||(p->height&&(p->height<150||p->height>205))||
        (p->build&&(p->build<80||p->build>120)))return 0;
     for(int j=0;j<WALK_STEPS;j++)if(p->pause[j]&&(p->pause[j]>15||j>=p->count))return 0;
+    for(int i=0;i<COUNT(p->pushes);i++)if(p->pushes[i].tick||p->pushes[i].level||p->pushes[i].direction)return 0;
     int ticks=schedule(p,NULL);
     return ticks<=WALK_LIMIT?ticks:0;
 }
@@ -203,7 +210,8 @@ static Synergy groups(Walker *a,const Preview *q,int k,float load,float swing,fl
     float work=g->support*g->support+g->propel*g->propel+.48f*g->clear*g->clear+
         g->brake*g->brake+.43f*g->stabilize*g->stabilize;
     float loss=a->fatigue[k];
-    a->fatigue[k]=clamp(loss+dt*(.036f*work*(1-loss)-.18f*(1-clamp(work,0,1))*loss),0,.38f);
+    float endurance=a->state.body.endurance;
+    a->fatigue[k]=clamp(loss+dt*(.036f*work*(1-loss)/endurance-.18f*endurance*(1-clamp(work,0,1))*loss),0,.38f);
     float capacity=1-a->fatigue[k];
     return (Synergy){capacity*g->support,capacity*g->propel,capacity*g->clear,
         capacity*g->brake,capacity*g->stabilize};
@@ -238,7 +246,7 @@ static void transfer(Walker *a,const Step *step,int t){
     float h=b->stature,mass=.022f*s->mass,w=b->breadth;
     Vec assist=vec(-b->muscle[FEMUR_L+k].torque.y,torque[HIP_FLEX],torque[KNEE_FLEX]-.2f*torque[ANKLE_FLEX]);
     Vec force=add(mul(add(acc,vec(0,0,9.81f)),mass),turn(mul(assist,.24f/h),a->yaw[k]));
-    force=cap(force,205*w*w*(1-.46f*a->fatigue[k]));
+    force=cap(force,205*w*w*b->strength*(1-.46f*a->fatigue[k]));
     Vec spin=mul(cross(vec(0,0,-.75f*h),force),.16f*dt);
     b->momentum[FEMUR_L+k]=add(b->momentum[FEMUR_L+k],spin);
     b->momentum[HIP_RING]=sub(b->momentum[HIP_RING],spin);
@@ -416,6 +424,8 @@ static void simulate(Playback *out,const WalkPlan *p,int count){
     Walker *a=allocate(sizeof *a);
     memset(a,0,sizeof *a);
     standing(&a->state,walkWidth(p),walkHeight(p));
+    personalize(&a->state,p->physique);
+    for(int k=0;k<2;k++)a->fatigue[k]=.0001f*p->initialLoss[k];
     for(int k=0;k<2;k++)a->wet[k]=(float)(p->initialWet&(1<<k));
     int swing=0;
     for(int t=0;t<=count;t++){

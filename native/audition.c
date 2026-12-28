@@ -589,7 +589,7 @@ static BOOL shootTest(Surface *s,const Project *p,int index){
 // Exercise migration without external test data. The layout of every legacy
 // prefix is asserted in core.h, including padding between consecutive shots.
 static BOOL legacyFormat(const Project *p,Project *copy,int version){
-    U32 size=version==5?FIFTH_PROJECT_BYTES:version==4?FOURTH_PROJECT_BYTES:
+    U32 size=version==6?SIXTH_PROJECT_BYTES:version==5?FIFTH_PROJECT_BYTES:version==4?FOURTH_PROJECT_BYTES:
         version==3?THIRD_PROJECT_BYTES:version==2?SECOND_PROJECT_BYTES:LEGACY_PROJECT_BYTES;
     WCHAR name[40];
     BOOL ok=TRUE;
@@ -605,13 +605,15 @@ static BOOL legacyFormat(const Project *p,Project *copy,int version){
         if(version<3)memcpy(shot,p,size);
         else{
             memcpy(shot,p,SECOND_PROJECT_BYTES);
+            int width=version==6?448:128;
             for(int j=0;j<BEATS;j++){
-                U8 *route=shot+SECOND_PROJECT_BYTES+128*j;
-                memcpy(route,p->routes+j,124);
-                memcpy(route+124,&p->routes[j].cushion,4);
+                U8 *route=shot+SECOND_PROJECT_BYTES+width*j;
+                memcpy(route,p->routes+j,width-4);
+                memcpy(route+width-4,&p->routes[j].cushion,4);
             }
-            U32 start=SECOND_PROJECT_BYTES+128*BEATS;
+            U32 start=SECOND_PROJECT_BYTES+width*BEATS;
             memcpy(shot+start,(const U8 *)p+FIELD_OFFSET(Project,prior),size-start);
+            if(version>=4)memset(shot+start+sizeof p->prior+FIELD_OFFSET(Profile,physique),0xff,4);
         }
         if(multi)memcpy(shot+size,shot,size);
         U32 header[]={((0x30u+version)<<24)|(multi?0x424845u:0x504845u),1,bytes,digest(raw,bytes)};
@@ -629,7 +631,7 @@ static BOOL legacyFormat(const Project *p,Project *copy,int version){
             ok=ok&&loadBook(name,book)&&book->count==2;
             *copy=book->shots[1];release(book);
         }else ok=ok&&loadProject(name,copy);
-        U32 compare=size+(version>=3?ROUTE_GROWTH:0);
+        U32 compare=version==6?sizeof *p:size+(version>=3?ROUTE_GROWTH:0);
         if(!ok||digest(p,compare)!=digest(copy,compare)||copy->profiles[1].photo||!validProject(copy))return FALSE;
     }
     return TRUE;
@@ -800,6 +802,7 @@ int auditionTest(Surface *s){
     U32 pngHash=digest(original,bytes);
     VERIFY(legacyFormat(p,&again,4)&&getPhoto(again.profiles[2].photo));
     VERIFY(legacyFormat(p,&again,5)&&getPhoto(again.profiles[2].photo));
+    VERIFY(legacyFormat(p,&again,6)&&getPhoto(again.profiles[2].photo));
     VERIFY(again.faces[2].guides[FRONT_REF].enabled==real);
     for(int j=OBLIQUE_REF;j<VIEW_TOTAL;j++){
         // The cold v4 import restores the front only. Reopen these through
@@ -895,7 +898,7 @@ int auditionTest(Surface *s){
     }
     HANDLE file=CreateFileW(L"Broken-photo.ehp",GENERIC_WRITE,0,NULL,CREATE_NEW,0,NULL);
     VERIFY(file!=INVALID_HANDLE_VALUE);
-    U32 header[]={0x36504845,1,sizeof *p,digest(p,sizeof *p)};
+    U32 header[]={0x37504845,1,sizeof *p,digest(p,sizeof *p)};
     VERIFY(writeAll(file,header,sizeof header)&&writeAll(file,p,sizeof *p));
     CloseHandle(file);
     VERIFY(!loadProject(L"Broken-photo.ehp",&again)&&validProject(&again));
@@ -909,6 +912,6 @@ int auditionTest(Surface *s){
         }
         VERIFY(finishMovie(&movie)&&checkMovie(L"Casting.avi",1280,720,p->fps,p->frames));
     }
-    logLine(L"Design locks, PNG, calibration, moving mesh, EHP1-6 and EHB1-6 PASS\r\n");
+    logLine(L"Design locks, PNG, calibration, moving mesh, EHP1-7 and EHB1-7 PASS\r\n");
     return 0;
 }

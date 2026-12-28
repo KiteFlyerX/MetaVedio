@@ -20,7 +20,7 @@ typedef struct {
     float support,propel,clear,brake,stabilize;
 } Synergy;
 typedef struct {FibreBand side[2][FIBRE_REGIONS];MuscleBank bank[2];} FibreField;
-void pullTendons(MuscleBank *bank,const float *angle,const float *activation,float height,float width,float dt);
+void pullTendons(MuscleBank *bank,const float *angle,const float *activation,float height,float width,float strength,float dt);
 BOOL crossingTests(void);
 void advanceBands(FibreBand *bands,const FibreLayer *target,float dt);
 Vec fibreOffset(const FibreLayer *layer,float t,float c,float d,float radius);

@@ -429,7 +429,21 @@ BOOL planWalk(Project *p,int index,int first,Vec destination,int target){
     Pose start=stagePose(p,o,first,NULL);
     start.pose=0;
     Beat b={o->id,target,WALK_TO,first,first,start,start};
-    WalkPlan plan={0};
+    WalkPlan plan={.physique=p->profiles[index].physique};
+    // Carry remaining recruitment loss across dialogue and other actors'
+    // turns. The snapshot makes ordinary seeking and retargeting local.
+    for(int j=n-1;j>=0;j--){
+        const Beat *prior=p->drama.beats+j;
+        if(prior->actor!=o->id||prior->action!=WALK_TO)continue;
+        float seconds=(first-prior->last)/(float)p->fps;
+        float recovery=.18f*relativeLevel(plan.physique.endurance);
+        float left=1/(1+recovery*seconds/32);
+        for(int m=0;m<5;m++)left*=left;
+        const WalkFrame *end=walkAt(&p->routes[j].walk,prior->last-prior->first);
+        if(!end)return FALSE;
+        for(int k=0;k<2;k++)plan.initialLoss[k]=(unsigned short)nearest(10000*end->fatigue[k]*left);
+        break;
+    }
     return destinationOf(p,index,&b,destination,target)&&choose(p,index,&b,&plan,0,first,FALSE)&&install(p,n,&b,&plan);
 }
 // Retarget only the unfinished last walk. A new command may replace

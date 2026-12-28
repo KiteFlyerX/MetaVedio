@@ -43,7 +43,7 @@ void drawDialogue(Surface *s,const Project *p,int frame){
 
 enum { NAME_ID=701,IDENTITY,GOAL,MEMORY,DIRECTION,WORLD,FACTS,HIDDEN,PERSONA,STYLE,
     HAIR,HEIGHT_ID,BUILD_ID,FACE_ID,JAW_ID,EYES_ID,NOSE_ID,SKIN_ID,HAIR_ID,COAT_ID,PANTS_ID,
-    LOCK0,LOCK1,LOCK2,LOCK3,ACTING,DESIGN,IMAGE_ID,CHANNEL,ENDPOINT,MODEL_ID,SECRET,BASE64,
+    LOCK0,LOCK1,LOCK2,LOCK3,MASS_ID,POWER_ID,CADENCE_ID,STAMINA_ID,ACTING,DESIGN,IMAGE_ID,CHANNEL,ENDPOINT,MODEL_ID,SECRET,BASE64,
     PHOTO_VIEW,ROUNDS,SAVE_ROLE,ONCE,OPEN_TAKE,CLEAR_TAKE,TRY_ROLE,TAKE_PHOTO,VIEW_BODY,ROTATE,FULL,
     FIT,LOAD_PNG,MULTI_FIT,EXPORT_PNG,TRANSCRIPT,STATUS,STOP_TAKE,LOOK_INFO };
 enum { SIZE_X=1060,SIZE_Y=686, TILE_SIZE=220 };
@@ -121,6 +121,8 @@ static void showLook(HWND w){
     Object *o=&job->project.obj[job->index];
     set(w,PERSONA,a->persona);set(w,STYLE,a->style);
     writeNumber(w,HEIGHT_ID,s->height);writeNumber(w,BUILD_ID,s->build);
+    writeNumber(w,MASS_ID,a->physique.kg);writeNumber(w,POWER_ID,a->physique.strength);
+    writeNumber(w,CADENCE_ID,a->physique.cadence);writeNumber(w,STAMINA_ID,a->physique.endurance);
     writeNumber(w,FACE_ID,s->face);writeNumber(w,JAW_ID,s->jaw);
     writeNumber(w,EYES_ID,s->eyes);writeNumber(w,NOSE_ID,s->nose);
     writeColor(w,SKIN_ID,s->skin);writeColor(w,HAIR_ID,s->hair);
@@ -167,6 +169,13 @@ static BOOL readForm(HWND w){
        !readColor(w,COAT_ID,&coat)||!readColor(w,PANTS_ID,&s.pants)){
         status(w,L"身高 150–205，体格与鼻深 80–120，脸宽与下颌 85–115，眼距 90–110。颜色为六位 RGB，如 B47748。");return FALSE;
     }
+    int mass=numberField(w,MASS_ID),power=numberField(w,POWER_ID);
+    int tempo=numberField(w,CADENCE_ID),stamina=numberField(w,STAMINA_ID);
+    Physique physique={(U8)mass,(U8)power,(U8)tempo,(U8)stamina};
+    if((U32)mass>120||(U32)power>130||(U32)tempo>110||(U32)stamina>130||!validPhysique(physique)){
+        status(w,L"体重 45–120 kg，肌力和耐力 70–130%，步频 80–110%。留空为自动。");return FALSE;
+    }
+    a->physique=physique;
     a->shape=s;o->color=coat;o->appearance=IsDlgButtonChecked(w,HAIR)==BST_CHECKED;
     a->locks=0;
     for(int j=0;j<4;j++)if(IsDlgButtonChecked(w,LOCK0+j)==BST_CHECKED)a->locks|=1<<j;
@@ -331,8 +340,13 @@ static void controls(HWND w){
     label(w,L"密钥",374,503,52);field(w,SECRET,427,503,344,L"",COUNT(draft[0].token));
     check(w,BASE64,787,504,240,L"图像请求显式指定 b64_json");
     showChannel(w,a->acting);
-    label(w,L"连接在本次运行内共享，工程只记编号。上方手动编辑与预览不联网，AI 操作会先列出使用的连接，可能产生费用。",16,535,1016);
-    control(w,L"STATIC",L"体型五官留空使用默认，比例中值为 100。发送前请确认角色的公开与私人资料。",16,563,1014,42,SS_NOPREFIX,STATUS);
+    const WCHAR *traits[]={L"体重 kg",L"肌力 %",L"步频 %",L"耐力 %"};
+    for(int i=0;i<4;i++){
+        label(w,traits[i],16+i*144,535,73);
+        field(w,MASS_ID+i,91+i*144,535,56,L"",4);
+    }
+    label(w,L"留空为自动。新参数用于下一段走位或受力。",598,535,427);
+    control(w,L"STATIC",L"手动编辑与预览不联网。连接仅本次运行共享，工程只记编号。AI 操作可能产生费用，发送前请确认角色资料。",16,563,1014,42,SS_NOPREFIX,STATUS);
     button(w,SAVE_ROLE,16,608,120,L"保存设定");
     button(w,ONCE,145,608,98,L"演 1 轮");
     label(w,L"轮次上限",261,608,84);field(w,ROUNDS,346,610,47,L"6",3);
@@ -541,6 +555,8 @@ BOOL castControlTest(HWND owner){
         ok=ok&&fitDialog(w,&job->project,job->index,TRUE);
         selectAt(w,DESIGN,4);selectAt(w,ACTING,2);selectAt(w,IMAGE_ID,9);
         set(w,FACTS,L"爱听潮声");set(w,HIDDEN,L"秘密");set(w,FACE_ID,L"111");
+        set(w,MASS_ID,L"331");ok=ok&&!readForm(w);
+        set(w,MASS_ID,L"65");set(w,POWER_ID,L"115");set(w,CADENCE_ID,L"93");set(w,STAMINA_ID,L"104");
         SendMessageW(w,WM_COMMAND,ROTATE,0);
         ok=ok&&yaw==45&&job->project.profiles[job->index].shape.face==111;
         SetWindowTextW(GetDlgItem(w,SECRET),L"");
@@ -550,7 +566,8 @@ BOOL castControlTest(HWND owner){
         SendMessageW(w,WM_COMMAND,SAVE_ROLE,0);
         Profile *a=&job->project.profiles[job->index];
         ok=ok&&accepted&&!lstrcmpW(job->project.drama.roles[job->index].goal,L"和妹妹一起修复渡船")&&
-            a->acting==2&&a->design==4&&a->image==9&&!lstrcmpW(a->privateFacts,L"秘密");
+            a->acting==2&&a->design==4&&a->image==9&&!lstrcmpW(a->privateFacts,L"秘密")&&
+            a->physique.kg==65&&a->physique.strength==115&&a->physique.cadence==93&&a->physique.endurance==104;
         DestroyWindow(w);
     }
     release(job);job=NULL;return ok;

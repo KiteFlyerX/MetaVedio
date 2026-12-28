@@ -13,6 +13,7 @@ static const Inertia inertia[ROTORS]={
 void setupLinks(LinkSystem *s,float width,float height){
     memset(s,0,sizeof *s);
     s->breadth=width;s->stature=height;
+    s->strength=s->endurance=1;
     s->scale=clamp(width*width*width*width*height,.43f,2.4f);
     float pitchScale=clamp(width*width*height*height*height,.43f,2.4f);
     for(int j=0;j<ROTORS;j++){
@@ -158,7 +159,8 @@ static void excite(LinkSystem *s,int i,Vec stretch,Vec speed,Vec balance,float c
     net.y=fibre(&m->positive.y,&m->negative.y,prior.y,ready,stretch.y,speed.y,dt);
     net.z=fibre(&m->positive.z,&m->negative.z,prior.z,ready,stretch.z,speed.z,dt);
     float work=clamp(motorLevel(m),0,1);
-    m->fatigue=clamp(m->fatigue+dt*(.085f*work*work-.24f*(1-work)*m->fatigue),0,.55f);
+    m->fatigue=clamp(m->fatigue+dt*(.085f*work*work/s->endurance-.24f*s->endurance*(1-work)*m->fatigue),0,.55f);
+    capacity*=s->strength;
     m->torque=mul(net,capacity*s->scale*(1-m->fatigue));
     if(s->routed&&i>=SHOULDER_L&&i<NECK)
         m->torque.x=tendonMoment(s,i,stretch.x,speed.x,capacity,dt);
@@ -237,7 +239,7 @@ static void spanJoints(LinkSystem *s,int k,const StanceDrive *stance,float dt){
         effort[TIBIALIS]+=.22f*g->clear+.15f*g->brake+.065f*g->stabilize;
     }
     MuscleBank *bank=s->field.bank+k;
-    pullTendons(bank,q,effort,s->stature,s->breadth,dt);
+    pullTendons(bank,q,effort,s->stature,s->breadth,s->strength,dt);
     const float *moment=bank->moment;
     lift->torque.x=.91f*lift->torque.x+.09f*moment[ARM_RAISE];
     elbow->torque.x=.85f*elbow->torque.x+.15f*moment[ARM_BEND];

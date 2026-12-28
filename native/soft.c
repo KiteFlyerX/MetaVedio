@@ -120,6 +120,8 @@ void poseFibres(FibreField *field,PoseTrace *trace,const Rig *r,const Object *o,
         if(o->keys[j-1].hold||o->keys[j].frame==o->keys[j-1].frame)start=o->keys[j].frame;
     MusclePair tone[2][4]={0};
     ActiveState state={0};
+    int actor=r->timeline?findObject(r->timeline,o->id):-1;
+    Physique traits=actor>=0?r->timeline->profiles[actor].physique:(Physique){0};
     float prevKnee[2]={0},prevArm[2]={0},prevZ=0;
     for(int i=POSE_SAMPLES-1;i>=0;i--){
         int at=maxI(start,frame-i*span);
@@ -165,7 +167,7 @@ void poseFibres(FibreField *field,PoseTrace *trace,const Rig *r,const Object *o,
                 .81f*plant+.37f*braking+(.26f*clamp(vertical,0,1)+.44f*l->stancePhase*l->stancePhase)*support,dt);
         }
         if(ordinary){
-            drivePose(&state,m,field,tone,guide,wave,seat,height,width,dt);
+            drivePose(&state,m,field,tone,guide,wave,seat,height,width,traits,dt);
         }else{
             memset(&state,0,sizeof state);
             memset(field->bank,0,sizeof field->bank);

@@ -21,6 +21,20 @@ void standing(Posture *s,float w,float h){
     s->position.z=.994f*h;
     s->foot[0]=shoe(0,w);s->foot[1]=shoe(1,w);s->moving=-1;
 }
+void personalize(Posture *s,Physique a){
+    LinkSystem *b=&s->body;
+    float mass=bodyMass(a,b->breadth,b->stature);
+    // 'axial' and 'transverse' are inverse inertias. Do not change
+    // segment geometry or tendon lever arms when changing only mass.
+    float ratio=s->mass/mass;
+    for(int j=0;j<ROTORS;j++){
+        b->axial[j]*=ratio;
+        b->transverse[j]*=ratio;
+    }
+    s->mass=mass;
+    b->strength=relativeLevel(a.strength);
+    b->endurance=relativeLevel(a.endurance);
+}
 // At ankle height the extrapolated mass centre also includes the spin
 // that braking the chest will transfer back into translation.
 static Vec capture(Sense sense,float height,float mass){
@@ -55,7 +69,7 @@ static void swingLeg(Posture *s,int k,float u){
     Vec assist=vec(-b->muscle[FEMUR_L+k].torque.y/lever,
         moment[HIP_FLEX]/lever,(moment[KNEE_FLEX]-.21f*moment[ANKLE_FLEX])/(.34f*h));
     Vec force=add(mul(add(command,vec(0,0,9.81f)),mass),mul(assist,.32f));
-    force=limited(force,w*w*(137+61*s->activity));
+    force=limited(force,w*w*b->strength*(137+61*s->activity));
     Vec angular=mul(cross(vec(0,0,-lever),force),.24f*dt);
     b->momentum[FEMUR_L+k]=add(b->momentum[FEMUR_L+k],angular);
     b->momentum[HIP_RING]=sub(b->momentum[HIP_RING],angular);
@@ -259,30 +273,37 @@ static Vec disturbance(int direction,int level,float mass,int tick){
 typedef struct {
     float width,height;
     int direction,level;
+    Physique physique;
     BalanceFrame sample[BALANCE_TICKS+1];
 } Trial;
 static Trial replay[3];
 static int nextSlot;
-const BalanceFrame *balanceFrame(int direction,int level,float width,float height,int tick){
+static const BalanceFrame *trialFrame(int direction,int level,float width,float height,int tick,Physique a){
     if((U32)direction>=DROP_DIRECTIONS||level<1||level>3||!(width>0&&height>0))return NULL;
     tick=minI(maxI(tick,0),BALANCE_TICKS);
     for(int k=0;k<COUNT(replay);k++){
         Trial *t=replay+k;
-        if(t->width==width&&t->height==height&&t->direction==direction&&t->level==level)return &t->sample[tick];
+        Physique b=t->physique;
+        if(t->width==width&&t->height==height&&t->direction==direction&&t->level==level&&
+           b.kg==a.kg&&b.strength==a.strength&&b.endurance==a.endurance)return &t->sample[tick];
     }
     Trial *t=&replay[nextSlot];
     nextSlot=(nextSlot+1)%COUNT(replay);
-    t->width=width;t->height=height;t->level=level;t->direction=direction;
+    t->width=width;t->height=height;t->level=level;t->direction=direction;t->physique=a;
     Posture *s=allocate(sizeof *s);
     standing(s,width,height);
+    personalize(s,a);
     for(int i=-BALANCE_HZ/2;i<=BALANCE_TICKS;i++)
         advance(s,t->sample+maxI(i,0),disturbance(direction,level,s->mass,i),1);
     release(s);
     return t->sample+tick;
 }
+const BalanceFrame *balanceFrame(int direction,int level,float width,float height,int tick){
+    return trialFrame(direction,level,width,height,tick,(Physique){0});
+}
 const BalanceFrame *balanceAt(const Beat *beat,const Route *route,int frame,int fps,float width,float height){
     int tick=((frame-beat->first)*BALANCE_HZ+fps/2)/fps;
-    return balanceFrame(route->drop.direction,route->drop.level,width,height,tick);
+    return trialFrame(route->drop.direction,route->drop.level,width,height,tick,route->drop.physique);
 }
 static BOOL checkTrial(const BalanceFrame *a,int level,float w,float h){
     const BalanceFrame *end=a+BALANCE_TICKS;

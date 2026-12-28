@@ -11,5 +11,5 @@ typedef struct {
 } ActiveState;
 void drivePose(ActiveState *state,BodyMotion *motion,FibreField *field,
     const MusclePair tone[2][4],const ArmAngles arm[2],float wave,float seat,
-    float height,float width,float dt);
+    float height,float width,Physique traits,float dt);
 BOOL activeTests(void);
