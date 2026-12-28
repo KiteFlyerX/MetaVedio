@@ -408,6 +408,23 @@ static BOOL destinationOf(const Project *p,int index,Beat *b,Vec destination,int
     b->target=target;
     return TRUE;
 }
+static BOOL inheritFatigue(const Project *p,int n,int actor,int first,WalkPlan *plan){
+    // Carry remaining recruitment loss across dialogue and other actors'
+    // turns. The snapshot makes ordinary seeking and retargeting local.
+    for(int j=n-1;j>=0;j--){
+        const Beat *prior=p->drama.beats+j;
+        if(prior->actor!=actor||prior->action!=WALK_TO)continue;
+        float seconds=(first-prior->last)/(float)p->fps;
+        float recovery=.18f*relativeLevel(plan->physique.endurance);
+        float left=1/(1+recovery*seconds/32);
+        for(int m=0;m<5;m++)left*=left;
+        const WalkFrame *end=walkAt(&p->routes[j].walk,prior->last-prior->first);
+        if(!end)return FALSE;
+        for(int k=0;k<2;k++)plan->initialLoss[k]=(unsigned short)nearest(10000*end->fatigue[k]*left);
+        break;
+    }
+    return TRUE;
+}
 static BOOL install(Project *p,int n,const Beat *b,const WalkPlan *plan){
     Project *trial=allocate(sizeof *trial);*trial=*p;
     trial->drama.beats[n]=*b;
@@ -422,14 +439,23 @@ static BOOL install(Project *p,int n,const Beat *b,const WalkPlan *plan){
         if(p->fog==p->frames)trial->fog=b->last+1;
         trial->frames=b->last+1;
     }
-    BOOL ok=validProject(trial);
+    // A pulse does not change the authored duration or the endpoint.
+    // Reintegrate the same actor's later walks with updated starting
+    // fatigue, then validate the entire timeline before publishing.
+    BOOL ok=TRUE;
+    for(int j=n+1;j<trial->drama.count&&ok;j++){
+        const Beat *later=trial->drama.beats+j;
+        if(later->actor==b->actor&&later->action==WALK_TO)
+            ok=inheritFatigue(trial,j,b->actor,later->first,&trial->routes[j].walk);
+    }
+    ok=ok&&validProject(trial);
     if(ok)*p=*trial;
     release(trial);return ok;
 }
 BOOL disturbWalk(Project *p,int index,int frame,int direction,int level){
-    int j=p->drama.count-1;
-    if(j<0||(U32)index>=(U32)p->count||(U32)direction>3||level<1||level>3)return FALSE;
-    const Beat *b=p->drama.beats+j;
+    const Beat *b=speakingAt(p,frame);
+    if(!b||(U32)index>=(U32)p->count||(U32)direction>3||level<1||level>3)return FALSE;
+    int j=(int)(b-p->drama.beats);
     if(b->actor!=p->obj[index].id||b->action!=WALK_TO||frame<b->first||frame>=b->last||
        !walkRecord(p,j,index))return FALSE;
     WalkPlan plan=p->routes[j].walk;
@@ -461,20 +487,7 @@ BOOL planWalk(Project *p,int index,int first,Vec destination,int target){
     start.pose=0;
     Beat b={o->id,target,WALK_TO,first,first,start,start};
     WalkPlan plan={.physique=p->profiles[index].physique};
-    // Carry remaining recruitment loss across dialogue and other actors'
-    // turns. The snapshot makes ordinary seeking and retargeting local.
-    for(int j=n-1;j>=0;j--){
-        const Beat *prior=p->drama.beats+j;
-        if(prior->actor!=o->id||prior->action!=WALK_TO)continue;
-        float seconds=(first-prior->last)/(float)p->fps;
-        float recovery=.18f*relativeLevel(plan.physique.endurance);
-        float left=1/(1+recovery*seconds/32);
-        for(int m=0;m<5;m++)left*=left;
-        const WalkFrame *end=walkAt(&p->routes[j].walk,prior->last-prior->first);
-        if(!end)return FALSE;
-        for(int k=0;k<2;k++)plan.initialLoss[k]=(unsigned short)nearest(10000*end->fatigue[k]*left);
-        break;
-    }
+    if(!inheritFatigue(p,n,o->id,first,&plan))return FALSE;
     return destinationOf(p,index,&b,destination,target)&&choose(p,index,&b,&plan,0,first,FALSE)&&install(p,n,&b,&plan);
 }
 // Retarget only the unfinished last walk. A new command may replace

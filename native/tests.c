@@ -851,6 +851,12 @@ static int physiqueTests(void){
           second->initialLoss[0]>copy.routes[1].walk.initialLoss[0]&&copy.routes[1].walk.initialLoss[0]>0);
     CHECK(planBalance(&p,0,p.drama.beats[1].last+1,DROP_FRONT,2));
     CHECK(balanceAt(p.drama.beats+2,p.routes+2,p.drama.beats[2].first,p.fps,1,1)->mass==82);
+    copy=p;
+    CHECK(disturbWalk(&copy,0,15,DROP_LEFT,3)&&validProject(&copy));
+    CHECK(digest(&copy.drama,sizeof copy.drama)==digest(&p.drama,sizeof p.drama));
+    CHECK(digest(copy.routes[1].walk.initialLoss,sizeof second->initialLoss)!=
+          digest(second->initialLoss,sizeof second->initialLoss));
+    CHECK(digest(copy.routes+2,sizeof(Route))==digest(p.routes+2,sizeof(Route)));
     if(argument(L"--test")){
         CHECK(saveProject(L"Physique.ehp",&p)&&loadProject(L"Physique.ehp",&copy));
         CHECK(digest(&p,sizeof p)==digest(&copy,sizeof copy));
@@ -2498,12 +2504,12 @@ static BOOL autonomyScene(int index,Vec start,WalkPlan *freePlan){
     p.profiles[index].physique=(Physique){72,104,98,91};
     if(!planWalk(&p,index,0,add(start,vec(0,4.2f,0)),0))return FALSE;
     *freePlan=p.routes->walk;
-    if(!disturbWalk(&p,index,15,DROP_LEFT,3)||!disturbWalk(&p,index,65,DROP_RIGHT,2))return FALSE;
     static Observation scene;
     observeScene(&p,index,p.frames+4*p.fps,&scene);
     Decision wave={.action=GREET};
     if(!planBeat(&p,&scene,&wave))return FALSE;
     p.frames+=p.fps/2;p.cut=p.night=p.fog=p.frames;
+    if(!disturbWalk(&p,index,15,DROP_LEFT,3)||!disturbWalk(&p,index,65,DROP_RIGHT,2))return FALSE;
     Camera *c=p.cam;
     c->fov=41;c->yaw=147;c->pitch=-9.8f;
     for(int j=0;j<p.frames;j+=14){
