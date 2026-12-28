@@ -198,6 +198,8 @@ static void hand(Rig *r,Vec wrist,Vec swing,float k,float pendulum,float effort,
         float gap=.027f-.018f*i;
         Vec p=add(grip,mul(side,gap));
         float curl=(.24f+.062f*i+.14f*effort)*(1-.84f*wave)*(1-.58f*lap);
+        if(!patch&&!r->drop&&!r->load.kind)
+            curl+=r->expression.finger[k>0]*(.58f+.14f*i)*(1-wave)*(1-running);
         curl+=running*(.96f+.085f*i);
         float spread=gap*(.18f+.62f*wave);
         if(r->action&&r->action->action==STEADY_SELF){
@@ -1225,7 +1227,8 @@ static __declspec(noinline) void articulateBody(Rig *r,const Object *o,Pose pose
             arms[i].wrist=toLocal(r,world(stance,fix->wrist[i]));
         }
     }
-    float cervical=organs.cervicalTurn-.73f*twist+.045f*sine(time*1.81f);
+    float restTurn=r->timeline?r->expression.restTurn:.045f*sine(time*1.81f);
+    float cervical=organs.cervicalTurn-.73f*twist+restTurn;
     if(study){
         if(!drop)poseSpine(&study->spine,&motion,r,chestTurn,cervical);
         memcpy(study->shoulder,organs.shoulder,sizeof study->shoulder);
@@ -1296,7 +1299,7 @@ static __declspec(noinline) void articulateBody(Rig *r,const Object *o,Pose pose
     r->origin=world(r,vec(0,.032f,1.553f+.003f*breath+.0016f*r->expression.inhalation));
     if(trunkRoll)r->nodCos=0;
     r->lean=0;
-    float gaze=(study?0:pose.angle*DEG)+twist*.27f+.045f*sine(time*1.81f)+turnTo+motion.neckYaw;
+    float gaze=(study?0:pose.angle*DEG)+twist*.27f+restTurn+turnTo+motion.neckYaw;
     r->cs=cosine(gaze);r->sn=sine(gaze);
     if(drop){
         r->basis=&drop->head;r->cs=stance->cs;r->sn=stance->sn;r->nodCos=0;

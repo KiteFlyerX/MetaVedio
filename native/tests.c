@@ -1,6 +1,7 @@
 #include "contact.h"
 #include "forward.h"
 #include "walk.h"
+#include "life.h"
 #include "tumble.h"
 #include "solid.h"
 #include "skid.h"
@@ -665,6 +666,71 @@ static int throughTests(void){
     CHECK(nearest<.25f);
     logLine(L"Continuous offline actor decision via cafe to promenade PASS\r\n");return 0;
 }
+static int lifeTests(void){
+    static Object body;
+    static StudyPose sample;
+    WCHAR msg[162];
+    for(int k=0;k<3;k++){
+        setup(&p,0);p.fps=k==0?24:k==1?25:30;
+        p.frames=p.cut=p.night=p.fog=16*p.fps;
+        insertObject(&p,ACTOR,vec(0,0,0));
+        p.obj->appearance=0;
+        p.profiles->physique=(Physique){72,100,100,100};
+        CHECK(planWalk(&p,0,0,vec(0,4,0),0));
+        int hit=(p.fps*3+4)/5;
+        const LifeSample *states=lifeTrack(&p,0);
+        U32 seen=digest(states,(hit+1)*sizeof *states);
+        CHECK(disturbWalk(&p,0,hit,DROP_LEFT,2));
+        int end=p.drama.beats->last;
+        states=lifeTrack(&p,0);
+        CHECK(seen==digest(states,(hit+1)*sizeof *states));
+        CHECK(states[hit+p.fps/3].alert>.1f&&states[end].work>.14f&&
+              states[end+1].work>.95f*states[end].work&&states[end+6*p.fps].work<.24f*states[end].work);
+        float excursion=0,wristJump=0,peakSwallow=0,shift=0,finger=0;
+        Vec sole[2]={0},wrist={0},digit={0};
+        for(int j=end;j<p.frames;j++){
+            Pose mark=stagePose(&p,p.obj,j,&body);
+            Rig r={.cs=1,.shape=&p.profiles->shape};
+            authoredCues(&r,&p,0,&body,mark,j);
+            capturePose(&r,&body,mark,j,p.fps,&sample);
+            if(j>end){
+                float shiftRate=states[j].breath-states[j-1].breath;
+                CHECK(shiftRate>-.02f&&shiftRate<.07f);
+                for(int foot=0;foot<2;foot++){
+                    LegPose leg=sample.motion.leg[foot];
+                    if(j==end+1)sole[foot]=leg.sole;
+                    CHECK(nearPoint(leg.sole,sole[foot],.00001f));
+                    Vec thigh=sub(leg.hip,leg.knee),calf=sub(leg.knee,leg.ankle);
+                    CHECK(nearPoint(vec(root(dot(thigh,thigh)),root(dot(calf,calf)),0),vec(.455f,.455f,0),.0001f));
+                }
+                CHECK(sample.motion.rightSupport>.31f&&sample.motion.rightSupport<.69f);
+            }
+            Vec hand=sample.arm[0].wrist;
+            Vec tip=sub(sample.arm[0].finger[2][3],hand);
+            if(j==end+1){
+                Vec jump=sub(hand,wrist);
+                wristJump=root(dot(jump,jump));digit=tip;
+            }
+            if(j>end){
+                Vec d=sub(tip,digit);
+                finger=clamp(root(dot(d,d)),finger,1);
+            }
+            wrist=hand;
+            excursion=clamp(r.expression.swallow,excursion,1);
+            shift=clamp(states[j].shift*states[j].shift,shift,1);
+            peakSwallow=clamp(states[j].swallow,peakSwallow,1);
+        }
+        wsprintfW(msg,L"Life %d fps, workload end/6s %d/%d, sway %d um, finger %d um, wrist seam %d um, swallow %d\r\n",
+            p.fps,(int)(states[end].work*1000),(int)(states[end+6*p.fps].work*1000),(int)(1e6f*root(shift)),
+            (int)(finger*1e6f),(int)(wristJump*1e6f),(int)(excursion*1000));logLine(msg);
+        CHECK(peakSwallow>.5f&&excursion>.5f&&shift>.000064f&&finger>.002f&&wristJump<.01f);
+        U32 all=digest(states,p.frames*sizeof *states);
+        copy=p;copy.profiles->physique.endurance=76;
+        CHECK(digest(lifeTrack(&copy,0),copy.frames*sizeof *states)!=all);
+        CHECK(digest(lifeTrack(&p,0),p.frames*sizeof *states)==all);
+    }
+    return 0;
+}
 static int movingImpulseTests(void){
     static const Vec axis[]={{0,1,0},{0,-1,0},{-1,0,0},{1,0,0}};
     static const float impulse[]={0,4,7,9};
@@ -801,6 +867,7 @@ static int physiqueTests(void){
     return 0;
 }
 static int intentTests(void){
+    CHECK(!lifeTests());
     CHECK(!movingImpulseTests());
     CHECK(!physiqueTests());
     CHECK(!throughTests());

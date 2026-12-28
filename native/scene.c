@@ -6,6 +6,7 @@
 #include "motion.h"
 #include "forward.h"
 #include "walk.h"
+#include "life.h"
 #include "grip.h"
 
 enum { BATCH=64 };
@@ -249,6 +250,7 @@ void authoredCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int frame
     r->seated=sittingAt(p,o->id,frame,&r->cushion);
     const Beat *beat=speakingAt(p,frame);
     r->expression=expressionAt(p,i,frame,a,beat);
+    lifeFace(&r->expression,lifeTrack(p,i)+limit(frame,0,p->frames-1));
     r->speech=r->expression.jaw;
     const Beat *drop=lastDrop(p,o->id,frame);
     if(drop){

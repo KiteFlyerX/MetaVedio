@@ -1,0 +1,228 @@
+#include "life.h"
+#include "walk.h"
+#include "team.h"
+#include "brace.h"
+
+// Keep one bounded history per cast slot. It can be replayed backwards
+// without integrating twice, advancing someone else's clock or reading
+// poses from a previous shot. Only cues relevant to this actor are keys.
+typedef struct {
+    int first,last,action,speech;
+    union { WalkPlan walk; DropCue balance; };
+} Cue;
+typedef struct {
+    U64 portrait;
+    Physique traits;
+    int id,fps,frames,appearance,keys,height,build,count;
+    Cue cue[BEATS];
+    LifeSample state[MAX_FRAMES];
+} Track;
+static Track tracks[OBJECTS];
+static float ease(float t){t=clamp(t,0,1);return t*t*(3-2*t);}
+static float follow(float x,float y,float attack,float releaseTime,float dt){
+    return x+(y-x)*dt/(dt+(y>x?attack:releaseTime));
+}
+static float wave(float t,float start,float end){
+    float v=clamp((t-start)/(end-start),0,1);
+    return 16*v*v*(1-v)*(1-v);
+}
+static float randomUnit(U32 *state){
+    *state=*state*1664525u+1013904223u;
+    return (*state>>8)*(1.f/16777216.f);
+}
+static BOOL same(const void *a,const void *b,int bytes){
+    for(int i=0;i<bytes;i++)if(((const U8 *)a)[i]!=((const U8 *)b)[i])return FALSE;
+    return TRUE;
+}
+static BOOL updateKey(Track *t,const Project *p,int i){
+    const Profile *role=p->profiles+i;
+    const Object *o=p->obj+i;
+    int keyed=o->walk||o->count>1;
+    BOOL change=t->id!=o->id||t->portrait!=role->photo||t->fps!=p->fps||t->frames!=p->frames||
+        t->appearance!=o->appearance||t->keys!=keyed||t->height!=role->shape.height||
+        t->build!=role->shape.build||!same(&t->traits,&role->physique,sizeof(Physique));
+    int count=0;
+    for(int j=0;j<p->drama.count;j++){
+        const Beat *b=p->drama.beats+j;
+        const Route *r=p->routes+j;
+        if(b->actor!=o->id&&!teamMember(b,r,o->id)&&!braceMember(b,o->id))continue;
+        Cue *cue=t->cue+count++;
+        int speaks=b->actor==o->id&&*b->line;
+        if(!change)change=cue->first!=b->first||cue->last!=b->last||cue->action!=b->action||
+            cue->speech!=speaks||(b->action==WALK_TO&&!same(&cue->walk,&r->walk,sizeof(WalkPlan)))||
+            (b->action==STEADY_SELF&&!same(&cue->balance,&r->drop,sizeof(DropCue)));
+        if(change){
+            cue->first=b->first;cue->last=b->last;cue->action=b->action;cue->speech=speaks;
+            if(b->action==WALK_TO)cue->walk=r->walk;
+            if(b->action==STEADY_SELF)cue->balance=r->drop;
+        }
+    }
+    if(!change&&count==t->count)return FALSE;
+    t->count=count;t->id=o->id;t->portrait=role->photo;t->traits=role->physique;
+    t->fps=p->fps;t->frames=p->frames;t->keys=keyed;t->appearance=o->appearance;
+    t->height=role->shape.height;t->build=role->shape.build;
+    return TRUE;
+}
+// Use measured support, limb recruitment, speed and perturbation for
+// dynamic takes. Other actions supply a bounded effort envelope.
+static float exertion(const Cue *c,int frame,int fps,float w,float h,float *alert){
+    if(!c)return 0;
+    int tick=frame-c->first;
+    if(c->action==WALK_TO){
+        const WalkFrame *f=walkAt(&c->walk,tick);
+        if(!f)return 0;
+        const BalanceFrame *b=&f->body;
+        float recruit=0;
+        for(int k=0;k<2;k++){
+            const Synergy *g=f->pool+k;
+            recruit+=.24f*g->support+.14f*g->propel+.13f*g->brake+.11f*g->stabilize+.09f*g->clear;
+        }
+        *alert=clamp(f->startle+.34f*(f->slipRisk[0]+f->slipRisk[1]),0,1);
+        float load=b->mass/(72*w*w*h*relativeLevel(c->walk.physique.strength));
+        return load*(.33f*root(dot(b->velocity,b->velocity))+recruit+.48f*b->response);
+    }
+    if(c->action==STEADY_SELF){
+        Route r={.drop=c->balance};
+        Beat b={0};
+        const BalanceFrame *body=balanceAt(&b,&r,tick,fps,w,h);
+        if(!body)return 0;
+        *alert=clamp(body->response*1.5f,0,1);
+        return .68f*body->response+.36f*root(dot(body->velocity,body->velocity));
+    }
+    float u=(float)tick/maxI(1,c->last-c->first);
+    float effort=ease(6*u)*ease(6*(1-u));
+    switch(c->action){
+        case STUMBLE:case TUMBLE:*alert=wave(u,0,.56f);return .71f*effort;
+        case HAUL:case TEAM_LIFT:case LIFT_CRATE:return .80f*effort;
+        case APPROACH:return .49f*effort;
+        case SIT_DOWN:case STAND_UP:return .45f*effort;
+        case GREET:case LIFT_CUP:case LIFT_BOTTLE:case FACE_ACTOR:return .15f*effort;
+        default:return 0;
+    }
+}
+static BOOL rests(const Cue *c){
+    return !c||c->action==STAY||c->action==GREET||c->action==OFFER_LIFT||
+        c->action==OFFER_SPOT||c->action==UNSTEADY;
+}
+static void simulate(Track *t){
+    U32 seed=(U32)t->portrait^(U32)(t->portrait>>32)^((U32)t->id*2654435761u);
+    float dt=1.f/t->fps,w=t->build?.0096f*t->build:(t->appearance?.91f:1);
+    float h=t->height?t->height/180.f:(t->appearance?.949f:1);
+    float restRate=.30f*(randomUnit(&seed)-.5f);
+    float restingPulse=.18f*(randomUnit(&seed)-.5f);
+    float phase=2*PI*randomUnit(&seed);
+    float target=0,shift=0,speed=0,preference=0,change=0;
+    float quietSince=0,nextSwallow=3.4f+3*randomUnit(&seed),swallow=-1;
+    float sigh=-2,fidget=-2,nextHand=1.1f+1.7f*randomUnit(&seed);
+    float breath=0,beat=0,work=0,alert=0;
+    int hand=0,n=0;
+    for(int j=0;j<t->frames;j++){
+        float time=j*dt;
+        while(n<t->count&&t->cue[n].last<j){
+            if(!rests(t->cue+n)){
+                quietSince=time-dt;
+                if(work>.18f){
+                    sigh=time+.09f;
+                    nextSwallow=time+1.04f+.36f*randomUnit(&seed);
+                }
+            }
+            n++;
+        }
+        const Cue *next=n<t->count?t->cue+n:NULL;
+        const Cue *c=next&&next->first<=j?next:NULL;
+        float quiet=rests(c)&&!t->keys?ease((time-quietSince)/.61f):0;
+        BOOL freeMouth=!(c&&c->speech);
+        // Release even when an idle or speaking beat directly touches
+        // the next action. Do not start swallowing into a spoken line.
+        float mouth=freeMouth?1.f:0;
+        for(int m=n;m<t->count&&t->cue[m].first<=j+t->fps/2;m++){
+            float lead=(t->cue[m].first-j)*dt;
+            if(!rests(t->cue+m))quiet*=ease(lead/.41f);
+            if(t->cue[m].speech)mouth*=ease(lead/.48f);
+        }
+        float alarm=0,effort=exertion(c,j,t->fps,w,h,&alarm);
+        Physique traits=c&&c->action==WALK_TO?c->walk.physique:t->traits;
+        float endurance=relativeLevel(traits.endurance);
+        work=follow(work,clamp(effort/endurance,0,1),.85f,3.15f/endurance,dt);
+        alert=follow(alert,alarm,.047f,.54f,dt);
+        // Integrate frequency, never multiply the current workload by
+        // elapsed time. Offsets are relative to the original organ clocks.
+        if(j){
+            breath+=dt*(restRate+.97f*work+.25f*alert+.046f*sine(.77f*time+phase));
+            beat+=dt*(restingPulse+.72f*work+.36f*alert+.022f*sine(1.64f*time+breath));
+        }
+        float chest=sine(1.64f*time+t->appearance+breath);
+        if(time>=change){
+            float bias=randomUnit(&seed);
+            preference=(preference>0?-1:preference<0?1:bias>.5f?1.f:-1.f)*(.009f+.014f*bias)*w;
+            change=time+1.85f+2.3f*randomUnit(&seed);
+        }
+        if(quiet>.64f&&time>=nextSwallow&&mouth==1&&chest<.25f){
+            swallow=time;
+            nextSwallow=time+5.4f+5*randomUnit(&seed);
+        }
+        if(quiet>.58f&&time>=nextHand){
+            hand=randomUnit(&seed)>.5f;fidget=time;
+            nextHand=time+2.05f+2.33f*randomUnit(&seed);
+        }
+        // Quiet standing: regulate a small lateral transfer using ankle
+        // pressure, then integrate the acceleration of the mass centre.
+        // Pressure is bounded by the two stationary support points.
+        float stance=.105f*w,z=.994f*h;
+        target=follow(target,quiet*(preference+.002f*chest),.42f,.42f,dt);
+        float command=24*(target-shift)-8.9f*speed;
+        float cop=clamp(shift-command*z/9.81f,-stance,stance);
+        speed+=dt*9.81f*(shift-cop)/z;
+        shift+=dt*speed;
+        LifeSample *s=t->state+j;
+        s->breath=breath;s->beat=beat;s->work=work;s->alert=alert;s->quiet=quiet;
+        s->swallow=mouth*quiet*.69f*wave(time,swallow,swallow+.46f);
+        s->sigh=mouth*quiet*work*wave(time,sigh,sigh+1.17f);
+        s->restTurn=quiet*(.016f*sine(1.07f*time+phase)+.009f*chest-.35f*shift);
+        for(int k=0;k<2;k++){
+            float start=fidget+(k==hand?0:.15f);
+            float touch=wave(time,start,start+.73f);
+            s->finger[k]=quiet*(.037f*chest+touch*(k==hand?.245f:.046f));
+        }
+        s->shift=shift*quiet;s->pressure=cop*quiet;s->rate=speed*quiet;
+    }
+}
+const LifeSample *lifeTrack(const Project *p,int actor){
+    Track *t=tracks+actor;
+    if(updateKey(t,p,actor))simulate(t);
+    return t->state;
+}
+void lifeFace(Expression *e,const LifeSample *s){
+    e->breathOffset=s->breath;e->pulseOffset=s->beat;e->exertion=s->work;
+    e->restTurn=s->restTurn;
+    e->inhalation+=clamp(.67f*s->sigh+.19f*s->alert,0,1)*(1-e->inhalation);
+    e->swallow+=s->swallow*(1-e->swallow)*(1-e->jaw);
+    e->flare+=.18f*s->work*(1-e->flare);
+    e->lidDrop+=.31f*s->swallow*(1-e->lidDrop);
+    e->pitch-=.041f*s->swallow+.037f*s->sigh;
+    e->roll+=.19f*s->shift;
+    for(int k=0;k<2;k++)e->finger[k]=s->finger[k];
+}
+void lifeStance(BodyMotion *m,const LifeSample *s,float width,float seat){
+    if(!s->quiet||m->walking||m->driven||m->load.kind||seat>0)return;
+    float transfer=s->shift/width;
+    m->center.x+=s->shift;
+    m->center.z-=.16f*transfer*transfer+.003f*s->sigh;
+    m->rightSupport=clamp(.5f+s->pressure/(.21f*width),0,1);
+    m->pressure=mixV(m->leg[0].sole,m->leg[1].sole,m->rightSupport);
+    m->pelvicRoll-=.71f*transfer;
+    m->roll+=.39f*transfer+.08f*s->rate;
+    m->twist+=.50f*transfer;
+    m->lean+=.026f*s->sigh;
+    for(int k=0;k<2;k++){
+        float side=k?1.f:-1.f;
+        LegPose *leg=m->leg+k;
+        leg->reaction=k?m->rightSupport:1-m->rightSupport;
+        Vec joint=vec(.084f*width*side*cosine(m->pelvicRoll),0,-.084f*width*side*sine(m->pelvicRoll));
+        leg->hip=add(m->center,joint);
+        solveKnee(leg,m->kneeTurn[k]);
+        m->restArm[k]=-.42f*transfer+.085f*s->finger[k];
+        m->restElbow[k]=.22f*s->finger[k]+.045f*s->sigh;
+        m->blade[k]=vec(.14f*transfer*side,.003f*s->sigh-.065f*side*transfer,.31f*transfer);
+    }
+}

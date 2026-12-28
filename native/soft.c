@@ -1,6 +1,7 @@
 #include "active.h"
 #include "forward.h"
 #include "walk.h"
+#include "life.h"
 #include "cargo.h"
 #include "team.h"
 #include "solid.h"
@@ -44,6 +45,8 @@ ArmAngles swingAngles(const BodyMotion *motion,float side,float control,float ge
         .16f*motion->effort+.09f*side*motion->swing+.82f*motion->run+lagged*1.16f;
     fore+=(1.45f+lean-.012f*side-fore)*lap;
     int k=side>0;
+    arm+=motion->restArm[k];
+    fore+=motion->restArm[k]+motion->restElbow[k];
     return (ArmAngles){arm+motion->shoulderLift[k],fore+motion->shoulderLift[k]+motion->elbowFlex[k]};
 }
 void swingBones(ArmAngles a,float side,float width,float gesture,float lap,float flare,float time,Vec *upper,Vec *fore){
@@ -122,6 +125,7 @@ void poseFibres(FibreField *field,PoseTrace *trace,const Rig *r,const Object *o,
     ActiveState state={0};
     int actor=r->timeline?findObject(r->timeline,o->id):-1;
     Physique traits=actor>=0?r->timeline->profiles[actor].physique:(Physique){0};
+    const LifeSample *life=actor>=0?lifeTrack(r->timeline,actor):NULL;
     float prevKnee[2]={0},prevArm[2]={0},prevZ=0;
     for(int i=POSE_SAMPLES-1;i>=0;i--){
         int at=maxI(start,frame-i*span);
@@ -138,6 +142,7 @@ void poseFibres(FibreField *field,PoseTrace *trace,const Rig *r,const Object *o,
         float vertical=initial?0:clamp((m->center.z-prevZ)/dt,-1,1);
         prevZ=m->center.z;
         BOOL ordinary=!m->load.kind&&!m->driven&&!braceMember(b,o->id);
+        if(ordinary&&life)lifeStance(m,life+limit(at,0,r->timeline->frames-1),width,seat);
         ArmAngles guide[2];
         float wave=reachAt(b,(float)at);
         for(int k=0;k<2;k++){
@@ -152,7 +157,8 @@ void poseFibres(FibreField *field,PoseTrace *trace,const Rig *r,const Object *o,
             float flex=initial?0:clamp((knee-prevKnee[k])/(5*dt),-1,1);
             float swing=initial?0:clamp((arm-prevArm[k])/(6*dt),-1,1);
             prevKnee[k]=knee;prevArm[k]=arm;
-            float support=(m->walking?clamp(l->reaction,0,1.44f):1-clamp(l->flight*3,0,1))*(1-seat*seat);
+            float support=(m->walking?clamp(l->reaction,0,1.44f):
+                l->reaction>0?2*l->reaction:1-clamp(l->flight*3,0,1))*(1-seat*seat);
             float plant=support*(.06f+.28f*m->effort+.23f*m->run+.28f*m->leg[!k].flight);
             float braking=support*clamp(.8f*knee+.63f*magnitude(vertical)-.31f*flex,0,1);
             float elbow=clamp((angles.fore-angles.upper-.28f)*.70f,0,1);

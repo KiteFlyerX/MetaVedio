@@ -39,13 +39,13 @@ Anatomy anatomyAt(const Expression *e,int frame,int fps,int appearance){
     float alert=clamp(.61f*e->inhalation+.40f*distress+.28f*e->swallow+
         .26f*clamp(e->brow,0,1),0,1);
     float ease=clamp(e->smile,0,1)*(1-alert);
-    float phase=1.64f*t+appearance+.17f*alert+.12f*ease;
-    float beat=1.22f*t+.12f*appearance+.061f*alert+.016f*sine(phase)-.018f*ease;
+    float phase=1.64f*t+appearance+e->breathOffset+.17f*alert+.12f*ease;
+    float beat=1.22f*t+.12f*appearance+e->pulseOffset+.061f*alert+.016f*sine(phase)-.018f*ease;
     float u=beat-(int)beat;
     if(u<0)u++;
     Anatomy a={0};
     a.inhale=e->inhalation;
-    float rest=.5f+(.43f-.056f*distress)*sine(phase);
+    float rest=.5f+(.43f-.056f*distress+.055f*e->exertion)*sine(phase);
     a.breath=clamp(rest+(1-rest)*.68f*a.inhale-rest*(.16f*e->swallow+.09f*ease),0,1);
     float systole=u<.34f?sine(PI*u/.34f):0;
     a.pulse=clamp(systole*systole*(.83f+.17f*alert-.08f*ease),0,1);
