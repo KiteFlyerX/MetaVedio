@@ -184,7 +184,7 @@ static void trunk(Envelope *e,const DropMap *map,float breath,const Expression *
                 g->drift=mixV(f->cloth[D_HIP+k].drift,f->cloth[D_SHOULDER+k].drift,levelOnCoat);
                 g->fold=crease;
                 g->ease=i<3||i>=20?.0024f:.0051f;
-            }
+            }else e->cloth[row[j]].rest=vec(c,s,v.along*1000);
         }
         if(i)for(int j=0;j<RING;j++){
             if(i>PIT&&i<=TOP&&(j+4)%16<8)continue;
@@ -198,6 +198,7 @@ static void trunk(Envelope *e,const DropMap *map,float breath,const Expression *
         }
     }
     closeTip(e,e->torso[COUNT(chest)-1],RING,add(head,mul(f->head.up,.083f*h)),NECK_SKIN);
+    e->cloth[e->nodes-1].rest=vec(0,0,1749);
     for(int i=1;i<8;i++){
         float t=(i-4)*.25f;
         e->bridge[i]=point(e,add(hip,rotateAxes(a,vec(0,.104f*w*t,(-.106f+.046f*t*t)*h))),
@@ -604,15 +605,38 @@ static BOOL refine(Refined *d,const Envelope *e){
     }
     return TRUE;
 }
-// Reproject the neck in the moving cranial frame. The collar shares
-// boundary vertices, so replace texture coordinates only on throat faces.
-static Vertex neckTexture(Vertex v,Vec p,const DropMap *map){
-    const DropSample *f=map->sample;
-    Vec d=projectAxes(&f->head,sub(p,f->pos[D_HEAD]));
-    d.y+=.006f;
-    float inv=1/root(d.x*d.x+d.y*d.y+.000001f);
-    v.u=d.x*inv;v.v=d.y*inv;v.bounce=1666+1000*d.z/map->scene.height;
+// Use material coordinates, including at the folded collar and at
+// subdivision midpoints. A turn must not drag pores over the tendons.
+static Vertex neckTexture(Vertex v,const Envelope *e,int i){
+    Vec uv;
+    if(i<e->nodes)uv=e->cloth[i].rest;
+    else{
+        const Edge *edge=&dense.edge[i-e->nodes];
+        uv=mixV(e->cloth[edge->low].rest,e->cloth[edge->to].rest,.5f);
+    }
+    v.u=uv.x;v.v=uv.y;v.bounce=uv.z;
     return v;
+}
+// A gathered fold hides part of the diffuse sky. Estimate its horizon
+// on both sides of each material edge after contact and subdivision.
+// The two incident triangles visit opposite ends of the edge.
+static void foldShadow(Vertex *v,int i,int j,Vec n){
+    Vec d=sub(v[j].p,v[i].p);
+    float length2=dot(d,d);
+    float rise=dot(n,d);
+    if(rise<=0||length2>.0064f)return;
+    float horizon=rise/root(length2+.000004f);
+    v[i].bounce-=clamp(horizon-.048f,0,.65f)*.091f;
+}
+// Lay each sleeve and trouser leg down next to its seam in the standing
+// cutting pattern before interpolating a sewn edge. Local panel metres
+// alone would stretch a whole metre of weave across the first triangle.
+static Vec patternPoint(const Garment *g,const DropMap *map){
+    Vec p=g->rest;
+    if(g->panel<2)return p;
+    float side=(g->panel&1)?1.f:-1.f;
+    if(g->panel>=4)return vec(side*(.174f*map->scene.width+p.y),side*p.x,1.394f*map->scene.height-p.z);
+    return vec(side*.09f*map->scene.width+p.x,-p.y,.961f*map->scene.height-p.z);
 }
 static void drawSurface(Rig *r,Envelope *e,const U32 *palette){
     // Finish deformation before subdivision. Contact shading is sampled
@@ -622,30 +646,42 @@ static void drawSurface(Rig *r,Envelope *e,const U32 *palette){
     Vertex *v=full?dense.vertex:e->vertex;
     Patch *patch=full?dense.face:e->face;
     int nodes=full?dense.nodes:e->nodes,faces=full?dense.faces:e->faces;
+    static Vec clothNormals[4*SHELL_NODES];
     if(!full)dense.nodes=dense.faces=0;
     for(int i=0;i<nodes;i++){
-        Vec p=points[i];
-        v[i]=sample(r,p,unit(normals[i]),p.x*2+p.y,p.z*2);
+        Vec p=points[i],n=unit(normals[i]);
+        v[i]=sample(r,p,n,p.x*2+p.y,p.z*2);
         if(r->drop){
+            clothNormals[i]=normalOf(r,n);
             int j=i<e->nodes?i:dense.edge[i-e->nodes].to;
             const Garment *g=e->cloth+j;
-            Vec uv=g->rest;
+            Vec uv=patternPoint(g,r->drop);
             float shade=g->occlusion;
             if(i>=e->nodes){
                 const Garment *a=e->cloth+dense.edge[i-e->nodes].low;
-                uv=mixV(uv,a->rest,.5f);shade=.5f*(shade+a->occlusion);
+                if(g->ease&&a->ease)uv=mixV(uv,patternPoint(a,r->drop),.5f);
+                else if(a->ease){uv=patternPoint(a,r->drop);g=a;}
+                shade=.5f*(shade+a->occlusion);
             }
             if(g->ease){
                 v[i].u=uv.x*1.63f+uv.y*.8f;v[i].v=uv.z*1.72f;
                 v[i].bounce-=shade;
+                v[i].light*=.78f;
             }
         }
+    }
+    if(r->drop)for(int i=0;i<faces;i++){
+        Patch t=patch[i];
+        if(t.cloth>COLLAR)continue;
+        foldShadow(v,t.a,t.b,clothNormals[t.a]);
+        foldShadow(v,t.b,t.c,clothNormals[t.b]);
+        foldShadow(v,t.c,t.a,clothNormals[t.c]);
     }
     for(int i=0;i<faces;i++){
         Patch t=patch[i];
         if(t.cloth==NECK_SKIN&&r->makeup){
-            emit(r,neckTexture(v[t.a],points[t.a],r->drop),neckTexture(v[t.b],points[t.b],r->drop),
-                neckTexture(v[t.c],points[t.c],r->drop),palette[NECK_SKIN],NECK_MAP);
+            emit(r,neckTexture(v[t.a],e,t.a),neckTexture(v[t.b],e,t.b),
+                neckTexture(v[t.c],e,t.c),palette[NECK_SKIN],NECK_MAP);
         }else emit(r,v[t.a],v[t.b],v[t.c],palette[t.cloth],
             t.cloth==SKIN_TONE||t.cloth==NECK_SKIN?PORE:t.cloth==SOLE?LEATHER:t.cloth==COLLAR?RIB:CLOTH);
     }
@@ -907,6 +943,7 @@ BOOL checkDenseSurface(BOOL audit){
 // or material boundaries of a continuous take.
 BOOL checkContactMesh(U32 *stamp,BOOL first){
     const Envelope *e=&surface;
+    if(!e->nodes||!dense.nodes||dense.faces!=4*e->faces)return FALSE;
     U32 signature=digest(e->face,e->faces*sizeof(Patch));
     if(first){
         *stamp=signature;
@@ -915,11 +952,14 @@ BOOL checkContactMesh(U32 *stamp,BOOL first){
         wsprintfW(line,L"Bridge %d -> %d vertices, %d triangles, seam signature %08x\r\n",
             e->nodes,dense.nodes,dense.faces,signature);logLine(line);
     }
-    if(*stamp!=signature||dense.faces!=4*e->faces)return FALSE;
+    if(*stamp!=signature)return FALSE;
     for(int j=0;j<dense.nodes;j++){
         Vec p=dense.p[j],n=dense.normal[j];
         if(!(p.z>=0&&dot(p,p)<80&&dot(n,n)>=0&&dot(n,n)<1))return FALSE;
     }
+    // This audit consumes the scratch mesh. A missed draw on the next
+    // frame must fail instead of silently inspecting this pose again.
+    dense.nodes=dense.faces=0;
     return TRUE;
 }
 static BOOL coupledTests(DropMap *m){

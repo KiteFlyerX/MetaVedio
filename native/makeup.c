@@ -433,7 +433,14 @@ U32 sampleMakeup(const Makeup *m,int part,float x,float y,float z,float *diffuse
         float nape=smooth((z-1544+17*y)*.039f)*smooth((.6f-y)*1.1f);
         float fold=1/(1+85*(muscle+.22f)*(muscle+.22f));
         float roll=smooth((1547-z-10*y)*.060f);
-        float occlusion=33+45*jaw+8*y+20*fold-24*ridge+21*nape+24*roll;
+        float plane=z+4*y-6*x*x;
+        float tendon=1/(1+94*square(ax-.33f-.009f*(z-1533)));
+        float groove=1/(1+square((plane-1533)*.42f));
+        float under=smooth((plane-1540+17*y)*.033f);
+        float contact=smooth((1527-z)*.094f);
+        float occlusion=21+43*jaw+7*y+24*fold-21*ridge+18*nape+12*roll;
+        occlusion+=31*under+35*contact+13*groove-19*tendon;
+        if(diffuse)*diffuse+=.16f*tendon-.17f*groove-.28f*under;
         U32 shade=mixColor(m->skin,0x361d17,(int)occlusion);
         if(y>.35f){
             float row=17-.33f*(z-1538);

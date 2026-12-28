@@ -1195,6 +1195,7 @@ static __declspec(noinline) void articulateBody(Rig *r,const Object *o,Pose pose
     U32 skin=(longHair?0xeaba96:0xd39c77)|SKIN,hair=longHair?0x462a22:0x281f1c;
     const Shape *shape=r->shape;
     if(shape->skin)skin=shape->skin|SKIN;
+    if(r->makeup)skin=r->makeup->skin|SKIN;
     if(shape->hair)hair=shape->hair;
     U32 coat=r->makeup?o->color:mixColor(o->color,0x503e34,60),trim=mixColor(coat,0x191e23,108);
     U32 trousers=longHair?0x33353c:0x364352;
