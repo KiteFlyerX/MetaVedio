@@ -183,9 +183,9 @@ static void guide(void){
         L"     Ctrl+T 切换轻、中、重。Ctrl+U 推肩，Ctrl+L 抓袖牵拉，Ctrl+I 偏撞。受力侧靠墙时可伸手支撑。\n"
         L"     Ctrl+H 突然斜推，Ctrl+B 提前绷紧承受同一斜推。以上五项加按 Shift 可换侧。\n\n"
         L"11  选中演员按 F3。Ctrl+方向键施加冲击，Ctrl+T 切换力度。Ctrl+R 可在自主起身（七秒）和保持落姿（三秒）间切换。\n\n"
-        L"12  选中站立演员按 F4。在干燥平地上用 Ctrl+T 选力度，Ctrl+方向键施加推力。每次排演四秒，演员自行调整支撑或补步。\n\n"
+        L"12  按 F4 后用 Ctrl+T 选力度，Ctrl+方向键施力。静止时排演四秒。最后一段走位中可随时推演员，每段最多四次。\n\n"
         L"13  选中演员按 F5，再点地面或另一位演员。自动规划绕行、跨台和湿地步伐。再次按 F5 或 Esc 取消选点。\n\n"
-            L"14  走位中按 F6，点击新的目标。保留已播放的动作和即将落下的脚，重新计算后续路线。\n\n"
+        L"14  走位中按 F6 改道，按 F7 续走。保留已走的步子和即将落下的脚，再规划后续路线。\n\n"
         L"快捷键    左右键逐帧，Home 回到开头，Ctrl+Z 撤销，Ctrl+Y 重做，Ctrl+S 保存，Esc 停止导出。\n"
         L"资产文件包含所选对象和动画。发布时会写入 Windows 用户名，请只分享你有权分发的内容。",
         L"使用指南   /   电子好莱坞",MB_OK);
@@ -551,6 +551,13 @@ static void edit(int id){
             int first=n?maxI(app.frame,p->drama.beats[n-1].last+1):app.frame;
             int level=app.effort?app.effort:2;
             if(app.dropMenu==BALANCE_MENU){
+                const Beat *b=speakingAt(p,app.frame);
+                if(b&&o&&b->actor==o->id&&b->action==WALK_TO&&app.frame<b->last){
+                    if(!disturbWalk(p,app.selected,app.frame,id-DROP_FORWARD,level))
+                        tell(L"未施力。请选最后一段走位，留足恢复时间和净空。每段最多四次，推力不能重叠。");
+                    else wsprintfW(app.notice,L"第 %d 帧行走受力。保留已走步伐，演员自行调整落脚与上身。Ctrl+Z 撤销。",app.frame);
+                    break;
+                }
                 if(!planBalance(p,app.selected,first,id-DROP_FORWARD,level)){
                     tell(L"请选择站立的原比例演员，预留四秒和一块干燥、空旷的平地。");
                     break;
@@ -845,7 +852,7 @@ void dispatch(int id,int x,int y){
     }
     if(id==DROP_MENU||id==BALANCE_MENU){
         app.dropMenu=app.dropMenu==id?0:id;
-        tell(app.dropMenu==BALANCE_MENU?L"受力站稳   Ctrl+方向键选推力方向，Ctrl+T 切换力度。补步由演员自行决定。":
+        tell(app.dropMenu==BALANCE_MENU?L"受力   Ctrl+方向键施力，Ctrl+T 切换力度。走位中直接受力，静止时排演四秒。":
             app.dropMenu?L"自由跌倒   Ctrl+方向键选择方向，Ctrl+T 切换力度，Ctrl+R 切换起身或留地。":L"返回动作面板。");
         invalidate();return;
     }
@@ -940,7 +947,13 @@ void dispatch(int id,int x,int y){
         case CAM_A:case CAM_B:app.cam=id-CAM_A;app.tab=1;break;
         case AUTO_CAM:app.cam=-1;break;
         case TAB_ITEM:case TAB_CAMERA:case TAB_SHOT:app.tab=id-TAB_ITEM;break;
-        default:before=*p;edit(id);changed();break;
+        default:
+            before=*p;edit(id);changed();
+            if(wasPlaying&&app.dropMenu==BALANCE_MENU&&id>=DROP_FORWARD&&id<=DROP_OTHER&&
+               p->drama.count==before.drama.count&&p->drama.count&&p->drama.beats[p->drama.count-1].action==WALK_TO){
+                app.started=ticks();app.startFrame=app.frame;app.playing=1;
+            }
+            break;
     }
     seekTo(app.frame);
 }
@@ -1352,6 +1365,13 @@ static BOOL localHaulTest(HWND w){
     dispatch(REDO,0,0);if(!validProject(p)||p->drama.count!=1)return FALSE;
     logLine(L"Walking point picker, cancel, ground projection and undo/redo PASS\r\n");
     U32 straight=digest(p,sizeof *p);
+    seekTo(p->fps);dispatch(BALANCE_MENU,0,0);paint();
+    dispatch(PLAY,0,0);dispatch(shortcut(VK_RIGHT,TRUE),0,0);
+    if(!app.playing||p->drama.count!=1||!p->routes->walk.pushes[0].level||!validProject(p))return FALSE;
+    dispatch(UNDO,0,0);if(digest(p,sizeof *p)!=straight)return FALSE;
+    dispatch(REDO,0,0);if(!validProject(p)||p->routes->walk.pushes[0].direction!=DROP_RIGHT)return FALSE;
+    dispatch(UNDO,0,0);dispatch(BALANCE_MENU,0,0);
+    logLine(L"Mobile F4 force, playback, undo and redo PASS\r\n");
     seekTo(5);paint();
     if(shortcut(VK_F6,FALSE)!=WALK_REDIRECT||!clickControl(w,WALK_REDIRECT)||app.walkPick!=2)return FALSE;
     dispatch(STOP_JOB,0,0);

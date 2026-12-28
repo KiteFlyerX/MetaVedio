@@ -665,6 +665,90 @@ static int throughTests(void){
     CHECK(nearest<.25f);
     logLine(L"Continuous offline actor decision via cafe to promenade PASS\r\n");return 0;
 }
+static int movingImpulseTests(void){
+    static const Vec axis[]={{0,1,0},{0,-1,0},{-1,0,0},{1,0,0}};
+    static const float impulse[]={0,4,7,9};
+    WCHAR msg[154];
+    float peak[2]={0};
+    int trials=0,largest=0;
+    // Sample 20 phases of the gait, including transfers immediately
+    // before touchdown. A failed recovery must never replace the take.
+    if(argument(L"--test")){
+        setup(&p,0);insertObject(&p,ACTOR,vec(0,0,0));p.obj->appearance=0;
+        CHECK(planWalk(&p,0,0,vec(0,5,0),0));
+        int pass[3]={0};
+        U32 clean=digest(&p,sizeof p);
+        for(int d=0;d<4;d++)for(int strength=1;strength<=3;strength++)for(int t=0;t<20;t++){
+            copy=p;
+            if(disturbWalk(&copy,0,14+t*2,d,strength))pass[strength-1]++;
+            else CHECK(digest(&copy,sizeof copy)==clean);
+        }
+        wsprintfW(msg,L"Impulse phase sweep, 4/7/9 Ns accepted %d/%d/%d of 80 each, rejected edits unchanged\r\n",
+            pass[0],pass[1],pass[2]);logLine(msg);
+        CHECK(pass[0]==80&&pass[1]>=72&&pass[2]>=60);
+    }
+    for(int rate=0;rate<3;rate++){
+        setup(&p,0);p.fps=rate==0?24:rate==1?25:30;
+        insertObject(&p,ACTOR,vec(0,0,0));p.obj->appearance=0;
+        CHECK(planWalk(&p,0,0,vec(0,5,0),0));
+        int frame=(p.fps*3+4)/5;
+        int tick=(frame*BALANCE_HZ+p.fps/2)/p.fps;
+        U32 bytes=(tick+1)*sizeof(WalkFrame);
+        U32 seen=digest(walkSamples(&p.routes->walk),bytes);
+        for(int dir=0;dir<4;dir++)for(int power=1;power<=3;power++){
+            copy=p;
+            CHECK(disturbWalk(&copy,0,frame,dir,power));
+            const WalkPlan *w=&copy.routes->walk;
+            int n=walkTicks(w);
+            const WalkFrame *a=walkSamples(w);
+            CHECK(copy.drama.count==1&&digest(a,bytes)==seen);
+            Vec delivered={0};
+            float guard=0,reach=0;
+            for(int j=tick+1;j<=n;j++){
+                const BalanceFrame *f=&a[j].body,*last=&a[j-1].body;
+                Vec net=add(f->push,f->force);net.z-=9.81f*f->mass;
+                CHECK(nearPoint(sub(f->velocity,last->velocity),mul(net,1/(BALANCE_HZ*f->mass)),.00001f));
+                CHECK(nearPoint(sub(f->spin,last->spin),mul(f->torque,1.f/BALANCE_HZ),.0002f));
+                for(int k=0;k<2;k++){
+                    if(f->load[k]>0&&last->load[k]>0)CHECK(nearPoint(f->foot[k],last->foot[k],.00001f));
+                    CHECK(!(f->lift[k]>0&&f->load[k]>0));
+                }
+                delivered=add(delivered,mul(f->push,1.f/BALANCE_HZ));
+                if(j<=tick+REFLEX_TICKS)CHECK(a[j].startle==0);
+                guard=clamp(a[j].startle,guard,1);
+                if(f->steps!=last->steps)reach=clamp(dot(a[j].placement,axis[dir]),reach,1);
+            }
+            CHECK(nearPoint(delivered,mul(axis[dir],impulse[power]),.002f));
+            CHECK(guard>.040f&&reach>.002f&&a[n].startle<.002f&&settledWalk(w));
+            largest=maxI(largest,(int)(reach*1000));trials++;
+        }
+        copy=p;
+        CHECK(disturbWalk(&copy,0,frame+p.fps,1,1)&&disturbWalk(&copy,0,frame,2,2));
+        CHECK(disturbWalk(&copy,0,frame+2*p.fps,0,1)&&disturbWalk(&copy,0,frame+3*p.fps,3,2));
+        CHECK(copy.routes->walk.pushes[0].tick==tick&&validProject(&copy));
+        U32 full=digest(&copy,sizeof copy);
+        CHECK(!disturbWalk(&copy,0,frame+4*p.fps,1,1)&&full==digest(&copy,sizeof copy));
+        CHECK(!disturbWalk(&p,0,p.drama.beats->last-2,1,3));
+        CHECK(disturbWalk(&p,0,frame,3,2)&&!disturbWalk(&p,0,frame+1,0,2));
+        CHECK(redirectWalk(&p,0,frame+3,vec(.76f,5.65f,0),0)&&p.routes->walk.pushes[0].tick==tick);
+        if(rate==0&&argument(L"--test")){
+            CHECK(saveProject(L"MovingPush.ehp",&copy)&&loadProject(L"MovingPush.ehp",&p));
+            CHECK(digest(&p,sizeof p)==full);
+        }
+    }
+    for(int k=0;k<2;k++){
+        setup(&p,0);insertObject(&p,ACTOR,vec(0,0,0));p.obj->appearance=0;
+        p.profiles->physique.kg=k?94:56;
+        CHECK(planWalk(&p,0,0,vec(0,4,0),0));
+        copy=p;CHECK(disturbWalk(&copy,0,15,DROP_LEFT,2));
+        const WalkFrame *free=walkSamples(&p.routes->walk),*hit=walkSamples(&copy.routes->walk);
+        for(int i=150;i<390;i++)peak[k]=clamp(free[i].body.com.x-hit[i].body.com.x,peak[k],1);
+    }
+    wsprintfW(msg,L"Mobile %d trials, max landing change %d mm, 7 Ns deviation 56/94 kg %d/%d um\r\n",
+        trials,largest,(int)(peak[0]*1e6f),(int)(peak[1]*1e6f));logLine(msg);
+    CHECK(peak[0]>1.25f*peak[1]&&peak[1]>.006f);
+    return 0;
+}
 static int physiqueTests(void){
     setup(&p,0);insertObject(&p,ACTOR,vec(0,0,0));
     p.obj[0].appearance=0;
@@ -717,6 +801,7 @@ static int physiqueTests(void){
     return 0;
 }
 static int intentTests(void){
+    CHECK(!movingImpulseTests());
     CHECK(!physiqueTests());
     CHECK(!throughTests());
     CHECK(!replanTests());

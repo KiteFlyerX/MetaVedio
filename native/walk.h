@@ -10,6 +10,8 @@ typedef struct {
     Synergy pool[2];
     float fatigue[2],captureError; // muscle capacity loss and forecast error in metres
     Vec correction; // limited additional horizontal acceleration, m/s^2
+    Vec placement; // swing-foot correction retained until the next lift, m
+    float bearing[2],slipRisk[2],startle; // delayed afferents and protective response
 } WalkFrame;
 // The fixed foot mark is an unrolled reference. Offset the visible sole
 // so that the contacting edge stays fixed through the roll.
@@ -40,6 +42,7 @@ static inline int firstPause(const WalkPlan *p){
 BOOL redirectWalk(Project *p,int index,int frame,Vec destination,int target);
 BOOL extendWalk(Project *p,int index,int frame,Vec destination,int target);
 BOOL adaptWalk(Project *p,int frame);
+BOOL disturbWalk(Project *p,int index,int frame,int direction,int level);
 BOOL settledWalk(const WalkPlan *p);
 const WalkFrame *walkAt(const WalkPlan *p,int frame);
 const WalkFrame *walkSamples(const WalkPlan *p);

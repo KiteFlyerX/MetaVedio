@@ -2,8 +2,8 @@
 #include "posture.h"
 
 // One continuous integration from the first weight shift to the last
-// double support. Only the contact goals and material enter the project.
-enum { WALK_LIMIT=BALANCE_HZ*48, PREPARE=96, FINISH=358, LOOK_TICKS=288 };
+// double support. Record the contact goals, material and external cues.
+enum { WALK_LIMIT=BALANCE_HZ*48, PREPARE=96, FINISH=358, LOOK_TICKS=288, PULSE_TICKS=32 };
 static const float dt=1.f/BALANCE_HZ;
 static float length(Vec a){return root(dot(a,a));}
 static Vec flat(Vec a){a.z=0;return a;}
@@ -75,8 +75,16 @@ int walkTicks(const WalkPlan *p){
        (p->fps!=24&&p->fps!=25&&p->fps!=30)||(p->height&&(p->height<150||p->height>205))||
        (p->build&&(p->build<80||p->build>120)))return 0;
     for(int j=0;j<WALK_STEPS;j++)if(p->pause[j]&&(p->pause[j]>15||j>=p->count))return 0;
-    for(int i=0;i<COUNT(p->pushes);i++)if(p->pushes[i].tick||p->pushes[i].level||p->pushes[i].direction)return 0;
     int ticks=schedule(p,NULL);
+    for(int i=0;i<COUNT(p->pushes);i++){
+        WalkPush v=p->pushes[i];
+        if(!v.level){
+            if(v.tick||v.direction)return 0;
+            continue;
+        }
+        if(v.level>3||v.direction>3||v.tick+PULSE_TICKS+BALANCE_HZ>ticks||
+           (i&&(!p->pushes[i-1].level||v.tick<p->pushes[i-1].tick+PULSE_TICKS)))return 0;
+    }
     return ticks<=WALK_LIMIT?ticks:0;
 }
 int committedSteps(const WalkPlan *p,int frame){
@@ -182,13 +190,43 @@ static void anticipate(const WalkPlan *p,Step *steps,Preview *ref,int count){
 }
 
 typedef struct {
+    float normal,shear,heel,toe; // body weights, traction fraction, heel/toe body weights
+} SoleSense;
+typedef struct {
+    SoleSense sole[2];
+    Vec unexpected; // change in velocity unexplained by foot reaction
+} Afferent;
+typedef struct {
     Posture state;
     Vec start;
     float yaw[2],initialYaw,wet[2];
     Vec error[REFLEX_TICKS],rate[REFLEX_TICKS];
     Synergy pool[2];
     float fatigue[2],driveRate,locomotion;
+    Afferent delay[REFLEX_TICKS];
+    SoleSense sensed[2];
+    Vec shock,escape,placement;
+    float startle;
 } Walker;
+// The controller only reads delayed load cells and inertial residuals.
+// Contact forces themselves act immediately, including during latency.
+static void sense(Walker *a,WalkFrame *f){
+    Afferent *past=a->delay+a->state.body.cursor;
+    a->shock=add(mul(a->shock,1-dt/.26f),past->unexpected);
+    float guard=smooth((length(a->shock)-.012f)/.16f);
+    a->startle+=(guard-a->startle)*dt/(dt+(guard>a->startle?.025f:.31f));
+    f->startle=a->startle;
+    for(int k=0;k<2;k++){
+        SoleSense *s=a->sensed+k,q=past->sole[k];
+        float w=dt/(dt+.022f);
+        s->normal+=(q.normal-s->normal)*w;
+        s->heel+=(q.heel-s->heel)*w;
+        s->toe+=(q.toe-s->toe)*w;
+        s->shear+=(q.shear-s->shear)*w;
+        f->bearing[k]=s->normal;
+        f->slipRisk[k]=smooth((s->shear-.64f)/.36f);
+    }
+}
 static float recruit(float current,float target){
     float tau=target>current?.038f:.105f;
     return current+(clamp(target,0,1)-current)*dt/(tau+dt);
@@ -197,15 +235,21 @@ static Synergy groups(Walker *a,const Preview *q,int k,float load,float swing,fl
     Synergy *g=a->pool+k;
     float side=k?1.f:-1.f;
     float arrival=q->transfer[k]*(1-load);
-    float support=load+.69f*arrival;
+    const SoleSense *feel=a->sensed+k;
+    float extra=clamp(feel->normal-load,0,.64f);
+    float traction=smooth((feel->shear-.64f)/.36f);
+    float support=load+.69f*arrival+.27f*extra;
     float leaving=clamp(-q->pitch[k]*5,0,1);
     float brake=q->slow*clamp(speed*1.35f,0,1);
     g->support=recruit(g->support,support*(.21f+.54f*flex+.25f*q->travel));
-    g->propel=recruit(g->propel,(load*leaving+.38f*q->swing[k])*(1-brake));
+    g->propel=recruit(g->propel,(load*leaving+.38f*q->swing[k]+.14f*load*feel->toe)*
+        (1-brake)*(1-.58f*traction));
     g->clear=recruit(g->clear,swing+.34f*q->swing[k]);
-    g->brake=recruit(g->brake,brake*(support+.25f*arrival));
+    g->brake=recruit(g->brake,brake*(support+.25f*arrival)+.20f*feel->heel*q->travel+
+        .35f*load*(traction+a->startle));
     float outer=clamp(side*q->corner,0,1)*speed;
-    g->stabilize=recruit(g->stabilize,support*(risk+.63f*outer+.19f*absolute(2*load-1)));
+    g->stabilize=recruit(g->stabilize,support*(risk+.63f*outer+.19f*absolute(2*load-1)+
+        .42f*traction+.33f*a->startle)+.31f*extra);
     // Separate work histories let a rested side recover recruitable force.
     float work=g->support*g->support+g->propel*g->propel+.48f*g->clear*g->clear+
         g->brake*g->brake+.43f*g->stabilize*g->stabilize;
@@ -218,12 +262,13 @@ static Synergy groups(Walker *a,const Preview *q,int k,float load,float swing,fl
 }
 // Apply a finite force to the swinging leg. A raised edge needs the
 // toe up before crossing, and the heel above the edge on the way down.
-static void transfer(Walker *a,const Step *step,int t){
+static void transfer(Walker *a,const Step *step,int t,BOOL freeLanding){
     Posture *s=&a->state;
     LinkSystem *b=&s->body;
     int k=step->k;
     if(t==step->lift){
         a->start=s->foot[k];a->initialYaw=a->yaw[k];s->swingVelocity=vec(0,0,0);
+        a->placement=vec(0,0,0);
     }
     if(t<=step->lift)return;
     float u=(float)(t-step->lift)/(step->land-step->lift);
@@ -233,6 +278,25 @@ static void transfer(Walker *a,const Step *step,int t){
     float runTime=edge?clamp(time-.24f*(step->land-step->lift)*dt,.016f,1):time;
     Vec v=s->swingVelocity,foot=s->foot[k];
     Vec target=edge&&u<.24f?a->start:step->target;
+    // Steer the free shoe, never the supporting one. Freeze its goal
+    // before touchdown, reserve the closing pair for the director's mark.
+    if(freeLanding&&!edge&&!step->wet){
+        if(u<.72f&&a->startle>.001f){
+            Vec drift=turn(a->escape,-step->angle),kick=turn(a->shock,-step->angle);
+            float side=k?1.f:-1.f;
+            Vec line=turn(sub(step->target,s->foot[!k]),-step->angle);
+            // More room to brake over the forefoot than over the heel.
+            Vec local={0};
+            float forward=clamp(.16f*drift.y+.035f*kick.y,0,.078f*b->stature);
+            local.y=clamp(.86f*drift.y+.12f*kick.y,-.22f*b->stature,forward);
+            float space=smooth((line.y-.25f)/.22f);
+            float inward=clamp(side*line.x-(.129f-.065f*space)*b->breadth,0,.12f);
+            local.x=side*clamp(side*(.75f*drift.x+.12f*kick.x),-inward,.22f*b->stature);
+            float blend=(1-smooth((u-.47f)/.25f))*dt/(.037f+dt);
+            a->placement=mixV(a->placement,turn(local,step->angle),blend);
+        }
+        target=add(target,a->placement);
+    }
     Vec acc=sub(mul(sub(target,foot),6/(runTime*runTime)),mul(v,4/runTime));
     float up=edge?.29f:.44f;
     float z=a->start.z+(step->apex-a->start.z)*smooth(u/up)
@@ -267,7 +331,7 @@ static void transfer(Walker *a,const Step *step,int t){
 // Acceleration is requested from the preview, then limited by actual
 // contact material. The corresponding pressure must fit inside each
 // planted shoe. Unachievable moments therefore rotate the body.
-static void drive(Walker *a,WalkFrame *frame,const Preview *q,const Step *steps,float prediction){
+static void drive(Walker *a,WalkFrame *frame,const Preview *q,const Step *steps,float prediction,Vec impact){
     Posture *s=&a->state;
     LinkSystem *b=&s->body;
     float w=b->breadth,h=b->stature,m=s->mass;
@@ -290,6 +354,9 @@ static void drive(Walker *a,WalkFrame *frame,const Preview *q,const Step *steps,
     Vec origin=mixV(s->foot[0],s->foot[1],q->right);
     float depth=s->position.z-origin.z;
     int cursor=b->cursor;
+    sense(a,frame);
+    frame->placement=a->placement;
+    Afferent *record=a->delay+cursor;
     Vec error=a->error[cursor],rate=a->rate[cursor];
     a->error[cursor]=flat(sub(q->reference,s->position));
     a->rate[cursor]=flat(sub(q->velocity,s->speed));
@@ -302,12 +369,13 @@ static void drive(Walker *a,WalkFrame *frame,const Preview *q,const Step *steps,
     Vec missed=add(error,mul(sub(rate,equivalent),horizon));
     float ratio=(REFLEX_TICKS*dt+.14f)/horizon;
     Vec projected=mul(missed,1+ratio*(1+.5f*ratio));
+    a->escape=mul(projected,-1);
     frame->captureError=length(projected);
     float risk=smooth(frame->captureError/.085f);
     frame->correction=cap(mul(projected,prediction*2.7f*risk),.36f*traction);
     Vec feedback=add(add(mul(error,19),mul(rate,6.8f)),frame->correction);
     Vec effort=add(a->error[cursor],mul(a->rate[cursor],.26f));
-    float response=clamp(3.4f*length(effort),0,1);
+    float response=clamp(3.4f*length(effort)+.48f*a->startle,0,1);
     s->activity+=(response-s->activity)*dt/(.048f+dt);
     b->prepare=.20f*drive.travel+.43f*s->activity;
     float drop=0,ext=0,ankle=0;
@@ -332,7 +400,8 @@ static void drive(Walker *a,WalkFrame *frame,const Preview *q,const Step *steps,
         drive.extend[k]=amplify*(1-a->fatigue[k]);drive.swing[k]=lift;
         drive.ankle[k]=load*clamp(turn(sub(q->pivot,origin),-yaw).y/.065f,-1,1);
         b->stride[k]=side*clamp((stride.y+.09f)*.86f,-.64f,.64f)*drive.travel;
-        b->guard[k]=.36f*s->activity;
+        float ipsilateral=clamp(side*turn(a->shock,-yaw).x*4,-1,1);
+        b->guard[k]=clamp(.36f*s->activity+a->startle*(.54f+.28f*ipsilateral),0,1);
         const float *moment=b->field.bank[k].moment;
         ext+=load*clamp(-moment[KNEE_FLEX]/(55*w*w),0,1);
         ankle-=load*moment[ANKLE_FLEX];
@@ -368,11 +437,26 @@ static void drive(Walker *a,WalkFrame *frame,const Preview *q,const Step *steps,
         weight[1]+=change;weight[0]-=change;
         offset=sub(offset,mul(line,change));
     }
-    Vec cop={0},sum={0},total={0};
+    Vec cop={0},sum={0},total={0},point[2],shoe[2];
     for(int k=0;k<2;k++){
         Vec local=turn(offset,-a->yaw[k]);
         local.x=clamp(local.x,-.041f*w,.041f*w);local.y=rocker(local.y,f->pitch[k],w);
-        Vec pad=add(s->foot[k],turn(local,a->yaw[k]));
+        shoe[k]=local;
+        point[k]=add(s->foot[k],turn(local,a->yaw[k]));
+        cop=add(cop,mul(point[k],weight[k]));
+    }
+    // At a pressure limit the requested braking force can topple the
+    // trunk. Trade some tracking acceleration for a feasible moment
+    // about the actual contact patch until the free leg takes weight.
+    float protect=smooth((length(flat(spin))/(m*h)+.62f*length(flat(b->angle[THORAX]))-.051f)/.118f);
+    if(protect>0){
+        Vec demand=add(mul(flat(sub(s->position,cop)),n),vec(-torque.y,torque.x,0));
+        Vec stable=mul(demand,1/clamp(s->position.z-cop.z,.55f,1.45f));
+        force=cap(mixV(force,stable,.75f*protect*clamp(4*a->startle,0,1)),n*traction);
+    }
+    for(int k=0;k<2;k++){
+        Vec pad=point[k];
+        Vec local=shoe[k];
         Vec reaction=mul(force,weight[k]*mu[k]/traction);
         reaction.z=n*weight[k];
         f->load[k]=reaction.z;
@@ -384,15 +468,20 @@ static void drive(Walker *a,WalkFrame *frame,const Preview *q,const Step *steps,
         zone[0]=reaction.z*heelShare;zone[3]=reaction.z*toeShare;
         float ball=reaction.z*(1-heelShare-toeShare);
         zone[1]=ball*(.5f+local.x/(.082f*w));zone[2]=ball-zone[1];
+        float scale=1/(m*9.81f);
+        float normal=zone[0]+zone[1]+zone[2]+zone[3];
+        float ratioUsed=length(flat(reaction))/clamp(mu[k]*normal,1,3000);
+        record->sole[k]=(SoleSense){normal*scale,ratioUsed,zone[0]*scale,zone[3]*scale};
         drive.moment[k]=cross(sub(pad,s->position),reaction);
         sum=add(sum,drive.moment[k]);
         total=add(total,reaction);
-        cop=add(cop,mul(pad,weight[k]));
     }
     float twist=clamp(torque.z-sum.z,-.045f*n*traction,.045f*n*traction);
     for(int k=0;k<2;k++)drive.moment[k].z+=weight[k]*twist;
     f->force=total;f->pressure=cop;
-    integratePosture(s,f,&drive,vec(0,0,0));
+    Vec before=s->speed;
+    integratePosture(s,f,&drive,impact);
+    record->unexpected=flat(sub(sub(s->speed,before),mul(total,dt/m)));
     frame->root=(Pose){vec(s->position.x,s->position.y,origin.z),walkAngle(yaw),0};
     frame->friction=traction;frame->travel=drive.travel;
 }
@@ -416,6 +505,21 @@ static void lookAhead(WalkFrame *frames,int count){
         f->lookTurn=turnLead*focus;f->watchGround=attention*focus;
     }
 }
+// Equal impulses in N s for all actors. Direction is relative to the
+// facing at contact, held fixed in world space for the whole pulse.
+static Vec disturbance(const WalkPlan *p,const WalkFrame *frames,int t){
+    static const Vec axes[]={{0,1,0},{0,-1,0},{-1,0,0},{1,0,0}};
+    static const float impulse[]={0,4,7,9};
+    for(int j=0;j<COUNT(p->pushes);j++){
+        WalkPush v=p->pushes[j];
+        int elapsed=t-v.tick;
+        if(!v.level||elapsed<=0)break;
+        if(elapsed>=PULSE_TICKS)continue;
+        Vec axis=turn(axes[v.direction],frames[v.tick].root.angle);
+        return mul(axis,impulse[v.level]*(1-cosine(2*PI*elapsed/PULSE_TICKS))/(PULSE_TICKS*dt));
+    }
+    return vec(0,0,0);
+}
 static void simulate(Playback *out,const WalkPlan *p,int count){
     Step steps[WALK_STEPS];
     schedule(p,steps);
@@ -431,13 +535,13 @@ static void simulate(Playback *out,const WalkPlan *p,int count){
     for(int t=0;t<=count;t++){
         if(swing<p->count&&t>=steps[swing].begin){
             const Step *step=steps+swing;
-            transfer(a,step,t);
+            transfer(a,step,t,swing+2<p->count);
             if(t==step->land){
                 a->wet[step->k]=(float)(p->goal[swing].surface&WET_SHOE);
                 swing++;
             }
         }
-        drive(a,out->frame+t,preview+t,steps,1);
+        drive(a,out->frame+t,preview+t,steps,1,disturbance(p,out->frame,t));
     }
     lookAhead(out->frame,count);
     release(preview);release(a);
@@ -473,7 +577,8 @@ BOOL settledWalk(const WalkPlan *p){
             f->com.z-f->pressure.z>.62f*walkHeight(p)))return FALSE;
         if(f->steps!=a[i-1].body.steps){
             int j=f->steps-1;
-            if(!(length(sub(f->foot[p->lead^(j&1)],landingPoint(p->goal[j])))<.012f))return FALSE;
+            Vec goalFoot=add(landingPoint(p->goal[j]),a[i].placement);
+            if(!(length(sub(f->foot[p->lead^(j&1)],goalFoot))<.012f))return FALSE;
         }
     }
     return TRUE;
@@ -545,6 +650,21 @@ static BOOL measure(const WalkPlan *p,int label){
 static BOOL controlTests(void){
     static Walker a;
     static WalkFrame f;
+    // Same commanded push-off. Only the measured traction reserve
+    // differs. Saturation must recruit stabilizers and ease propulsion.
+    Synergy readout[2];
+    for(int k=0;k<2;k++){
+        memset(&a,0,sizeof a);
+        standing(&a.state,1,1);
+        Preview test={.pitch={-.18f,0},.travel=1};
+        for(int tick=0;tick<40;tick++){
+            a.delay[0].sole[0]=(SoleSense){1,(float)k,0,.75f};
+            sense(&a,&f);
+            readout[k]=groups(&a,&test,0,1,0,.15f,1,0);
+        }
+    }
+    if(!(readout[1].propel<.65f*readout[0].propel&&readout[1].brake>readout[0].brake+.21f&&
+        readout[1].stabilize>readout[0].stabilize+.26f))return FALSE;
     float peak[2]={0},error[2]={0};
     Preview q={.right=.5f,.step=-1};
     for(int run=0;run<2;run++){
@@ -552,7 +672,7 @@ static BOOL controlTests(void){
         standing(&a.state,1,1);
         for(int t=0;t<480;t++){
             if(t==60)a.state.speed.x+=.27f;
-            drive(&a,&f,&q,NULL,(float)run);
+            drive(&a,&f,&q,NULL,(float)run,vec(0,0,0));
             float offset=absolute(f.body.com.x);
             if(offset>peak[run])peak[run]=offset;
             error[run]+=offset*dt;

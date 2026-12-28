@@ -215,6 +215,15 @@ static BOOL freeCorridor(const Project *p,const Beat *b,const WalkPlan *plan,con
     float w=walkWidth(plan);
     for(int t=0;t<=count;t++){
         const WalkFrame *f=a+t;
+        if(plan->pushes[0].level){
+            if(distance(f->body.foot[0],f->body.foot[1])<.108f*w)return FALSE;
+            if(t&&f->body.steps!=f[-1].body.steps){
+                int j=f->body.steps-1,k=plan->lead^(j&1),wet=0;
+                Vec actual=f->body.foot[k];
+                if(!plant(c,&actual,f->yaw[k],&wet)||absolute(actual.z-f->body.foot[k].z)>.001f||
+                    wet!=!!(plan->goal[j].surface&WET_SHOE))return FALSE;
+            }
+        }
         for(int k=0;k<2;k++){
             float pitch=f->body.pitch[k],h=walkHeight(plan);
             Vec foot=add(f->body.foot[k],rollOffset(pitch,f->yaw[k],w,h));
@@ -416,6 +425,28 @@ static BOOL install(Project *p,int n,const Beat *b,const WalkPlan *plan){
     BOOL ok=validProject(trial);
     if(ok)*p=*trial;
     release(trial);return ok;
+}
+BOOL disturbWalk(Project *p,int index,int frame,int direction,int level){
+    int j=p->drama.count-1;
+    if(j<0||(U32)index>=(U32)p->count||(U32)direction>3||level<1||level>3)return FALSE;
+    const Beat *b=p->drama.beats+j;
+    if(b->actor!=p->obj[index].id||b->action!=WALK_TO||frame<b->first||frame>=b->last||
+       !walkRecord(p,j,index))return FALSE;
+    WalkPlan plan=p->routes[j].walk;
+    int tick=((frame-b->first)*BALANCE_HZ+p->fps/2)/p->fps;
+    int n=0;
+    while(n<COUNT(plan.pushes)&&plan.pushes[n].level)n++;
+    if(n==COUNT(plan.pushes))return FALSE;
+    int at=n;
+    while(at>0&&plan.pushes[at-1].tick>tick){
+        plan.pushes[at]=plan.pushes[at-1];at--;
+    }
+    plan.pushes[at]=(WalkPush){(unsigned short)tick,(U8)direction,(U8)level};
+    if(!walkTicks(&plan))return FALSE;
+    U32 bytes=(tick+1)*sizeof(WalkFrame);
+    U32 previous=digest(walkSamples(&p->routes[j].walk),bytes);
+    if(digest(walkSamples(&plan),bytes)!=previous)return FALSE;
+    return install(p,j,b,&plan);
 }
 // The editor sends a floor point. A model sends a visible target, with a
 // stopping distance for its silhouette. Neither supplies stride or timing.
