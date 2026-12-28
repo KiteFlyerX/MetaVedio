@@ -86,8 +86,10 @@ if ($Walk) {
     $columns = 'frame,com_x_mm,com_y_mm,com_z_mm,speed_mm_s,left_x_mm,left_y_mm,left_z_mm,right_x_mm,right_y_mm,right_z_mm,left_N,right_N,friction_milli,footfalls,left_quad_N,right_quad_N,pressure_x_mm,pressure_y_mm,left_deg,right_deg'
     $frameCount = $lines.Count-1
     $crossing = $lines[0] -ceq ($columns + ',extra_x_mm,extra_y_mm,free_x_mm,free_y_mm,phase,left_heel_N,left_inner_N,left_outer_N,left_toe_N,right_heel_N,right_inner_N,right_outer_N,right_toe_N,trunk_hip_mrad,blade_delta_mm,left_pitch_mrad,right_pitch_mrad')
-    if ($frameCount -lt 2 -or $frameCount -gt 385 -or (!$crossing -and $lines[0] -cne $columns)) { throw 'Invalid walk readings' }
-    $limits = @(384,6500,6500,2000,3000,6500,6500,1000,6500,6500,1000,4000,4000,1000,14,20000,20000,6500,6500,360,360)
+    $continuous = $lines[0] -ceq ($columns + ',left_support,left_propel,left_clear,left_brake,left_stabilize,right_support,right_propel,right_clear,right_brake,right_stabilize,left_loss,right_loss,capture_error_mm,correction_mm_s2,trunk_hip_mrad,blade_delta_mm,locomotion,stop_speed_mm_s')
+    if ($frameCount -lt 2 -or $frameCount -gt 1153 -or (!$continuous -and !$crossing -and $lines[0] -cne $columns)) { throw 'Invalid walk readings' }
+    $limits = @(1152,17000,17000,2000,3000,17000,17000,1000,17000,17000,1000,4000,4000,1000,48,20000,20000,17000,17000,360,360)
+    if ($continuous) { $limits += @(1000,1000,1000,1000,1000,1000,1000,1000,1000,1000,380,380,3000,300,4000,1000,1000,3000) }
     if ($crossing) { $limits += @(6500,6500,6500,6500,2,4000,4000,4000,4000,4000,4000,4000,4000,4000,1000,1000,1000) }
     $phase = 0
     $step = 0
@@ -96,7 +98,8 @@ if ($Walk) {
         if ($row.Count -ne $limits.Count -or $row[0] -cne [string]$i) { throw "Invalid walk frame $i" }
         for ($j=0; $j -lt $limits.Count; $j++) {
             if ($row[$j] -cnotmatch '^(0|-?[1-9][0-9]{0,4})$' -or
-                (($j -in 3,4,11,12,13,14,15,16 -or ($j -ge 25 -and $j -le 33)) -and [int]$row[$j] -lt 0) -or
+                (($j -in 3,4,11,12,13,14,15,16 -or ($crossing -and $j -ge 25 -and $j -le 33) -or
+                    ($continuous -and $j -ge 21 -and $j -notin 35,36)) -and [int]$row[$j] -lt 0) -or
                 [Math]::Abs([int]$row[$j]) -gt $limits[$j]) { throw "Invalid field $j at frame $i" }
         }
         if ([int]$row[14] -lt $step -or [int]$row[14] -gt $step+1 -or
