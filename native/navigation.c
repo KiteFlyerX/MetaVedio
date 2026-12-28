@@ -38,6 +38,13 @@ static void district(Search *map,Vec point,float radius,float clearance){
     Vec center=add(map->quay.position,turn(v,map->quay.angle));
     obstacle(map,center,map->quay.angle,radius*scale.x,radius*scale.y,clearance);
 }
+static void harbour(Search *map,const Object *street,Pose pose,int seat,float width){
+    map->street=street;map->quay=pose;
+    for(int j=0;j<CAFE_TABLES;j++)district(map,vec(-2.68f,cafeY(j),0),.435f,width);
+    for(int j=0;j<CAFE_TABLES*2;j++)if(SEAT_BASE-j!=seat)district(map,cafeChair(j),.22f,width);
+    for(int j=0;j<4;j++)district(map,vec(-2.19f,1.32f+8.8f*j,0),.185f,width);
+    for(int j=0;j<6;j++)district(map,vec(2.8f,-2.26f+8.05f*j,0),.185f,width);
+}
 static void prepare(Search *map,const Project *p,const Observation *s,int seat,int terrain){
     map->origin=s->self.position;
     float width=clamp(.29f*p->obj[s->index].size.x,.18f,2);
@@ -48,11 +55,7 @@ static void prepare(Search *map,const Project *p,const Observation *s,int seat,i
         Pose a=stagePose(p,o,s->frame,NULL);
         Vec v=o->size;
         if(o->type==STREET){
-            map->street=o;map->quay=a;
-            for(int j=0;j<CAFE_TABLES;j++)district(map,vec(-2.68f,cafeY(j),0),.435f,width);
-            for(int j=0;j<CAFE_TABLES*2;j++)if(SEAT_BASE-j!=seat)district(map,cafeChair(j),.22f,width);
-            for(int j=0;j<4;j++)district(map,vec(-2.19f,1.32f+8.8f*j,0),.185f,width);
-            for(int j=0;j<6;j++)district(map,vec(2.8f,-2.26f+8.05f*j,0),.185f,width);
+            harbour(map,o,a,seat,width);
         }else if(o->type!=GROUND&&o->id!=seat){
             float z=a.position.z-map->origin.z;
             if(terrain==1&&o->type==BOX&&!o->count&&!o->walk&&v.z<=.17f&&z+v.z<=.51f)continue;
@@ -295,6 +298,24 @@ Pose routeSample(const Beat *b,const Route *r,float walk,float time,Object *body
         }
     }
     return a;
+}
+// Recheck the simulated path against the same embedded furniture used
+// during pathfinding, including after a street is moved in the editor.
+BOOL walkHarbour(const Object *street,const Beat *b,const WalkPlan *plan){
+    Search *map=allocate(sizeof *map);
+    map->origin=b->from.position;
+    harbour(map,street,atFrame(street,b->first),0,.32f*walkWidth(plan)+.025f);
+    Vec prev=map->origin;
+    const WalkFrame *sample=walkSamples(plan);
+    int count=walkTicks(plan);
+    BOOL ok=TRUE;
+    for(int t=0;t<=count;t++){
+        Vec v=add(map->origin,turn(sample[t].root.position,b->from.angle));
+        if(!clear(map,prev,v)){ok=FALSE;break;}
+        prev=v;
+    }
+    release(map);
+    return ok;
 }
 // The actor can use a low surface if a whole shoe fits. If the step
 // planner finds no safe landing, try the same search with a detour.

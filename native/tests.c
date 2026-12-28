@@ -507,6 +507,14 @@ static int checkIntent(int which){
     }
     CHECK(planted>b->last/2);
     if(which==0){
+        copy=p;
+        int crossing=insertObject(&copy,BOX,vec(2,1.7f,0));
+        Object *prop=copy.obj+crossing;
+        CHECK(setKey(prop->keys,&prop->count,0,prop->base,0)>=0);
+        CHECK(setKey(prop->keys,&prop->count,b->last,(Pose){vec(-2,1.7f,0)},0)>=0);
+        CHECK(!validProject(&copy));
+        prop->keys[1].pose.position.x=3;
+        CHECK(validProject(&copy));
         CHECK(planBalance(&p,actor,b->last+1,DROP_FRONT,2));
         CHECK(nearPoint(p.drama.beats[1].from.position,end,.001f));
     }
@@ -533,6 +541,18 @@ static int intentTests(void){
     U32 stamp=digest(&p,sizeof p);
     CHECK(!planWalk(&p,0,0,vec(0,3,0),0)&&!planWalk(&p,0,60*p.fps-3,vec(1,0,0),0));
     CHECK(digest(&p,sizeof p)==stamp);
+    setup(&p,0);
+    CHECK(insertObject(&p,STREET,vec(0,0,0))==0);
+    CHECK(insertObject(&p,ACTOR,vec(-.45f,0,0))==1);
+    p.obj[1].base.angle=90;
+    CHECK(planWalk(&p,1,0,vec(-2.85f,0,0),0));
+    CHECK(nearPoint(p.drama.beats[0].to.position,vec(-2.85f,0,.093f),.001f));
+    CHECK(planWalk(&p,1,p.drama.beats[0].last+1,vec(-.45f,0,0),0));
+    CHECK(nearPoint(p.drama.beats[1].to.position,p.obj[1].base.position,.001f));
+    CHECK(validProject(&p));
+    p.obj[0].base.position.y=1.8f;
+    CHECK(!validProject(&p));
+    logLine(L"Walking up the harbour kerb, turning and descending PASS\r\n");
     logLine(L"Intent observation, privacy, obstruction, re-seek, planted soles and next mark PASS\r\n");
     return 0;
 }
@@ -2059,6 +2079,106 @@ static BOOL strideReadings(int index){
     CloseHandle(h);
     return FALSE;
 }
+static int milli(float value){return (int)(1000*value+(value<0?-.5f:.5f));}
+static BOOL walkReadings(const WalkPlan *route){
+    static const char columns[]="frame,com_x_mm,com_y_mm,com_z_mm,speed_mm_s,left_x_mm,left_y_mm,left_z_mm,"
+        "right_x_mm,right_y_mm,right_z_mm,left_N,right_N,friction_milli,footfalls,left_quad_N,right_quad_N,"
+        "pressure_x_mm,pressure_y_mm,left_deg,right_deg\r\n";
+    HANDLE file=CreateFileW(L"Walk.csv.part",GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
+    if(file==INVALID_HANDLE_VALUE)return FALSE;
+    BOOL ok=writeAll(file,columns,sizeof columns-1);
+    for(int j=0;j<p.frames&&ok;j++){
+        const WalkFrame *f=walkAt(route,j);
+        const BalanceFrame *a=&f->body;
+        Vec v=a->velocity;
+        WCHAR line[224];char row[224];
+        int n=wsprintfW(line,L"%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\r\n",
+            j,milli(a->com.x),milli(a->com.y),milli(a->com.z),milli(root(v.x*v.x+v.y*v.y)),
+            milli(a->foot[0].x),milli(a->foot[0].y),milli(a->foot[0].z),
+            milli(a->foot[1].x),milli(a->foot[1].y),milli(a->foot[1].z),
+            (int)(a->load[0]+.5f),(int)(a->load[1]+.5f),milli(f->friction),a->steps,
+            (int)a->field.bank[0].path[VASTI].force,(int)a->field.bank[1].path[VASTI].force,
+            milli(a->pressure.x),milli(a->pressure.y),(int)f->yaw[0],(int)f->yaw[1]);
+        for(int k=0;k<n;k++)row[k]=(char)line[k];
+        ok=writeAll(file,row,(U32)n);
+    }
+    if(ok)return finishFile(file,L"Walk.csv.part",L"Walk.csv",FALSE);
+    CloseHandle(file);return FALSE;
+}
+static int walkTake(void){
+    enum { W=960,H=540 };
+    setup(&p,0);
+    p.frames=p.cut=p.night=p.fog=1;p.lightAngle=16;
+    Vec start=vec(-.90f,2.50f,0);
+    CHECK(insertObject(&p,STREET,vec(0,0,0))==0);
+    int index=insertObject(&p,ACTOR,start);
+    CHECK(index==1);
+    if(GetFileAttributesW(L"..\\Zhou-acting.ehp")!=INVALID_FILE_ATTRIBUTES){
+        CHECK(loadProject(L"..\\Zhou-acting.ehp",&copy));
+        CHECK(copy.count==1&&copy.obj[0].type==ACTOR&&copy.profiles[0].photo);
+        copyLook(&p,index,&copy,0);p.drama.roles[index]=copy.drama.roles[0];
+    }else logLine(L"Walking with the built-in actor without photo\r\n");
+    lstrcpyW(p.drama.direction,L"走到三米四外的路面，经过矮台、椅子和积水，在目标处停稳。");
+    int curb=insertObject(&p,BOX,add(start,vec(0,.77f,0)));
+    p.obj[curb].size=vec(2.4f,.91f,.12f);p.obj[curb].color=0xb4a690;
+    int chair=insertObject(&p,CHAIR,add(start,vec(0,1.65f,0)));
+    p.obj[chair].base.angle=25;
+    int tile=insertObject(&p,GROUND,add(start,vec(0,3.f,0)));
+    p.obj[tile].size=vec(2.6f,.82f,1);p.obj[tile].appearance=1;p.obj[tile].color=0x7f878a;
+    CHECK(planWalk(&p,index,0,add(start,vec(0,3.4f,0)),0));
+    const WalkPlan *route=&p.routes->walk;
+    int wet=0,raised=0,lateral=0;
+    for(int j=0;j<route->count;j++){
+        Landing a=route->goal[j];
+        wet+=!!(a.surface&WET_SHOE);raised+=a.z==120;
+        lateral=maxI(lateral,maxI(a.x,-a.x));
+    }
+    WCHAR note[140];
+    wsprintfW(note,L"Walking %d frames, %d landings, %d raised, %d wet, lateral extent %d mm\r\n",
+        p.frames,route->count,raised,wet,lateral);logLine(note);
+    CHECK(raised&&wet&&lateral>600);
+    Camera *c=p.cam;
+    c->fov=48;c->yaw=108;c->pitch=-11;
+    for(int j=0;j<p.frames;j+=20){
+        Vec aim=walkAt(route,j)->root.position;
+        c->eye=add(start,vec(2.55f+.90f*aim.x,.84f+aim.y,1.50f));
+        CHECK(setKey(c->keys,&c->count,j,(Pose){c->eye,c->yaw,c->pitch},0)>=0);
+    }
+    c->eye=c->keys[0].pose.position;
+    p.cam[1].eye=add(start,vec(1.52f,1.7f,5.3f));
+    p.cam[1].pitch=-78;p.cam[1].yaw=90;p.cam[1].fov=42;
+    CHECK(validProject(&p)&&saveProject(L"Walk.ehp",&p));
+    CHECK(walkReadings(route));
+    CHECK(openMovie(&movie,L"Walk.avi",&p,W,H));
+    static U32 hash[MAX_FRAMES];
+    for(int j=0;j<p.frames;j++){
+        render(&s,&p,j,0,W,H);
+        int top=H,bottom=-1,left=W,right=-1;
+        for(int y=0;y<H;y++)for(int x=0;x<W;x++)if(s.ids[y*W+x]==p.obj[index].id){
+            top=minI(top,y);bottom=maxI(bottom,y);left=minI(left,x);right=maxI(right,x);
+        }
+        if(top<6||bottom>=H-6||bottom-top<H/2||left<6||right>=W-6||!checkDenseSurface(!j)){
+            wsprintfW(note,L"Walking framing or surface error at %d: bounds %d %d %d %d\r\n",
+                j,left,top,right,bottom);logLine(note);pauseMovie(&movie);return 1;
+        }
+        hash[j]=digest(s.pixels,W*H*4);
+        if(!appendMovie(&movie,s.pixels)){pauseMovie(&movie);return 1;}
+    }
+    CHECK(finishMovie(&movie)&&checkMovie(L"Walk.avi",W,H,p.fps,p.frames));
+    clearTextureCache();
+    CHECK(loadProject(L"Walk.ehp",&copy));
+    render(&s,&copy,p.frames/3,1,W,H);
+    int visible=0;
+    for(int j=0;j<W*H;j++)visible+=s.ids[j]==p.obj[index].id;
+    CHECK(visible>1000);
+    for(int i=12;i>=0;i--){
+        int j=i*(p.frames-1)/12;
+        render(&s,&copy,j,0,W,H);
+        CHECK(hash[j]==digest(s.pixels,W*H*4));
+    }
+    logLine(L"Walking framing, surface and 13 reverse seeks after reload PASS\r\n");
+    return 0;
+}
 static BOOL balanceReadings(int index){
     static const char columns[]="frame,level,tick,push_N,advance_mm,height_mm,velocity_mm_s,lean_mrad,pressure_mm,"
         "left_N,right_N,left_lift_mm,right_lift_mm,steps,activation_permille,left_quad_N,right_quad_N,left_ankle_Nm,right_ankle_Nm\r\n";
@@ -2354,6 +2474,10 @@ int tests(void){
     CHECK(GlobalMemoryStatusEx(&memory));
     wsprintfW(msg,L"Host physical %u MiB, available %u MiB\r\n",
         (U32)(memory.ullTotalPhys>>20),(U32)(memory.ullAvailPhys>>20));logLine(msg);
+    if(argument(L"--walk")){
+        initSurface(&s);
+        return walkTake();
+    }
     if(argument(L"--forward")){
         initSurface(&s);
         return balanceTake();

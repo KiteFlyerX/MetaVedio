@@ -9,7 +9,7 @@ typedef struct {
     int wet;
 } Patch;
 typedef struct {
-    Patch floor[OBJECTS];
+    Patch floor[OBJECTS+1]; // The single harbour has both a terrace and a kerb.
     int count;
     float base,width;
     Vec node[VIA_POINTS+2];
@@ -35,12 +35,19 @@ static void survey(Course *c,const Project *p,const Beat *b,float w){
     for(int j=0;j<p->count;j++){
         const Object *o=p->obj+j;
         Vec pos=local(b,o->base.position);
+        float angle=o->base.angle-b->from.angle,a=angle*DEG;
         if(o->type==STREET){
             c->base=pos.z;
+            // Match the paved terrace and raised kerb in harbor.c. Ignore
+            // the joints between stones, which are narrower than a sole.
+            Vec v=o->size;
+            Vec pavement=add(pos,turn(vec(-3.07f*v.x,13*v.y,0),angle));
+            Vec kerb=add(pos,turn(vec(-1.98f*v.x,14.6f*v.y,0),angle));
+            c->floor[c->count++]=(Patch){pavement,v.x,32*v.y,cosine(a),sine(a),pos.z+.093f*v.z,0};
+            c->floor[c->count++]=(Patch){kerb,.09f*v.x,31.2f*v.y,cosine(a),sine(a),pos.z+.1125f*v.z,0};
             continue;
         }
         if(!riser(o)&&(o->type!=GROUND||o->count))continue;
-        float a=(o->base.angle-b->from.angle)*DEG;
         Patch tile={pos,o->size.x*.5f,o->size.y*.5f,cosine(a),sine(a),
             pos.z+(o->type==BOX?o->size.z:0),o->type==GROUND&&o->appearance};
         if(inside(&tile,vec(0,0,0),0)&&absolute(tile.top)<.002f&&pos.z<c->base)c->base=pos.z;
@@ -180,7 +187,7 @@ static BOOL freeCorridor(const Project *p,const Beat *b,const WalkPlan *plan,con
     int count=walkTicks(plan);
     const WalkFrame *a=walkSamples(plan);
     float w=walkWidth(plan);
-    for(int t=0;t<=count;t+=4){
+    for(int t=0;t<=count;t++){
         const WalkFrame *f=a+t;
         for(int k=0;k<2;k++){
             Vec foot=f->body.foot[k];
@@ -194,17 +201,36 @@ static BOOL freeCorridor(const Project *p,const Beat *b,const WalkPlan *plan,con
     }
     for(int i=0;i<p->count;i++){
         const Object *o=p->obj+i;
-        if(o->id==b->actor||o->type==STREET||o->type==GROUND||riser(o))continue;
+        if(o->id==b->actor||riser(o))continue;
+        if(o->type==STREET||o->type==GROUND){
+            if(o->count)return FALSE; // no moving support surfaces
+            if(o->type==STREET&&!walkHarbour(o,b,plan))return FALSE;
+            continue;
+        }
         float radius=o->type==ACTOR?.34f:o->type==CHAIR?.22f:.5f;
         Pose obstacle=stagePose(p,o,b->first,NULL);
-        for(int t=0;t<=count;t+=4){
-            if(o->count)obstacle=atFrame(o,b->first+t*p->fps/BALANCE_HZ);
+        for(int t=0;t<=count;t++){
+            if(o->count&&o->type!=ACTOR)obstacle=atFrame(o,b->first+t*p->fps/BALANCE_HZ);
             Vec pos=local(b,obstacle.position);
             Vec center=a[t].root.position;
-            if(pos.z>center.z+1.85f*walkHeight(plan)||pos.z+o->size.z<center.z+.01f)continue;
+            float top=pos.z+o->size.z*(o->type==ACTOR?1.8f:1);
+            if(pos.z>center.z+1.85f*walkHeight(plan)||top<center.z-.18f)continue;
             Vec d=turn(sub(center,pos),b->from.angle-obstacle.angle);
             float clearance=.32f*w+.025f;
-            if(absolute(d.x)<o->size.x*radius+clearance&&absolute(d.y)<o->size.y*radius+clearance)return FALSE;
+            float x=o->size.x*radius,y=o->size.y*radius;
+            if(top>center.z+.01f&&absolute(d.x)<x+clearance&&absolute(d.y)<y+clearance)return FALSE;
+            if(absolute(d.x)>x+1.45f||absolute(d.y)>y+1.45f)continue;
+            // A swinging shoe can go farther sideways than the torso,
+            // particularly on turns. Test both toe and heel independently.
+            for(int k=0;k<2;k++){
+                Vec foot=a[t].body.foot[k];
+                if(foot.z+.13f<pos.z||foot.z>top)continue;
+                for(int j=0;j<3;j++){
+                    Vec v=add(foot,turn(vec(0,(-.02f+j*.09f)*w,0),a[t].yaw[k]));
+                    Vec q=turn(sub(v,pos),b->from.angle-obstacle.angle);
+                    if(absolute(q.x)<x+.066f*w&&absolute(q.y)<y+.066f*w)return FALSE;
+                }
+            }
         }
     }
     return TRUE;
