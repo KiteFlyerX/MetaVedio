@@ -498,14 +498,20 @@ static int checkIntent(int which){
             LegPose leg=study.motion.leg[k];
             Vec actual=add(rootPose.position,turn(leg.sole,rootPose.angle));
             Vec expected=add(start,turn(sample->body.foot[k],b->from.angle));
-            CHECK(nearPoint(actual,expected,.00008f));
+            // Recover the support mark from the visible moving shoe.
+            float yaw=rootPose.angle+leg.yaw;
+            float edge=leg.pitch>0?-.069f:.201f;
+            Vec contact=add(actual,turn(vec(0,edge*study.width*cosine(leg.pitch),
+                edge*study.width*study.height*sine(leg.pitch)),yaw));
+            Vec mark=sub(contact,turn(vec(0,edge*study.width,0),yaw));
+            CHECK(nearPoint(mark,expected,.00008f));
             if(fixed[k]&&leg.reaction>0){
-                CHECK(nearPoint(prev[k],actual,.00008f));planted++;
+                CHECK(nearPoint(prev[k],mark,.00008f));planted++;
             }
             Vec hip=sub(leg.hip,leg.knee),ankle=sub(leg.ankle,leg.knee);
             hip.z/=study.height;ankle.z/=study.height;
             CHECK(nearPoint(vec(root(dot(hip,hip)),root(dot(ankle,ankle)),0),vec(.455f,.455f,0),.0003f));
-            prev[k]=actual;fixed[k]=leg.reaction>0;
+            prev[k]=mark;fixed[k]=leg.reaction>0;
         }
     }
     CHECK(planted>b->last/2);

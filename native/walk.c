@@ -15,12 +15,12 @@ static Vec cap(Vec a,float max){
 static float smooth(float t){t=clamp(t,0,1);return t*t*(3-2*t);}
 typedef struct {
     Vec target;
-    float angle,apex;
+    float angle,apex,push,strike;
     int k,begin,lift,land,wet;
 } Step;
 typedef struct {
     Vec pivot,reference,velocity;
-    float right,phase,travel;
+    float right,phase,travel,pitch[2];
     int step;
 } Preview;
 typedef struct {
@@ -48,7 +48,12 @@ static int schedule(const WalkPlan *p,Step *steps){
         if(steps){
             float high=a.z>foot[k].z?a.z:foot[k].z;
             float apex=high+.002f*(goal.surface&127)+h*(slick?.044f:.064f);
-            steps[i]=(Step){a,2.f*goal.heading,apex,k,tick,tick+shift,tick+shift+flight,slick};
+            float angle=2.f*goal.heading;
+            float forward=turn(sub(a,foot[k]),-angle).y;
+            float reach=smooth(forward/(.66f*h))*(slick?.48f:1);
+            float push=-.243f*reach*(i?1:.52f);
+            float strike=.142f*reach*(rise>.04f?.56f:1);
+            steps[i]=(Step){a,angle,apex,push,strike,k,tick,tick+shift,tick+shift+flight,slick};
         }
         foot[k]=a;
         tick+=shift+flight;
@@ -63,6 +68,11 @@ int walkTicks(const WalkPlan *p){
     return ticks<=WALK_LIMIT?ticks:0;
 }
 
+static float rocker(float y,float pitch,float width){
+    float heel=smooth(pitch/.095f),toe=smooth(-pitch/.168f);
+    float flatY=clamp(y/width,-.061f,.155f);
+    return width*(flatY*(1-heel-toe)-.064f*heel+.194f*toe);
+}
 // Preview the centre of pressure under alternate, fixed support shoes.
 // Filtering backwards predicts the divergent component of mass motion.
 // The forward pass supplies a bounded tracking reference, never a pose.
@@ -80,10 +90,15 @@ static void anticipate(const WalkPlan *p,Step *steps,Preview *ref,int count){
         }
         float right=.5f,u=0,roll=0;
         q->step=-1;
+        if(j){
+            const Step *land=steps+j-1;
+            q->pitch[land->k]=land->strike*(1-smooth((t-land->land)/(land->wet?44.f:28.f)));
+        }
         if(t>=PREPARE&&j<p->count){
             Step *s=steps+j;
             u=clamp((float)(t-s->lift)/(s->land-s->lift),0,1);
             float shift=smooth((float)(t-s->begin)/(s->lift-s->begin));
+            q->pitch[s->k]=s->push*shift*(1-smooth(u/.43f))+s->strike*smooth((u-.58f)/.42f);
             float old=j?(float)s->k:.5f;
             right=old+((float)!s->k-old)*shift;
             q->step=j;
@@ -93,7 +108,10 @@ static void anticipate(const WalkPlan *p,Step *steps,Preview *ref,int count){
         }
         q->right=right;q->phase=u;
         float medial=q->step>=0&&steps[j].wet?(.5f-right)*w*.047f:0;
-        q->pivot=add(mixV(foot[0],foot[1],right),turn(vec(medial,roll,0),yaw[right>.5f]));
+        Vec pad[2];
+        for(int k=0;k<2;k++)
+            pad[k]=add(foot[k],turn(vec(medial,rocker(roll,q->pitch[k],w),0),yaw[k]));
+        q->pivot=mixV(pad[0],pad[1],right);
         q->travel=smooth((t-24.f)/122)*smooth((count-t-124.f)/118);
     }
     float omega=root(9.81f/(.97f*h));
@@ -218,17 +236,14 @@ static void drive(Walker *a,WalkFrame *frame,const Preview *q,const Step *steps)
         ankle-=load*moment[ANKLE_FLEX];
         f->lift[k]=lift;
         frame->yaw[k]=a->yaw[k];
-        float pitch=lift*clamp(-.128f*s->swingVelocity.z+.002f*moment[ANKLE_FLEX],-.19f,.21f);
-        if(lift){
-            float ground=q->phase<.5f?a->start.z:steps[q->step].target.z;
-            float clearance=clamp(s->foot[k].z-ground,0,.20f)/w;
-            pitch=clamp(pitch,-clearance/.201f,clearance/.069f);
-        }
+        float pitch=q->pitch[k]+lift*clamp(-.037f*s->swingVelocity.z+.0007f*moment[ANKLE_FLEX],-.065f,.065f);
         f->pitch[k]=pitch;
         // Estimate the flexion measured along the loaded leg. The two
         // equal links close on the ankle, so knee bend changes both hip
         // and ankle excursion. The next motor tick reads these tensions.
-        Vec line=turn(sub(reach,vec(0,0,.092f*h)),-yaw);
+        Vec ankleOffset=add(rollOffset(pitch,a->yaw[k],w,h),
+            turn(vec(0,-.092f*sine(pitch),.092f*h*cosine(pitch)),a->yaw[k]));
+        Vec line=turn(sub(reach,ankleOffset),-yaw);
         line.z/=h;
         float half=2*root(clamp((.91f-length(line))/1.82f,0,.33f));
         float fore=clamp(-line.y/clamp(length(line),.32f,1),-.85f,.85f);
@@ -256,11 +271,19 @@ static void drive(Walker *a,WalkFrame *frame,const Preview *q,const Step *steps)
     Vec cop={0},sum={0},total={0};
     for(int k=0;k<2;k++){
         Vec local=turn(offset,-a->yaw[k]);
-        local.x=clamp(local.x,-.046f*w,.046f*w);local.y=clamp(local.y,-.063f*w,.162f*w);
+        local.x=clamp(local.x,-.041f*w,.041f*w);local.y=rocker(local.y,f->pitch[k],w);
         Vec pad=add(s->foot[k],turn(local,a->yaw[k]));
         Vec reaction=mul(force,weight[k]*mu[k]/traction);
         reaction.z=n*weight[k];
         f->load[k]=reaction.z;
+        // Barycentric load sharing along the foot preserves total normal
+        // force and the sagittal centre of pressure used by the solver.
+        float *zone=frame->pad[k];
+        float heelShare=clamp((.104f-local.y/w)/.168f,0,1);
+        float toeShare=clamp((local.y/w-.104f)/.090f,0,1);
+        zone[0]=reaction.z*heelShare;zone[3]=reaction.z*toeShare;
+        float ball=reaction.z*(1-heelShare-toeShare);
+        zone[1]=ball*(.5f+local.x/(.082f*w));zone[2]=ball-zone[1];
         drive.moment[k]=cross(sub(pad,s->position),reaction);
         sum=add(sum,drive.moment[k]);
         total=add(total,reaction);
@@ -371,6 +394,7 @@ static BOOL measure(const WalkPlan *p,int label){
     const BalanceFrame *last=&a[n].body;
     Vec goal=mixV(landingPoint(p->goal[p->count-2]),landingPoint(p->goal[p->count-1]),.5f);
     float peak=0,rot=0,offset=0,twist=0,glide=0,bend=0;
+    int heel=0,forefoot=0,toe=0;
     for(int i=1;i<=n;i++){
         const BalanceFrame *f=&a[i].body,*prev=&a[i-1].body;
         float v=length(f->velocity),r=length(f->trunk);
@@ -386,6 +410,12 @@ static BOOL measure(const WalkPlan *p,int label){
             absolute(f->load[0]+f->load[1]-f->force.z)<.001f))return FALSE;
         for(int k=0;k<2;k++){
             if(f->load[k]<0||(f->lift[k]>0&&f->load[k]>0))return FALSE;
+            const float *pad=a[i].pad[k];
+            float total=pad[0]+pad[1]+pad[2]+pad[3];
+            if(absolute(total-f->load[k])>.001f||absolute(f->pitch[k]-prev->pitch[k])>.035f)return FALSE;
+            if(f->pitch[k]>.03f&&pad[0]>15)heel++;
+            if(pad[1]+pad[2]>100)forefoot++;
+            if(f->pitch[k]<-.06f&&pad[3]>15)toe++;
             if(f->load[k]&&prev->load[k]&&length(sub(f->foot[k],prev->foot[k]))>.00001f)return FALSE;
         }
         if(f->steps!=prev->steps){
@@ -397,6 +427,8 @@ static BOOL measure(const WalkPlan *p,int label){
     float error=length(flat(sub(goal,last->com))),speed=length(last->velocity);
     if(!label){
         WCHAR note[128];
+        wsprintfW(note,L"Roll loaded samples heel %d ball %d toe %d\r\n",heel,forefoot,toe);logLine(note);
+        if(!heel||!forefoot||!toe)return FALSE;
         wsprintfW(note,L"Spine mean relative turn %d mrad, lumbar residual %d urad, blade difference %d um\r\n",
             (int)(1000*twist/n),(int)(1000000*bend/n),(int)(1000000*glide/n));logLine(note);
         if(!(twist>.012f*n&&glide>.002f*n&&bend>.0001f*n))return FALSE;

@@ -160,9 +160,7 @@ static Plant footprint(const Path *path,int index,float k,float width){
 // plane. The ankle is a point on this rotating shoe, not its rotation axis.
 static void rollFoot(LegPose *leg,float width){
     float a=leg->pitch,cs=cosine(a),sn=sine(a);
-    float edge=(a>0?-.069f:.201f)*width;
-    Vec heel=vec(0,edge*(1-cs),-edge*sn);
-    leg->sole=add(leg->sole,turn(heel,leg->yaw));
+    leg->sole=add(leg->sole,rollOffset(a,leg->yaw,width,1));
     float height=.092f-.7f*leg->cushion[0]-.15f*(leg->cushion[1]+leg->cushion[2]);
     leg->ankle=add(leg->sole,turn(vec(0,-height*sn,height*cs),leg->yaw));
 }
@@ -401,16 +399,20 @@ static void reactivePose(BodyMotion *m,const BalanceFrame *a,float width,float h
         leg->sole=turn(sub(a->foot[k],mark),yaw);leg->sole.z/=height;
         if(walk)leg->yaw=walkAngle(walk->yaw[k]+yaw);
         leg->flight=a->lift[k];leg->reaction=a->load[k]/(9.81f*a->mass);
-        // rollFoot expects a point on the ground. The simulation already
-        // supplies the centre of the tilted sole in the air.
         leg->pitch=a->pitch[k];
-        float edge=(leg->pitch>0?-.069f:.201f)*width;
-        leg->sole=sub(leg->sole,turn(vec(0,edge*(1-cosine(leg->pitch)),-edge*sine(leg->pitch)),leg->yaw));
-        float fore=clamp(((m->pressure.y-leg->sole.y)/width+.06f)/.219f,0,1);
-        float pad=.0042f*leg->reaction;
-        leg->stancePhase=fore;
-        leg->cushion[0]=pad*(1-fore);
-        leg->cushion[1]=leg->cushion[2]=pad*fore*.5f;
+        if(walk){
+            const float *pad=walk->pad[k];
+            for(int j=0;j<4;j++)leg->cushion[j]=.0042f*pad[j]/(9.81f*a->mass);
+            leg->stancePhase=(pad[3]+.65f*(pad[1]+pad[2]))/clamp(a->load[k],1,10000);
+        }else{
+            // The balance recovery integrator already moves the sole centre.
+            leg->sole=sub(leg->sole,rollOffset(leg->pitch,leg->yaw,width,1));
+            float fore=clamp(((m->pressure.y-leg->sole.y)/width+.06f)/.219f,0,1);
+            float pad=.0042f*leg->reaction;
+            leg->stancePhase=fore;
+            leg->cushion[0]=pad*(1-fore);
+            leg->cushion[1]=leg->cushion[2]=pad*fore*.5f;
+        }
         const TensilePath *p=a->field.bank[k].path;
         MusclePair *tone=m->limb[k];
         tone[SOFT_UPPER]=(MusclePair){p[LONG_BICEPS].belly,p[LONG_TRICEPS].belly};

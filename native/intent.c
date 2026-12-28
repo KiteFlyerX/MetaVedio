@@ -190,11 +190,12 @@ static BOOL freeCorridor(const Project *p,const Beat *b,const WalkPlan *plan,con
     for(int t=0;t<=count;t++){
         const WalkFrame *f=a+t;
         for(int k=0;k<2;k++){
-            Vec foot=f->body.foot[k];
+            float pitch=f->body.pitch[k],h=walkHeight(plan);
+            Vec foot=add(f->body.foot[k],rollOffset(pitch,f->yaw[k],w,h));
             // Sweep the heel, toe and instep over the actual terrain.
             for(int j=0;j<6;j++){
                 float y=(-.067f+.133f*(j/2))*w;
-                Vec v=add(foot,turn(vec((j%2?.051f:-.051f)*w,y,y*sine(f->body.pitch[k])),f->yaw[k]));
+                Vec v=add(foot,turn(vec((j%2?.051f:-.051f)*w,y*cosine(pitch),y*sine(pitch)*h),f->yaw[k]));
                 if(v.z+.005f<surface(c,v,NULL))return FALSE;
             }
         }

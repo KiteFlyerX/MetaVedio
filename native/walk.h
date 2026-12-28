@@ -6,7 +6,14 @@ typedef struct {
     Pose root; // simulated mark relative to start, metres and degrees
     float yaw[2],friction,travel;
     float lookTurn,watchGround; // relative radians and attention weight
+    float pad[2][4]; // normal forces (N) under heel, both metatarsals and toe
 } WalkFrame;
+// The fixed foot mark is an unrolled reference. Offset the visible sole
+// so that the contacting edge stays fixed through the roll.
+static inline Vec rollOffset(float pitch,float yaw,float w,float h){
+    float edge=(pitch>0?-.069f:.201f)*w;
+    return turn(vec(0,edge*(1-cosine(pitch)),-edge*sine(pitch)*h),yaw);
+}
 static inline float walkWidth(const WalkPlan *p){
     return p->build?.96f*(p->build*.01f):(p->appearance?.91f:1);
 }
