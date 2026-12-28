@@ -176,7 +176,7 @@ static void properties(int bottom){
         button(x,y+206,o->type==ACTOR?60:100,27,L"配色",COLOR,0);
         if(o->type==ACTOR){
             button(x+65,y+206,66,27,o->appearance?L"长发":L"短发",APPEARANCE,0);
-            if(p->drama.count&&app.frame>=p->drama.beats[0].first){
+            if(p->drama.count&&app.frame>=p->drama.beats[0].first&&!crossingTrack(p,o,app.frame)){
                 const Beat *b=speakingAt(p,app.frame);
                 const WCHAR *state=seatAt(p,o->id,app.frame)?L"就座中":L"等待";
                 if(b&&b->actor==o->id)state=b->action==STAY&&*b->line?L"说话":actionLabel(b->action);

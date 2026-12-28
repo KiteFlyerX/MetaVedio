@@ -64,6 +64,20 @@ static inline BOOL haulActor(const Project *p,const Object *o){
     }
     return FALSE;
 }
+// Only independent extras can edit their underlying walking track while
+// the last actor is walking. Leave all prior performances protected.
+static inline BOOL crossingTrack(const Project *p,const Object *o,int frame){
+    int n=p->drama.count;
+    if(!n||!o||o->type!=ACTOR||seatAt(p,o->id,frame))return FALSE;
+    const Beat *last=p->drama.beats+n-1;
+    if(last->action!=WALK_TO||frame<last->first||frame>=last->last)return FALSE;
+    for(int j=0;j<n;j++){
+        const Beat *b=p->drama.beats+j;
+        if(b->actor==o->id||teamMember(b,p->routes+j,o->id)||skidPeer(b,p->routes+j,o->id)||
+           braceMember(b,o->id))return FALSE;
+    }
+    return TRUE;
+}
 BOOL catalogTest(void);
 BOOL catalog(HWND owner,WCHAR *path);
 BOOL assetDialog(HWND owner,const WCHAR *path,Asset *a,BOOL importing);

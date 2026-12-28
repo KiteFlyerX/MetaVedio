@@ -79,8 +79,9 @@ static void changed(void){
         app.project=before;tell(L"已录制的座位与动作绑定。请先选中演员按 A 清空本镜头排演。");invalidate();return;
     }
     BOOL valid=validProject(&app.project);
-    if(!valid&&before.drama.count==app.project.drama.count&&app.selected>=0&&app.selected<app.project.count&&
-        app.project.obj[app.selected].type!=ACTOR&&adaptWalk(&app.project,app.frame)){
+    const Object *edited=selected();
+    if(!valid&&before.drama.count==app.project.drama.count&&edited&&
+        (edited->type!=ACTOR||crossingTrack(&app.project,edited,app.frame))&&adaptWalk(&app.project,app.frame)){
         valid=TRUE;
         tell(L"路线有变化，已保留走过的步子并调整后续落脚。按 Ctrl+Z 可撤销。");
     }
@@ -870,7 +871,7 @@ void dispatch(int id,int x,int y){
         tell(L"演员已参与搬运。请撤销动作或按 A 清空排演后再缩放。");invalidate();return;
     }
     if(app.tab!=1&&o&&o->type==ACTOR&&app.project.drama.count&&
-        app.frame>=app.project.drama.beats[0].first&&
+        app.frame>=app.project.drama.beats[0].first&&!crossingTrack(&app.project,o,app.frame)&&
         (id==KEY_ADD||id==KEY_DELETE||id==WALK||id==MOTION_LOAD||id==INTERPOLATION||
          (id>=LESS&&id%100<=JOINT))){
         tell(L"该帧由排演层控制。按 A 清空排演后可调整原始轨道。");invalidate();return;
@@ -1002,7 +1003,8 @@ static void beginDrag(int x,int y){
     Object *o=selected();Surface *s=&app.viewport;
     if(!o||o->type==STREET||(o->type==GROUND&&!o->appearance)||app.mode)return;
     if(carryProp(o)&&usesCargo(&app.project,o->id))return;
-    if(o->type==ACTOR&&app.project.drama.count&&app.frame>=app.project.drama.beats[0].first)return;
+    if(o->type==ACTOR&&app.project.drama.count&&app.frame>=app.project.drama.beats[0].first&&
+       !crossingTrack(&app.project,o,app.frame))return;
     int u=(x-app.area.left)*s->w/(app.area.right-app.area.left);
     int v=(y-app.area.top)*s->h/(app.area.bottom-app.area.top);
     if((U32)u>=(U32)s->w||(U32)v>=(U32)s->h||s->ids[v*s->w+u]!=o->id)return;
@@ -1361,6 +1363,22 @@ static BOOL localHaulTest(HWND w){
     dispatch(UNDO,0,0);if(digest(p,sizeof *p)!=straight)return FALSE;
     dispatch(REDO,0,0);if(digest(p,sizeof *p)!=turned)return FALSE;
     logLine(L"Replan F6 while playing, cancel, seamless redirect and undo/redo PASS\r\n");
+    setup(p,0);insertObject(p,ACTOR,vec(0,0,0));
+    if(!planWalk(p,0,0,vec(0,3.8f,0),0)||insertObject(p,ACTOR,vec(-2.1f,2.6f,0))!=1)return FALSE;
+    Object *pedestrian=p->obj+1;
+    pedestrian->walk=0;pedestrian->base.angle=-90;
+    Pose finish={vec(2.1f,2.6f,0),-90};
+    if(setKey(pedestrian->keys,&pedestrian->count,0,pedestrian->base,0)<0||
+       setKey(pedestrian->keys,&pedestrian->count,p->drama.beats->last,finish,0)<0||!validProject(p))return FALSE;
+    resetEditor();seekTo(p->fps/2);dispatch(CHOOSE,0,0);
+    U32 emptyStreet=digest(p,sizeof *p);
+    dispatch(WALK,0,0);if(digest(p,sizeof *p)!=emptyStreet)return FALSE;
+    dispatch(CHOOSE+1,0,0);paint();
+    if(!clickControl(w,WALK)||!pedestrian->walk||!p->routes->walk.hold||!validProject(p))return FALSE;
+    U32 yielding=digest(p,sizeof *p);
+    dispatch(UNDO,0,0);if(digest(p,sizeof *p)!=emptyStreet)return FALSE;
+    dispatch(REDO,0,0);if(digest(p,sizeof *p)!=yielding)return FALSE;
+    logLine(L"Replan after enabling a keyed pedestrian, protected lead and joint undo/redo PASS\r\n");
     setup(p,0);insertObject(p,ACTOR,vec(0,0,0));insertObject(p,ACTOR,vec(0,1.5f,0));
     resetEditor();dispatch(CHOOSE,0,0);paint();
     if(shortcut('9',TRUE)!=LOCAL_BRACE||shortcut('0',TRUE)!=LOCAL_RECOVER)return FALSE;
