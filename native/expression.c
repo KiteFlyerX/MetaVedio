@@ -2,6 +2,7 @@
 #include "drama.h"
 #include "cargo.h"
 #include "slip.h"
+#include "walk.h"
 
 static float magnitude(float v){return v<0?-v:v;}
 static float ease(float t){
@@ -189,6 +190,39 @@ static void lookAhead(Expression *e,const Beat *b,const Route *r,int frame,Pose 
     e->gazeX+=6.45f*eyes*drift;
     e->focusMeters=eyes*1.26f;
 }
+// Scan for pedestrians during a planned transfer to double support. Use
+// the same sight lines and eye/neck separation as a spoken exchange. The
+// short anticipation fits inside the gait planner's committed horizon.
+static void watchCrossing(Expression *e,const Project *p,int i,int frame,Pose pose,
+    const WalkPlan *walk,int first,float *eyeRemaining,float *neckRemaining){
+    int start=walkStepStart(walk,walk->hold&15);
+    float t=(float)(frame-first)/p->fps-(float)start/BALANCE_HZ;
+    float left=.25f*(walk->hold>>4)-t;
+    float eyes=ease((t+.58f)/.20f)*ease((left+.06f)/.29f);
+    float neck=ease((t+.45f)/.34f)*ease((left+.24f)/.43f);
+    if(eyes+neck<=0)return;
+    float weight[OBJECTS]={0},sum=0;
+    for(int j=0;j<p->count;j++){
+        const Object *o=p->obj+j;
+        if(i==j||o->type!=ACTOR||!o->walk||o->count<2)continue;
+        Vec point=stagePose(p,o,frame,NULL).position;
+        Vec d=turn(sub(point,pose.position),-pose.angle);
+        Vec motion=turn(sub(point,stagePose(p,o,maxI(0,frame-p->fps/4),NULL).position),-pose.angle);
+        // Fade distant and nearly parallel traffic instead of switching
+        // the head instantaneously when the nearest actor changes.
+        float proximity=ease((3.1f-root(dot(d,d)))/1.25f)*ease(d.y/.55f);
+        weight[j]=proximity*ease(magnitude(motion.x)/.12f);
+        sum+=weight[j];
+    }
+    if(sum<=0)return;
+    float total=clamp(sum,0,1);
+    for(int j=0;j<p->count;j++)if(weight[j]>0){
+        float fraction=total*weight[j]/sum;
+        attend(e,p,i,frame,pose,p->obj[j].id,eyes*fraction*(*eyeRemaining),neck*fraction*(*neckRemaining),FALSE);
+    }
+    *eyeRemaining*=1-eyes*total;
+    *neckRemaining*=1-neck*total;
+}
 static void fixation(Expression *e,const Project *p,int i,int frame,Pose pose){
     float eyeRemaining=1,neckRemaining=1;
     int role=p->obj[i].id;
@@ -198,6 +232,8 @@ static void fixation(Expression *e,const Project *p,int i,int frame,Pose pose){
         float past=(float)(frame-b->last)/p->fps;
         if(past>.72f)break;
         BOOL hearing=b->actor!=role;
+        if(!hearing&&b->action==WALK_TO&&p->routes[j].walk.hold&&past<=0)
+            watchCrossing(e,p,i,frame,pose,&p->routes[j].walk,b->first,&eyeRemaining,&neckRemaining);
         if(!hearing&&b->action==HAUL&&frame<=b->last){
             lookAhead(e,b,p->routes+j,frame,pose);break;
         }

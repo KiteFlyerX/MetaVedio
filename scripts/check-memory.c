@@ -10,6 +10,7 @@ static int failed(const char *name){
     return 1;
 }
 int main(int argc,char **argv){
+    int crossing=argc==2&&!strcmp(argv[1],"--crossing");
     int walk=argc==2&&!strcmp(argv[1],"--walk");
     int forward=argc==2&&!strcmp(argv[1],"--forward");
     int stride=argc==2&&!strcmp(argv[1],"--stride");
@@ -31,8 +32,8 @@ int main(int argc,char **argv){
     int brace=argc==2&&!strcmp(argv[1],"--brace");
     int team=argc==2&&!strcmp(argv[1],"--team");
     int haul=argc==2&&!strcmp(argv[1],"--haul");
-    if(argc>1&&!walk&&!forward&&!stride&&!movement&&!reach&&!loads&&!haul&&!slip&&!team&&!brace&&!skid&&!tandem&&!protect&&!contact&&!balance&&!torque&&!muscle&&!recovery&&!falling&&!tumble&&!rise){
-        fprintf(stderr,"Usage: check-memory.exe [--walk | --forward | --stride | --movement | --reach | --loads | --haul | --slip | --team | --brace | --skid | --tandem | --protect | --contact | --balance | --torque | --muscle | --recovery | --fall | --tumble | --rise]\n");
+    if(argc>1&&!crossing&&!walk&&!forward&&!stride&&!movement&&!reach&&!loads&&!haul&&!slip&&!team&&!brace&&!skid&&!tandem&&!protect&&!contact&&!balance&&!torque&&!muscle&&!recovery&&!falling&&!tumble&&!rise){
+        fprintf(stderr,"Usage: check-memory.exe [--crossing | --walk | --forward | --stride | --movement | --reach | --loads | --haul | --slip | --team | --brace | --skid | --tandem | --protect | --contact | --balance | --torque | --muscle | --recovery | --fall | --tumble | --rise]\n");
         return 2;
     }
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits={0};
@@ -40,6 +41,7 @@ int main(int argc,char **argv){
     PROCESS_INFORMATION child={0};
     WCHAR fit[]=L"ElectronicHollywood.exe --fit";
     WCHAR take[]=L"ElectronicHollywood.exe --movement";
+    WCHAR crossingTake[]=L"ElectronicHollywood.exe --crossing";
     WCHAR walkTake[]=L"ElectronicHollywood.exe --walk";
     WCHAR forwardTake[]=L"ElectronicHollywood.exe --forward";
     WCHAR strideTake[]=L"ElectronicHollywood.exe --stride";
@@ -73,7 +75,7 @@ int main(int argc,char **argv){
     startup.cb=sizeof startup;
     startup.dwFlags=STARTF_USESHOWWINDOW;
     startup.wShowWindow=SW_HIDE;
-    if(!CreateProcessW(L".\\ElectronicHollywood.exe",rise?standTrials:tumble?dropTrials:falling?fallTrials:recovery?stepTrials:muscle?pushTrials:torque?rotateActors:balance?reaction:contact?passage:protect?guarded:tandem?paired:skid?stumble:brace?steady:team?pair:slip?drop:haul?moveBox:loads?lift:reach?shoulder:walk?walkTake:forward?forwardTake:stride?strideTake:movement?take:fit,NULL,NULL,TRUE,0,NULL,NULL,&startup,&child))
+    if(!CreateProcessW(L".\\ElectronicHollywood.exe",rise?standTrials:tumble?dropTrials:falling?fallTrials:recovery?stepTrials:muscle?pushTrials:torque?rotateActors:balance?reaction:contact?passage:protect?guarded:tandem?paired:skid?stumble:brace?steady:team?pair:slip?drop:haul?moveBox:loads?lift:reach?shoulder:crossing?crossingTake:walk?walkTake:forward?forwardTake:stride?strideTake:movement?take:fit,NULL,NULL,TRUE,0,NULL,NULL,&startup,&child))
         return failed("CreateProcess");
     CloseHandle(child.hThread);
     if(WaitForSingleObject(child.hProcess,INFINITE)!=WAIT_OBJECT_0||
@@ -83,6 +85,6 @@ int main(int argc,char **argv){
         return failed("QueryInformationJobObject");
     CloseHandle(job);
     printf("%s exit %lu, per-process commit limit %zu bytes, largest process peak %zu bytes\n",
-        rise?"rise":tumble?"tumble":falling?"fall":recovery?"recovery":muscle?"muscle":torque?"torque":balance?"balance":contact?"contact":protect?"protect":tandem?"tandem":skid?"skid":brace?"brace":team?"team":slip?"slip":haul?"haul":loads?"loads":reach?"reach":walk?"walk":forward?"forward":stride?"stride":movement?"movement":"fit",status,limits.ProcessMemoryLimit,limits.PeakProcessMemoryUsed);
+        rise?"rise":tumble?"tumble":falling?"fall":recovery?"recovery":muscle?"muscle":torque?"torque":balance?"balance":contact?"contact":protect?"protect":tandem?"tandem":skid?"skid":brace?"brace":team?"team":slip?"slip":haul?"haul":loads?"loads":reach?"reach":crossing?"crossing":walk?"walk":forward?"forward":stride?"stride":movement?"movement":"fit",status,limits.ProcessMemoryLimit,limits.PeakProcessMemoryUsed);
     return status||!limits.PeakProcessMemoryUsed||limits.PeakProcessMemoryUsed>limits.ProcessMemoryLimit;
 }
