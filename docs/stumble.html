@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>失衡、扶墙与起身 · 电子好莱坞</title>
+<style>
+*{box-sizing:border-box}
+:root{--paper:#f4f3ef;--ink:#1d2e30;--muted:#566668;--line:#d6dbd8;--jade:#006d65;--orange:#bb5825}
+body{margin:0;background:var(--paper);color:var(--ink);font:14px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1220px,94%);margin:auto;padding:24px 0}
+header,section,.row,nav,.controls,.metrics,.timeline,.stats,.values{display:flex;align-items:center}
+header,.row,.values{justify-content:space-between;gap:12px}
+header{margin-bottom:17px;align-items:flex-end}
+h1,h2,p{margin:0}
+h1{font-size:clamp(24px,2.3vw,35px);font-weight:650;letter-spacing:.02em;line-height:1.24}
+.kicker{font-size:13px;color:var(--jade);letter-spacing:.1em;font-weight:650;display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.kicker svg{width:22px;height:17px}
+small,.meta,footer{font-size:13px;color:var(--muted)}
+.meta{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.meta b{font-weight:600;color:var(--ink)}
+section{align-items:stretch;gap:18px}
+.player{background:#142526;color:white;overflow:hidden;flex:1;min-width:0}
+.player,aside,article{border-radius:13px}
+button,select{font:inherit;line-height:1.4;background:none;color:inherit;cursor:pointer;border:none;border-radius:7px;padding:7px 12px;white-space:nowrap}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #e4a56f;outline-offset:2px}
+#screen{padding:0;display:block;width:100%;background:#263638;border-radius:0;aspect-ratio:16/9}
+img{width:100%;height:100%;object-fit:contain;display:block}
+.controls{padding:13px 16px;gap:6px}
+.controls button:hover,select:hover{background:#385456}
+#play{color:#163938;background:#a9e1cf;min-width:92px;font-weight:650}
+#play:hover{background:#d6f5e8}
+.step{display:grid;place-items:center;padding:9px}
+.step svg{width:14px;height:15px;fill:currentColor}
+input{flex:1;min-width:40px;accent-color:#96decb;margin:0 9px;cursor:pointer}
+select{padding:6px;border:1px solid #617070;margin-left:8px}
+option{color:#152426;background:white}
+#time{color:#f8fcfa;font-size:13px;min-width:103px;text-align:center}
+aside,article{background:#fff;border:1px solid var(--line);padding:21px 24px}
+aside{flex:0 0 302px;display:flex;flex-direction:column;justify-content:space-between;gap:12px}
+h2{font-size:18px;font-weight:650}
+#stage{color:var(--jade);font-size:23px;margin:4px 0}
+#hint{font-size:14px;color:var(--muted);min-height:3em}
+.metrics{justify-content:space-between;margin:0;border-block:1px solid var(--line);padding:13px 0;flex-wrap:wrap;row-gap:11px}
+.metrics div{width:48%}
+dt{color:var(--muted);font-size:13px}
+dd{margin:0;font-size:21px;font-weight:600}
+dd small{font-weight:400;margin-left:4px}
+dd.accent{color:var(--orange)}
+.stats{margin-bottom:8px;gap:12px}
+.stats span{flex-basis:4em}
+.stats b{font-weight:550;flex-basis:2.9em;text-align:right}
+.track{flex:1;background:#e9efed;border-radius:3px;height:6px;overflow:hidden}
+.track i{background:var(--jade);display:block;height:100%}
+.values{padding-top:7px;border-top:1px solid var(--line);font-size:13px}
+nav{margin:15px 0;gap:7px;display:grid;grid-template-columns:repeat(7,1fr)}
+nav button{background:#fafaf8;padding:8px 5px;border:1px solid var(--line);font-weight:600}
+nav small{margin-right:8px;font-size:12px;font-weight:400}
+nav button:hover,.plots button:hover{background:#e5eeea}
+nav button[aria-current=true]{background:#deeee9;color:#00584e;border-color:#70a99d}
+article{padding:14px 23px}
+.plots{display:flex;flex-wrap:wrap;gap:3px;background:var(--paper);padding:3px;border-radius:9px}
+.plots button{font-size:13px;padding:5px 13px}
+.plots button[aria-pressed=true]{color:white;background:#1b514e}
+.timeline{gap:16px}
+.key{display:inline-flex;align-items:center;gap:6px;font-size:13px;white-space:nowrap}
+.key::before{content:"";display:inline-block;width:16px;height:3px;background:var(--jade)}
+.key:last-child::before{background:var(--orange)}
+canvas{display:block;width:100%;height:120px;touch-action:none;cursor:crosshair;margin-top:7px}
+footer{display:flex;justify-content:space-between;margin:12px 0;gap:16px;flex-wrap:wrap}
+@media(max-width:1080px){section{flex-direction:column}aside{display:grid;grid-template-columns:1fr 1fr 1fr;gap:20px;flex-basis:auto}.metrics{border:none;padding:0}.values{grid-column:1/-1;justify-content:start;gap:25px}.timeline{flex-wrap:wrap;gap:8px}.charts{flex-wrap:wrap}nav small{display:none}}
+@media(max-width:680px){main{padding:15px 0}header{display:block}.meta{margin-top:7px;gap:9px;font-size:12px}nav{grid-template-columns:repeat(4,1fr);margin:10px 0}.controls{padding:10px;gap:1px;flex-wrap:wrap}.controls input{order:-1;flex:1 0 96%;margin:0 2% 7px}.controls select{margin-left:auto}#play{min-width:74px;padding:6px}section{gap:10px}aside,article{padding:14px}aside{grid-template-columns:1fr 1fr;gap:10px}aside>div:first-child{grid-column:1/-1}#hint{min-height:auto}.stats{gap:4px;font-size:12px}dd{font-size:17px}dt,.values,.key{font-size:12px}.values{gap:8px;justify-content:space-between}.plots{width:100%;justify-content:space-between}.plots button{padding:5px 6px}.timeline h2{width:100%}footer{gap:5px}}
+</style>
+<main>
+<header>
+ <div><div class="kicker"><svg viewBox="0 0 24 18" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 7V1H8M16 1H23V7M23 11V17H16M8 17H1V11"/><circle cx="12" cy="9" r="3"/></svg>电子好莱坞　/　动作回看</div>
+ <h1>失衡、扶墙与起身</h1></div>
+ <div class="meta"><b>海港步道　·　机位 A</b><span>960 × 540</span><span>24 帧/秒</span><span id="duration"></span></div>
+</header>
+<section>
+ <div class="player">
+  <button id="screen" aria-label="播放或暂停"><img id="frame" alt="海港步道上的演员" draggable="false"></button>
+  <div class="controls">
+   <button id="play">从头播放</button>
+   <button class="step" id="prev" title="上一帧（←）" aria-label="上一帧"><svg viewBox="0 0 14 14"><path d="M3 1H1V13H3ZM13 1L4 7L13 13Z"/></svg></button>
+   <button class="step" id="next" title="下一帧（→）" aria-label="下一帧"><svg viewBox="0 0 14 14"><path d="M11 1H13V13H11ZM1 1L10 7L1 13Z"/></svg></button>
+   <input id="seek" type="range" min="0" step="1" aria-label="视频帧">
+   <span id="time"></span>
+   <select id="rate" aria-label="播放速度"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1.0×</option></select>
+  </div>
+ </div>
+ <aside>
+  <div><div class="row"><small>当前动作</small><small id="counter"></small></div><h2 id="stage"></h2><p id="hint"></p></div>
+  <dl class="metrics">
+   <div><dt>右掌扶墙力</dt><dd class="accent"><span id="wall"></span><small>N</small></dd></div>
+   <div><dt>竖直支撑力</dt><dd><span id="vertical"></span><small>N</small></dd></div>
+   <div><dt>头部中心高度</dt><dd><span id="head"></span><small>m</small></dd></div>
+   <div><dt>骨盆高度</dt><dd><span id="hip"></span><small>m</small></dd></div>
+  </dl>
+  <div id="bars"></div>
+  <div class="values"><span id="skin"></span><span id="cheek"></span></div>
+ </aside>
+</section>
+<nav id="events" aria-label="跳到关键动作"></nav>
+<article>
+ <div class="row charts">
+  <div class="timeline"><h2>运动曲线</h2><span class="key" id="one"></span><span class="key" id="two"></span></div>
+  <div class="plots" id="plots" aria-label="曲线选择"></div>
+ </div>
+ <canvas id="chart" aria-label="点击或拖动曲线定位视频帧"></canvas>
+</article>
+<footer><span>右掌力取帧间均值，曲线另标峰值。百分比为动画控制量，数据均来自本次模拟。</span><span>空格 播放 / 暂停　　← → 逐帧　　Home 回到开头</span></footer>
+</main>
+<script>
+const rows=[@@DATA@@];
+</script>
+@@FRAMES@@
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const pictures=document.querySelectorAll('script[type="application/octet-stream"]');
+const fps=24,last=rows.length-1;
+if(pictures.length!==rows.length)throw Error("画面与读数数量不一致");
+const first=predicate=>rows.findIndex(predicate);
+const push=first(v=>v[2]>0), hit=first(v=>v[15]>0), start=first(v=>v[1]===1);
+const rising=first(v=>v[1]===2), upright=first(v=>v[1]===6);
+const impact=rows.slice(hit,rising).reduce((peak,v)=>v[4]>peak[4]?v:peak)[0];
+const events=[["行走",0],["受推",push],["扶墙",hit],["缓冲",impact],["撑起",rising],["站稳",upright],["喘息",last-12]];
+const charts=[
+ ["身体高度",5,6,"头部","骨盆",1000,"m",2],
+ ["受力",2,15,"侧推力","右掌峰值",1,"N",0],
+ ["软组织",13,14,"皮肤滞后","面颊滞后",1000,"mm",2],
+ ["呼吸与表情",10,11,"吸气","张口",10,"%",0]
+];
+let current=hit+2,plot=0,poster=true,playing=false,stamp=0,origin=0,request=0;
+const controls=[["保护反应",8],["喘息强度",9],["吸气",10],["张口",11],["闭眼",12]];
+function makeButtons(id,items,choose){
+ return items.map(([name,value],i)=>{
+  const button=document.createElement("button");
+  if(id==="events"){
+   const time=document.createElement("small");time.textContent=(value/fps).toFixed(2)+" s";
+   button.append(time);
+  }
+  button.append(name);button.onclick=()=>choose(i,value);$(id).append(button);
+  return button;
+ });
+}
+const jumps=makeButtons("events",events,(_,f)=>seek(f));
+const plots=makeButtons("plots",charts,i=>{plot=i;draw()});
+const meters=controls.map(([name,index])=>{
+ const row=document.createElement("div");row.className="stats";
+ row.innerHTML="<span>"+name+"</span><div class='track'><i></i></div><b></b>";$("bars").append(row);
+ return v=>{const value=Math.round(v[index]/10)+"%";row.querySelector("b").textContent=value;row.querySelector("i").style.width=value};
+});
+function describe(v){
+ if(current<push)return ["沿岸行走","观察双脚交替承重，比较头部和骨盆的上下起伏。"];
+ if(current<start)return ["受推与补步",v[2]?"向右侧施力 "+v[2]+" N。观察手腕、肩膀和脚步的反应。":"侧推已经结束。身体仍向右倾，脚步未能接住重心。"];
+ if(current<hit)return ["失去平衡","身体继续侧倾，准备伸手寻找支撑。"];
+ if(current<impact&&v[15])return ["右手扶墙","右掌在这一帧内的峰值为 "+v[15]+" N。身体仍在下沉，另一只手开始向地面伸出。"];
+ if(current<impact)return ["俯身前扑","观察两臂的方向和手掌相对地面的高度。"];
+ if(current===impact)return ["落地缓冲","这是跌倒期间竖直支撑力读数最高的一帧。切到软组织曲线，逐帧观察皮肤和面颊的滞后。"];
+ if(v[1]===1)return ["落地缓冲","对照吸气、闭眼与面颊滞后的变化，观察身体如何逐渐停稳。"];
+ if(v[1]===2)return ["整理支撑","重新调整手掌和肘部，为撑起上身做准备。"];
+ if(v[1]===3)return ["双手撑起","肩膀率先离地，手掌和膝盖分担身体重量。"];
+ if(v[1]===4)return ["收腿移重心","脚掌逐步移到躯干下方，骨盆抬升，双手准备离地。"];
+ if(v[1]===5)return ["伸膝起身","留意膝盖伸展时骨盆和头部的高度差。"];
+ return current<last-38?["双脚站稳","双脚重新承重，肩颈和双手逐渐放松。"]:["站立喘息","近景观察呼吸带动的口型、眼睑、吞咽和肩颈起伏。"];
+}
+const canvas=$("chart"),ctx=canvas.getContext("2d"),left=43,right=17;
+function draw(){
+ const width=canvas.clientWidth,height=canvas.clientHeight,dpr=Math.min(2,window.devicePixelRatio||1);
+ if(!width)return;
+ if(canvas.width!==Math.round(width*dpr)||canvas.height!==Math.round(height*dpr)){
+  canvas.width=Math.round(width*dpr);canvas.height=Math.round(height*dpr);
+ }
+ ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,width,height);
+ const [,a,b,n,m,divisor,unit,precision]=charts[plot],v=rows[current];
+ const fmt=k=>(v[k]/divisor).toFixed(precision)+(unit==="%"?"":" ")+unit;
+ $("one").textContent=n+" "+fmt(a);$("two").textContent=m+" "+fmt(b);
+ plots.forEach((btn,i)=>btn.setAttribute("aria-pressed",i===plot));
+ const top=[2000,600,10000,1000][plot],high=Math.max(top,...rows.map(r=>Math.max(r[a],r[b])));
+ const x=i=>left+(width-left-right)*i/last,y=value=>height-24-(height-34)*value/high;
+ ctx.font="12px Segoe UI, sans-serif";ctx.fillStyle="#637072";ctx.textAlign="right";
+ for(const f of [0,.5,1]){
+  ctx.fillText(String(Math.round(f*high/divisor*10)/10),left-9,y(high*f)+4);
+  ctx.fillStyle="#e3e8e5";ctx.fillRect(left,y(high*f),width-left-right,1);ctx.fillStyle="#637072";
+ }
+ ctx.textAlign="center";
+ for(let i=0;i<=last;i+=fps*(width<570?2:1))ctx.fillText(i/fps+"s",x(i),height-3);
+ ctx.strokeStyle="#263a3c";ctx.beginPath();ctx.moveTo(x(current),2);ctx.lineTo(x(current),height-22);ctx.lineWidth=1;ctx.stroke();
+ for(const [index,color] of [[a,"#00776c"],[b,"#c45f26"]]){
+  ctx.beginPath();rows.forEach((r,i)=>ctx.lineTo(x(i),y(r[index])));
+  ctx.lineWidth=2.3;ctx.strokeStyle=color;ctx.lineJoin="round";ctx.stroke();
+  ctx.beginPath();ctx.arc(x(current),y(v[index]),4.8,0,2*Math.PI);ctx.fillStyle=color;ctx.fill();
+  ctx.lineWidth=1.5;ctx.strokeStyle="white";ctx.stroke();
+ }
+}
+const seconds=f=>(f/fps).toFixed(2);
+$("duration").textContent=seconds(rows.length)+" 秒";
+$("seek").max=last;
+function show(i){
+ current=Math.max(0,Math.min(last,Math.round(i)));
+ const v=rows[current];
+ $("frame").src="data:image/jpeg;base64,"+pictures[current].textContent;
+ $("seek").value=current;
+ $("counter").textContent="第 "+current+" 帧 / "+last;
+ $("time").textContent=seconds(current)+" / "+seconds(rows.length)+" s";
+ [$("stage").textContent,$("hint").textContent]=describe(v);
+ $("wall").textContent=v[3];$("vertical").textContent=v[4];
+ $("head").textContent=(v[5]/1000).toFixed(2);$("hip").textContent=(v[6]/1000).toFixed(2);
+ $("skin").textContent="皮肤 "+(v[13]/1000).toFixed(2)+" mm";$("cheek").textContent="面颊 "+(v[14]/1000).toFixed(2)+" mm";
+ meters.forEach(fn=>fn(v));
+ jumps.forEach((btn,k)=>btn.setAttribute("aria-current",current>=events[k][1]&&(!events[k+1]||current<events[k+1][1])));
+ draw();
+}
+function pause(){
+ cancelAnimationFrame(request);playing=false;
+ $("play").textContent=current===last?"重新播放":"播放";
+}
+function seek(f){poster=false;show(f);pause()}
+function advance(now){
+ if(!playing)return;
+ const i=origin+Math.floor(Math.max(0,now-stamp)*fps*Number($("rate").value)/1000);
+ if(i!==current&&current<last)show(i);
+ if(i>last){pause();return}
+ request=requestAnimationFrame(advance);
+}
+function toggle(){
+ if(playing){pause();return}
+ if(poster||current===last)show(0);
+ poster=false;playing=true;origin=current;stamp=performance.now();$("play").textContent="暂停";
+ request=requestAnimationFrame(advance);
+}
+$("rate").onchange=()=>{origin=current;stamp=performance.now()};
+$("prev").onclick=()=>seek(current-1);$("next").onclick=()=>seek(current+1);
+$("play").onclick=$("screen").onclick=toggle;
+$("seek").oninput=e=>seek(+e.target.value);
+function scrub(e){seek((e.clientX-canvas.getBoundingClientRect().left-left)*last/(canvas.clientWidth-left-right))}
+canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);scrub(e)};
+canvas.onpointermove=e=>{if(canvas.hasPointerCapture(e.pointerId))scrub(e)};
+document.addEventListener("keydown",e=>{
+ if(e.altKey||e.metaKey||e.ctrlKey||e.target.tagName==="SELECT")return;
+ if(e.repeat&&e.code==="Space"){e.preventDefault();return}
+ if(e.code==="Space")toggle();
+ else if(e.code==="ArrowLeft"||e.code==="ArrowRight")seek(current+(e.code==="ArrowLeft"?-1:1));
+ else if(e.code==="Home")seek(0);else if(e.code==="End")seek(last);else return;
+ e.preventDefault();
+});
+document.addEventListener("visibilitychange",()=>{if(document.hidden&&playing)pause()});
+window.addEventListener("resize",draw);
+show(current);
+</script>
+</html>

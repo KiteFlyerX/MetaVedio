@@ -19,6 +19,8 @@
 .EXAMPLE
     # Use the directory produced by --autonomy for side pushes and recovery.
     .\scripts\export-movement.ps1 -Walk -Current out\test-H -OutputFile out\Autonomous.html
+.EXAMPLE
+    .\scripts\export-movement.ps1 -Stumble -Current out\test-I -OutputFile out\Stumble.html
 #>
 [CmdletBinding()]
 param(
@@ -27,6 +29,7 @@ param(
     [Parameter(Mandatory,ParameterSetName='Stride')][switch]$Stride,
     [Parameter(Mandatory,ParameterSetName='Forward')][switch]$Forward,
     [Parameter(Mandatory,ParameterSetName='Walk')][switch]$Walk,
+    [Parameter(Mandatory,ParameterSetName='Stumble')][switch]$Stumble,
     [Parameter(ParameterSetName='Stride')][string]$ReferenceTake,
     [Parameter(Mandatory)][string]$Current,
     [Parameter(Mandatory)][string]$OutputFile
@@ -81,10 +84,38 @@ function Write-MovementTake([IO.StreamWriter]$Writer, [string]$File, [int]$Expec
     } finally { $reader.Dispose() }
 }
 
-$name = if ($Walk) { 'walk' } elseif ($Forward) { 'balance' } elseif ($Stride) { 'stride' } else { 'movement' }
+$name = if ($Stumble) { 'stumble' } elseif ($Walk) { 'walk' } elseif ($Forward) { 'balance' } elseif ($Stride) { 'stride' } else { 'movement' }
 $template = [IO.File]::ReadAllText("$PSScriptRoot\..\docs\$name.html") -split '@@FRAMES@@'
 if ($template.Length -ne 2) { throw "Expected one movie data slot in $name.html" }
-if ($Walk) {
+if ($Stumble) {
+    $lines = Get-Content -LiteralPath (Join-Path $Current 'Stumble.csv') -Encoding UTF8
+    $columns = 'frame,phase,push_N,palm_mean_N,vertical_N,head_mm,hip_mm,reach_milli,guard_milli,pant_milli,breath_milli,jaw_milli,lids_milli,skin_um,cheek_um,palm_peak_N'
+    $frameCount = $lines.Count-1
+    if ($frameCount -lt 180 -or $frameCount -gt 1440 -or $lines[0] -cne $columns) { throw 'Invalid stumble readings' }
+    $limits = @(1439,6,1200,4200,99999,2300,1600,1000,1000,1000,1000,1000,1000,9000,2800,4200)
+    $phase = 0
+    $contact = 0
+    $data = for ($i=0; $i -lt $frameCount; $i++) {
+        $row = $lines[$i+1].Split(',')
+        if ($row.Count -ne $limits.Count -or $row[0] -cne [string]$i) { throw "Invalid stumble frame $i" }
+        for ($j=0; $j -lt $limits.Count; $j++) {
+            if ($row[$j] -cnotmatch '^(0|[1-9][0-9]{0,4})\z' -or [int]$row[$j] -gt $limits[$j]) {
+                throw "Invalid field $j at frame $i"
+            }
+        }
+        if ([int]$row[1] -lt $phase -or [int]$row[1] -gt $phase+1 -or (!$i -and [int]$row[1])) {
+            throw "Invalid recovery phase at frame $i"
+        }
+        $phase = [int]$row[1]
+        if ([int]$row[3] -gt [int]$row[15] -or ($phase -in 0,6 -and [int]$row[15]) -or ($phase -and [int]$row[2])) {
+            throw "Invalid contact at frame $i"
+        }
+        $contact += [int]$row[3]
+        "[$($lines[$i+1])]"
+    }
+    if ($phase -ne 6 -or !$contact) { throw 'Incomplete wall contact or recovery' }
+    $template[0] = $template[0].Replace('@@DATA@@',($data -join ("," + [Environment]::NewLine)))
+} elseif ($Walk) {
     $lines = Get-Content -LiteralPath (Join-Path $Current 'Walk.csv') -Encoding UTF8
     $columns = 'frame,com_x_mm,com_y_mm,com_z_mm,speed_mm_s,left_x_mm,left_y_mm,left_z_mm,right_x_mm,right_y_mm,right_z_mm,left_N,right_N,friction_milli,footfalls,left_quad_N,right_quad_N,pressure_x_mm,pressure_y_mm,left_deg,right_deg'
     $frameCount = $lines.Count-1
@@ -195,7 +226,9 @@ try {
     $writer = [IO.StreamWriter]::new($stream,[Text.UTF8Encoding]::new($false))
     try {
         $writer.Write($template[0])
-        if ($Walk) {
+        if ($Stumble) {
+            Write-MovementTake $writer (Join-Path $Current 'Stumble.avi') 960
+        } elseif ($Walk) {
             Write-MovementTake $writer (Join-Path $Current 'Walk.avi') 960
         } elseif ($Forward) {
             Write-MovementTake $writer (Join-Path $Current 'Balance.avi') 640
