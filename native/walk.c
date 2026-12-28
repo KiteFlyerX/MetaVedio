@@ -180,7 +180,7 @@ typedef struct {
     float yaw[2],initialYaw,wet[2];
     Vec error[REFLEX_TICKS],rate[REFLEX_TICKS];
     Synergy pool[2];
-    float fatigue[2];
+    float fatigue[2],driveRate,locomotion;
 } Walker;
 static float recruit(float current,float target){
     float tau=target>current?.038f:.105f;
@@ -269,7 +269,16 @@ static void drive(Walker *a,WalkFrame *frame,const Preview *q,const Step *steps,
     float mu[2]={a->wet[0]?.058f:.72f,a->wet[1]?.058f:.72f};
     float traction=weight[0]*mu[0]+weight[1]*mu[1];
     float yaw=a->yaw[0]+.5f*walkAngle(a->yaw[1]-a->yaw[0]);
-    drive.heading=yaw;drive.travel=q->travel;
+    // Arm swing and trunk tone spool up with the body, then release over
+    // several frames after push-off stops. A swing in progress still
+    // needs recruitment even if the mass centre is almost stationary.
+    float speed=length(flat(s->speed));
+    float intent=q->travel*(.68f+.32f*smooth(speed/.59f));
+    float omega=intent>a->locomotion?24.f:17.f;
+    a->driveRate=(a->driveRate+dt*omega*omega*(intent-a->locomotion))/(1+2*dt*omega);
+    a->locomotion=clamp(a->locomotion+dt*a->driveRate,0,1);
+    drive.heading=yaw;
+    drive.travel=a->locomotion;
     Vec origin=mixV(s->foot[0],s->foot[1],q->right);
     float depth=s->position.z-origin.z;
     int cursor=b->cursor;
@@ -292,8 +301,8 @@ static void drive(Walker *a,WalkFrame *frame,const Preview *q,const Step *steps,
     Vec effort=add(a->error[cursor],mul(a->rate[cursor],.26f));
     float response=clamp(3.4f*length(effort),0,1);
     s->activity+=(response-s->activity)*dt/(.048f+dt);
-    b->prepare=.20f*q->travel+.43f*s->activity;
-    float drop=0,ext=0,ankle=0,speed=length(flat(s->speed));
+    b->prepare=.20f*drive.travel+.43f*s->activity;
+    float drop=0,ext=0,ankle=0;
     Vec stride=turn(flat(sub(s->foot[0],s->foot[1])),-yaw);
     for(int k=0;k<2;k++){
         float side=k?1.f:-1.f,load=weight[k],lift=0;
@@ -314,7 +323,7 @@ static void drive(Walker *a,WalkFrame *frame,const Preview *q,const Step *steps,
         frame->pool[k]=drive.pool[k];frame->fatigue[k]=a->fatigue[k];
         drive.extend[k]=amplify*(1-a->fatigue[k]);drive.swing[k]=lift;
         drive.ankle[k]=load*clamp(turn(sub(q->pivot,origin),-yaw).y/.065f,-1,1);
-        b->stride[k]=side*clamp((stride.y+.09f)*.86f,-.64f,.64f)*q->travel;
+        b->stride[k]=side*clamp((stride.y+.09f)*.86f,-.64f,.64f)*drive.travel;
         b->guard[k]=.36f*s->activity;
         const float *moment=b->field.bank[k].moment;
         ext+=load*clamp(-moment[KNEE_FLEX]/(55*w*w),0,1);
@@ -377,7 +386,7 @@ static void drive(Walker *a,WalkFrame *frame,const Preview *q,const Step *steps,
     f->force=total;f->pressure=cop;
     integratePosture(s,f,&drive,vec(0,0,0));
     frame->root=(Pose){vec(s->position.x,s->position.y,origin.z),walkAngle(yaw),0};
-    frame->friction=traction;frame->travel=q->travel;
+    frame->friction=traction;frame->travel=drive.travel;
 }
 
 // The eyes lead the trunk into a turn. A change in support height or
@@ -395,7 +404,8 @@ static void lookAhead(WalkFrame *frames,int count){
         float risk=clamp(8*edge+.47f*slip+.54f*absolute(late->friction-f->friction),0,1);
         turnLead+=(clamp(angle,-.76f,.76f)-turnLead)*dt/(.10f+dt);
         attention+=(risk-attention)*dt/((risk>attention?.085f:.23f)+dt);
-        f->lookTurn=turnLead*f->travel;f->watchGround=attention*f->travel;
+        float focus=f->travel*smooth((count-t)/96.f);
+        f->lookTurn=turnLead*focus;f->watchGround=attention*focus;
     }
 }
 static void simulate(Playback *out,const WalkPlan *p,int count){
