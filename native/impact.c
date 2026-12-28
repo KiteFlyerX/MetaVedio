@@ -88,7 +88,7 @@ void seedFromWalk(DropEntry *e,const Project *p,int index,int j){
     while(last+1<COUNT(plan->pushes)&&plan->pushes[last+1].level)last++;
     e->aim=turn(unit(walkSamples(plan)[plan->pushes[last].tick+1].body.push),turnTo);
 }
-static void setupScene(DropScene *s,const Project *p,int index,const Beat *b){
+void prepareDrop(DropScene *s,const Project *p,int index,const Beat *b){
     const Object *actor=p->obj+index;
     const Shape *shape=&p->profiles[index].shape;
     const Route *r=&p->routes[b-p->drama.beats];
@@ -125,7 +125,7 @@ const Beat *lastDrop(const Project *p,int actor,int frame){
 }
 const DropSample *dropPose(const Project *p,int i,const Beat *b,int frame,DropMap *map){
     DropScene *s=&map->scene;
-    setupScene(s,p,i,b);
+    prepareDrop(s,p,i,b);
     int tick=((frame-b->first)*DROP_HZ+p->fps/2)/p->fps;
     const DropSample *f=dropAt(s,tick);
     if(f)map->snapshot=*f;
@@ -188,7 +188,7 @@ BOOL validDrop(const Project *p,int j,int index){
 }
 static BOOL standingMark(const Project *p,int i,const Beat *b,Pose *end){
     static DropScene scene;
-    setupScene(&scene,p,i,b);
+    prepareDrop(&scene,p,i,b);
     const DropSample *f=dropAt(&scene,DROP_HZ*(DROP_SECONDS+RISE_SECONDS));
     if(!f||f->phase!=RISE_BALANCE||f->torso.up.z<.985f||f->speed>.26f||
        f->pos[D_HEAD].z<1.58f*scene.height||f->blocks||
@@ -209,7 +209,7 @@ BOOL riseClear(const Project *p,int j){
     int i=findObject(p,b->actor);
     if(j&&b[-1].action==WALK_TO&&p->routes[j-1].walk.interrupted){
         static DropScene scene;
-        setupScene(&scene,p,i,b);
+        prepareDrop(&scene,p,i,b);
         if(!movingClear(&scene,p->fps))return FALSE;
     }
     if(!p->routes[j].drop.rise)return TRUE;

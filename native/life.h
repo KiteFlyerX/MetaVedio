@@ -8,6 +8,10 @@ typedef struct {
     float breath,beat,work,alert,swallow,quiet;
     float finger[2],sigh,restTurn;
     float shift,pressure,rate;
+    float flinch,bracing,pant;
+    Vec neck;
+    float heading;
+    BOOL falling;
 } LifeSample;
 const LifeSample *lifeTrack(const Project *p,int actor);
 void lifeFace(Expression *e,const LifeSample *life);

@@ -34,10 +34,13 @@ typedef struct {
     float cheekLoad,lipLead;
     float swallow,inhalation,avert,lidDrop;
     float breathOffset,pulseOffset,exertion,finger[2],restTurn,startle;
+    Vec cheekLag;
+    float lead;
     Muscles muscle[2];
     Vec hinge;
 } Expression;
 Vec jawPoint(const Expression *e,Vec rest);
+void resolveExpression(Expression *e);
 float microAct(Expression *e,const Project *p,int index,int frame,Pose pose,const Beat *beat,U32 seed);
 BOOL responseTest(Project *p);
 BOOL muscleTest(void);

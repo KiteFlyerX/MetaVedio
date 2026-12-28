@@ -2,16 +2,21 @@
 #include "walk.h"
 #include "team.h"
 #include "brace.h"
+#include "tumble.h"
+#include "drama.h"
 
 // Keep one bounded history per cast slot. It can be replayed backwards
 // without integrating twice, advancing someone else's clock or reading
 // poses from a previous shot. Only cues relevant to this actor are keys.
 typedef struct {
     int first,last,action,speech;
+    int beat;
+    Pose from;
     union { WalkPlan walk; DropCue balance; };
 } Cue;
 typedef struct {
     U64 portrait;
+    U32 surfaces;
     Physique traits;
     int id,fps,frames,appearance,keys,height,build,count;
     Cue cue[BEATS];
@@ -42,20 +47,32 @@ static BOOL updateKey(Track *t,const Project *p,int i){
         t->appearance!=o->appearance||t->keys!=keyed||t->height!=role->shape.height||
         t->build!=role->shape.build||!same(&t->traits,&role->physique,sizeof(Physique));
     int count=0;
+    BOOL hasDrop=FALSE;
     for(int j=0;j<p->drama.count;j++){
         const Beat *b=p->drama.beats+j;
         const Route *r=p->routes+j;
         if(b->actor!=o->id&&!teamMember(b,r,o->id)&&!braceMember(b,o->id))continue;
         Cue *cue=t->cue+count++;
+        if(b->action==TUMBLE)hasDrop=TRUE;
         int speaks=b->actor==o->id&&*b->line;
         if(!change)change=cue->first!=b->first||cue->last!=b->last||cue->action!=b->action||
             cue->speech!=speaks||(b->action==WALK_TO&&!same(&cue->walk,&r->walk,sizeof(WalkPlan)))||
-            (b->action==STEADY_SELF&&!same(&cue->balance,&r->drop,sizeof(DropCue)));
+            (b->action==TUMBLE&&(cue->beat!=j||!same(&cue->from,&b->from,sizeof(Pose))))||
+            ((b->action==STEADY_SELF||b->action==TUMBLE)&&!same(&cue->balance,&r->drop,sizeof(DropCue)));
         if(change){
             cue->first=b->first;cue->last=b->last;cue->action=b->action;cue->speech=speaks;
             if(b->action==WALK_TO)cue->walk=r->walk;
-            if(b->action==STEADY_SELF)cue->balance=r->drop;
+            if(b->action==STEADY_SELF||b->action==TUMBLE)cue->balance=r->drop;
+            cue->beat=j;cue->from=b->from;
         }
+    }
+    // A wall or a change in traction can change the timing of impact
+    // without changing the editor's action list.
+    if(hasDrop){
+        U32 key=0;
+        for(int j=0;j<p->count;j++)if(p->obj[j].type==BOX||p->obj[j].type==GROUND)
+            key=key*16777619u^digest(p->obj+j,sizeof(Object));
+        if(key!=t->surfaces){change=TRUE;t->surfaces=key;}
     }
     if(!change&&count==t->count)return FALSE;
     t->count=count;t->id=o->id;t->portrait=role->photo;t->traits=role->physique;
@@ -92,7 +109,7 @@ static float exertion(const Cue *c,int frame,int fps,float w,float h,float *aler
     float u=(float)tick/maxI(1,c->last-c->first);
     float effort=ease(6*u)*ease(6*(1-u));
     switch(c->action){
-        case STUMBLE:case TUMBLE:*alert=wave(u,0,.56f);return .71f*effort;
+        case STUMBLE:*alert=wave(u,0,.56f);return .71f*effort;
         case HAUL:case TEAM_LIFT:case LIFT_CRATE:return .80f*effort;
         case APPROACH:return .49f*effort;
         case SIT_DOWN:case STAND_UP:return .45f*effort;
@@ -104,7 +121,34 @@ static BOOL rests(const Cue *c){
     return !c||c->action==STAY||c->action==GREET||c->action==OFFER_LIFT||
         c->action==OFFER_SPOT||c->action==UNSTEADY;
 }
-static void simulate(Track *t){
+// An impact may start and end between two film frames. Sample all
+// contact ticks since the previous exposure, never future contacts.
+static float fallEffort(const Project *p,int i,const Cue *c,int j,LifeSample *sample,float *alert,float *impact,float *brace){
+    static DropScene scene;
+    int local=j-c->first;
+    if(!local)prepareDrop(&scene,p,i,p->drama.beats+c->beat);
+    int tick=(local*DROP_HZ+p->fps/2)/p->fps;
+    int first=local?((local-1)*DROP_HZ+p->fps/2)/p->fps+1:0;
+    const DropSample *f=dropAt(&scene,tick);
+    if(!f)return 0;
+    float mass=scene.entry.mass?scene.entry.mass:72*scene.width*scene.width*scene.height;
+    float reaction=0;
+    for(const DropSample *q=f-(tick-first);q<=f;q++){
+        float load=clamp(q->normal-1.25f*mass*9.81f,0,80000);
+        float palm=q->palmWall[0]+q->palmWall[1];
+        reaction+=(load+1.4f*palm)/DROP_HZ;
+        *brace=clamp(palm/120.f,*brace,1);
+    }
+    *impact=clamp(reaction/(.43f*mass),0,1);
+    *alert=clamp(.64f*f->guard+.60f*(*impact)+.31f*(*brace),0,1);
+    sample->falling=TRUE;
+    Vec neck=sub(f->pos[D_HEAD],mul(f->head.up,.113f*scene.height));
+    sample->neck=add(c->from.position,turn(neck,c->from.angle));
+    sample->heading=c->from.angle+stageHeading(vec(0,0,0),f->head.front,0);
+    float rising=f->phase>=RISE_PUSH&&f->phase<=RISE_EXTEND?.46f:.0f;
+    return clamp(.39f*f->guard+.38f*root(2*f->energy/mass)+.31f*(*brace)+.25f*(*impact)+rising,0,1);
+}
+static void simulate(Track *t,const Project *p,int actor){
     U32 seed=(U32)t->portrait^(U32)(t->portrait>>32)^((U32)t->id*2654435761u);
     float dt=1.f/t->fps,w=t->build?.0096f*t->build:(t->appearance?.91f:1);
     float h=t->height?t->height/180.f:(t->appearance?.949f:1);
@@ -115,6 +159,7 @@ static void simulate(Track *t){
     float quietSince=0,nextSwallow=3.4f+3*randomUnit(&seed),swallow=-1;
     float sigh=-2,fidget=-2,nextHand=1.1f+1.7f*randomUnit(&seed);
     float breath=0,beat=0,work=0,alert=0;
+    float flinch=0,brace=0,pant=0;
     int hand=0,n=0;
     for(int j=0;j<t->frames;j++){
         float time=j*dt;
@@ -140,15 +185,23 @@ static void simulate(Track *t){
             if(!rests(t->cue+m))quiet*=ease(lead/.41f);
             if(t->cue[m].speech)mouth*=ease(lead/.48f);
         }
-        float alarm=0,effort=exertion(c,j,t->fps,w,h,&alarm);
-        Physique traits=c&&c->action==WALK_TO?c->walk.physique:t->traits;
+        LifeSample *s=t->state+j;
+        *s=(LifeSample){0};
+        float alarm=0,hit=0,wall=0;
+        BOOL fall=c&&c->action==TUMBLE;
+        float effort=fall?fallEffort(p,actor,c,j,s,&alarm,&hit,&wall):exertion(c,j,t->fps,w,h,&alarm);
+        Physique traits=c&&c->action==WALK_TO?c->walk.physique:fall?c->balance.physique:t->traits;
         float endurance=relativeLevel(traits.endurance);
         work=follow(work,clamp(effort/endurance,0,1),.85f,3.15f/endurance,dt);
         alert=follow(alert,alarm,.047f,.54f,dt);
+        brace=follow(brace,wall,.034f,.14f,dt);
+        flinch=follow(flinch,hit,.009f,.117f,dt);
+        float demand=fall?clamp(.65f*work+.5f*alarm+.5f*flinch,0,1):0;
+        pant=follow(pant,demand,.23f,3.65f/endurance,dt);
         // Integrate frequency, never multiply the current workload by
         // elapsed time. Offsets are relative to the original organ clocks.
         if(j){
-            breath+=dt*(restRate+.97f*work+.25f*alert+.046f*sine(.77f*time+phase));
+            breath+=dt*(restRate+.97f*work+.25f*alert+.046f*sine(.77f*time+phase)+1.91f*pant);
             beat+=dt*(restingPulse+.72f*work+.36f*alert+.022f*sine(1.64f*time+breath));
         }
         float chest=sine(1.64f*time+t->appearance+breath);
@@ -174,7 +227,7 @@ static void simulate(Track *t){
         float cop=clamp(shift-command*z/9.81f,-stance,stance);
         speed+=dt*9.81f*(shift-cop)/z;
         shift+=dt*speed;
-        LifeSample *s=t->state+j;
+        s->flinch=flinch;s->bracing=brace;s->pant=pant*mouth;
         s->breath=breath;s->beat=beat;s->work=work;s->alert=alert;s->quiet=quiet;
         s->swallow=mouth*quiet*.69f*wave(time,swallow,swallow+.46f);
         s->sigh=mouth*quiet*work*wave(time,sigh,sigh+1.17f);
@@ -189,7 +242,7 @@ static void simulate(Track *t){
 }
 const LifeSample *lifeTrack(const Project *p,int actor){
     Track *t=tracks+actor;
-    if(updateKey(t,p,actor))simulate(t);
+    if(updateKey(t,p,actor))simulate(t,p,actor);
     return t->state;
 }
 void lifeFace(Expression *e,const LifeSample *s){

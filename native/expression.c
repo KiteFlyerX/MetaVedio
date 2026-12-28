@@ -306,6 +306,12 @@ static void actuate(Expression *e,float lead){
             -.15f*a->risorius,0,1);
     }
 }
+void resolveExpression(Expression *e){
+    e->jaw=clamp(e->jaw,0,1);
+    e->inhalation=clamp(e->inhalation,0,1);
+    e->lidDrop=clamp(e->lidDrop,0,1);
+    actuate(e,e->lead);
+}
 Vec jawPoint(const Expression *e,Vec rest){
     if(e->jaw<=0)return rest;
     // Hinge in the local head frame. The condyles glide slightly forward.
@@ -397,7 +403,8 @@ Expression expressionAt(const Project *p,int index,int frame,Pose pose,const Bea
     // with the neck instead of dropping it at the subtitle boundary.
     e.gazeZ=clamp(e.gazeZ-9*e.pitch,-2.1f,2.1f);
     float lead=.06f*side*(.55f+.45f*sine(frame*rate*5))+.10f*e.asymmetry;
-    actuate(&e,lead);
+    e.lead=lead;
+    resolveExpression(&e);
     return e;
 }
 
@@ -426,6 +433,14 @@ Vec expressPoint(const Expression *e,const FacialFrame *face,Vec rest,float rowZ
     float eye=z-f->eyeZ,dx=x-eyeCenter;
     float mouth=z-f->lipZ,width=f->mouth?(float)f->mouth:25.f;
     Vec move={0};
+    // Transport the malar and lower cheek pads in the head frame.
+    // Fade at the eyelid, nasal bridge, vermilion and jaw attachments.
+    if(eye< -8&&x>12&&mouth> -20){
+        float pad=bell(x-40,24)*bell(eye+32,31)*ease((-eye-8)/16)*ease((x-12)/19)*
+            ease((mouth+20)/18)*ease((77-x)/18);
+        pad*=1-bell(mouth,13)*bell(x,width+7);
+        move=add(move,mul(e->cheekLag,1000*pad));
+    }
     // The floor of the mouth lifts toward the mandible at deglutition.
     if(e->swallow&&mouth<-8){
         float floor=bell(x,28)*bell(z-11,21)*e->swallow;

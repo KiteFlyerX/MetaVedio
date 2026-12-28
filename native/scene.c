@@ -172,6 +172,7 @@ static __declspec(noinline) void lockMotion(Rig *r,const Project *p,int i,Pose n
     float dt=1.f/(fps*substeps);
     Vec velocity[3]={{0}},midSpeed[3]={{0}},prior={0},last={0};
     float spin[3]={0},midSpin[3]={0},priorSpin=0,lastYaw=0;
+    const LifeSample *history=lifeTrack(p,i);
     for(int f=start;f<=frame;f++){
         Object body;
         Pose pose=stagePose(p,o,f,&body);
@@ -181,7 +182,11 @@ static __declspec(noinline) void lockMotion(Rig *r,const Project *p,int i,Pose n
         Vec pivot=hairPivot(p,i,f,&body,pose,seat,cushion,&twist);
         Vec origin=add(turn(sub(pose.position,now.position),-now.angle),turn(pivot,pose.angle-now.angle));
         float yaw=(pose.angle-now.angle)*DEG+.045f*sine(time*1.81f)+twist;
-        if(p->drama.count)yaw+=focusYaw(p,i,f,pose);
+        const LifeSample *life=history+limit(f,0,p->frames-1);
+        if(life->falling){
+            origin=turn(sub(life->neck,now.position),-now.angle);
+            yaw=(life->heading-now.angle)*DEG;
+        }else if(p->drama.count)yaw+=focusYaw(p,i,f,pose);
         Vec speed=mul(sub(origin,last),(float)fps);
         float angular=sine(yaw-lastYaw)*fps;
         last=origin;lastYaw=yaw;
@@ -245,12 +250,33 @@ void actorCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int frame){
     r->correction=result->actor[i];
     release(result);
 }
+static void bodyCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int frame,const LifeSample *life);
 void authoredCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int frame){
+    const LifeSample *life=lifeTrack(p,i)+limit(frame,0,p->frames-1);
+    bodyCues(r,p,i,o,a,frame,life);
+    Expression *e=&r->expression;
+    if(life->pant>.0001f){
+        // Gasp during inhalation, release the jaw on exhalation. Speech
+        // retains priority over this involuntary mouth movement.
+        float chest=anatomyAt(e,frame,p->fps,o->appearance).breath;
+        float pant=life->pant*(1-.72f*life->flinch);
+        e->jaw+=(1-e->jaw)*pant*(.18f+.64f*chest)*(1-e->press);
+        e->flare+=pant*.45f*chest*(1-e->flare);
+        e->round+=.18f*pant*(1-e->round);
+        e->inner-=.18f*life->flinch;
+        e->brow+=.19f*pant-.28f*life->flinch;
+        e->lidDrop+=life->flinch*(1-e->lidDrop);
+    }
+    // Every late body cue must reach the facial muscles and jaw hinge.
+    resolveExpression(e);
+    r->speech=e->jaw;
+}
+static void bodyCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int frame,const LifeSample *life){
     r->timeline=p;
     r->seated=sittingAt(p,o->id,frame,&r->cushion);
     const Beat *beat=speakingAt(p,frame);
     r->expression=expressionAt(p,i,frame,a,beat);
-    lifeFace(&r->expression,lifeTrack(p,i)+limit(frame,0,p->frames-1));
+    lifeFace(&r->expression,life);
     r->speech=r->expression.jaw;
     const Beat *drop=lastDrop(p,o->id,frame);
     if(drop){
@@ -262,6 +288,11 @@ void authoredCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int frame
             r->drop=maps+i;r->action=drop;r->route=p->routes+(drop-p->drama.beats);
             Expression *e=&r->expression;
             float blink=clamp((f->normal-950)/1400,0,1);
+            e->cheekLag=f->cheekLag;
+            float side=f->reach[1]-f->reach[0];
+            e->gazeX=clamp(e->gazeX+side*(1.6f+.84f*life->bracing),-3.8f,3.8f);
+            e->gazeZ+=(-1.3f-e->gazeZ)*f->guard;
+            e->startle=f->guard;
             e->lidDrop+=blink*(1-e->lidDrop);
             e->squint+=.53f*f->guard*(1-e->squint);
             e->press+=.58f*f->guard*(1-e->press);
@@ -584,7 +615,8 @@ static void drawScene(Surface *s,const Project *p,int frame,int which,int w,int 
                 // The head and the body need different subdivisions. A close
                 // camera may be much nearer the eyes than the actor's feet.
                 float stature=o->size.z*(r.shape->height?.01f*r.shape->height:(o->appearance?1.71f:1.8f));
-                d.z-=stature*.92f+r.seated*(r.cushion-.48f*stature);
+                if(r.drop)d=sub(s->eye,add(a.position,turn(r.drop->sample->pos[D_HEAD],a.angle)));
+                else d.z-=stature*.92f+r.seated*(r.cushion-.48f*stature);
                 float headPixels=stature*.138f*s->focal/clamp(root(dot(d,d)),.075f,10000);
                 r.headDetail=headPixels>=92?2:headPixels>=12?1:0;
                 r.projectedHead=headPixels;

@@ -914,6 +914,36 @@ static int wallTests(void){
             d,n,b->first,copy.routes[1].drop.rise,lead,hit,contact,(int)pressure,(int)(1000*impulse),(int)(minHead*1000),
             (int)(1000*b->to.position.x),(int)(1000*b->to.position.y));logLine(line);
         CHECK(hit>lead&&lead>0&&contact>30&&impulse>2&&impulse<60&&pressure<1200&&minHead<.4f);
+        if(!d&&n==1){
+            const LifeSample *life=lifeTrack(&copy,0);
+            float flinch=0,pant=0,jaw=0,brace=0;
+            CHECK(!life[b->first-1].falling&&life[b->first].falling);
+            for(int j=b->first;j<=b->last;j++){
+                CHECK(life[j].falling);
+                Object actor;
+                Pose mark=stagePose(&copy,copy.obj,j,&actor);
+                Rig r={.cs=1,.shape=&copy.profiles[0].shape};
+                authoredCues(&r,&copy,0,&actor,mark,j);
+                const Expression *e=&r.expression;
+                CHECK(r.drop&&e->jawSin==sine(.096f*e->jaw)&&e->jaw==r.speech);
+                const DropSample *q=r.drop->sample;
+                Vec neck=sub(q->pos[D_HEAD],mul(q->head.up,.113f));
+                CHECK(nearPoint(life[j].neck,add(mark.position,turn(neck,mark.angle)),.0001f));
+                flinch=clamp(life[j].flinch,flinch,1);
+                pant=clamp(life[j].pant,pant,1);jaw=clamp(e->jaw,jaw,1);
+                brace=clamp(life[j].bracing,brace,1);
+            }
+            wsprintfW(line,L"React pant %d, jaw %d, blink %d, palm %d permille\r\n",
+                (int)(1000*pant),(int)(1000*jaw),(int)(1000*flinch),(int)(1000*brace));logLine(line);
+            CHECK(flinch>.45f&&pant>.34f&&jaw>.14f&&brace>.1f);
+            U32 baseline=digest(life,copy.frames*sizeof *life);
+            copy.obj[wall].base.position.x+=3;
+            life=lifeTrack(&copy,0);
+            CHECK(digest(life,copy.frames*sizeof *life)!=baseline);
+            for(int j=b->first;j<b->last;j++)CHECK(!life[j].bracing);
+            copy.obj[wall].base.position.x=distance[n];
+            CHECK(digest(lifeTrack(&copy,0),copy.frames*sizeof *life)==baseline);
+        }
     }
     return 0;
 }

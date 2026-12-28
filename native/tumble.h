@@ -58,6 +58,7 @@ typedef struct {
 // Owned by the single-threaded sampling cache. Only valid until next query.
 const DropSample *dropAt(const DropScene *scene,int tick);
 BOOL movingClear(const DropScene *scene,int fps);
+void prepareDrop(DropScene *s,const Project *p,int index,const Beat *b);
 enum { GEL_EDGE=5, GEL_POINTS=GEL_EDGE*GEL_EDGE*GEL_EDGE, GEL_TETS=6*4*4*4 };
 typedef struct {
     Axes basis;

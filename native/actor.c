@@ -1348,8 +1348,9 @@ static __declspec(noinline) void articulateBody(Rig *r,const Object *o,Pose pose
     }
     if(r->makeup){
         Vec d=sub(r->eye,r->origin);
-        float along=r->cs*d.y-r->sn*d.x;
-        r->makeup->profile=along/clamp(root(d.x*d.x+d.y*d.y),.001f,10000);
+        Vec view=vec(r->cs*d.x+r->sn*d.y,r->cs*d.y-r->sn*d.x,d.z);
+        if(drop)view=projectAxes(&drop->head,view);
+        r->makeup->profile=view.y/clamp(root(view.x*view.x+view.y*view.y),.001f,10000);
     }
     r->scale.x*=shape->face?ratio(shape->face):(longHair?.97f:1.012f);
     r->scale.y*=shape->face?1:(longHair?.96f:1);
