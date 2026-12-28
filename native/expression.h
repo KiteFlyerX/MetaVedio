@@ -33,7 +33,7 @@ typedef struct {
     float jawSin,jawCos,tongueUp,tongueFront,mentalis,purse;
     float cheekLoad,lipLead;
     float swallow,inhalation,avert,lidDrop;
-    float breathOffset,pulseOffset,exertion,finger[2],restTurn;
+    float breathOffset,pulseOffset,exertion,finger[2],restTurn,startle;
     Muscles muscle[2];
     Vec hinge;
 } Expression;

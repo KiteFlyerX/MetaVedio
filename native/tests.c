@@ -2452,7 +2452,70 @@ static BOOL strideReadings(int index){
     return FALSE;
 }
 static int milli(float value){return (int)(1000*value+(value<0?-.5f:.5f));}
-static BOOL walkReadings(const WalkPlan *route,const WalkPlan *freePlan,BOOL continuous){
+// The control has the same actor, contacts, timing and camera, with
+// only the pushes removed. Read standing posture from the filmed rig.
+static int autonomyRow(WCHAR *line,int j,const WalkPlan *route,const WalkPlan *freePlan){
+    static StudyPose pose;
+    static Object actor;
+    static Rig r;
+    int i=findObject(&p,p.drama.beats->actor);
+    Pose mark=stagePose(&p,p.obj+i,j,&actor);
+    r=(Rig){.cs=1,.shape=&p.profiles[i].shape};
+    authoredCues(&r,&p,i,&actor,mark,j);
+    capturePose(&r,&actor,mark,j,p.fps,&pose);
+    const LifeSample *life=lifeTrack(&p,i)+j;
+    Anatomy organs=anatomyAt(&r.expression,j,p.fps,actor.appearance);
+    const WalkFrame *f=walkAt(route,j),*twin=walkAt(freePlan,j);
+    const BalanceFrame *a=&f->body;
+    int phase=j<=p.drama.beats->last?0:j<p.drama.beats[1].first?1:2;
+    Vec com=a->com,v=a->velocity,left=a->foot[0],right=a->foot[1],cop=a->pressure,ref=twin->body.com;
+    float load[2]={a->load[0],a->load[1]},bank=a->trunk.y,control=twin->body.trunk.y;
+    if(phase){
+        const BodyMotion *m=&pose.motion;
+        Vec at=sub(mark.position,p.drama.beats->from.position);
+        com=ref=add(at,vec(life->shift,0,m->center.z*pose.height));
+        v=vec(life->rate,0,0);cop=add(at,m->pressure);
+        left=add(at,m->leg[0].sole);right=add(at,m->leg[1].sole);
+        bank=control=m->roll;
+        for(int k=0;k<2;k++)load[k]=9.81f*a->mass*m->leg[k].reaction;
+    }
+    Physique traits=route->physique;
+    int n=wsprintfW(line,L"%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d",
+        j,milli(com.x),milli(com.y),milli(com.z),milli(root(v.x*v.x+v.y*v.y)),
+        milli(left.x),milli(left.y),milli(left.z),milli(right.x),milli(right.y),milli(right.z),
+        (int)(load[0]+.5f),(int)(load[1]+.5f),milli(f->friction),a->steps,
+        (int)pose.field.bank[0].path[VASTI].force,(int)pose.field.bank[1].path[VASTI].force,
+        milli(cop.x),milli(cop.y),(int)f->yaw[0],(int)f->yaw[1]);
+    return n+wsprintfW(line+n,L",%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\r\n",
+        phase,milli(a->push.x*.001f),milli(a->push.y*.001f),milli(ref.x),milli(ref.y),
+        milli(f->placement.x),milli(f->placement.y),milli(f->startle),milli(life->work),milli(organs.breath),
+        milli(organs.swallow),milli(life->shift),milli(life->finger[0]),traits.kg,traits.strength,traits.cadence,traits.endurance,
+        milli(phase?pose.motion.leg[0].reaction:f->bearing[0]),milli(phase?pose.motion.leg[1].reaction:f->bearing[1]),
+        milli(bank),milli(control),milli(r.greeting));
+}
+static BOOL autonomyScene(int index,Vec start,WalkPlan *freePlan){
+    lstrcpyW(p.drama.direction,L"沿着海边往前走。受到两次侧推后站稳，稍歇片刻，向等候的人招手。");
+    p.profiles[index].physique=(Physique){72,104,98,91};
+    if(!planWalk(&p,index,0,add(start,vec(0,4.2f,0)),0))return FALSE;
+    *freePlan=p.routes->walk;
+    if(!disturbWalk(&p,index,15,DROP_LEFT,3)||!disturbWalk(&p,index,65,DROP_RIGHT,2))return FALSE;
+    static Observation scene;
+    observeScene(&p,index,p.frames+4*p.fps,&scene);
+    Decision wave={.action=GREET};
+    if(!planBeat(&p,&scene,&wave))return FALSE;
+    p.frames+=p.fps/2;p.cut=p.night=p.fog=p.frames;
+    Camera *c=p.cam;
+    c->fov=41;c->yaw=147;c->pitch=-9.8f;
+    for(int j=0;j<p.frames;j+=14){
+        Vec aim=walkAt(freePlan,j)->root.position;
+        Vec eye=add(start,vec(1.63f,2.52f+aim.y,1.45f));
+        if(setKey(c->keys,&c->count,j,(Pose){eye,c->yaw,c->pitch},0)<0)return FALSE;
+    }
+    c->eye=c->keys[0].pose.position;
+    return TRUE;
+}
+static BOOL walkReadings(const WalkPlan *route,const WalkPlan *freePlan,BOOL continuous,BOOL autonomy){
+    static const char physical[]=",phase,push_x_N,push_y_N,unforced_x_mm,unforced_y_mm,retarget_x_mm,retarget_y_mm,guard_milli,work_milli,breath_milli,swallow_milli,sway_mm,curl_mrad,mass_kg,strength_pct,cadence_pct,endurance_pct,sensed_left_milli,sensed_right_milli,bank_mrad,unforced_bank_mrad,greeting_milli\r\n";
     static const char control[]=",left_support,left_propel,left_clear,left_brake,left_stabilize,right_support,right_propel,right_clear,right_brake,right_stabilize,left_loss,right_loss,capture_error_mm,correction_mm_s2,trunk_hip_mrad,blade_delta_mm,locomotion,stop_speed_mm_s\r\n";
     static const char columns[]="frame,com_x_mm,com_y_mm,com_z_mm,speed_mm_s,left_x_mm,left_y_mm,left_z_mm,"
         "right_x_mm,right_y_mm,right_z_mm,left_N,right_N,friction_milli,footfalls,left_quad_N,right_quad_N,"
@@ -2461,7 +2524,8 @@ static BOOL walkReadings(const WalkPlan *route,const WalkPlan *freePlan,BOOL con
     HANDLE file=CreateFileW(L"Walk.csv.part",GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
     if(file==INVALID_HANDLE_VALUE)return FALSE;
     BOOL ok=writeAll(file,columns,freePlan?sizeof columns-3:sizeof columns-1);
-    if(ok&&continuous)ok=writeAll(file,control,sizeof control-1);
+    if(ok&&autonomy)ok=writeAll(file,physical,sizeof physical-1);
+    else if(ok&&continuous)ok=writeAll(file,control,sizeof control-1);
     else if(ok&&freePlan)ok=writeAll(file,crossing,sizeof crossing-1);
     for(int j=0;j<p.frames&&ok;j++){
         const WalkFrame *f=walkAt(route,j);
@@ -2475,7 +2539,8 @@ static BOOL walkReadings(const WalkPlan *route,const WalkPlan *freePlan,BOOL con
             (int)(a->load[0]+.5f),(int)(a->load[1]+.5f),milli(f->friction),a->steps,
             (int)a->field.bank[0].path[VASTI].force,(int)a->field.bank[1].path[VASTI].force,
             milli(a->pressure.x),milli(a->pressure.y),(int)f->yaw[0],(int)f->yaw[1]);
-        if(continuous){
+        if(autonomy)n=autonomyRow(line,j,route,freePlan);
+        else if(continuous){
             const Synergy *l=f->pool,*r=l+1;
             Vec stop=walkAt(freePlan,j)->body.velocity;
             n-=2;
@@ -2534,11 +2599,11 @@ static BOOL crossingScene(Vec start,int index,WalkPlan *freePlan){
         p.fps/2,p.routes->walk.pause[firstPause(&p.routes->walk)]*250,p.frames);logLine(msg);
     return TRUE;
 }
-static int walkTake(BOOL crossing,BOOL continuous){
+static int walkTake(BOOL crossing,BOOL continuous,BOOL autonomy){
     enum { W=960,H=540 };
     setup(&p,0);
     p.frames=p.cut=p.night=p.fog=1;p.lightAngle=16;
-    Vec start=continuous?vec(.12f,-1.90f,0):crossing?vec(.35f,-1.45f,0):vec(-.90f,2.50f,0);
+    Vec start=autonomy?vec(.20f,-2,0):continuous?vec(.12f,-1.90f,0):crossing?vec(.35f,-1.45f,0):vec(-.90f,2.50f,0);
     CHECK(insertObject(&p,STREET,vec(0,0,0))==0);
     // The shared surface buffers still contain the last actor at audit time.
     if(crossing){
@@ -2556,7 +2621,11 @@ static int walkTake(BOOL crossing,BOOL continuous){
     WalkPlan freePlan;
     const WalkPlan *route=&p.routes->walk;
     WCHAR note[140];
-    if(continuous){
+    if(autonomy){
+        CHECK(autonomyScene(index,start,&freePlan));
+        wsprintfW(note,L"Autonomy %d frames, %d contacts, settle %d, greet %d\r\n",
+            p.frames,route->count,p.drama.beats->last,p.drama.beats[1].first);logLine(note);
+    }else if(continuous){
         lstrcpyW(p.drama.direction,L"经过咖啡馆，继续沿着步道往前走，到树荫下停稳。");
         copy=p;
         CHECK(planWalk(&copy,index,0,vec(-1.18f,1.8f,0),-1));
@@ -2603,7 +2672,7 @@ static int walkTake(BOOL crossing,BOOL continuous){
     }
     p.cam[1].eye=add(start,vec(1.52f,1.7f,5.3f));
     p.cam[1].pitch=-78;p.cam[1].yaw=90;p.cam[1].fov=42;
-    if(continuous){
+    if(continuous||autonomy){
         Camera *top=p.cam+1;
         top->pitch=-70;top->fov=43;
         for(int j=0;j<p.frames;j+=14){
@@ -2614,7 +2683,7 @@ static int walkTake(BOOL crossing,BOOL continuous){
         top->eye=top->keys[0].pose.position;
     }
     CHECK(validProject(&p)&&saveProject(L"Walk.ehp",&p));
-    CHECK(walkReadings(route,(crossing||continuous)?&freePlan:NULL,continuous));
+    CHECK(walkReadings(route,(crossing||continuous||autonomy)?&freePlan:NULL,continuous,autonomy));
     CHECK(openMovie(&movie,L"Walk.avi",&p,W,H));
     static U32 hash[MAX_FRAMES];
     for(int j=0;j<p.frames;j++){
@@ -2940,10 +3009,10 @@ int tests(void){
     CHECK(GlobalMemoryStatusEx(&memory));
     wsprintfW(msg,L"Host physical %u MiB, available %u MiB\r\n",
         (U32)(memory.ullTotalPhys>>20),(U32)(memory.ullAvailPhys>>20));logLine(msg);
-    if(argument(L"--walk")||argument(L"--crossing")||argument(L"--continuous")){
+    if(argument(L"--walk")||argument(L"--crossing")||argument(L"--continuous")||argument(L"--autonomy")){
         initSurface(&s);
-        BOOL continuous=argument(L"--continuous");
-        return walkTake(!continuous&&argument(L"--crossing"),continuous);
+        BOOL autonomy=argument(L"--autonomy"),continuous=!autonomy&&argument(L"--continuous");
+        return walkTake(!autonomy&&!continuous&&argument(L"--crossing"),continuous,autonomy);
     }
     if(argument(L"--forward")){
         initSurface(&s);

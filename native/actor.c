@@ -78,12 +78,23 @@ static float ratio(int value){return value?value*.01f:1;}
 // A single local frame carries the palm, thumb and curled fingers through
 // resting, walking, bracing on the lap and waving. No topology switch at
 // the first frame of a gesture.
-static void hand(Rig *r,Vec wrist,Vec swing,float k,float pendulum,float effort,U32 skin,ArmJoints *arm,
+static void hand(Rig *r,Vec wrist,Vec swing,Vec forearm,float k,float pendulum,float effort,U32 skin,ArmJoints *arm,
                  const ContactPatch *patch,ContactPatch *probe){
     float wave=k>0?r->greeting:0,lap=r->seated*(1-wave);
     float tilt=(.13f+.37f*pendulum)*(1-lap-wave)+1.32f*lap+2.94f*wave;
     Vec down=unit(vec(-.17f*k*lap,sine(tilt),-cosine(tilt)));
+    // A protective reach straightens the relaxed wrist. Preserve the
+    // palm orientation imposed by load handles and planted contacts.
+    float guardHand=0;
+    BOOL freeHand=!patch&&!r->drop&&!r->load.kind&&r->timeline&&
+        (!r->action||r->action->action==WALK_TO||r->action->action==STAY||r->action->action==GREET);
+    if(freeHand){
+        guardHand=r->expression.startle;
+        float align=(.53f+.36f*guardHand)*(1-lap)*(1-.64f*wave);
+        down=unit(mixV(down,unit(forearm),align));
+    }
     float roll=1.38f*lap+1.15f*wave;
+    if(freeHand)roll+=(.11f+.17f*guardHand+.09f*r->expression.finger[k>0])*(1-lap-wave);
     Vec side=vec(k*sine(roll),cosine(tilt)*cosine(roll),sine(tilt)*cosine(roll));
     float running=patch||r->drop?0:clamp(root(dot(swing,swing)),0,1);
     if(running>0){
@@ -202,6 +213,8 @@ static void hand(Rig *r,Vec wrist,Vec swing,float k,float pendulum,float effort,
             curl+=r->expression.finger[k>0]*(.58f+.14f*i)*(1-wave)*(1-running);
         curl+=running*(.96f+.085f*i);
         float spread=gap*(.18f+.62f*wave);
+        curl*=1-.84f*guardHand;
+        spread+=.71f*gap*guardHand;
         if(r->action&&r->action->action==STEADY_SELF){
             curl*=1-.77f*effort;
             spread+=gap*.54f*effort;
@@ -1271,15 +1284,15 @@ static __declspec(noinline) void articulateBody(Rig *r,const Object *o,Pose pose
             if(sleeveContact&&!patch)study->patch[side>0]=sleevePatch(r,shoulder,elbow,wrist,k,joint);
             if(anchored){
                 ContactPatch palm;
-                hand(stance,toLocal(stance,a->wrist),swing,k,arm,motion.effort,skin,a,contacts+(side>0),&palm);
+                hand(stance,toLocal(stance,a->wrist),swing,sub(wrist,elbow),k,arm,motion.effort,skin,a,contacts+(side>0),&palm);
                 a->palm=palm.point;
                 if(floor)study->patch[side>0]=palm;
-            }else if(support)hand(stance,toLocal(stance,a->wrist),swing,k,arm,motion.effort,skin,a,patch,study->patch+(side>0));
-            else hand(r,wrist,swing,k,arm,motion.effort,skin,a,patch,study->patch+(side>0));
+            }else if(support)hand(stance,toLocal(stance,a->wrist),swing,sub(wrist,elbow),k,arm,motion.effort,skin,a,patch,study->patch+(side>0));
+            else hand(r,wrist,swing,sub(wrist,elbow),k,arm,motion.effort,skin,a,patch,study->patch+(side>0));
             continue;
         }
         if(!drop&&!r->detail)dressArm(r,shoulder,elbow,wrist,k,joint,coat,trim);
-        if(anchored)hand(stance,toLocal(stance,world(r,wrist)),swing,k,arm,motion.effort,skin,NULL,contacts+(side>0),NULL);
+        if(anchored)hand(stance,toLocal(stance,world(r,wrist)),swing,sub(wrist,elbow),k,arm,motion.effort,skin,NULL,contacts+(side>0),NULL);
         else if(!patch&&liftingHand(&r->load,side))
             loadHand(stance,side,toLocal(stance,world(r,wrist)),toLocal(stance,world(r,elbow)),0,skin);
         else if(support){
@@ -1288,9 +1301,9 @@ static __declspec(noinline) void articulateBody(Rig *r,const Object *o,Pose pose
                 Vec axis=vec(-stance->sn,stance->cs,0);
                 supportShadow(add(palm,add(mul(axis,.07f),vec(0,0,-.017f))),axis,.037f,.068f);
             }
-            hand(stance,toLocal(stance,palm),swing,k,arm,motion.effort,skin,NULL,patch,NULL);
+            hand(stance,toLocal(stance,palm),swing,sub(wrist,elbow),k,arm,motion.effort,skin,NULL,patch,NULL);
         }
-        else hand(r,wrist,swing,k,arm,motion.effort,skin,NULL,patch,NULL);
+        else hand(r,wrist,swing,sub(wrist,elbow),k,arm,motion.effort,skin,NULL,patch,NULL);
     }
     r->tissue=NULL;
     r->outfit=NULL;

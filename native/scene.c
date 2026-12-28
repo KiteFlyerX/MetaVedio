@@ -344,6 +344,7 @@ void authoredCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int frame
             e->gazeZ+=watch*(-1.78f-e->gazeZ);
             e->focusMeters+=watch*(1.65f-e->focusMeters);
             e->inhalation+=.14f*f->travel+.15f*f->body.response;
+            e->startle=f->startle;
             e->squint+=.46f*f->startle*(1-e->squint);
             e->press+=.32f*f->startle*(1-e->press);
             e->pitch-=.105f*f->startle;
