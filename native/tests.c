@@ -1,5 +1,6 @@
 #include "contact.h"
 #include "forward.h"
+#include "walk.h"
 #include "tumble.h"
 #include "solid.h"
 #include "skid.h"
@@ -2217,6 +2218,7 @@ static int checkAnatomy(void){
     return 0;
 }
 int tests(void){
+    if(argument(L"--walk-check")){CHECK(walkTests());return 0;}
     if(argument(L"--forward-check")||argument(L"--forward-grid")){
         return balanceTracks();
     }
@@ -2305,6 +2307,7 @@ int tests(void){
     CHECK(slipTests());
     CHECK(dynamicsTests());
     CHECK(!balanceTracks());
+    CHECK(walkTests());
     logLine(L"Spatial momentum, delayed antagonists, preparation, grounded recovery and finger force limits PASS\r\n");
     CHECK(braceDynamicsTests());
     for(int event=PARTNER_PUSH;event<=OFF_AXIS_HIT;event++){

@@ -1,0 +1,375 @@
+#include "walk.h"
+#include "posture.h"
+
+// One continuous integration from the first weight shift to the last
+// double support. Only the contact goals and material enter the project.
+enum { WALK_LIMIT=BALANCE_HZ*16, PREPARE=96, FINISH=358 };
+static const float dt=1.f/BALANCE_HZ;
+static float length(Vec a){return root(dot(a,a));}
+static Vec flat(Vec a){a.z=0;return a;}
+static float absolute(float a){return a<0?-a:a;}
+static Vec cap(Vec a,float max){
+    float n=length(a);
+    return n>max?mul(a,max/n):a;
+}
+static float smooth(float t){t=clamp(t,0,1);return t*t*(3-2*t);}
+typedef struct {
+    Vec target;
+    float angle,apex;
+    int k,begin,lift,land,wet;
+} Step;
+typedef struct {
+    Vec pivot,reference,velocity;
+    float right,phase,travel;
+    int step;
+} Preview;
+typedef struct {
+    WalkPlan plan;
+    WalkFrame frame[WALK_LIMIT+1];
+} Playback;
+static Playback cache[2];
+static int nextSlot;
+
+static int schedule(const WalkPlan *p,Step *steps){
+    float w=walkWidth(p),h=walkHeight(p);
+    Vec foot[2]={walkFoot(0,w),walkFoot(1,w)};
+    int wet[2]={p->initialWet&1,p->initialWet&2};
+    int tick=PREPARE;
+    for(int i=0;i<p->count;i++){
+        int k=p->lead^(i&1);
+        Landing goal=p->goal[i];
+        Vec a=landingPoint(goal);
+        float run=length(flat(sub(a,foot[k])));
+        float rise=absolute(a.z-foot[k].z);
+        wet[k]=goal.surface&WET_SHOE;
+        BOOL slick=wet[0]||wet[1]||(i&&p->goal[i-1].surface&WET_SHOE);
+        int shift=slick?83:i==0?48:rise>.012f?42:27;
+        int flight=(int)(BALANCE_HZ*(.247f*root(h)+.135f*run+(slick?.063f:0)+.68f*rise));
+        if(steps){
+            float high=a.z>foot[k].z?a.z:foot[k].z;
+            float apex=high+.002f*(goal.surface&127)+h*(slick?.044f:.064f);
+            steps[i]=(Step){a,2.f*goal.heading,apex,k,tick,tick+shift,tick+shift+flight,slick};
+        }
+        foot[k]=a;
+        tick+=shift+flight;
+    }
+    return tick+FINISH;
+}
+int walkTicks(const WalkPlan *p){
+    if(p->count<2||p->count>WALK_STEPS||p->lead>1||p->initialWet>3||p->reserved||p->appearance>1||
+       (p->fps!=24&&p->fps!=25&&p->fps!=30)||(p->height&&(p->height<150||p->height>205))||
+       (p->build&&(p->build<80||p->build>120)))return 0;
+    int ticks=schedule(p,NULL);
+    return ticks<=WALK_LIMIT?ticks:0;
+}
+
+// Preview the centre of pressure under alternate, fixed support shoes.
+// Filtering backwards predicts the divergent component of mass motion.
+// The forward pass supplies a bounded tracking reference, never a pose.
+static void anticipate(const WalkPlan *p,Step *steps,Preview *ref,int count){
+    float w=walkWidth(p),h=walkHeight(p);
+    Vec foot[2]={walkFoot(0,w),walkFoot(1,w)};
+    float yaw[2]={0};
+    int j=0;
+    for(int t=0;t<=count;t++){
+        Preview *q=ref+t;
+        if(j<p->count&&t>=steps[j].land){
+            Step *last=steps+j++;
+            foot[last->k]=last->target;
+            yaw[last->k]=last->angle;
+        }
+        float right=.5f,u=0,roll=0;
+        q->step=-1;
+        if(t>=PREPARE&&j<p->count){
+            Step *s=steps+j;
+            u=clamp((float)(t-s->lift)/(s->land-s->lift),0,1);
+            float shift=smooth((float)(t-s->begin)/(s->lift-s->begin));
+            float old=j?(float)s->k:.5f;
+            right=old+((float)!s->k-old)*shift;
+            q->step=j;
+            roll=w*(s->wet?.044f:.052f)*shift*(2*u-1);
+        }else if(j==p->count){
+            right=.5f+(.5f-steps[j-1].k)*(1-smooth((float)(t-steps[j-1].land)/(steps[j-1].wet?90:52)));
+        }
+        q->right=right;q->phase=u;
+        float medial=q->step>=0&&steps[j].wet?(.5f-right)*w*.047f:0;
+        q->pivot=add(mixV(foot[0],foot[1],right),turn(vec(medial,roll,0),yaw[right>.5f]));
+        q->travel=smooth((t-24.f)/122)*smooth((count-t-124.f)/118);
+    }
+    float omega=root(9.81f/(.97f*h));
+    float mix=dt*omega/(1+dt*omega);
+    Vec xi=flat(ref[count].pivot);
+    for(int i=count;i>=0;i--){
+        xi=mixV(xi,flat(ref[i].pivot),mix);
+        ref[i].reference=xi;
+    }
+    Vec x={0};
+    for(int i=0;i<=count;i++){
+        Vec v=mul(sub(ref[i].reference,x),omega);
+        ref[i].reference=x;ref[i].velocity=v;
+        x=add(x,mul(v,dt));
+    }
+}
+
+typedef struct {
+    Posture state;
+    Vec start;
+    float yaw[2],initialYaw,wet[2];
+    Vec error[REFLEX_TICKS],rate[REFLEX_TICKS];
+    float fatigue;
+} Walker;
+// Apply a finite force to the swinging leg. A raised edge needs the
+// toe up before crossing, and the heel above the edge on the way down.
+static void transfer(Walker *a,const Step *step,int t){
+    Posture *s=&a->state;
+    LinkSystem *b=&s->body;
+    int k=step->k;
+    if(t==step->lift){
+        a->start=s->foot[k];a->initialYaw=a->yaw[k];s->swingVelocity=vec(0,0,0);
+    }
+    if(t<=step->lift)return;
+    float u=(float)(t-step->lift)/(step->land-step->lift);
+    BOOL edge=absolute(step->target.z-a->start.z)>.01f||step->apex-a->start.z>.09f;
+    float along=edge?clamp((u-.24f)/.52f,0,1):u;
+    float time=clamp((step->land-t+1)*dt,.016f,1);
+    float runTime=edge?clamp(time-.24f*(step->land-step->lift)*dt,.016f,1):time;
+    Vec v=s->swingVelocity,foot=s->foot[k];
+    Vec target=edge&&u<.24f?a->start:step->target;
+    Vec acc=sub(mul(sub(target,foot),6/(runTime*runTime)),mul(v,4/runTime));
+    float up=edge?.29f:.44f;
+    float z=a->start.z+(step->apex-a->start.z)*smooth(u/up)
+        +(step->target.z-step->apex)*smooth((u-(1-up))/up);
+    float f=clamp(u/up,0,1),g=clamp((u-1+up)/up,0,1);
+    float span=(step->land-step->lift)*dt*up;
+    float vz=6*((step->apex-a->start.z)*f*(1-f)+(step->target.z-step->apex)*g*(1-g))/span;
+    acc.z=2200*(z-foot.z)+86*(vz-v.z);
+    if(u>.80f)acc.z=6*(step->target.z-foot.z)/(time*time)-(4*v.z-.40f)/time;
+    const float *torque=b->field.bank[k].moment;
+    float h=b->stature,mass=.022f*s->mass,w=b->breadth;
+    Vec assist=vec(-b->muscle[FEMUR_L+k].torque.y,torque[HIP_FLEX],torque[KNEE_FLEX]-.2f*torque[ANKLE_FLEX]);
+    Vec force=add(mul(add(acc,vec(0,0,9.81f)),mass),turn(mul(assist,.24f/h),a->yaw[k]));
+    force=cap(force,205*w*w*(1-.20f*a->fatigue));
+    Vec spin=mul(cross(vec(0,0,-.75f*h),force),.16f*dt);
+    b->momentum[FEMUR_L+k]=add(b->momentum[FEMUR_L+k],spin);
+    b->momentum[HIP_RING]=sub(b->momentum[HIP_RING],spin);
+    v=add(v,mul(force,dt/mass));v.z-=9.81f*dt;
+    foot=add(foot,mul(v,dt));
+    a->yaw[k]=a->initialYaw+walkAngle(step->angle-a->initialYaw)*smooth(along);
+    // Unilateral floor constraint. Horizontal placement remains dynamic.
+    float floor=u<.5f?a->start.z:step->target.z;
+    if(foot.z<floor){foot.z=floor;if(v.z<0)v.z=0;}
+    s->foot[k]=foot;s->swingVelocity=v;
+    if(t==step->land){
+        s->impact=.066f*s->mass*clamp(-v.z,0,1);
+        s->foot[k].z=step->target.z;
+        s->steps++;
+    }
+}
+
+// Acceleration is requested from the preview, then limited by actual
+// contact material. The corresponding pressure must fit inside each
+// planted shoe. Unachievable moments therefore rotate the body.
+static void drive(Walker *a,WalkFrame *frame,const Preview *q,const Step *steps){
+    Posture *s=&a->state;
+    LinkSystem *b=&s->body;
+    float w=b->breadth,h=b->stature,m=s->mass;
+    StanceDrive drive={0};
+    BalanceFrame *f=&frame->body;
+    float weight[2]={1-q->right,q->right};
+    float mu[2]={a->wet[0]?.058f:.72f,a->wet[1]?.058f:.72f};
+    float traction=weight[0]*mu[0]+weight[1]*mu[1];
+    float yaw=a->yaw[0]+.5f*walkAngle(a->yaw[1]-a->yaw[0]);
+    Vec origin=mixV(s->foot[0],s->foot[1],q->right);
+    float depth=s->position.z-origin.z;
+    int cursor=b->cursor;
+    Vec error=a->error[cursor],rate=a->rate[cursor];
+    a->error[cursor]=flat(sub(q->reference,s->position));
+    a->rate[cursor]=flat(sub(q->velocity,s->speed));
+    Vec feedback=add(mul(error,19),mul(rate,6.8f));
+    Vec effort=add(a->error[cursor],mul(a->rate[cursor],.26f));
+    float response=clamp(3.4f*length(effort),0,1);
+    s->activity+=(response-s->activity)*dt/(.048f+dt);
+    b->prepare=.20f*q->travel+.43f*s->activity;
+    float work=0,drop=0,ext=0,ankle=0;
+    Vec stride=turn(flat(sub(s->foot[0],s->foot[1])),-yaw);
+    for(int k=0;k<2;k++){
+        float side=k?1.f:-1.f,load=weight[k],lift=0;
+        if(q->step>=0&&steps[q->step].k==k){
+            float u=q->phase;
+            lift=4*u*(1-u);
+        }
+        Vec hip=add(s->position,turn(vec(side*.084f*w,0,0),yaw));
+        Vec reach=sub(hip,s->foot[k]);
+        float span=dot(flat(reach),flat(reach));
+        float crouch=clamp((span-.005f)/(1.76f*h),0,.125f*h);
+        drop+=load*crouch;
+        float flex=clamp((.994f*h-reach.z-crouch)*6/h+.20f*lift,0,.92f);
+        b->rate[k]=clamp((flex-b->flexion[k])/dt,-7,7);
+        b->flexion[k]=flex;b->load[k]=load;
+        float amplify=clamp(load*(.22f+.78f*flex+.34f*q->travel),0,1);
+        drive.extend[k]=amplify;drive.swing[k]=lift;
+        drive.ankle[k]=load*clamp(turn(sub(q->pivot,origin),-yaw).y/.065f,-1,1);
+        b->stride[k]=side*clamp((stride.y+.09f)*.86f,-.64f,.64f)*q->travel;
+        b->guard[k]=.36f*s->activity;
+        const float *moment=b->field.bank[k].moment;
+        work+=amplify*amplify+.22f*lift;
+        ext+=load*clamp(-moment[KNEE_FLEX]/(55*w*w),0,1);
+        ankle-=load*moment[ANKLE_FLEX];
+        f->lift[k]=lift;
+        frame->yaw[k]=a->yaw[k];
+        float pitch=lift*clamp(-.128f*s->swingVelocity.z+.002f*moment[ANKLE_FLEX],-.19f,.21f);
+        if(lift){
+            float ground=q->phase<.5f?a->start.z:steps[q->step].target.z;
+            float clearance=clamp(s->foot[k].z-ground,0,.20f)/w;
+            pitch=clamp(pitch,-clearance/.201f,clearance/.069f);
+        }
+        f->pitch[k]=pitch;
+    }
+    a->fatigue=clamp(a->fatigue+dt*(.017f*work-.26f*(1-q->travel)*a->fatigue),0,.42f);
+    float goal=origin.z+.993f*h-.026f*h*q->travel-drop-.028f*h*s->activity;
+    float heel=s->impact/(.038f+dt);s->impact-=dt*heel;
+    float n=m*clamp(9.81f+245*(goal-s->position.z)-28*s->speed.z+1.7f*(ext-.18f),3.6f,18)+heel;
+    Vec command=add(mul(flat(sub(q->reference,q->pivot)),9.81f/(.97f*h)),feedback);
+    Vec push=turn(vec(0,.22f*ankle/h,0),yaw);
+    Vec force=cap(add(mul(command,m),push),n*traction);
+    Vec spin=linkSpin(b);
+    Vec torque=add(mul(spin,-11),mul(add(b->angle[THORAX],b->angle[HIP_RING]),-76*m*h/72));
+    Vec offset=add(flat(sub(s->position,origin)),mul(sub(vec(-torque.y,torque.x,0),mul(force,depth)),1/n));
+    if(weight[0]>0&&weight[1]>0&&mu[0]==mu[1]){
+        Vec line=flat(sub(s->foot[1],s->foot[0]));
+        float room=1.64f*weight[0]*weight[1];
+        float change=clamp(dot(line,offset)/clamp(dot(line,line),.001f,5),-room,room);
+        change=clamp(change,-weight[1],weight[0]);
+        weight[1]+=change;weight[0]-=change;
+        offset=sub(offset,mul(line,change));
+    }
+    Vec cop={0},sum={0},total={0};
+    for(int k=0;k<2;k++){
+        Vec local=turn(offset,-a->yaw[k]);
+        local.x=clamp(local.x,-.046f*w,.046f*w);local.y=clamp(local.y,-.063f*w,.162f*w);
+        Vec pad=add(s->foot[k],turn(local,a->yaw[k]));
+        Vec reaction=mul(force,weight[k]*mu[k]/traction);
+        reaction.z=n*weight[k];
+        f->load[k]=reaction.z;
+        drive.moment[k]=cross(sub(pad,s->position),reaction);
+        sum=add(sum,drive.moment[k]);
+        total=add(total,reaction);
+        cop=add(cop,mul(pad,weight[k]));
+    }
+    float twist=clamp(torque.z-sum.z,-.045f*n*traction,.045f*n*traction);
+    for(int k=0;k<2;k++)drive.moment[k].z+=weight[k]*twist;
+    f->force=total;f->pressure=cop;
+    integratePosture(s,f,&drive,vec(0,0,0));
+    frame->root=(Pose){vec(s->position.x,s->position.y,origin.z),walkAngle(yaw),0};
+    frame->friction=traction;frame->travel=q->travel;
+}
+
+static void simulate(Playback *out,const WalkPlan *p,int count){
+    Step steps[WALK_STEPS];
+    schedule(p,steps);
+    Preview *preview=allocate((count+1)*sizeof *preview);
+    anticipate(p,steps,preview,count);
+    Walker *a=allocate(sizeof *a);
+    memset(a,0,sizeof *a);
+    standing(&a->state,walkWidth(p),walkHeight(p));
+    for(int k=0;k<2;k++)a->wet[k]=(float)(p->initialWet&(1<<k));
+    int swing=0;
+    for(int t=0;t<=count;t++){
+        if(swing<p->count&&t>=steps[swing].begin){
+            const Step *step=steps+swing;
+            transfer(a,step,t);
+            if(t==step->land){
+                a->wet[step->k]=(float)(p->goal[swing].surface&WET_SHOE);
+                swing++;
+            }
+        }
+        drive(a,out->frame+t,preview+t,steps);
+    }
+    release(preview);release(a);
+    out->plan=*p;
+}
+static BOOL identical(const WalkPlan *a,const WalkPlan *b){
+    for(int j=0;j<(int)sizeof *a;j++)if(((const U8 *)a)[j]!=((const U8 *)b)[j])return FALSE;
+    return TRUE;
+}
+static const WalkFrame *walkTick(const WalkPlan *p,int t){
+    for(int i=0;i<COUNT(cache);i++)if(identical(&cache[i].plan,p))return cache[i].frame+t;
+    Playback *out=cache+nextSlot;
+    nextSlot=(nextSlot+1)%COUNT(cache);
+    simulate(out,p,walkTicks(p));
+    return out->frame+t;
+}
+const WalkFrame *walkAt(const WalkPlan *p,int frame){
+    int count=walkTicks(p);
+    if(!count)return NULL;
+    int tick=limit((frame*BALANCE_HZ+p->fps/2)/p->fps,0,count);
+    return walkTick(p,tick);
+}
+BOOL settledWalk(const WalkPlan *p){
+    int n=walkTicks(p);
+    if(n<=0)return FALSE;
+    const WalkFrame *a=walkTick(p,0);
+    const BalanceFrame *last=&a[n].body;
+    Vec goal=mixV(landingPoint(p->goal[p->count-2]),landingPoint(p->goal[p->count-1]),.5f);
+    if(!(last->steps==p->count&&length(flat(sub(goal,last->com)))<.012f&&length(last->velocity)<.028f))return FALSE;
+    for(int i=1;i<=n;i++){
+        const BalanceFrame *f=&a[i].body;
+        if(!(length(f->trunk)<.42f&&length(f->velocity)<2.6f&&
+            f->com.z-f->pressure.z>.62f*walkHeight(p)))return FALSE;
+        if(f->steps!=a[i-1].body.steps){
+            int j=f->steps-1;
+            if(!(length(sub(f->foot[p->lead^(j&1)],landingPoint(p->goal[j])))<.012f))return FALSE;
+        }
+    }
+    return TRUE;
+}
+static BOOL measure(const WalkPlan *p,int label){
+    int n=walkTicks(p);
+    const WalkFrame *a=walkTick(p,0);
+    const BalanceFrame *last=&a[n].body;
+    Vec goal=mixV(landingPoint(p->goal[p->count-2]),landingPoint(p->goal[p->count-1]),.5f);
+    float peak=0,rot=0,offset=0;
+    for(int i=1;i<=n;i++){
+        const BalanceFrame *f=&a[i].body,*prev=&a[i-1].body;
+        float v=length(f->velocity),r=length(f->trunk);
+        if(v>peak)peak=v;
+        if(r>rot)rot=r;
+        Vec net=f->force;net.z-=9.81f*f->mass;
+        if(!(length(sub(sub(f->spin,prev->spin),mul(f->torque,dt)))<.0002f&&
+            length(sub(sub(f->velocity,prev->velocity),mul(net,dt/f->mass)))<.00001f&&
+            length(flat(f->force))<=f->force.z*a[i].friction+.001f&&
+            absolute(f->load[0]+f->load[1]-f->force.z)<.001f))return FALSE;
+        for(int k=0;k<2;k++){
+            if(f->load[k]<0||(f->lift[k]>0&&f->load[k]>0))return FALSE;
+            if(f->load[k]&&prev->load[k]&&length(sub(f->foot[k],prev->foot[k]))>.00001f)return FALSE;
+        }
+        if(f->steps!=prev->steps){
+            int j=f->steps-1;
+            float drift=length(sub(f->foot[p->lead^(j&1)],landingPoint(p->goal[j])));
+            if(drift>offset)offset=drift;
+        }
+    }
+    float error=length(flat(sub(goal,last->com))),speed=length(last->velocity);
+    WCHAR msg[192];wsprintfW(msg,L"Walking %d ticks %d steps %d rot %d mrad peak %d foot %d mm err %d mm end %d mm/s\r\n",
+        label,n,last->steps,(int)(1000*rot),(int)(1000*peak),(int)(1000*offset),(int)(1000*error),(int)(1000*speed));logLine(msg);
+    return settledWalk(p);
+}
+BOOL walkTests(void){
+    for(int test=0;test<6;test++){
+        WalkPlan p={.count=9,.height=180,.fps=24};
+        if(test==4){p.height=150;p.build=120;}
+        if(test==5){p.height=205;p.build=80;}
+        for(int i=0;i<p.count;i++){
+            float side=i%2?1.f:-1.f;
+            int wet=test==1||test==3;
+            float y=(wet?.28f:.49f)*minI(8,i+1);
+            float x=side*.075f;
+            if(i>=7){x=side*.105f;y+=side*.045f;}
+            float height=test==2&&i>=2&&i<=4?.12f:0;
+            p.goal[i]=(Landing){(short)(1000*x),(short)(1000*y),(short)(1000*height),0,wet?128:0};
+        }
+        if(test==1)p.initialWet=3;
+        if(!measure(&p,test))return FALSE;
+    }
+    return TRUE;
+}

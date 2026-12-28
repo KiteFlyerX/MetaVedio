@@ -1,5 +1,4 @@
-#include "forward.h"
-#include "dynamics.h"
+#include "posture.h"
 #include "tumble.h"
 
 // The translation is a reduced centroidal model. The 14 rotating links
@@ -14,16 +13,7 @@ static Vec limited(Vec v,float length){
 }
 static float smooth(float u){u=clamp(u,0,1);return u*u*(3-2*u);}
 static Vec shoe(int k,float width){return mul(vec(.105f*width,.045f,0),k?1.f:-1.f);}
-typedef struct {Vec offset,speed,tilt,spin;} Sense;
-typedef struct {
-    LinkSystem body;
-    Sense delay[REFLEX_TICKS];
-    Vec position,speed,foot[2],mark,from,to,ankle,swingVelocity;
-    float mass,activity,flight,settle,interval,impact;
-    int steps,moving,closing,landed;
-} Posture;
-
-static void standing(Posture *s,float w,float h){
+void standing(Posture *s,float w,float h){
     memset(s,0,sizeof *s);
     setupLinks(&s->body,w,h);
     s->body.routed=1;
@@ -216,15 +206,19 @@ static void advance(Posture *s,BalanceFrame *f,Vec push,float gain){
     if(gain)foothold(s,escape,sense.speed);
     StanceDrive drive={0};
     contact(s,f,&drive,sense);
+    integratePosture(s,f,&drive,push);
+}
+void integratePosture(Posture *s,BalanceFrame *f,const StanceDrive *drive,Vec push){
+    LinkSystem *b=&s->body;
     Vec hit=cross(vec(0,0,.33f*b->stature),push);
     applyMoment(b,THORAX,mul(hit,dt));
-    stepSupported(b,&drive,dt);
+    stepSupported(b,drive,dt);
     Vec net=add(f->force,push);
     net.z-=s->mass*9.81f;
     s->speed=add(s->speed,mul(net,dt/s->mass));
     s->position=add(s->position,mul(s->speed,dt));
     f->com=s->position;f->velocity=s->speed;f->mass=s->mass;f->push=push;
-    f->spin=linkSpin(b);f->torque=add(hit,add(drive.moment[0],drive.moment[1]));
+    f->spin=linkSpin(b);f->torque=add(hit,add(drive->moment[0],drive->moment[1]));
     f->trunk=b->angle[THORAX];f->hip=b->angle[HIP_RING];f->head=b->angle[NECK];
     f->response=s->activity;f->steps=s->steps;
     for(int k=0;k<2;k++){

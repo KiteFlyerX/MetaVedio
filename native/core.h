@@ -106,6 +106,15 @@ typedef struct {
     float soleGrip;   // First landing, zero preserves previously staged shots.
 } Brace;
 typedef struct { int direction,level,rise; } DropCue;
+// Contact goals in millimetres relative to the initial mark. Recording
+// the floor measurements makes arbitrary seeks independent of the editor.
+enum { WALK_STEPS=14, WET_SHOE=128 };
+typedef struct {short x,y,z;signed char heading;U8 surface;} Landing;
+typedef struct {
+    Landing goal[WALK_STEPS];
+    U8 count,lead,height,build,appearance,initialWet,fps,reserved;
+} WalkPlan;
+_Static_assert(sizeof(WalkPlan)==120,"walk must fit an EHP5 route");
 typedef struct {
     int peer,assist,wet;
     Vec offset;
@@ -119,6 +128,7 @@ typedef struct {
         Vec via[VIA_POINTS];
         TeamLift team;
         Brace brace;
+        WalkPlan walk;
         DropCue drop;
         struct {
             // A slippery crossing is straight. Its unused waypoint space
