@@ -38,6 +38,7 @@ static inline int firstPause(const WalkPlan *p){
     return -1;
 }
 BOOL redirectWalk(Project *p,int index,int frame,Vec destination,int target);
+BOOL extendWalk(Project *p,int index,int frame,Vec destination,int target);
 BOOL adaptWalk(Project *p,int frame);
 BOOL settledWalk(const WalkPlan *p);
 const WalkFrame *walkAt(const WalkPlan *p,int frame);

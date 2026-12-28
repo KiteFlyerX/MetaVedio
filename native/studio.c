@@ -777,7 +777,7 @@ static void pickWalkGoal(Project *p,int u,int v,int index){
     Object *o=selected();
     if(!o||o->type!=ACTOR||index==app.selected){tell(L"请在地面上选择落脚位置，或点选另一位演员。");return;}
     int n=p->drama.count;
-    BOOL redirect=app.walkPick==2;
+    BOOL redirect=app.walkPick>=2;
     int first=n&&!redirect?maxI(app.frame,p->drama.beats[n-1].last+1):app.frame;
     Vec ray=add(s->forward,add(mul(s->right,(u+.5f-s->w*.5f)/s->focal),
         mul(s->up,(s->h*.5f-v-.5f)/s->focal)));
@@ -796,11 +796,14 @@ static void pickWalkGoal(Project *p,int u,int v,int index){
     }
     before=*p;
     if(redirect){
-        if(!redirectWalk(p,app.selected,first,goal,target)){
+        BOOL extend=app.walkPick==3;
+        if(!(extend?extendWalk(p,app.selected,first,goal,target):redirectWalk(p,app.selected,first,goal,target))){
             tell(L"剩余步数或转弯空间不足。请换一个较近的落点，或按 Esc 保留原路线。");return;
         }
         app.walkPick=0;changed();
-        wsprintfW(app.notice,L"已在第 %d 帧改道，保留原动作历史。预计第 %d 帧站稳。",first,p->drama.beats[n-1].last);
+        wsprintfW(app.notice,extend?L"已将原终点改为途经点，连续走 %d 步，第 %d 帧站稳。":
+            L"已在第 %d 帧改道，保留原动作历史。预计第 %d 帧站稳。",
+            extend?p->routes[n-1].walk.count:first,p->drama.beats[n-1].last);
         return;
     }
     if(!planWalk(p,app.selected,first,goal,target)){
@@ -817,16 +820,17 @@ void dispatch(int id,int x,int y){
     }
     if(!id)return;
     if(studyAction(id,x,y))return;
-    if(id==WALK_REDIRECT&&!app.walkPick){
+    if((id==WALK_REDIRECT||id==WALK_EXTEND)&&!app.walkPick){
         int n=app.project.drama.count;
         const Beat *b=n?app.project.drama.beats+n-1:NULL;
         if(!b||!selected()||b->actor!=selected()->id||b->action!=WALK_TO||app.frame<b->first||app.frame>=b->last){
             tell(L"请选择正在执行最后一段走位的演员。按 F5 可以新建走位。");invalidate();return;
         }
-        app.walkPick=2;app.dropMenu=0;
-        tell(L"途中改道   ·   点击新的目标，或按 Esc 取消。");invalidate();return;
+        app.walkPick=id==WALK_EXTEND?3:2;app.dropMenu=0;
+        tell(id==WALK_EXTEND?L"连续走位   ·   保留原终点作为途经点。请点击下一个目的地，Esc 取消。":
+            L"途中改道   ·   点击新的目标，或按 Esc 取消。");invalidate();return;
     }
-    if(id==WALK_POINT||id==WALK_REDIRECT||(app.walkPick&&id==STOP_JOB)){
+    if(id==WALK_POINT||id==WALK_REDIRECT||id==WALK_EXTEND||(app.walkPick&&id==STOP_JOB)){
         if(!selected()||selected()->type!=ACTOR){tell(L"请先选中站立演员。");invalidate();return;}
         app.walkPick=!app.walkPick;app.dropMenu=0;app.playing=0;
         tell(app.walkPick?L"走到   ·   点选地面、台面或另一位演员。按 Esc 取消。":L"已取消选点。");
@@ -914,7 +918,7 @@ void dispatch(int id,int x,int y){
             if(u>=0&&v>=0&&u<app.viewport.w&&v<app.viewport.h){
                 int i=findObject(p,app.viewport.ids[v*app.viewport.w+u]);
                 if(app.walkPick){
-                    BOOL resume=wasPlaying&&app.walkPick==2;
+                    BOOL resume=wasPlaying&&app.walkPick>=2;
                     pickWalkGoal(p,u,v,i);
                     if(resume&&!app.walkPick){app.started=ticks();app.startFrame=app.frame;app.playing=1;}
                 }
@@ -989,6 +993,7 @@ static int shortcut(WPARAM key,BOOL control){
         case VK_F4:return BALANCE_MENU;
         case VK_F5:return WALK_POINT;
         case VK_F6:return WALK_REDIRECT;
+        case VK_F7:return WALK_EXTEND;
         case VK_F2:return INSPECT;
         case 'F':return app.studying?(app.body.follow?STUDY_REST:STUDY_FOLLOW):0;
         case 'A':return AI_CAST;
@@ -1363,6 +1368,19 @@ static BOOL localHaulTest(HWND w){
     dispatch(UNDO,0,0);if(digest(p,sizeof *p)!=straight)return FALSE;
     dispatch(REDO,0,0);if(digest(p,sizeof *p)!=turned)return FALSE;
     logLine(L"Replan F6 while playing, cancel, seamless redirect and undo/redo PASS\r\n");
+    dispatch(UNDO,0,0);seekTo(5);paint();
+    if(shortcut(VK_F7,FALSE)!=WALK_EXTEND||!clickControl(w,WALK_EXTEND)||app.walkPick!=3)return FALSE;
+    dispatch(STOP_JOB,0,0);
+    if(app.walkPick||digest(p,sizeof *p)!=straight)return FALSE;
+    targetPoint=sub(vec(.18f,3.3f,0),screen->eye);
+    scale=screen->focal/dot(screen->forward,targetPoint);
+    x=(int)(screen->w*.5f+scale*dot(targetPoint,screen->right));
+    y=(int)(screen->h*.5f-scale*dot(targetPoint,screen->up));
+    dispatch(WALK_EXTEND,0,0);
+    dispatch(VIEWPORT,area.left+x*(area.right-area.left)/screen->w,area.top+y*(area.bottom-area.top)/screen->h);
+    if(app.walkPick||p->drama.count!=1||p->drama.beats->to.position.y<3||!validProject(p))return FALSE;
+    dispatch(UNDO,0,0);if(digest(p,sizeof *p)!=straight)return FALSE;
+    logLine(L"Continuous F7 waypoint picking, cancel and joint undo PASS\r\n");
     setup(p,0);insertObject(p,ACTOR,vec(0,0,0));
     if(!planWalk(p,0,0,vec(0,3.8f,0),0)||insertObject(p,ACTOR,vec(-2.1f,2.6f,0))!=1)return FALSE;
     Object *pedestrian=p->obj+1;

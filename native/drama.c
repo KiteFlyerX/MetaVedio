@@ -559,10 +559,22 @@ BOOL planBeat(Project *p,const Observation *s,const Decision *d){
         for(int j=0;j<s->count;j++)if(s->targets[j].actor&&s->targets[j].id==d->reaction.next)present=TRUE;
         if(!present)return FALSE;
     }
+    if(d->via&&(d->action!=WALK_TO||d->via==d->target))return FALSE;
     if(d->action==SPOT||d->action==STAND_CLEAR)return answerSpot(p,s,d,target);
     if(d->action==WALK_TO){
         int j=dr->count;
-        if(!target||!planWalk(p,s->index,s->frame,target->position,target->id))return FALSE;
+        if(!target)return FALSE;
+        if(d->via){
+            const Target *via=NULL;
+            for(int k=0;k<s->count;k++)if(s->targets[k].id==d->via)via=s->targets+k;
+            if(!via)return FALSE;
+            Project *trial=allocate(sizeof *trial);*trial=*p;
+            BOOL ok=planWalk(trial,s->index,s->frame,via->position,via->id)&&
+                extendWalk(trial,s->index,s->frame-1,target->position,target->id);
+            if(ok)*p=*trial;
+            release(trial);
+            if(!ok)return FALSE;
+        }else if(!planWalk(p,s->index,s->frame,target->position,target->id))return FALSE;
         lstrcpyW(dr->beats[j].line,d->line);lstrcpyW(dr->beats[j].memory,d->memory);
         p->reactions[j]=d->reaction;
         return TRUE;

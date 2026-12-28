@@ -614,7 +614,55 @@ static int replanTests(void){
     }
     return 0;
 }
+static BOOL promenade(Project *stage,int actor){
+    static Observation scene;
+    Decision d;
+    observeScene(stage,actor,0,&scene);
+    if(!readDecision(L"{\"choices\":[{\"message\":{\"content\":\"{\\\"action\\\":\\\"walk_to\\\",\\\"target\\\":-3,\\\"via\\\":-1,\\\"line\\\":\\\"\\\",\\\"memory\\\":\\\"我经过了咖啡馆。\\\"}\"}}]}",&d))return FALSE;
+    return d.via==-1&&planBeat(stage,&scene,&d);
+}
+static int throughTests(void){
+    for(int i=0;i<3;i++){
+        setup(&p,0);p.fps=i==0?24:i==1?25:30;
+        int actor=insertObject(&p,ACTOR,vec(0,0,0));
+        CHECK(planWalk(&p,actor,0,vec(0,3.5f,0),0));
+        int j=p.routes->walk.count-1;
+        int now=p.fps;
+        WalkPlan prior=p.routes->walk;
+        CHECK(extendWalk(&p,actor,now,vec(.35f,6.7f,0),0));
+        CHECK(extendWalk(&p,actor,now+p.fps/2,vec(.12f,10.4f,0),0));
+        CHECK(p.drama.count==1&&p.routes->walk.count>18&&validProject(&p));
+        CHECK(digest(walkSamples(&prior),(BALANCE_HZ+1)*sizeof(WalkFrame))==
+              digest(walkSamples(&p.routes->walk),(BALANCE_HZ+1)*sizeof(WalkFrame)));
+        const WalkFrame *sample=walkSamples(&p.routes->walk);
+        int lowest=2000;
+        for(int t=0;t<walkTicks(&p.routes->walk);t++){
+            const WalkFrame *f=sample+t;
+            if(f->body.steps>=j-1&&f->body.steps<=j+1){
+                CHECK(f->fatigue[0]>0&&f->travel>.9f);
+                lowest=minI(lowest,(int)(1000*f->body.velocity.y));
+            }
+        }
+        CHECK(lowest>450&&lowest<2000);
+        WCHAR msg[110];wsprintfW(msg,L"Continuous %d fps, %d landings, first waypoint minimum %d mm/s, prefix exact\r\n",
+            p.fps,p.routes->walk.count,lowest);logLine(msg);
+    }
+    setup(&p,0);
+    insertObject(&p,STREET,vec(0,0,0));
+    int actor=insertObject(&p,ACTOR,vec(.12f,-1.9f,0));
+    CHECK(promenade(&p,actor));
+    CHECK(p.drama.count==1&&p.drama.beats->target==-3&&p.routes->walk.count>14&&validProject(&p));
+    CHECK(nearPoint(p.drama.beats->to.position,vec(.12f,7.2f,0),.001f));
+    float nearest=10;
+    for(int i=0;i<p.drama.beats->last;i++){
+        Vec v=sub(stagePose(&p,p.obj+actor,i,NULL).position,vec(-1.18f,1.8f,0));
+        nearest=clamp(root(dot(v,v)),0,nearest);
+    }
+    CHECK(nearest<.25f);
+    logLine(L"Continuous offline actor decision via cafe to promenade PASS\r\n");return 0;
+}
 static int intentTests(void){
+    CHECK(!throughTests());
     CHECK(!replanTests());
     setup(&p,0);insertObject(&p,ACTOR,vec(0,0,0));
     CHECK(planWalk(&p,0,0,vec(0,15,0),0));

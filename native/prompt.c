@@ -35,7 +35,8 @@ static const WCHAR instructions[]=
     L"只回答一个 JSON 对象，必须包含四个字段，例如 "
     L"{\"action\":\"wait\",\"target\":0,\"line\":\"你听见了吗？\",\"memory\":\"我听到了船笛。\"}。"
     L"常规 action 为 wait 原地、face 转向、approach 靠近、greet 抬手致意、sit 入座、stand 起身。"
-    L"站立时可用 walk_to 走到附近可见的人、物或地点，target 填目标 id，自动绕障、调整步长并停稳，约需三至十六秒。"
+    L"站立时可用 walk_to 走到可见的人、物或地点，target 填目标 id，自动绕障、调整步长并停稳，最长四十八秒。"
+    L"仅 walk_to 可另填 via，值为另一个可见目标的整数 id，表示先从它附近经过，途中不停稳，继续走到 target。"
     L"地面搬运箱 on_floor 为 true 时，可用 offer_lift 提议合抬，target 填箱子 id、next 填六米内可见的另一位站立演员 id、line 填邀请。"
     L"只有刚收到邀请的角色可用 pair_lift 接受，target 填带有 invited_by 的箱子 id。也可用 wait 拒绝或提醒同伴。"
     L"wet_floor 表示可见的湿滑地面。合抬横移时可能打滑，pair_lift 会尝试补步稳住，改用 pair_lift_safe 接受则在明显打滑时先放箱。"
@@ -377,14 +378,15 @@ static BOOL decision(Reader *r,Decision *d){
             else if(!lstrcmpW(kind,L"unsteady"))d->action=UNSTEADY;
             else if(!lstrcmpW(kind,L"steady"))d->action=STUMBLE;
             else return FALSE;
-        }else if(!lstrcmpW(key,L"target")){
-            bit=2;int sign=take(r,'-')?-1:1,value=0;
+        }else if(!lstrcmpW(key,L"target")||!lstrcmpW(key,L"via")){
+            bit=*key=='v'?128:2;int sign=take(r,'-')?-1:1,value=0;
             if(!digit(*r->p)||(*r->p=='0'&&digit(r->p[1])))return FALSE;
             while(digit(*r->p)){
                 value=value*10+*r->p++-'0';
                 if(value>=1000000)return FALSE;
             }
-            d->target=sign*value;
+            if(bit==128)d->via=sign*value;
+            else d->target=sign*value;
         }else if(!lstrcmpW(key,L"line")){
             bit=4;if(!stringValue(r,d->line,COUNT(d->line)))return FALSE;
         }else if(!lstrcmpW(key,L"memory")){
@@ -404,6 +406,7 @@ static BOOL decision(Reader *r,Decision *d){
         if(seen&bit)return FALSE;
         seen|=bit;
     }while(take(r,','));
+    if((seen&128)&&(!d->via||d->action!=WALK_TO||d->via==d->target))return FALSE;
     return (seen&15)==15&&take(r,'}')&&!peek(r);
 }
 BOOL readDecision(const WCHAR *response,Decision *d){

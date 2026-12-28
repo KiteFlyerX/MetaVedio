@@ -424,7 +424,7 @@ BOOL planWalk(Project *p,int index,int first,Vec destination,int target){
 }
 // Retarget only the unfinished last walk. A new command may replace
 // uncommitted contacts, never the pose already seen by the director.
-static BOOL revise(Project *p,int index,int frame,const Vec *point,int target){
+static BOOL revise(Project *p,int index,int frame,const Vec *point,int target,BOOL through){
     int n=p->drama.count-1;
     if(n<0||(U32)index>=(U32)p->count)return FALSE;
     Beat b=p->drama.beats[n];
@@ -433,6 +433,9 @@ static BOOL revise(Project *p,int index,int frame,const Vec *point,int target){
     int seen=frame-b.first;
     WalkPlan plan=p->routes[n].walk;
     int keep=committedSteps(&plan,seen);
+    // Convert the first terminal landing into a passing contact. Dropping
+    // only its closing partner preserves the stance phase across the join.
+    if(through&&keep<plan.count)keep=plan.count-1;
     if(keep+2>WALK_STEPS||keep==plan.count)return FALSE;
     int ticks=seen<0?0:(seen*BALANCE_HZ+p->fps/2)/p->fps+1;
     if(ticks>walkTicks(&plan))return FALSE;
@@ -455,9 +458,12 @@ static BOOL revise(Project *p,int index,int frame,const Vec *point,int target){
     return install(p,n,&b,&plan);
 }
 BOOL redirectWalk(Project *p,int index,int frame,Vec point,int target){
-    return revise(p,index,frame,&point,target);
+    return revise(p,index,frame,&point,target,FALSE);
+}
+BOOL extendWalk(Project *p,int index,int frame,Vec point,int target){
+    return revise(p,index,frame,&point,target,TRUE);
 }
 BOOL adaptWalk(Project *p,int frame){
     int n=p->drama.count-1;
-    return n>=0&&revise(p,findObject(p,p->drama.beats[n].actor),frame,NULL,0);
+    return n>=0&&revise(p,findObject(p,p->drama.beats[n].actor),frame,NULL,0,FALSE);
 }
