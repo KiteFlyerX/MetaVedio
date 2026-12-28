@@ -509,7 +509,7 @@ static BOOL insertPush(Project *p,int index,int frame,int direction,int level,BO
             trial->routes[j].walk=plan;
             int first=walk->last+1;
             trial->drama.beats[j+1]=(Beat){b->actor,0,TUMBLE,first,first,start,start};
-            trial->routes[j+1]=(Route){.drop={direction,1+(level-1)%3,0,plan.physique}};
+            trial->routes[j+1]=(Route){.drop={direction,1+(level-1)%3,0,plan.physique,1}};
             trial->reactions[j+1]=(Reaction){0};
             trial->drama.count++;
             BOOL ok=finishMovingDrop(trial,index,j+1,rise)&&validProject(trial);

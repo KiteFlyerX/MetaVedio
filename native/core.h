@@ -11,7 +11,7 @@ typedef unsigned char U8;
 typedef unsigned long long U64;
 typedef struct { float x,y,z; } Vec;
 #define COUNT(a) ((int)(sizeof(a)/sizeof((a)[0])))
-#define RENDER_VERSION 0x20270127u
+#define RENDER_VERSION 0x20270128u
 #define PI 3.14159265f
 #define DEG (PI/180.f)
 static inline int minI(int a,int b){return a<b?a:b;}
@@ -115,7 +115,9 @@ static inline BOOL validPhysique(Physique a){
 }
 static inline float relativeLevel(U8 value){return value?.01f*value:1;}
 static inline float bodyMass(Physique a,float w,float h){return a.kg?(float)a.kg:72*w*w*h;}
-typedef struct { int direction,level,rise; Physique physique; } DropCue;
+// Stored in previously unused route space. Zero replays the original
+// landing and end mark so existing blocking and follow-up actions survive.
+typedef struct { int direction,level,rise; Physique physique; int routed; } DropCue;
 // Contact goals in millimetres relative to the initial mark. Recording
 // the floor measurements makes arbitrary seeks independent of the editor.
 enum { WALK_STEPS=48, WET_SHOE=128 };

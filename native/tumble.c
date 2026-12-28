@@ -628,6 +628,86 @@ static void contract(JointDrive *m,Node *p,Node *joint,Node *q,int arm,
     joint->v=add(joint->v,mul(gb,impulse*joint->inv));
     q->v=add(q->v,mul(gc,impulse*q->inv));
 }
+// Angular gradients apply equal and opposite vector impulses on both
+// sides of a joint. The axial torque is expressed in N m, not an offset
+// from a target joint position. Near extension the lever fades to zero.
+static void bendImpulse(Node *a,Node *j,Node *c,float impulse){
+    Vec v=sub(j->p,a->p),w=sub(c->p,j->p);
+    Vec n=cross(v,w);
+    float u=dot(v,v),t=dot(w,w);
+    if(u<.0001f||t<.0001f)return;
+    n=mul(n,impulse/root(dot(n,n)+.0016f*u*t));
+    Vec left=mul(cross(n,v),1/u),right=mul(cross(n,w),1/t);
+    a->v=add(a->v,mul(left,a->inv));c->v=add(c->v,mul(right,c->inv));
+    j->v=sub(j->v,mul(add(left,right),j->inv));
+}
+// The torso is a moving frame. Differentiate atan2(front,-up) with
+// respect to both bars of that frame as well as the free limb. Dropping
+// either reaction would spin the whole body on every reaching motion.
+typedef struct { Vec limb,across,lift;float angle; } RootLever;
+static RootLever rootLever(const DropSample *f,Vec segment){
+    Vec z=f->torso.up,y=f->torso.front;
+    Vec x=add(sub(f->pos[3],f->pos[2]),sub(f->pos[1],f->pos[0]));
+    Vec trunkAxis=sub(mean(f->pos[2],f->pos[3]),mean(f->pos[0],f->pos[1]));
+    float front=dot(segment,y),down=-dot(segment,z);
+    float square=down*down+front*front;
+    float weight=1/clamp(square,.10f*dot(segment,segment)+.00001f,10);
+    Vec arm=mul(add(mul(y,down),mul(z,front)),weight);
+    Vec gradient=mul(sub(segment,mul(y,front)),down*weight/clamp(length(cross(z,x)),.001f,5));
+    Vec lift=add(mul(segment,front*weight),cross(x,gradient));
+    lift=mul(sub(lift,mul(z,dot(z,lift))),.5f/clamp(length(trunkAxis),.001f,5));
+    float angle=bendAngle(vec(0,0,-1),unit(vec(0,front,-down)))*(front<0?-1.f:1.f);
+    return (RootLever){arm,cross(gradient,z),lift,angle*ease(square/(.18f*dot(segment,segment)+.00001f))};
+}
+static void rootImpulse(Node *p,int origin,int end,RootLever lever,float impulse){
+    p[origin].v=sub(p[origin].v,mul(lever.limb,impulse*p[origin].inv));
+    p[end].v=add(p[end].v,mul(lever.limb,impulse*p[end].inv));
+    for(int i=0;i<4;i++){
+        Vec g=add(mul(lever.across,i&1?1.f:-1.f),mul(lever.lift,i<2?-1.f:1.f));
+        p[i].v=add(p[i].v,mul(g,impulse*p[i].inv));
+    }
+}
+static void recruitChain(Body *b,const DropScene *s,DropSample *f,int k,BOOL rising){
+    Node *p=b->node;
+    const Vec *v=f->pos;
+    RootLever shoulder=rootLever(f,sub(v[D_ELBOW+k],v[D_SHOULDER+k]));
+    RootLever hip=rootLever(f,sub(v[D_KNEE+k],v[D_HIP+k]));
+    Vec shin=unit(sub(v[D_ANKLE+k],v[D_KNEE+k]));
+    Vec foot=unit(sub(v[D_TOE+k],v[D_ANKLE+k]));
+    JointDrive *arm=&f->joint[1][k],*leg=&f->joint[0][k];
+    float q[FLEX_AXES]={clamp(shoulder.angle,-1.2f,2.8f),arm->bend,clamp(hip.angle,-.9f,2.4f),
+        leg->bend,clamp(bendAngle(shin,foot)-1.246f,-.95f,.80f)};
+    float palm=f->pad[D_HAND+k].force+f->pad[D_WRIST+k].force;
+    float sole=f->pad[D_ANKLE+k].force+f->pad[D_TOE+k].force;
+    float load=sole/(sole+260),support=palm/(palm+105);
+    float reach=f->reach[k],extend=leg->activation[1],flex=leg->activation[0];
+    float plant=f->phase==RISE_PLANT?1.f:0;
+    float lift=f->phase==RISE_EXTEND?1.f:0;
+    float push=.29f*load+.31f*extend+.12f*lift+.29f*q[ANKLE_FLEX];
+    float excitation[PATH_COUNT]={
+        .81f*arm->activation[0]+.21f*reach,.81f*arm->activation[1]+.38f*support+.24f*reach,
+        .93f*arm->activation[0],.63f*extend+.21f*plant,.94f*extend+.14f*lift,
+        .80f*flex+.13f*load,.68f*push+.24f*flex,push,.12f+.32f*plant-.46f*q[ANKLE_FLEX],
+        .44f*extend+.18f*flex+.24f*load+.27f*lift};
+    MuscleBank *bank=f->field.bank+k;
+    float strength=relativeLevel(s->cue.physique.strength);
+    float stamina=1-s->entry.fatigue[k];
+    for(int i=RECTUS_FEMORIS;i<PATH_COUNT;i++)excitation[i]*=stamina;
+    pullTendons(bank,q,excitation,s->height,s->width,strength,DT);
+    // The existing short-head controller retains local damping. Bias the
+    // common motor budget toward the long paths when a hand or foot loads.
+    float assist=rising?.23f*b->rise.drive:.055f*f->guard;
+    float upper=assist*(.49f+.51f*clamp(support+reach,0,1));
+    float lower=assist*(.47f+.53f*load);
+    const float *m=bank->moment;
+    rootImpulse(p,D_SHOULDER+k,D_ELBOW+k,shoulder,m[ARM_RAISE]*upper*DT);
+    rootImpulse(p,D_HIP+k,D_KNEE+k,hip,m[HIP_FLEX]*lower*DT);
+    bendImpulse(p+D_SHOULDER+k,p+D_ELBOW+k,p+D_WRIST+k,upper*DT*m[ARM_BEND]);
+    bendImpulse(p+D_HIP+k,p+D_KNEE+k,p+D_ANKLE+k,lower*DT*m[KNEE_FLEX]);
+    bendImpulse(p+D_KNEE+k,p+D_ANKLE+k,p+D_TOE+k,lower*DT*m[ANKLE_FLEX]);
+    arm->moment+=upper*m[ARM_BEND];
+    leg->moment+=lower*m[KNEE_FLEX];
+}
 static void muscleStep(Body *b,const DropScene *s,DropSample *f,BOOL rising){
     for(int arm=0;arm<2;arm++)for(int k=0;k<2;k++){
         int a=(arm?D_SHOULDER:D_HIP)+k,c=(arm?D_WRIST:D_ANKLE)+k;
@@ -642,8 +722,10 @@ static void muscleStep(Body *b,const DropScene *s,DropSample *f,BOOL rising){
             goal=bendAngle(unit(sub(g[j],g[a])),unit(sub(g[c],g[j])));
         }
         contract(&f->joint[arm][k],b->node+a,b->node+j,b->node+c,arm,goal,
-            support,f->guard,rising?b->rise.drive*.55f:0,s->width);
+            support,f->guard,rising?b->rise.drive*(s->cue.routed?.36f:.55f):0,s->width);
     }
+    if(s->cue.routed&&(s->entry.mass||rising||f->guard>0||f->field.bank[0].path[0].length))
+        for(int k=0;k<2;k++)recruitChain(b,s,f,k,rising);
 }
 // Project a walk onto the falling links without treating the small
 // difference in rest lengths as impact velocity. Preserve the measured
@@ -822,6 +904,47 @@ BOOL movingClear(const DropScene *s,int fps){
     }
     return TRUE;
 }
+static BOOL chainTests(void){
+    static DropScene s;
+    static Body b;
+    static DropSample f;
+    memset(&f,0,sizeof f);
+    s.height=1;s.width=.96f;s.friction=.67f;s.cue=(DropCue){DROP_FRONT,2,1,{0},1};
+    initBody(&b,&s);
+    for(int i=0;i<D_COUNT;i++)f.pos[i]=b.node[i].p;
+    f.torso=trunk(b.node);f.guard=.8f;f.reach[1]=.9f;
+    f.joint[0][1].activation[1]=.72f;f.joint[1][1].activation[1]=.88f;
+    f.pad[D_HAND+1].force=164;f.pad[D_TOE+1].force=410;
+    for(int j=0;j<50;j++){
+        for(int i=0;i<D_COUNT;i++)b.node[i].v=vec(0,0,0);
+        recruitChain(&b,&s,&f,1,FALSE);
+    }
+    Vec net={0},spin={0};float peak=0;
+    for(int i=0;i<D_COUNT;i++){
+        Node *n=b.node+i;
+        Vec impulse=mul(n->v,1/n->inv);
+        net=add(net,impulse);spin=add(spin,cross(n->p,impulse));
+        peak=clamp(length(impulse),peak,10);
+    }
+    if(!(peak>.001f&&length(net)<.00001f&&length(spin)<.00001f&&
+         length(b.node[D_TOE+1].v)>.0001f&&length(b.node[D_WRIST+1].v)>.0001f))return FALSE;
+    const DropSample *start=dropAt(&s,DROP_HZ);
+    const DropSample *end=dropAt(&s,7*DROP_HZ);
+    float triceps=0,quad=0,travel=0;
+    for(const DropSample *q=start+1;q<=end;q++){
+        const TensilePath *p=q->field.bank[1].path;
+        triceps=clamp(p[LONG_TRICEPS].force,triceps,5000);
+        quad=clamp(p[VASTI].force,quad,5000);
+        float shift=p[HAMSTRINGS].length-start->field.bank[1].path[HAMSTRINGS].length;
+        travel=clamp(shift<0?-shift:shift,travel,1);
+        for(int i=0;i<PATH_COUNT;i++)if(!(p[i].length>0&&p[i].force>=0&&p[i].force<5000&&
+             p[i].belly>=0&&p[i].belly<=1))return FALSE;
+    }
+    WCHAR line[160];
+    wsprintfW(line,L"Recruit peak triceps %d N vasti %d N hamstring travel %d mm, net %d nNs spin %d nNms\r\n",
+        (int)triceps,(int)quad,(int)(1000*travel),(int)(1e9f*length(net)),(int)(1e9f*length(spin)));logLine(line);
+    return triceps>60&&quad>90&&travel>.01f;
+}
 static BOOL contractionTests(void){
     for(int arm=0;arm<2;arm++)for(int side=0;side<2;side++){
         Node p[3]={0};
@@ -852,7 +975,7 @@ static BOOL contractionTests(void){
     return TRUE;
 }
 BOOL dropTests(void){
-    if(!contractionTests())return FALSE;
+    if(!contractionTests()||!chainTests())return FALSE;
     static DropScene s;
     memset(&s,0,sizeof s);
     s.height=s.width=1;s.friction=.67f;s.cue=(DropCue){0,3};
@@ -934,7 +1057,7 @@ BOOL dropTests(void){
     logLine(peakNote);
     return ok;
 }
-BOOL riseTests(void){
+static BOOL riseTrials(int routed){
     static DropScene s;
     BOOL ok=TRUE;
     const int end=DROP_HZ*(DROP_SECONDS+RISE_SECONDS);
@@ -948,6 +1071,7 @@ BOOL riseTests(void){
             s.height=s.width=1;s.cue=(DropCue){0,3,1};
             s.count=1;s.box[0]=(SolidBox){.centre={0,1.04f,.48f},.half={.87f,.02f,.48f},.c=1};
         }
+        s.cue.routed=routed;
         const DropSample *f=dropAt(&s,DROP_HZ*DROP_SECONDS);
         float weight=dropAt(&s,0)->normal;
         int loaded=0,phase=0;
@@ -994,3 +1118,4 @@ BOOL riseTests(void){
     logLine(msg);
     return ok&&peak[0]*peak[0]>1&&peak[1]*peak[1]>1&&paths[RISE_PRONE]&&paths[RISE_SEATED]&&paths[RISE_BRACED];
 }
+BOOL riseTests(void){return riseTrials(0)&&riseTrials(1);}
