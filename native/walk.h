@@ -5,6 +5,7 @@ typedef struct {
     BalanceFrame body;
     Pose root; // simulated mark relative to start, metres and degrees
     float yaw[2],friction,travel;
+    float lookTurn,watchGround; // relative radians and attention weight
 } WalkFrame;
 static inline float walkWidth(const WalkPlan *p){
     return p->build?.96f*(p->build*.01f):(p->appearance?.91f:1);

@@ -482,10 +482,13 @@ static int checkIntent(int which){
     Vec prev[2]={0};int fixed[2]={0};
     static Object body;
     static StudyPose study;
-    int planted=0;
+    int planted=0,looksDown=0,looksAhead=0;
     for(int frame=b->last;frame>=0;frame--){
         Pose rootPose=stagePose(&p,p.obj+actor,frame,&body);
         const WalkFrame *sample=walkAt(route,frame);
+        if(sample->watchGround>.32f)looksDown++;
+        if(sample->lookTurn*sample->lookTurn>.0064f)looksAhead++;
+        if(!frame||frame==b->last)CHECK(sample->watchGround==0&&sample->lookTurn==0);
         Rig rig={.cs=1,.shape=&p.profiles[actor].shape};
         authoredCues(&rig,&p,actor,&body,rootPose,frame);
         capturePose(&rig,&body,rootPose,frame,p.fps,&study);
@@ -506,6 +509,9 @@ static int checkIntent(int which){
         }
     }
     CHECK(planted>b->last/2);
+    if(which==0)CHECK(!looksDown&&!looksAhead);
+    if(which==1||which==4||which==5)CHECK(looksAhead>2);
+    if(which==2||which==3||which==4)CHECK(looksDown>2);
     if(which==0){
         copy=p;
         int crossing=insertObject(&copy,BOX,vec(2,1.7f,0));
@@ -520,22 +526,35 @@ static int checkIntent(int which){
     }
     return 0;
 }
+static BOOL walkReply(Rehearsal *job,const WCHAR *request,WCHAR *response){
+    if(job->completed==0){
+        if(job->current!=0||!contains(request,L"walk_to"))return FALSE;
+        lstrcpyW(response,L"{\"choices\":[{\"message\":{\"content\":\"{\\\"action\\\":\\\"walk_to\\\",\\\"target\\\":2,\\\"line\\\":\\\"等一下。\\\",\\\"memory\\\":\\\"我想问问他。\\\"}\"}}]}");
+    }else{
+        if(job->current!=1||!contains(request,L"footfalls")||!contains(request,L"arrived_xy")||
+            !contains(request,L"等一下。")||contains(request,L"我想问问他"))return FALSE;
+        lstrcpyW(response,L"{\"choices\":[{\"message\":{\"content\":\"{\\\"action\\\":\\\"wait\\\",\\\"target\\\":0,\\\"line\\\":\\\"怎么了？\\\",\\\"memory\\\":\\\"他走近了。\\\"}\"}}]}");
+    }
+    return TRUE;
+}
 static int intentTests(void){
     for(int i=0;i<7;i++)CHECK(!checkIntent(i));
-    static Observation observation;
-    static WCHAR request[REQUEST_CHARS];
-    Decision decision;
     setup(&p,0);
     CHECK(insertObject(&p,ACTOR,vec(0,0,0))==0);
     CHECK(insertObject(&p,ACTOR,vec(0,3.8f,0))==1);
-    observeScene(&p,0,0,&observation);
-    CHECK(readDecision(L"{\"choices\":[{\"message\":{\"content\":\"{\\\"action\\\":\\\"walk_to\\\",\\\"target\\\":2,\\\"line\\\":\\\"等一下。\\\",\\\"memory\\\":\\\"我想问问他。\\\"}\"}}]}",&decision));
-    CHECK(decision.action==WALK_TO&&planBeat(&p,&observation,&decision));
-    CHECK(validProject(&p)&&p.drama.count==1&&p.drama.beats->target==2);
-    CHECK(p.drama.beats->to.position.y>2.6f&&*p.drama.beats->line);
-    observeScene(&p,1,p.drama.beats->last+1,&observation);
-    CHECK(makeRequest(&p,&observation,L"test",request)&&contains(request,L"footfalls")&&
-        contains(request,L"arrived_xy")&&!contains(request,L"我想问问他"));
+    CHECK(insertObject(&p,ACTOR,vec(20,0,0))==2);
+    Rehearsal *job=allocate(sizeof *job);
+    job->project=p;job->rounds=2;job->open=TRUE;
+    lstrcpyW(job->provider.model,L"offline");
+    CHECK(rehearse(job,walkReply)&&job->completed==2);
+    p=job->project;release(job);
+    const Beat *arrive=p.drama.beats;
+    CHECK(arrive->action==WALK_TO&&arrive->target==2&&arrive->to.position.y>2.6f);
+    CHECK(arrive[1].first==arrive->last+1&&arrive[1].actor==2&&contains(arrive[1].line,L"怎么了"));
+    CHECK(continueShot(&p,&copy)&&nearPoint(copy.obj->base.position,arrive->to.position,.001f));
+    CHECK(contains(copy.prior[0].notes,L"我想问问他")&&!contains(copy.prior[1].notes,L"我想问问他"));
+    CHECK(contains(copy.prior[1].notes,L"新位置站稳")&&!contains(copy.prior[2].notes,L"新位置站稳"));
+    logLine(L"Walking turn anticipation, ground attention, dialogue and shot continuity PASS\r\n");
     setup(&p,0);insertObject(&p,ACTOR,vec(0,0,0));
     int block=insertObject(&p,BOX,vec(0,1.45f,0));p.obj[block].size=vec(18,.2f,2);
     U32 stamp=digest(&p,sizeof p);

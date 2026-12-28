@@ -264,6 +264,24 @@ static void drive(Walker *a,WalkFrame *frame,const Preview *q,const Step *steps)
     frame->friction=traction;frame->travel=q->travel;
 }
 
+// The eyes lead the trunk into a turn. A change in support height or
+// grip draws attention to the approach, then the gaze returns to the goal.
+// Filter on the simulation clock so scrubbing cannot change the head pose.
+static void lookAhead(WalkFrame *frames,int count){
+    float turnLead=0,attention=0;
+    for(int t=0;t<=count;t++){
+        WalkFrame *f=frames+t;
+        const WalkFrame *early=frames+minI(count,t+72),*late=frames+minI(count,t+156);
+        float angle=walkAngle(late->root.angle-f->root.angle)*DEG;
+        float edge=absolute(early->root.position.z-f->root.position.z)+
+            absolute(late->root.position.z-early->root.position.z);
+        float slip=clamp(.72f-late->friction,0,1);
+        float risk=clamp(8*edge+.47f*slip+.54f*absolute(late->friction-f->friction),0,1);
+        turnLead+=(clamp(angle,-.76f,.76f)-turnLead)*dt/(.10f+dt);
+        attention+=(risk-attention)*dt/((risk>attention?.085f:.23f)+dt);
+        f->lookTurn=turnLead*f->travel;f->watchGround=attention*f->travel;
+    }
+}
 static void simulate(Playback *out,const WalkPlan *p,int count){
     Step steps[WALK_STEPS];
     schedule(p,steps);
@@ -285,6 +303,7 @@ static void simulate(Playback *out,const WalkPlan *p,int count){
         }
         drive(a,out->frame+t,preview+t,steps);
     }
+    lookAhead(out->frame,count);
     release(preview);release(a);
     out->plan=*p;
 }

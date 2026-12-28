@@ -5,6 +5,7 @@
 #include "team.h"
 #include "motion.h"
 #include "forward.h"
+#include "walk.h"
 #include "grip.h"
 
 enum { BATCH=64 };
@@ -331,6 +332,17 @@ void authoredCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int frame
     if(beat&&(beat->actor==o->id||team)){
         r->action=beat;r->route=p->routes+(beat-p->drama.beats);
         r->greeting=reachAt(beat,(float)frame);
+        if(beat->action==WALK_TO){
+            const WalkFrame *f=walkAt(&route->walk,frame-beat->first);
+            Expression *e=&r->expression;
+            float watch=f->watchGround,lead=f->lookTurn;
+            e->yaw+=.43f*lead;
+            e->gazeX=clamp(e->gazeX-3.45f*lead,-3.8f,3.8f);
+            e->pitch-=.18f*watch;
+            e->gazeZ+=watch*(-1.78f-e->gazeZ);
+            e->focusMeters+=watch*(1.65f-e->focusMeters);
+            e->inhalation+=.14f*f->travel+.15f*f->body.response;
+        }
         if(beat->action==STEADY_SELF){
             const Shape *shape=&p->profiles[i].shape;
             float w=shape->build?.96f*(shape->build*.01f):(o->appearance?.91f:1);

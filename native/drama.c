@@ -234,6 +234,11 @@ BOOL continueShot(const Project *src,Project *dest){
             if(b->action==TUMBLE&&sawAction(src,o->id,b,listener))
                 retain(carry,src->drama.roles[findObject(src,b->actor)].name,
                     src->routes[j].drop.rise?L"跌倒后自己撑起身体，重新站稳。":L"失去平衡，摔倒在地。");
+            if(b->action==WALK_TO&&sawAction(src,o->id,b,listener)){
+                WCHAR note[64];
+                wsprintfW(note,L"走了 %d 步，在新位置站稳。",src->routes[j].walk.count);
+                retain(carry,src->drama.roles[findObject(src,b->actor)].name,note);
+            }
             if(b->action==STEADY_SELF&&sawAction(src,o->id,b,listener)){
                 Vec shift=sub(b->to.position,b->from.position);
                 retain(carry,src->drama.roles[findObject(src,b->actor)].name,
