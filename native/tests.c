@@ -2967,6 +2967,7 @@ static int stumbleFilm(BOOL preview){
     enum {W=960,H=540};
     CHECK(saveProject(L"Stumble.ehp",&p)&&stumbleReadings(index));
     if(!preview)CHECK(openMovie(&movie,L"Stumble.avi",&p,W,H));
+    U32 stitch=0;
     static U32 hash[MAX_FRAMES];
     static const int stills[]={0,35,40,41,44,49,60,72,85,100,116,135,155,170,188,208,226,250};
     for(int j=0;j<p.frames;j++){
@@ -2981,6 +2982,11 @@ static int stumbleFilm(BOOL preview){
         if(top<4||bottom-top<80||left<4||right>=W-4||(j<=p.drama.beats[1].last&&bottom>=H-4)){
             WCHAR note[120];
             wsprintfW(note,L"Bounds at %d: %d %d %d %d\r\n",j,left,top,right,bottom);logLine(note);
+            if(!preview)pauseMovie(&movie);
+            return 1;
+        }
+        if(!checkContactMesh(&stitch,!j)){
+            WCHAR note[72];wsprintfW(note,L"FAILED contact mesh frame %d\r\n",j);logLine(note);
             if(!preview)pauseMovie(&movie);
             return 1;
         }

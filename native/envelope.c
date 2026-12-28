@@ -6,7 +6,7 @@
 // the same ring on both sides of its hinge. The high-detail face, fingers
 // and footwear fit over closed, recessed ends of this mesh.
 enum { RING=32, LIMB=24, PIT=14, TOP=PIT+4, SHELL_NODES=4608, FACES=2*SHELL_NODES };
-enum { COAT,CUFF,TROUSER,COLLAR,SKIN_TONE,SOLE,COLOURS };
+enum { COAT,CUFF,TROUSER,COLLAR,SKIN_TONE,SOLE,NECK_SKIN,COLOURS };
 typedef struct {int a,b,c,cloth;} Patch;
 typedef struct {
     Vec cut,sheet,drift;
@@ -28,8 +28,9 @@ static const Cut chest[]={
     {1.225f,.164f,.115f},{1.256f,.169f,.117f},{1.283f,.179f,.119f},
     {1.32f,.183f,.121f},{1.37f,.193f,.115f},{1.412f,.198f,.104f},{1.453f,.168f,.087f},
     {1.471f,.126f,.078f},{1.483f,.083f,.069f},{1.488f,.071f,.065f},
-    {1.517f,.063f,.061f},{1.526f,.062f,.061f},{1.53f,.047f,.051f},
-    {1.565f,.043f,.05f},{1.6f,.046f,.048f},{1.64f,.054f,.058f},
+    {1.507f,.064f,.063f},{1.516f,.061f,.061f},{1.517f,.049f,.051f},
+    {1.531f,.046f,.050f},{1.548f,.043f,.049f},{1.565f,.043f,.05f},
+    {1.6f,.046f,.048f},{1.64f,.054f,.058f},
     {1.686f,.063f,.062f},{1.726f,.051f,.049f}
 };
 static int point(Envelope *e,Vec p,Binding b){
@@ -60,11 +61,48 @@ static void closeTip(Envelope *e,const int *lo,int n,Vec top,int cloth){
     for(int i=0;i<n;i++)facetPatch(e,lo[i],lo[(i+1)%n],tip,cloth);
 }
 static Vec mid(const Vec *p){return mixV(p[0],p[1],.5f);}
-static void trunk(Envelope *e,const DropMap *map,float breath){
+// Reduced scapulothoracic glide in rib-cage coordinates. The posterior
+// ridge moves around the ribs as the humerus rises. The collar follows
+// the medial end of the clavicle much less than the sleeve cap does.
+typedef struct {float elevation,reach,brace,load,socket,lift;} Girdle;
+static Girdle girdle(const DropSample *f,int k,float w,float h){
+    Vec arm=unit(sub(f->pos[D_ELBOW+k],f->pos[D_SHOULDER+k]));
+    Vec a=projectAxes(&f->torso,arm);
+    Vec offset=projectAxes(&f->torso,sub(f->pos[D_SHOULDER+k],mid(f->pos)));
+    float lift=clamp(offset.z-.433f*h,-.046f,.046f);
+    float pressure=f->pad[D_HAND+k].force+f->pad[D_ELBOW+k].force+f->pad[D_WRIST+k].force;
+    float brace=pressure/(pressure+130);
+    const TensilePath *p=f->field.bank[k].path;
+    float liftArm=clamp((a.z+.95f)*.62f,0,1);
+    float pull=clamp(.54f*a.y+.26f*f->reach[k]+offset.y*6,-.55f,1);
+    float effort=clamp(.40f*p[LONG_TRICEPS].belly+.34f*p[LONG_BICEPS].belly+
+        .4f*liftArm+.34f*brace+.20f*f->guard,0,1);
+    return (Girdle){liftArm,pull,brace,effort,clamp((k?1:-1)*offset.x-.174f*w,-.04f,.04f),lift};
+}
+static float ridge(float t){float d=1+t*t;return 1/(d*d);}
+static Vec ribCage(const Girdle *g,float x,float back,float level,float w,float h){
+    float side=x<0?-1.f:1.f,u=side*x;
+    float cap=ridge((level-1.410f)/.093f)*u*u;
+    float front=clamp(back,0,1),rear=clamp(-back,0,1);
+    float blade=ridge((u-.54f-.21f*g->reach)/.27f)*
+        ridge((level-1.352f-.052f*g->elevation+.077f*(1-u))/.102f);
+    float clavicle=ridge((level-1.400f-.031f*u-.021f*g->elevation*u)/.021f);
+    float pec=ridge((level-1.33f-.024f*u)/.084f)*ridge((u-.44f)/.44f);
+    float slope=ridge((level-1.475f+.025f*u)/.04f)*u;
+    return vec(side*cap*(.70f*g->socket+w*(.005f*g->load-.006f*g->reach)),
+        w*(.023f*g->reach*cap+front*(pec*(.005f+.006f*g->load)+clavicle*.004f)-
+            rear*(.005f+.009f*g->load)*blade),
+        cap*(g->lift*.84f+h*(.017f*g->elevation-.005f*g->brace))-
+            h*slope*(.018f-.011f*g->elevation)+h*front*clavicle*.001f);
+}
+static void trunk(Envelope *e,const DropMap *map,float breath,const Expression *cues){
     const DropSample *f=map->sample;
     const Axes *a=&f->torso;
     float w=map->scene.width,h=map->scene.height;
     Vec hip=mid(f->pos),head=f->pos[D_HEAD];
+    Girdle shoulders[]={girdle(f,0,w,h),girdle(f,1,w,h)};
+    float turn=dot(f->head.front,a->right);
+    float swallow=cues?cues->swallow:0;
     _Static_assert(COUNT(chest)<=COUNT(e->torso),"insufficient chest rings");
     for(int i=0;i<COUNT(chest);i++){
         Cut v=chest[i];
@@ -86,6 +124,7 @@ static void trunk(Envelope *e,const DropMap *map,float breath){
             float c=cosine(angle),s=sine(angle);
             float side=c<0?-1.f:1.f;
             Vec offset=vec(v.x*w*c,v.y*w*s,(v.along-.961f)*h);
+            if(i>=10&&i<=22)offset=add(offset,ribCage(&shoulders[side>0],c,s,v.along,w,h));
             float crease=0;
             if(i<20){
                 float t=clamp((v.along-.944f)*1.94f,0,1);
@@ -105,15 +144,26 @@ static void trunk(Envelope *e,const DropMap *map,float breath){
             Vec p=add(hip,rotateAxes(a,offset));
             // Match the shoulder sockets as the relaxed chest lifts and
             // the hips shift over planted feet after a moving recovery.
-            if(map->scene.entry.mass&&f->phase==RISE_BALANCE){
+            if(i<=21){
                 Vec delta=sub(mid(f->pos+D_SHOULDER),add(hip,mul(a->up,.433f*h)));
+                delta=sub(delta,mul(a->up,dot(delta,a->up)));
                 p=add(p,mul(delta,clamp((v.along-.961f)/.433f,0,1)));
             }
             // Follow the head independently, keeping the lower collar on
             // the chest even when the face turns away from the ground.
             if(neck){
-                Vec vHead=vec(v.x*w*c,v.y*w*s-.018f,(v.along-1.666f)*h);
+                Vec vHead=vec(v.x*w*c,v.y*w*s-.006f,(v.along-1.666f)*h);
                 p=mixV(p,add(head,rotateAxes(&f->head,vHead)),neck);
+                if(i>=24){
+                    float t=clamp((v.along-1.517f)/.086f,0,1),visible=4*t*(1-t);
+                    float band=ridge((c-side*(.29f+.58f*t))/.22f);
+                    float tendon=visible*band*clamp(1-side*turn*.68f+.26f*f->guard,.5f,2);
+                    float larynx=ridge(c/.34f)*ridge((v.along-1.55f-.011f*swallow)/.017f);
+                    float out=w*clamp(s*2,0,1)*(.0038f*tendon+(.0038f+.002f*swallow)*larynx);
+                    p=add(p,rotateAxes(a,vec(c*out,s*out+.0016f*breath*visible,.003f*larynx*swallow)));
+                }else if(i>=21){
+                    p=add(p,mul(a->up,.004f*breath-.008f*clamp(s,0,1)+.003f*c*turn));
+                }
             }
             float level=clamp(18+(v.along-.905f)*19,18,34.95f);
             float span=level>=29?1.93f:3.92f;
@@ -129,7 +179,7 @@ static void trunk(Envelope *e,const DropMap *map,float breath){
         }
         if(i)for(int j=0;j<RING;j++){
             if(i>PIT&&i<=TOP&&(j+4)%16<8)continue;
-            int cloth=i<2?TROUSER:i==2?CUFF:i<21?COAT:i<=24?COLLAR:SKIN_TONE;
+            int cloth=i<2?TROUSER:i==2?CUFF:i<21?COAT:i<=24?COLLAR:NECK_SKIN;
             if(i>=12&&i<21){
                 int d=j<8?7-j:j-8;
                 if(!d)cloth=COLLAR;
@@ -138,7 +188,7 @@ static void trunk(Envelope *e,const DropMap *map,float breath){
             strip(e,e->torso[i-1],row,j,RING,cloth);
         }
     }
-    closeTip(e,e->torso[COUNT(chest)-1],RING,add(head,mul(f->head.up,.083f*h)),SKIN_TONE);
+    closeTip(e,e->torso[COUNT(chest)-1],RING,add(head,mul(f->head.up,.083f*h)),NECK_SKIN);
     for(int i=1;i<8;i++){
         float t=(i-4)*.25f;
         e->bridge[i]=point(e,add(hip,rotateAxes(a,vec(0,.104f*w*t,(-.106f+.046f*t*t)*h))),
@@ -223,6 +273,7 @@ static void limb(Envelope *e,const DropMap *map,int arm,int k){
     float elevate=clamp(.5f+.5f*dot(a,f->torso.up),0,1);
     float abduct=clamp(side*dot(a,f->torso.right),0,1);
     float glide=arm?elevate:abduct;
+    Girdle cap=girdle(f,k,w,map->scene.height);
     Vec socket=arm?add(mul(f->torso.up,.022f*glide),mul(f->torso.front,.011f*dot(a,f->torso.front))):
         mul(f->torso.right,.008f*side*glide);
     for(int j=0;j<count;j++){
@@ -249,7 +300,15 @@ static void limb(Envelope *e,const DropMap *map,int arm,int k){
             Vec pole=arm?mul(f->torso.front,-1):f->torso.front;
             float detail=jointContour(radial,a,b,pole,t,bend,arm);
             float lateral=clamp(side*dot(radial,f->torso.right),0,1);
-            detail+=proximal*lateral*(arm?.013f:.008f)*(.55f+glide);
+            if(arm){
+                // The deltoid wraps over the humeral head and tapers
+                // toward the insertion. Leave the inner axilla recessed.
+                float head=ridge((t-.19f)/.26f);
+                float dome=clamp(lateral+.57f*dot(radial,f->torso.up),0,1);
+                float roll=dot(radial,f->torso.front);
+                detail+=head*(.010f*dome+.005f*cap.load*(dome+.48f*roll*cap.reach)-.006f);
+                detail-=.004f*ridge((t-.47f)/.24f)*(1-dome);
+            }else detail+=proximal*lateral*.008f*(.55f+glide);
             float anterior=dot(radial,f->torso.front)*(arm?1.f:-1.f);
             float contraction=drive->activation[anterior>0?0:1];
             if(t<1)detail+=.005f*contraction*anterior*anterior*4*t*(1-t);
@@ -297,14 +356,15 @@ static void limb(Envelope *e,const DropMap *map,int arm,int k){
     }
     closeTip(e,rows[1-(count&1)],LIMB,mixV(end,tip,arm?.59f:.93f),arm?SKIN_TONE:SOLE);
 }
-static void build(Envelope *e,const DropMap *map,float breath){
+static void poseEnvelope(Envelope *e,const DropMap *map,float breath,const Expression *cues){
     e->nodes=e->faces=0;
-    trunk(e,map,breath);
+    trunk(e,map,breath,cues);
     for(int k=0;k<2;k++){
         limb(e,map,0,k);
         limb(e,map,1,k);
     }
 }
+static void build(Envelope *e,const DropMap *map,float breath){poseEnvelope(e,map,breath,NULL);}
 static BodySolid *driveVolume(Envelope *e,const DropMap *map){
     BodySolid *solid=beginSolid(map);
     for(int i=0;i<e->nodes;i++){
@@ -491,6 +551,16 @@ static BOOL refine(Refined *d,const Envelope *e){
     }
     return TRUE;
 }
+// Reproject the neck in the moving cranial frame. The collar shares
+// boundary vertices, so replace texture coordinates only on throat faces.
+static Vertex neckTexture(Vertex v,Vec p,const DropMap *map){
+    const DropSample *f=map->sample;
+    Vec d=projectAxes(&f->head,sub(p,f->pos[D_HEAD]));
+    d.y+=.006f;
+    float inv=1/root(d.x*d.x+d.y*d.y+.000001f);
+    v.u=d.x*inv;v.v=d.y*inv;v.bounce=1666+1000*d.z/map->scene.height;
+    return v;
+}
 static void drawSurface(Rig *r,Envelope *e,const U32 *palette){
     // Finish deformation before subdivision. Contact shading is sampled
     // only once at a shared vertex, including at the armhole and crotch.
@@ -506,8 +576,11 @@ static void drawSurface(Rig *r,Envelope *e,const U32 *palette){
     }
     for(int i=0;i<faces;i++){
         Patch t=patch[i];
-        emit(r,v[t.a],v[t.b],v[t.c],palette[t.cloth],
-            t.cloth==SKIN_TONE?PORE:t.cloth==SOLE?LEATHER:CLOTH);
+        if(t.cloth==NECK_SKIN&&r->makeup){
+            emit(r,neckTexture(v[t.a],points[t.a],r->drop),neckTexture(v[t.b],points[t.b],r->drop),
+                neckTexture(v[t.c],points[t.c],r->drop),palette[NECK_SKIN],NECK_MAP);
+        }else emit(r,v[t.a],v[t.b],v[t.c],palette[t.cloth],
+            t.cloth==SKIN_TONE||t.cloth==NECK_SKIN?PORE:t.cloth==SOLE?LEATHER:CLOTH);
     }
 }
 SolidStats measureEnvelope(const DropMap *map,float breath){
@@ -678,8 +751,8 @@ void fittedBody(const BodyFit *fit,U32 coat,U32 trim,U32 trousers){
 
 void continuousBody(Rig *stance,float breath,U32 coat,U32 trim,U32 trousers,U32 skin,U32 shirt){
     Envelope *e=&surface;
-    U32 palette[COLOURS]={coat,trim,trousers,shirt,skin,0x513328};
-    build(e,stance->drop,breath);
+    U32 palette[COLOURS]={coat,trim,trousers,shirt,skin,0x513328,skin};
+    poseEnvelope(e,stance->drop,breath,&stance->expression);
     fitSurface(e,stance->drop,NULL);
     Rig r=*stance;
     r.scale.z=1;r.envelope=FALSE; // local gel and stage already applied
@@ -741,6 +814,25 @@ BOOL checkDenseSurface(BOOL audit){
         wsprintfW(msg,L"Surface: %d -> %d shared vertices, %d paired edges, %d triangles\r\n",
             surface.nodes,dense.nodes,3*dense.faces/2,dense.faces);
         logLine(msg);
+    }
+    return TRUE;
+}
+// A seek may change geometry and pressure, never the stitch indices
+// or material boundaries of a continuous take.
+BOOL checkContactMesh(U32 *stamp,BOOL first){
+    const Envelope *e=&surface;
+    U32 signature=digest(e->face,e->faces*sizeof(Patch));
+    if(first){
+        *stamp=signature;
+        if(!topology(e->nodes,e->faces,e->face)||!topology(dense.nodes,dense.faces,dense.face))return FALSE;
+        WCHAR line[124];
+        wsprintfW(line,L"Bridge %d -> %d vertices, %d triangles, seam signature %08x\r\n",
+            e->nodes,dense.nodes,dense.faces,signature);logLine(line);
+    }
+    if(*stamp!=signature||dense.faces!=4*e->faces)return FALSE;
+    for(int j=0;j<dense.nodes;j++){
+        Vec p=dense.p[j],n=dense.normal[j];
+        if(!(p.z>=0&&dot(p,p)<80&&dot(n,n)>=0&&dot(n,n)<1))return FALSE;
     }
     return TRUE;
 }

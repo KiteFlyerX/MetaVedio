@@ -3,6 +3,7 @@
 #include "motion.h"
 #include "bodyfit.h"
 #include "grip.h"
+#include "walk.h"
 #include "team.h"
 
 // Each section is an elliptical cross-section of a continuous swept mesh.
@@ -1137,6 +1138,55 @@ static void fallingLegs(BodyMotion *m,const DropSample *f,float height){
         l->calfDrive=clamp(f->guard*.35f+f->pad[D_KNEE+k].skin*46,0,1);
     }
 }
+// Express the gait rig in the contact mesh's metric frame. The same
+// pelvis, armholes, cuffs and neck rings persist across the hand-off.
+// Keep the original walking IK for the fingers, shoes, gaze and footing.
+static Vec shellPoint(const Rig *stance,Vec position,float height){
+    Vec v=toLocal(stance,position);
+    v.z*=height;return v;
+}
+static void walkingShell(Rig *r,Rig *stance,const BodyMotion *motion,const Anatomy *body,
+                         const ArmPose *arm,float w,float h,float breath,int frame,U32 coat,U32 trim,
+                         U32 trousers,U32 skin,U32 shirt){
+    static DropMap map;
+    DropSample *f=&map.snapshot;
+    memset(f,0,sizeof *f);
+    map.sample=f;map.scene.width=w;map.scene.height=h;map.scene.cue.routed=1;
+    const WalkFrame *walk=walkAt(&r->route->walk,frame-r->action->first);
+    f->field=walk->body.field;f->guard=walk->startle;
+    Vec *p=f->pos;
+    for(int k=0;k<2;k++){
+        float side=k?1.f:-1.f;
+        Vec socket=add(vec(side*.174f*w,-.002f,1.394f),body->shoulder[k].socket);
+        p[D_SHOULDER+k]=shellPoint(stance,world(r,socket),h);
+        p[D_ELBOW+k]=shellPoint(stance,world(r,arm[k].elbow),h);
+        p[D_WRIST+k]=shellPoint(stance,world(r,arm[k].wrist),h);
+        Vec fore=unit(sub(p[D_WRIST+k],p[D_ELBOW+k]));
+        p[D_HAND+k]=add(p[D_WRIST+k],mul(fore,.105f*h));
+        const LegPose *l=motion->leg+k;
+        p[D_HIP+k]=l->hip;p[D_KNEE+k]=l->knee;p[D_ANKLE+k]=l->ankle;
+        p[D_HIP+k].z*=h;p[D_KNEE+k].z*=h;p[D_ANKLE+k].z*=h;
+        float c=cosine(l->pitch),s=sine(l->pitch);
+        p[D_TOE+k]=add(p[D_ANKLE+k],turn(vec(0,c*.163f*w+s*.055f*h,s*.163f*w-c*.055f*h),l->yaw));
+    }
+    Vec hip=mixV(p[0],p[1],.5f),shoulder=mixV(p[2],p[3],.5f);
+    Vec up=unit(sub(shoulder,hip));
+    Vec across=add(sub(p[3],p[2]),sub(p[1],p[0]));
+    Vec view=unit(cross(up,across));
+    f->torso=(Axes){cross(view,up),view,up};
+    Vec centre=add(hip,mul(up,.317f*h));
+    p[D_CHEST]=add(centre,mul(view,.064f*w));p[D_BACK]=sub(centre,mul(view,.066f*w));
+    Vec neck=shellPoint(stance,world(r,vec(0,.032f,1.553f+.003f*breath+.0016f*r->expression.inhalation)),h);
+    float yaw=motion->twist*.27f+motion->neckYaw+body->shoulderTurn+body->cervicalTurn+r->expression.restTurn;
+    float pitch=motion->headPitch+r->expression.pitch;
+    Vec right=vec(cosine(yaw),sine(yaw),0),front=vec(-right.y,right.x,0);
+    Vec headUp=add(vec(0,0,cosine(pitch)),mul(front,-sine(pitch)));
+    f->head=(Axes){right,cross(headUp,right),headUp};
+    p[D_HEAD]=add(neck,add(mul(headUp,.113f*h),mul(f->head.front,-.016f)));
+    Rig dress=*stance;
+    dress.drop=&map;
+    continuousBody(&dress,breath,coat,trim,trousers,skin,shirt);
+}
 static __declspec(noinline) void articulateBody(Rig *r,const Object *o,Pose pose,int frame,int fps,
         StudyPose *study,ContactPatch *contacts,ArmPose *arms,Rig *stance){
     // Appearance is part of the asset and independent of its instance ID.
@@ -1178,7 +1228,8 @@ static __declspec(noinline) void articulateBody(Rig *r,const Object *o,Pose pose
     BOOL skid=r->action&&r->action->action==HAUL&&skidding(r->route);
     BOOL brace=braceMember(r->action,o->id)||skid;
     BOOL sleeveContact=brace&&!r->helping&&(skid||r->brace.reach>0||r->brace.normal>0);
-    BOOL dress=!drop&&(!study||sleeveContact);
+    BOOL shared=!study&&r->action&&r->action->action==WALK_TO&&r->route&&r->route->walk.interrupted;
+    BOOL dress=!drop&&!shared&&(!study||sleeveContact);
     BOOL exchange=braceMember(r->action,o->id)&&r->route->brace.level;
     FibreField *scratch=NULL;
     const FibreField *field=NULL;
@@ -1280,6 +1331,8 @@ static __declspec(noinline) void articulateBody(Rig *r,const Object *o,Pose pose
         study->trunk.scale.x=study->trunk.scale.y=width;
         study->trunk.outfit=NULL;
     }else if(drop)continuousBody(stance,breath,coat,trim,trousers,skin,longHair?0xc3ad92:0x323e48);
+    else if(shared)walkingShell(r,stance,&motion,&organs,arms,width,height,breath,frame,coat,trim,trousers,
+        skin,longHair?0xc3ad92:0x323e48);
     else{
         Spine *spine=allocate(sizeof *spine);
         poseSpine(spine,&motion,r,chestTurn,cervical);
@@ -1322,7 +1375,7 @@ static __declspec(noinline) void articulateBody(Rig *r,const Object *o,Pose pose
             else hand(r,wrist,swing,sub(wrist,elbow),k,arm,motion.effort,skin,a,patch,study->patch+(side>0));
             continue;
         }
-        if(!drop&&!r->detail)dressArm(r,shoulder,elbow,wrist,k,joint,coat,trim);
+        if(!drop&&!shared&&!r->detail)dressArm(r,shoulder,elbow,wrist,k,joint,coat,trim);
         if(anchored)hand(stance,toLocal(stance,world(r,wrist)),swing,sub(wrist,elbow),k,arm,motion.effort,skin,NULL,contacts+(side>0),NULL);
         else if(!patch&&liftingHand(&r->load,side))
             loadHand(stance,side,toLocal(stance,world(r,wrist)),toLocal(stance,world(r,elbow)),0,skin);
