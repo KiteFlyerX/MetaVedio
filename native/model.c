@@ -239,7 +239,7 @@ BOOL validProject(const Project *p){
         if(b->action==HAUL&&!haulClear(p,findObject(p,b->actor),b,p->routes+j))return FALSE;
         if(b->action==TEAM_LIFT&&!teamClear(p,j))return FALSE;
         if(b->action==STUMBLE&&!braceClear(p,j))return FALSE;
-        if(b->action==TUMBLE&&p->routes[j].drop.rise&&!riseClear(p,j))return FALSE;
+        if(b->action==TUMBLE&&!riseClear(p,j))return FALSE;
         if(b->action==STEADY_SELF&&!balanceClear(p,j))return FALSE;
         if(b->action==WALK_TO&&!walkClear(p,j))return FALSE;
     }

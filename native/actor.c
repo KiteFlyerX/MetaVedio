@@ -108,7 +108,8 @@ static void hand(Rig *r,Vec wrist,Vec swing,Vec forearm,float k,float pendulum,f
         const DropSample *f=r->drop->sample;
         Vec axis=sub(f->pos[D_HAND+(k>0)],f->pos[D_WRIST+(k>0)]);
         down=unit(projectAxes(&f->torso,axis));down.z/=r->scale.z;down=unit(down);
-        open=f->guard;
+        int palm=k>0;
+        open=f->guard+f->reach[palm]*(1-f->guard);
         side=unit(cross(down,vec(-1,0,0)));
         if(side.z*side.z>.999f)side=unit(cross(down,vec(0,0,1)));
         Vec toward=projectAxes(&f->torso,vec(0,0,-1));
@@ -117,6 +118,18 @@ static void hand(Rig *r,Vec wrist,Vec swing,Vec forearm,float k,float pendulum,f
         if(dot(flat,flat)>.01f){
             flat=unit(flat);
             side=unit(mixV(side,flat,align));
+        }
+        if(f->reach[palm]>0){
+            // Rotate the palm onto the surface before loading it. The
+            // wrist stays with the forearm as the fingertips slide.
+            Vec outward=f->palmWall[palm]>0?f->pad[D_HAND+palm].normal:mul(r->drop->scene.entry.aim,-1);
+            Vec wall=projectAxes(&f->torso,outward);
+            Vec tangent=sub(down,mul(wall,dot(wall,down)));
+            if(dot(tangent,tangent)>.01f){
+                float amount=f->reach[palm];
+                down=unit(mixV(down,unit(tangent),amount));
+                side=unit(mixV(side,mul(unit(cross(wall,down)),k),amount));
+            }
         }
     }else if(open&&guard->side){
         // Start palm down, matching the released crate grip. Rotate the

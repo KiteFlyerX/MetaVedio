@@ -206,8 +206,15 @@ static BOOL standingMark(const Project *p,int i,const Beat *b,Pose *end){
 // area cannot silently invalidate the mark of a subsequent action.
 BOOL riseClear(const Project *p,int j){
     const Beat *b=p->drama.beats+j;
+    int i=findObject(p,b->actor);
+    if(j&&b[-1].action==WALK_TO&&p->routes[j-1].walk.interrupted){
+        static DropScene scene;
+        setupScene(&scene,p,i,b);
+        if(!movingClear(&scene,p->fps))return FALSE;
+    }
+    if(!p->routes[j].drop.rise)return TRUE;
     Pose end;
-    if(!standingMark(p,findObject(p,b->actor),b,&end))return FALSE;
+    if(!standingMark(p,i,b,&end))return FALSE;
     Vec diff=sub(end.position,b->to.position);
     return dot(diff,diff)<.000001f&&end.angle==b->to.angle;
 }

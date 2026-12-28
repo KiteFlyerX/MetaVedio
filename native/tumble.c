@@ -184,6 +184,52 @@ static void reflex(Body *b,const Axes *a,float protect){
     }
 }
 
+// Predict whether an upright surface can be reached from this shoulder.
+// A ray along the disturbance selects the near side, including oblique
+// panels. Only the hand's contact constraint can supply a wall impulse.
+static void braceWall(Body *b,const DropScene *s,DropSample *f,int tick){
+    for(int k=0;k<2;k++){
+        f->reach[k]=0;
+        if(!s->count||tick>DROP_HZ*2)continue;
+        Node *p=b->node,*hand=p+D_HAND+k,*shoulder=p+D_SHOULDER+k;
+        float h=s->height,side=k?1.f:-1.f,range=.65f*h;
+        Vec from=shoulder->p;
+        float forward=dot(b->aim,f->torso.front),outward=side*dot(b->aim,f->torso.right);
+        Vec axis={0};
+        float closest=range;
+        Vec travel=add(from,mul(b->aim,range));
+        if((outward>.21f||forward>.46f)&&from.z>.50f*h){
+            for(int i=0;i<s->count;i++){
+                Plane hit;
+                if(!sweep(s->box+i,from,travel,hand->radius,&hit))continue;
+                float approach=-dot(hit.n,b->aim);
+                if(approach<.57f||hit.n.z*hit.n.z>.04f)continue;
+                float distance=(dot(from,hit.n)-hit.level)/approach;
+                if(distance<.035f||distance>=closest)continue;
+                axis=mul(hit.n,-1);closest=distance;
+            }
+        }
+        float target=ease((range-closest)/.13f)*ease((from.z-.50f*h)/(.25f*h));
+        float *drive=b->reaching+k;
+        *drive+=DT*(target-*drive)/((target>*drive?.045f:.095f)+DT);
+        if(closest>=range)axis=b->aim;
+        float gate=*drive*(1-ease((tick/(float)DROP_HZ-.91f)/.5f));
+        if(gate<=.0001f)continue;
+        f->reach[k]=gate;
+        // Move the elbow out of the rib cage, flex while approaching
+        // and load the palm through a shortening arm. All three pairs
+        // apply equal and opposite impulses, never a world-space pin.
+        Vec up=vec(0,0,1),tangent=cross(up,axis);
+        float reach=clamp(closest/(.56f*h),0,1);
+        Vec upper=add(mul(axis,.16f+.78f*reach),mul(up,-.91f+.67f*reach));
+        upper=add(upper,mul(tangent,side*-.18f));
+        Vec fore=add(mul(axis,.74f+.26f*reach),mul(up,.69f-.54f*reach));
+        gate*=relativeLevel(s->cue.physique.strength);
+        recruit(shoulder,p+D_ELBOW+k,upper,gate*1260);
+        recruit(p+D_ELBOW+k,p+D_WRIST+k,fore,gate*1440);
+        recruit(p+D_WRIST+k,hand,add(up,mul(axis,.31f)),gate*1800);
+    }
+}
 // Resolve contacts concurrently with bone lengths. Project tangential
 // displacement using the same correction budget as the normal impulse.
 static void environment(Node *n,const DropScene *s,float indent){
@@ -375,6 +421,7 @@ static void drapeStep(Drape *d,Vec velocity,const Cushion *pad){
 static void finish(Body *b,const DropScene *s,DropSample *f){
     Node *n=b->node;
     f->contacts=f->blocks=0;f->speed=f->energy=f->normal=0;
+    f->palmWall[0]=f->palmWall[1]=0;
     for(int i=0;i<D_COUNT;i++){
         Node *a=n+i;
         a->v=mul(sub(a->p,a->old),1/DT);
@@ -382,6 +429,12 @@ static void finish(Body *b,const DropScene *s,DropSample *f){
         if(speed>f->speed)f->speed=speed;
         f->energy+=.5f*speed*speed/a->inv;
         f->pos[i]=a->p;compress(f->pad+i,a,f);
+        if(i==D_HAND||i==D_HAND+1){
+            for(int j=0;j<a->count;j++){
+                Plane hit=a->touch[j];
+                if(hit.obstacle&&hit.n.z*hit.n.z<.04f)f->palmWall[i-D_HAND]+=hit.impulse/DT;
+            }
+        }
         drapeStep(f->cloth+i,a->v,f->pad+i);
     }
     f->torso=trunk(n);
@@ -633,6 +686,7 @@ static void step(Body *b,const DropScene *s,DropSample *f,int tick){
     f->guard+=shield*(1-f->guard);
     if(!active)reflex(b,&f->torso,f->guard);
     else driveRise(b,s,f);
+    if(moving)braceWall(b,s,f,tick);
     muscleStep(b,s,f,active);
     for(int i=0;i<D_COUNT;i++){
         Node *n=p+i;
@@ -683,6 +737,34 @@ const DropSample *dropAt(const DropScene *s,int tick){
     return samples+tick;
 }
 
+// Contacts cannot repair a hand that has already gone through a
+// thin panel on the walking frame. Reject the edit before publishing
+// either beat. Sweep fingertips as well as the joint spheres.
+BOOL movingClear(const DropScene *s,int fps){
+    const DropEntry *e=&s->entry;
+    const DropSample *a=dropAt(s,0);
+    if(!a||e->mass<=0||s->friction<.14f)return FALSE;
+    for(int i=0;i<D_COUNT;i++){
+        Vec q=e->point[i],old=sub(q,mul(e->velocity[i],1.f/fps));
+        float radius=a->pad[i].radius;
+        for(int j=0;j<s->count;j++){
+            Plane plane;
+            const SolidBox *box=s->box+j;
+            if(sweep(box,old,q,radius,&plane))return FALSE;
+            if(i==D_HAND||i==D_HAND+1){
+                Vec tip=add(q,mul(unit(sub(q,e->point[i-2])),.055f));
+                if(sweep(box,q,tip,.013f,&plane))return FALSE;
+            }
+        }
+    }
+    int last=DROP_HZ*(DROP_SECONDS+RISE_SECONDS*s->cue.rise);
+    if(!dropAt(s,last))return FALSE;
+    for(int j=1;j<=last;j++){
+        const DropSample *f=a+j;
+        if(!(f->speed<16&&f->energy<2200&&f->palmWall[0]+f->palmWall[1]<4200))return FALSE;
+    }
+    return TRUE;
+}
 static BOOL contractionTests(void){
     for(int arm=0;arm<2;arm++)for(int side=0;side<2;side++){
         Node p[3]={0};

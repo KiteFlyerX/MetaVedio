@@ -872,6 +872,51 @@ static int physiqueTests(void){
         slow,fast,(int)(10000*tired),(int)(10000*rested),(int)(10000*fit),second->initialLoss[0]);logLine(msg);
     return 0;
 }
+static int wallTests(void){
+    static DropMap map;
+    setup(&p,0);p.fps=24;
+    insertObject(&p,ACTOR,vec(0,0,0));p.obj->appearance=0;
+    p.profiles[0].physique=(Physique){72,104,98,91};
+    int wall=insertObject(&p,BOX,vec(.80f,2,0));
+    p.obj[wall].size=vec(.10f,6,2.15f);
+    CHECK(planWalk(&p,0,0,vec(0,5,0),0));
+    for(int d=0;d<2;d++)for(int n=0;n<4;n++){
+        copy=p;
+        static const float distance[]={.59f,.89f,.95f,3.5f};
+        copy.obj[wall].base.position.x=distance[n]*(d?-1:1);
+        U32 before=digest(&copy,sizeof copy);
+        BOOL ok=pushWalkingActor(&copy,0,36,d?DROP_LEFT:DROP_RIGHT,6,TRUE);
+        const Beat *b=copy.drama.beats+1;
+        if(!n){CHECK(!ok&&before==digest(&copy,sizeof copy));continue;}
+        CHECK(ok&&copy.drama.count==2&&copy.routes[1].drop.rise);
+        const DropSample *f=dropPose(&copy,0,b,b->first,&map);
+        int contact=0,lead=0,hit=0;
+        float pressure=0,impulse=0,minHead=2;
+        for(int j=1;j<=3*DROP_HZ;j++){
+            f=dropAt(&map.scene,j);
+            float load=f->palmWall[!d];
+            if(f->reach[!d]>.1f&&!lead)lead=j;
+            if(load>1){
+                if(!hit)hit=j;contact++;
+                impulse+=load/DROP_HZ;
+                if(load>pressure)pressure=load;
+            }
+            if(f->pos[D_HEAD].z<minHead)minHead=f->pos[D_HEAD].z;
+            if(load>1){
+                Vec surface=add(b->from.position,turn(f->pos[D_HAND+!d],b->from.angle));
+                float gap=distance[n]-.05f-surface.x*(d?-1:1);
+                CHECK(gap>.01f&&gap<.026f);
+            }
+        }
+        if(n==3){CHECK(!hit&&!lead&&!impulse);continue;}
+        WCHAR line[180];
+        wsprintfW(line,L"Wall test %d x%d fall %d up %d lead %d hit %d for %d peak %d Ns x1000 %d head %d end %d,%d\r\n",
+            d,n,b->first,copy.routes[1].drop.rise,lead,hit,contact,(int)pressure,(int)(1000*impulse),(int)(minHead*1000),
+            (int)(1000*b->to.position.x),(int)(1000*b->to.position.y));logLine(line);
+        CHECK(hit>lead&&lead>0&&contact>30&&impulse>2&&impulse<60&&pressure<1200&&minHead<.4f);
+    }
+    return 0;
+}
 static int transitionTests(void){
     static DropMap map;
     int recovered=0,fallen=0,rose=0;
@@ -939,6 +984,7 @@ static int transitionTests(void){
     return 0;
 }
 static int intentTests(void){
+    CHECK(!wallTests());
     CHECK(!transitionTests());
     CHECK(!lifeTests());
     CHECK(!movingImpulseTests());
