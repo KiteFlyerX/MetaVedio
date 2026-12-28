@@ -209,8 +209,9 @@ static BOOL obstructed(Blockage *hit,int tick,int index){
 }
 static BOOL freeCorridor(const Project *p,const Beat *b,const WalkPlan *plan,const Course *c,Blockage *hit){
     if(hit)*hit=(Blockage){-1,-1};
-    if(!matchFloor(c,plan)||!settledWalk(plan))return FALSE;
+    if(!matchFloor(c,plan)||(!plan->interrupted&&!settledWalk(plan)))return FALSE;
     int count=walkTicks(plan);
+    if(plan->interrupted)count=((b->last+1-b->first)*BALANCE_HZ+p->fps/2)/p->fps;
     const WalkFrame *a=walkSamples(plan);
     float w=walkWidth(plan);
     for(int t=0;t<=count;t++){
@@ -293,13 +294,34 @@ BOOL walkRecord(const Project *p,int j,int index){
     const Object *actor=p->obj+index;
     int ticks=walkTicks(a);
     if(!ticks||a->fps!=p->fps||r->count||r->cushion||b->from.pose||b->to.pose||
-       b->last-b->first!=(ticks*p->fps+BALANCE_HZ-1)/BALANCE_HZ||b->last>=p->frames||
+       (!a->interrupted&&b->last-b->first!=(ticks*p->fps+BALANCE_HZ-1)/BALANCE_HZ)||b->last>=p->frames||
        actor->size.x!=1||actor->size.y!=1||actor->size.z!=1||actor->appearance!=a->appearance||
        shape->height!=a->height||shape->build!=a->build)return FALSE;
     for(int k=0;k<a->count;k++){
         Landing point=a->goal[k];
         if(absolute(point.x)>16500||absolute(point.y)>16500||absolute(point.z)>520||
             point.heading< -90||point.heading>90)return FALSE;
+    }
+    if(a->interrupted){
+        int span=b->last+1-b->first;
+        if(j+1>=p->drama.count||span!=lossFrame(a)||b->target)return FALSE;
+        const Beat *next=b+1;
+        const DropCue *cue=&r[1].drop;
+        int n=0;
+        while(n+1<COUNT(a->pushes)&&a->pushes[n+1].level)n++;
+        WalkPush v=a->pushes[n];
+        if(next->action!=TUMBLE||next->actor!=b->actor||next->first!=b->last+1||
+           cue->direction!=v.direction||cue->level!=1+(v.level-1)%3||
+           cue->physique.kg!=a->physique.kg||cue->physique.strength!=a->physique.strength||
+           cue->physique.cadence!=a->physique.cadence||cue->physique.endurance!=a->physique.endurance)return FALSE;
+        for(int k=0;k<2;k++){
+            const WalkFrame *f=walkAt(a,span-1+k);
+            Pose expected=k?next->from:b->to;
+            if(!f||distance(local(b,expected.position),f->root.position)>.0001f||
+               absolute(walkAngle(expected.angle-b->from.angle-f->root.angle))>.001f||
+               f->friction<.70f||absolute(f->root.position.z)>.001f)return FALSE;
+        }
+        return TRUE;
     }
     Vec goal=local(b,b->to.position);
     for(int jEnd=a->count-2;jEnd<a->count;jEnd++){
@@ -452,13 +474,14 @@ static BOOL install(Project *p,int n,const Beat *b,const WalkPlan *plan){
     if(ok)*p=*trial;
     release(trial);return ok;
 }
-BOOL disturbWalk(Project *p,int index,int frame,int direction,int level){
+static BOOL insertPush(Project *p,int index,int frame,int direction,int level,BOOL allowFall,BOOL rise){
     const Beat *b=speakingAt(p,frame);
-    if(!b||(U32)index>=(U32)p->count||(U32)direction>3||level<1||level>3)return FALSE;
+    if(!b||(U32)index>=(U32)p->count||(U32)direction>3||level<1||level>(allowFall?6:3))return FALSE;
     int j=(int)(b-p->drama.beats);
     if(b->actor!=p->obj[index].id||b->action!=WALK_TO||frame<b->first||frame>=b->last||
        !walkRecord(p,j,index))return FALSE;
     WalkPlan plan=p->routes[j].walk;
+    if(plan.interrupted)return FALSE;
     int tick=((frame-b->first)*BALANCE_HZ+p->fps/2)/p->fps;
     int n=0;
     while(n<COUNT(plan.pushes)&&plan.pushes[n].level)n++;
@@ -472,7 +495,35 @@ BOOL disturbWalk(Project *p,int index,int frame,int direction,int level){
     U32 bytes=(tick+1)*sizeof(WalkFrame);
     U32 previous=digest(walkSamples(&p->routes[j].walk),bytes);
     if(digest(walkSamples(&plan),bytes)!=previous)return FALSE;
+    if(allowFall&&j+1==p->drama.count&&at==n&&j+1<BEATS){
+        int span=lossFrame(&plan);
+        if(span>1){
+            // A failed recovery changes the end mark. Never discard later
+            // authored beats or accept a collision as a reason to fall.
+            Project *trial=allocate(sizeof *trial);*trial=*p;
+            Beat *walk=trial->drama.beats+j;
+            Pose end=walkMark(b,&plan,b->first+span-1);
+            Pose start=walkMark(b,&plan,b->first+span);
+            walk->last=b->first+span-1;walk->to=end;walk->target=0;
+            plan.interrupted=1;
+            trial->routes[j].walk=plan;
+            int first=walk->last+1;
+            trial->drama.beats[j+1]=(Beat){b->actor,0,TUMBLE,first,first,start,start};
+            trial->routes[j+1]=(Route){.drop={direction,1+(level-1)%3,0,plan.physique}};
+            trial->reactions[j+1]=(Reaction){0};
+            trial->drama.count++;
+            BOOL ok=finishMovingDrop(trial,index,j+1,rise)&&validProject(trial);
+            if(ok)*p=*trial;
+            release(trial);return ok;
+        }
+    }
     return install(p,j,b,&plan);
+}
+BOOL disturbWalk(Project *p,int index,int frame,int direction,int level){
+    return insertPush(p,index,frame,direction,level,FALSE,FALSE);
+}
+BOOL pushWalkingActor(Project *p,int index,int frame,int direction,int level,BOOL rise){
+    return insertPush(p,index,frame,direction,level,TRUE,rise);
 }
 // The editor sends a floor point. A model sends a visible target, with a
 // stopping distance for its silhouette. Neither supplies stride or timing.

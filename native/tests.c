@@ -872,7 +872,74 @@ static int physiqueTests(void){
         slow,fast,(int)(10000*tired),(int)(10000*rested),(int)(10000*fit),second->initialLoss[0]);logLine(msg);
     return 0;
 }
+static int transitionTests(void){
+    static DropMap map;
+    int recovered=0,fallen=0,rose=0;
+    float seam=0,translation=0,rotation=0;
+    for(int rate=0;rate<3;rate++){
+        setup(&p,0);p.fps=rate==0?24:rate==1?25:30;
+        insertObject(&p,ACTOR,vec(0,0,0));p.obj->appearance=0;
+        CHECK(planWalk(&p,0,0,vec(0,5,0),0));
+        U32 bytes=(BALANCE_HZ+1)*sizeof(WalkFrame);
+        U32 prefix=digest(walkSamples(&p.routes->walk),bytes);
+        for(int d=0;d<4;d++)for(int power=4;power<=6;power++){
+            copy=p;
+            CHECK(pushWalkingActor(&copy,0,p.fps,d,power,TRUE)&&validProject(&copy));
+            const WalkPlan *plan=&copy.routes->walk;
+            CHECK(digest(walkSamples(plan),bytes)==prefix);
+            if(copy.drama.count==1){CHECK(settledWalk(plan));recovered++;continue;}
+            fallen++;
+            Beat *b=copy.drama.beats+1;
+            CHECK(plan->interrupted&&b->first==lossFrame(plan)&&b->first==b[-1].last+1);
+            const DropSample *f=dropPose(&copy,0,b,b->first,&map);
+            const DropEntry *e=&map.scene.entry;
+            CHECK(f&&f->speed>.1f&&f->guard>0&&e->mass==72);
+            CHECK(digest(&e->field,sizeof e->field)==digest(&f->field,sizeof f->field));
+            // Same segment mass distribution as initBody. Integrate the
+            // sampled velocities independently, about the new centroid.
+            static const float kg[]={8,8,4.3f,4.3f,10,10,5.1f,1.8f,1.8f,.93f,.93f,.48f,.48f,
+                6.7f,6.7f,1.9f,1.9f,.59f,.59f};
+            float total=0;
+            Vec vel={0},com={0},spin={0};
+            for(int i=0;i<D_COUNT;i++){
+                total+=kg[i];vel=add(vel,mul(f->cloth[i].velocity,kg[i]));
+                com=add(com,mul(f->pos[i],kg[i]));
+                Vec err=sub(e->point[i],f->pos[i]);
+                seam=clamp(root(dot(err,err)),seam,100);
+            }
+            com=mul(com,1/total);
+            for(int i=0;i<D_COUNT;i++)
+                spin=add(spin,mul(cross(sub(f->pos[i],com),f->cloth[i].velocity),kg[i]*e->mass/total));
+            Vec dv=sub(mul(vel,1/total),e->linear),dw=sub(spin,e->spin);
+            translation=clamp(root(dot(dv,dv)),translation,100);
+            rotation=clamp(root(dot(dw,dw)),rotation,100);
+            f=dropPose(&copy,0,b,b->first+3*p.fps,&map);
+            CHECK(f&&f->pos[D_HEAD].z<.45f&&f->contacts>=2);
+            f=dropPose(&copy,0,b,b->last,&map);
+            CHECK(f&&f->phase==RISE_BALANCE&&f->torso.up.z>.985f);
+            rose++;
+        }
+        copy=p;
+        CHECK(pushWalkingActor(&copy,0,p.fps,DROP_LEFT,6,FALSE)&&copy.drama.count==2);
+        CHECK(!copy.routes[1].drop.rise&&validProject(&copy));
+        copy.drama.beats[1].from.position.x+=.02f;CHECK(!validProject(&copy));
+        copy=p;copy.routes[0].walk.interrupted=1;CHECK(!validProject(&copy));
+        copy=p;CHECK(planBalance(&copy,0,p.drama.beats[0].last+1,DROP_FRONT,1));
+        U32 original=digest(&copy,sizeof copy);
+        CHECK(!pushWalkingActor(&copy,0,p.fps,DROP_RIGHT,6,TRUE)&&digest(&copy,sizeof copy)==original);
+        if(!rate&&argument(L"--test")){
+            CHECK(pushWalkingActor(&p,0,p.fps,DROP_RIGHT,6,TRUE)&&saveProject(L"Transition.ehp",&p));
+            CHECK(loadProject(L"Transition.ehp",&copy)&&digest(&copy,sizeof copy)==digest(&p,sizeof p));
+        }
+    }
+    WCHAR line[180];
+    wsprintfW(line,L"Transition 36 trials, %d recovered %d fell %d rose, joint projection %d um, velocity %d um/s, spin %d micro Nms\r\n",
+        recovered,fallen,rose,(int)(seam*1e6f),(int)(translation*1e6f),(int)(rotation*1e6f));logLine(line);
+    CHECK(recovered&&fallen&&fallen==rose&&translation<.0001f&&rotation<.001f&&seam<.005f);
+    return 0;
+}
 static int intentTests(void){
+    CHECK(!transitionTests());
     CHECK(!lifeTests());
     CHECK(!movingImpulseTests());
     CHECK(!physiqueTests());

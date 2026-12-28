@@ -43,6 +43,10 @@ BOOL redirectWalk(Project *p,int index,int frame,Vec destination,int target);
 BOOL extendWalk(Project *p,int index,int frame,Vec destination,int target);
 BOOL adaptWalk(Project *p,int frame);
 BOOL disturbWalk(Project *p,int index,int frame,int direction,int level);
+// A push can end a walk early. The original contact plan is retained
+// so its preview, including the last attempted step, can be replayed.
+int lossFrame(const WalkPlan *plan);
+BOOL pushWalkingActor(Project *p,int index,int frame,int direction,int level,BOOL rise);
 BOOL settledWalk(const WalkPlan *p);
 const WalkFrame *walkAt(const WalkPlan *p,int frame);
 const WalkFrame *walkSamples(const WalkPlan *p);

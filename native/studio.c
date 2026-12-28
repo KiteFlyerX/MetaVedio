@@ -182,7 +182,7 @@ static void guide(void){
         L"10  选中受力演员，两人需同一平地、相距四米以内。Ctrl+9 搀扶，Ctrl+0 自己站稳。\n"
         L"     Ctrl+T 切换轻、中、重。Ctrl+U 推肩，Ctrl+L 抓袖牵拉，Ctrl+I 偏撞。受力侧靠墙时可伸手支撑。\n"
         L"     Ctrl+H 突然斜推，Ctrl+B 提前绷紧承受同一斜推。以上五项加按 Shift 可换侧。\n\n"
-        L"11  选中演员按 F3。Ctrl+方向键施加冲击，Ctrl+T 切换力度。Ctrl+R 可在自主起身（七秒）和保持落姿（三秒）间切换。\n\n"
+        L"11  按 F3 后用 Ctrl+方向键冲击，Ctrl+T 切换力度，Ctrl+R 选起身或留地。最后一段走位中先补步，持续失衡可接入跌倒。\n\n"
         L"12  按 F4 后用 Ctrl+T 选力度，Ctrl+方向键施力。静止时排演四秒，走位中直接施力，每段最多四次。\n\n"
         L"13  选中演员按 F5，再点地面或另一位演员。自动规划绕行、跨台和湿地步伐。再次按 F5 或 Esc 取消选点。\n\n"
         L"14  走位中按 F6 改道，按 F7 续走。保留已走的步子和即将落下的脚，再规划后续路线。\n\n"
@@ -550,14 +550,18 @@ static void edit(int id){
             int n=p->drama.count;
             int first=n?maxI(app.frame,p->drama.beats[n-1].last+1):app.frame;
             int level=app.effort?app.effort:2;
+            const Beat *b=speakingAt(p,app.frame);
+            if(b&&o&&b->actor==o->id&&b->action==WALK_TO&&app.frame<b->last){
+                int power=level+(app.dropMenu==BALANCE_MENU?0:3);
+                if(!pushWalkingActor(p,app.selected,app.frame,id-DROP_FORWARD,power,!app.holdDrop))
+                    tell(L"未施力。请在最后一段走位的平地上操作，给落脚与起身留出空间和时间。原动作已保留。");
+                else if(p->drama.count>n)tell(p->routes[n].drop.rise?
+                    L"行走失衡，接入保护性跌倒和起身。Ctrl+Z 撤销。":
+                    L"行走失衡，已保留落姿。可检查起身空间、剩余时长与 Ctrl+R 设置。");
+                else wsprintfW(app.notice,L"第 %d 帧行走受力。保留已走步伐，演员自行调整落脚与上身。Ctrl+Z 撤销。",app.frame);
+                break;
+            }
             if(app.dropMenu==BALANCE_MENU){
-                const Beat *b=speakingAt(p,app.frame);
-                if(b&&o&&b->actor==o->id&&b->action==WALK_TO&&app.frame<b->last){
-                    if(!disturbWalk(p,app.selected,app.frame,id-DROP_FORWARD,level))
-                        tell(L"未施力。请留足恢复时间和落脚空间。每段最多四次，推力不能重叠。原动作已保留。");
-                    else wsprintfW(app.notice,L"第 %d 帧行走受力。保留已走步伐，演员自行调整落脚与上身。Ctrl+Z 撤销。",app.frame);
-                    break;
-                }
                 if(!planBalance(p,app.selected,first,id-DROP_FORWARD,level)){
                     tell(L"请选择站立的原比例演员，预留四秒和一块干燥、空旷的平地。");
                     break;
@@ -853,7 +857,7 @@ void dispatch(int id,int x,int y){
     if(id==DROP_MENU||id==BALANCE_MENU){
         app.dropMenu=app.dropMenu==id?0:id;
         tell(app.dropMenu==BALANCE_MENU?L"受力   Ctrl+方向键施力，Ctrl+T 切换力度。走位中直接受力，静止时排演四秒。":
-            app.dropMenu?L"自由跌倒   Ctrl+方向键选择方向，Ctrl+T 切换力度，Ctrl+R 切换起身或留地。":L"返回动作面板。");
+            app.dropMenu?L"行走中先尝试站稳，失衡可接跌倒。Ctrl+方向键施力，Ctrl+T 切换力度，Ctrl+R 选起身或留地。":L"返回动作面板。");
         invalidate();return;
     }
     if(id==LOCAL_EFFORT){
@@ -949,8 +953,8 @@ void dispatch(int id,int x,int y){
         case TAB_ITEM:case TAB_CAMERA:case TAB_SHOT:app.tab=id-TAB_ITEM;break;
         default:
             before=*p;edit(id);changed();
-            if(wasPlaying&&app.dropMenu==BALANCE_MENU&&id>=DROP_FORWARD&&id<=DROP_OTHER&&
-               p->drama.count==before.drama.count&&speakingAt(p,app.frame)&&speakingAt(p,app.frame)->action==WALK_TO){
+            if(wasPlaying&&app.dropMenu&&id>=DROP_FORWARD&&id<=DROP_OTHER&&
+               speakingAt(p,app.frame)&&speakingAt(p,app.frame)->action==WALK_TO){
                 app.started=ticks();app.startFrame=app.frame;app.playing=1;
             }
             break;
@@ -1372,6 +1376,15 @@ static BOOL localHaulTest(HWND w){
     dispatch(REDO,0,0);if(!validProject(p)||p->routes->walk.pushes[0].direction!=DROP_RIGHT)return FALSE;
     dispatch(UNDO,0,0);dispatch(BALANCE_MENU,0,0);
     logLine(L"Mobile F4 force, playback, undo and redo PASS\r\n");
+    int previousEffort=app.effort,hold=app.holdDrop;
+    dispatch(DROP_MENU,0,0);app.effort=3;app.holdDrop=0;
+    dispatch(shortcut(VK_RIGHT,TRUE),0,0);
+    if(p->drama.count!=2||!p->routes->walk.interrupted||!p->routes[1].drop.rise||!validProject(p))return FALSE;
+    dispatch(UNDO,0,0);if(digest(p,sizeof *p)!=straight)return FALSE;
+    dispatch(REDO,0,0);if(!validProject(p)||p->drama.count!=2)return FALSE;
+    dispatch(UNDO,0,0);dispatch(DROP_MENU,0,0);
+    app.effort=previousEffort;app.holdDrop=hold;
+    logLine(L"Moving F3 fall and rise, single undo and redo PASS\r\n");
     seekTo(5);paint();
     if(shortcut(VK_F6,FALSE)!=WALK_REDIRECT||!clickControl(w,WALK_REDIRECT)||app.walkPick!=2)return FALSE;
     dispatch(STOP_JOB,0,0);

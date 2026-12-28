@@ -71,7 +71,7 @@ static int schedule(const WalkPlan *p,Step *steps){
 }
 int walkTicks(const WalkPlan *p){
     if(p->count<2||p->count>WALK_STEPS||p->lead>1||p->initialWet>3||p->appearance>1||
-       p->reserved||!validPhysique(p->physique)||p->initialLoss[0]>3800||p->initialLoss[1]>3800||
+       p->interrupted>1||!validPhysique(p->physique)||p->initialLoss[0]>3800||p->initialLoss[1]>3800||
        (p->fps!=24&&p->fps!=25&&p->fps!=30)||(p->height&&(p->height<150||p->height>205))||
        (p->build&&(p->build<80||p->build>120)))return 0;
     for(int j=0;j<WALK_STEPS;j++)if(p->pause[j]&&(p->pause[j]>15||j>=p->count))return 0;
@@ -82,7 +82,7 @@ int walkTicks(const WalkPlan *p){
             if(v.tick||v.direction)return 0;
             continue;
         }
-        if(v.level>3||v.direction>3||v.tick+PULSE_TICKS+BALANCE_HZ>ticks||
+        if(v.level>6||v.direction>3||v.tick+PULSE_TICKS+BALANCE_HZ>ticks||
            (i&&(!p->pushes[i-1].level||v.tick<p->pushes[i-1].tick+PULSE_TICKS)))return 0;
     }
     return ticks<=WALK_LIMIT?ticks:0;
@@ -509,7 +509,7 @@ static void lookAhead(WalkFrame *frames,int count){
 // facing at contact, held fixed in world space for the whole pulse.
 static Vec disturbance(const WalkPlan *p,const WalkFrame *frames,int t){
     static const Vec axes[]={{0,1,0},{0,-1,0},{-1,0,0},{1,0,0}};
-    static const float impulse[]={0,4,7,9};
+    static const float impulse[]={0,4,7,9,14,26,42};
     for(int j=0;j<COUNT(p->pushes);j++){
         WalkPush v=p->pushes[j];
         int elapsed=t-v.tick;
@@ -585,6 +585,31 @@ BOOL settledWalk(const WalkPlan *p){
 }
 const WalkFrame *walkSamples(const WalkPlan *p){
     return walkTicks(p)?walkTick(p,0):NULL;
+}
+// Test the moving support before releasing it. Require sustained escape
+// after the last pulse, not an isolated peak or a failed obstacle edit.
+// Keep the pulse complete even at 25 fps. Time is local to this beat.
+int lossFrame(const WalkPlan *p){
+    if(!walkTicks(p)||!p->pushes[0].level||settledWalk(p))return -1;
+    int last=0;
+    while(last+1<COUNT(p->pushes)&&p->pushes[last+1].level)last++;
+    int start=p->pushes[last].tick;
+    const WalkFrame *a=walkSamples(p);
+    float h=walkHeight(p),capacity=relativeLevel(p->physique.strength);
+    int outside=0;
+    for(int t=start+REFLEX_TICKS;t<=start+BALANCE_HZ/2;t++){
+        const WalkFrame *f=a+t;
+        float tilt=length(flat(f->body.trunk));
+        float fatigue=.5f*(f->fatigue[0]+f->fatigue[1]);
+        float reserve=h*(.102f+.06f*capacity*(1-fatigue)+.045f*f->travel);
+        float escape=f->captureError+.28f*h*tilt;
+        if(escape>reserve&&f->startle>.025f)outside++;
+        else outside=maxI(0,outside-2);
+        if(t>=start+PULSE_TICKS+10&&outside>=12){
+            return (t*p->fps+BALANCE_HZ-1)/BALANCE_HZ;
+        }
+    }
+    return -1;
 }
 Pose walkMark(const Beat *b,const WalkPlan *p,int frame){
     if(frame<=b->first)return b->from;

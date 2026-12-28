@@ -2,6 +2,8 @@
 #include "forward.h"
 #include "team.h"
 #include "skid.h"
+#include "anatomy.h"
+#include "walk.h"
 
 static Vec local(const DropMap *m,Vec v){
     return vec(m->c*v.x+m->s*v.y,m->c*v.y-m->s*v.x,v.z);
@@ -34,11 +36,64 @@ void deformDrop(const DropMap *m,Vec *point,Vec *normal){
     *point=add(m->origin,global(m,out));
     *normal=unit(global(m,dir));
 }
+// Rebuild the two last locomotion poses in one fixed frame. Do not ask
+// the scene for authored cues here: that would re-enter the fall solver
+// via the breath track. The physical skeleton only needs the walk rig.
+static void sampleEntry(Vec *v,const Project *p,int index,int j,int frame){
+    static StudyPose pose;
+    const Beat *drop=p->drama.beats+j,*walk=drop-1;
+    const Route *r=p->routes+j-1;
+    const WalkFrame *f=walkAt(&r->walk,frame-walk->first);
+    Pose mark=walk->from;
+    mark.position=add(mark.position,turn(f->root.position,mark.angle));
+    mark.angle=walkAngle(mark.angle+f->root.angle);
+    Rig rig={.cs=1,.shape=&p->profiles[index].shape,.action=walk,.route=r};
+    rig.expression.startle=f->startle;
+    capturePose(&rig,p->obj+index,mark,frame,p->fps,&pose);
+    for(int k=0;k<2;k++){
+        const LegPose *leg=pose.motion.leg+k;
+        const ArmJoints *arm=pose.arm+k;
+        v[D_HIP+k]=leg->hip;v[D_KNEE+k]=leg->knee;v[D_ANKLE+k]=leg->ankle;
+        float length=.163f*pose.width,h=.055f*pose.height;
+        float c=cosine(leg->pitch),s=sine(leg->pitch);
+        v[D_TOE+k]=add(leg->ankle,turn(vec(0,c*length+s*h,s*length-c*h),leg->yaw));
+        v[D_SHOULDER+k]=arm->shoulder;v[D_ELBOW+k]=arm->elbow;v[D_WRIST+k]=arm->wrist;
+        v[D_HAND+k]=add(arm->wrist,mul(unit(sub(arm->palm,arm->wrist)),.105f*pose.height));
+    }
+    Vec hip=mixV(v[0],v[1],.5f),shoulder=mixV(v[2],v[3],.5f);
+    Vec up=unit(sub(shoulder,hip)),front=unit(cross(up,sub(v[3],v[2])));
+    Vec chest=add(hip,mul(up,.317f*pose.height));
+    v[D_CHEST]=add(chest,mul(front,.064f*pose.width));
+    v[D_BACK]=sub(chest,mul(front,.066f*pose.width));
+    v[D_HEAD]=world(&pose.head,vec(0,-.016f,1.666f));
+    Vec origin=turn(sub(mark.position,drop->from.position),-drop->from.angle);
+    for(int i=0;i<D_COUNT;i++)v[i]=add(origin,turn(v[i],mark.angle-drop->from.angle));
+}
+void seedFromWalk(DropEntry *e,const Project *p,int index,int j){
+    *e=(DropEntry){0};
+    if(j<=0||p->drama.beats[j-1].action!=WALK_TO||!p->routes[j-1].walk.interrupted)return;
+    const Beat *b=p->drama.beats+j;
+    const WalkPlan *plan=&p->routes[j-1].walk;
+    Vec prev[D_COUNT];
+    sampleEntry(prev,p,index,j,b->first-1);
+    sampleEntry(e->point,p,index,j,b->first);
+    const WalkFrame *f=walkAt(plan,b->first-b[-1].first);
+    float turnTo=b[-1].from.angle-b->from.angle;
+    e->mass=f->body.mass;e->alert=f->startle;
+    e->linear=turn(f->body.velocity,turnTo);e->spin=turn(f->body.spin,turnTo);
+    e->field=f->body.field;
+    for(int k=0;k<2;k++){e->load[k]=f->body.load[k];e->fatigue[k]=f->fatigue[k];}
+    for(int i=0;i<D_COUNT;i++)e->velocity[i]=mul(sub(e->point[i],prev[i]),(float)p->fps);
+    int last=0;
+    while(last+1<COUNT(plan->pushes)&&plan->pushes[last+1].level)last++;
+    e->aim=turn(unit(walkSamples(plan)[plan->pushes[last].tick+1].body.push),turnTo);
+}
 static void setupScene(DropScene *s,const Project *p,int index,const Beat *b){
     const Object *actor=p->obj+index;
     const Shape *shape=&p->profiles[index].shape;
     const Route *r=&p->routes[b-p->drama.beats];
     s->cue=r->drop;
+    seedFromWalk(&s->entry,p,index,(int)(b-p->drama.beats));
     s->width=shape->build?.0096f*shape->build:(actor->appearance?.91f:1);
     s->height=shape->height?shape->height/180.f:(actor->appearance?.949f:1);
     s->friction=.5f*(soleTraction(p,b->from,-1,s->width)+soleTraction(p,b->from,1,s->width));
@@ -155,6 +210,25 @@ BOOL riseClear(const Project *p,int j){
     if(!standingMark(p,findObject(p,b->actor),b,&end))return FALSE;
     Vec diff=sub(end.position,b->to.position);
     return dot(diff,diff)<.000001f&&end.angle==b->to.angle;
+}
+// Called only on an isolated edit. If there is not enough traction,
+// time or clearance for a verified rise, retain the physical landing.
+BOOL finishMovingDrop(Project *p,int index,int j,BOOL rise){
+    Beat *b=p->drama.beats+j;
+    DropCue *cue=&p->routes[j].drop;
+    cue->rise=rise&&b->first+(DROP_SECONDS+RISE_SECONDS)*p->fps<60*p->fps;
+    if(cue->rise&&!standingMark(p,index,b,&b->to)){
+        cue->rise=0;b->to=b->from;
+    }
+    b->last=b->first+(DROP_SECONDS+cue->rise*RISE_SECONDS)*p->fps;
+    if(b->last>=60*p->fps)return FALSE;
+    if(p->frames<=b->last){
+        if(p->cut==p->frames)p->cut=b->last+1;
+        if(p->night==p->frames)p->night=b->last+1;
+        if(p->fog==p->frames)p->fog=b->last+1;
+        p->frames=b->last+1;
+    }
+    return TRUE;
 }
 // This support model assumes a dry, level floor. Check all landing
 // positions and the swept body corridor before recording a new mark.

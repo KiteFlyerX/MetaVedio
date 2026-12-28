@@ -34,14 +34,21 @@ typedef struct {
     JointDrive joint[2][2];
     Drape cloth[D_COUNT];
     float guard,normal,travel,energy,speed;
+    float palmWall[2],reach[2];
     int contacts,blocks,strategy,phase;
     Pose stand;
 } DropSample;
 
 typedef struct { Vec centre,half;float c,s; } SolidBox;
 typedef struct {
+    Vec point[D_COUNT],velocity[D_COUNT],linear,spin,aim;
+    float mass,load[2],alert,fatigue[2];
+    FibreField field;
+} DropEntry;
+typedef struct {
     float height,width,friction;
     DropCue cue;
+    DropEntry entry; // zero mass selects the original standing trial
     int count;
     SolidBox box[OBJECTS];
 } DropScene;
@@ -72,6 +79,8 @@ const DropSample *dropPose(const Project *p,int i,const Beat *b,int frame,DropMa
 BOOL validDrop(const Project *p,int j,int index);
 BOOL planDrop(Project *p,int i,int first,int direction,int level);
 BOOL planRise(Project *p,int i,int first,int direction,int level);
+BOOL finishMovingDrop(Project *p,int index,int j,BOOL rise);
+void seedFromWalk(DropEntry *entry,const Project *p,int index,int j);
 BOOL riseClear(const Project *p,int j);
 BOOL volumeDropTests(void);
 BOOL dropTests(void);

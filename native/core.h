@@ -11,7 +11,7 @@ typedef unsigned char U8;
 typedef unsigned long long U64;
 typedef struct { float x,y,z; } Vec;
 #define COUNT(a) ((int)(sizeof(a)/sizeof((a)[0])))
-#define RENDER_VERSION 0x20270126u
+#define RENDER_VERSION 0x20270127u
 #define PI 3.14159265f
 #define DEG (PI/180.f)
 static inline int minI(int a,int b){return a<b?a:b;}
@@ -123,7 +123,7 @@ typedef struct {short x,y,z;signed char heading;U8 surface;} Landing;
 typedef struct {unsigned short tick; U8 direction,level;} WalkPush;
 typedef struct {
     Landing goal[WALK_STEPS];
-    U8 count,lead,height,build,appearance,initialWet,fps,reserved;
+    U8 count,lead,height,build,appearance,initialWet,fps,interrupted;
     U8 pause[WALK_STEPS]; // added double support before each swing, quarter seconds
     Physique physique; // immutable for this take, even when the role is edited later
     unsigned short initialLoss[2]; // remaining fatigue in ten-thousandths

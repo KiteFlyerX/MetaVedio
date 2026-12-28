@@ -1,7 +1,7 @@
 #include "righting.h"
 
 #define DT (1.f/DROP_HZ)
-typedef struct {int a,b;float length;} Rod;
+typedef struct {int a,b;float length,entry;} Rod;
 typedef struct {Vec n;float level,impulse;int obstacle;} Plane;
 typedef struct {
     Vec p,old,v,rest;
@@ -20,6 +20,7 @@ typedef struct {
     int count;
     Vec aim;
     float shield;
+    float reaching[2];
     Righting rise;
 } Body;
 
@@ -541,10 +542,68 @@ static void muscleStep(Body *b,const DropScene *s,DropSample *f,BOOL rising){
             support,f->guard,rising?b->rise.drive*.55f:0,s->width);
     }
 }
+// Project a walk onto the falling links without treating the small
+// difference in rest lengths as impact velocity. Preserve the measured
+// change in shape, then solve for a common rigid translation and rotation
+// that give exactly the incoming linear and angular momentum.
+static void enterFall(Body *b,const DropScene *s,DropSample *f){
+    const DropEntry *e=&s->entry;
+    Node *p=b->node;
+    float mass=0;
+    b->aim=e->aim;
+    for(int i=0;i<D_COUNT;i++){
+        mass+=1/p[i].inv;p[i].p=e->point[i];
+    }
+    // The sole rolls around a toe or heel, whereas the collision rig
+    // uses spheres. Only remove initial floor overlap. Reconcile the
+    // two landmark conventions over time instead of moving a joint
+    // several centimetres between the neighbouring rendered poses.
+    for(int i=D_ANKLE;i<D_COUNT;i++)if(p[i].p.z<p[i].radius)p[i].p.z=p[i].radius;
+    for(int j=0;j<b->count;j++){
+        Rod *r=b->rod+j;
+        r->entry=length(sub(p[r->a].p,p[r->b].p));
+    }
+    Vec centre={0},velocity={0};
+    for(int i=0;i<D_COUNT;i++){
+        p[i].inv*=mass/e->mass;
+        float share=1/(p[i].inv*e->mass);
+        centre=add(centre,mul(p[i].p,share));
+        velocity=add(velocity,mul(e->velocity[i],share));
+    }
+    Vec ix={0},iy={0},iz={0},residual=e->spin;
+    for(int i=0;i<D_COUNT;i++){
+        Vec q=sub(p[i].p,centre),a=mul(q,1/p[i].inv);
+        float d=dot(a,q);
+        ix=add(ix,sub(vec(d,0,0),mul(a,q.x)));
+        iy=add(iy,sub(vec(0,d,0),mul(a,q.y)));
+        iz=add(iz,sub(vec(0,0,d),mul(a,q.z)));
+        residual=sub(residual,cross(a,sub(e->velocity[i],velocity)));
+    }
+    float det=dot(ix,cross(iy,iz));
+    Vec spin=mul(vec(dot(residual,cross(iy,iz)),dot(residual,cross(iz,ix)),
+        dot(residual,cross(ix,iy))),1/clamp(det,.0001f,1.e9f));
+    f->field=e->field;f->guard=e->alert;
+    for(int i=0;i<D_COUNT;i++){
+        Vec dv=add(sub(e->linear,velocity),cross(spin,sub(p[i].p,centre)));
+        p[i].v=add(e->velocity[i],dv);p[i].old=sub(p[i].p,mul(p[i].v,DT));
+        f->cloth[i].velocity=p[i].v;
+    }
+    finish(b,s,f);
+    f->field=e->field;
+    for(int k=0;k<2;k++)if(e->load[k]>0){
+        f->normal+=e->load[k];
+        for(int i=D_ANKLE+k;i<D_COUNT;i+=2){
+            f->pad[i].force=e->load[k]*(i<D_TOE?.68f:.32f);
+            f->pad[i].normal=vec(0,0,1);f->contacts++;
+        }
+    }
+}
 static void step(Body *b,const DropScene *s,DropSample *f,int tick){
     const int start=DROP_HZ/4;
     Node *p=b->node;
-    if(tick<=start){
+    BOOL moving=s->entry.mass>0;
+    if(moving&&!tick){enterFall(b,s,f);return;}
+    if(!moving&&tick<=start){
         for(int i=0;i<D_COUNT;i++)p[i].old=p[i].p;
         muscleStep(b,s,f,FALSE);
         finish(b,s,f);
@@ -557,7 +616,7 @@ static void step(Body *b,const DropScene *s,DropSample *f,int tick){
         }
         return;
     }
-    if(tick==start+1){
+    if(!moving&&tick==start+1){
         float speed=.94f+.51f*s->cue.level;
         for(int i=0;i<D_COUNT;i++){
             Node *n=p+i;
@@ -567,6 +626,7 @@ static void step(Body *b,const DropScene *s,DropSample *f,int tick){
     }
     float tilt=clamp(1-f->torso.up.z,0,1);
     f->guard=ease(tilt*7)*(1-ease((tilt-.74f)/.26f)*.85f);
+    if(moving)f->guard+=(1-f->guard)*s->entry.alert*(1-ease(tick/(.58f*DROP_HZ)));
     int elapsed=tick-DROP_HZ*DROP_SECONDS;
     BOOL active=s->cue.rise&&elapsed>0&&directRise(&b->rise,s,f,elapsed);
     float shield=active?0:anticipate(b,s,f);
@@ -584,10 +644,11 @@ static void step(Body *b,const DropScene *s,DropSample *f,int tick){
         if(active)contact(n,s->friction);
     }
     spanContacts(b,s,f);
+    float blend=moving?1-ease(tick/(.24f*DROP_HZ)):0;
     for(int pass=0;pass<18;pass++){
         for(int j=0;j<b->count;j++){
             Rod r=b->rod[pass&1?b->count-1-j:j];
-            constrain(p+r.a,p+r.b,r.length,1);
+            constrain(p+r.a,p+r.b,r.length+(r.entry-r.length)*blend,1);
         }
         if(!(pass&1))jointStops(b);
         for(int j=0;j<b->spans;j++)solveSpan(b,b->span+j,s->friction);
@@ -654,7 +715,8 @@ static BOOL contractionTests(void){
 BOOL dropTests(void){
     if(!contractionTests())return FALSE;
     static DropScene s;
-    s=(DropScene){.height=1,.width=1,.friction=.67f,.cue={0,3}};
+    memset(&s,0,sizeof s);
+    s.height=s.width=1;s.friction=.67f;s.cue=(DropCue){0,3};
     Plane hit;
     SolidBox obstacle={.half={.008f,.33f,.51f},.c=1};
     if(!sweep(&obstacle,vec(-1,0,0),vec(1,0,0),.065f,&hit)||hit.n.x>-.999f)return FALSE;
@@ -741,7 +803,8 @@ BOOL riseTests(void){
     float worst=0,error=0,highest=0,peak[2]={0};
     for(int i=0;i<37;i++){
         int d=i%4,build=(i/4)%3;
-        s=(DropScene){.height=1.07f-.08f*build,.width=.85f+.14f*build,.friction=.72f,.cue={d,1+i/12,1}};
+        memset(&s,0,sizeof s);
+        s.height=1.07f-.08f*build;s.width=.85f+.14f*build;s.friction=.72f;s.cue=(DropCue){d,1+i/12,1};
         if(i==36){
             s.height=s.width=1;s.cue=(DropCue){0,3,1};
             s.count=1;s.box[0]=(SolidBox){.centre={0,1.04f,.48f},.half={.87f,.02f,.48f},.c=1};

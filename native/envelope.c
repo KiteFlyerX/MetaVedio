@@ -790,7 +790,8 @@ static BOOL coupledTests(DropMap *m){
 BOOL envelopeTests(void){
     static Envelope e;
     static DropMap m;
-    m.scene=(DropScene){.height=1,.width=.96f,.friction=.71f,.cue={0,3}};
+    memset(&m.scene,0,sizeof m.scene);
+    m.scene.height=1;m.scene.width=.96f;m.scene.friction=.71f;m.scene.cue=(DropCue){0,3};
     for(int d=0;d<4;d++){
         m.scene.cue.direction=d;
         for(int i=0;i<=DROP_SECONDS*DROP_HZ;i+=10){
