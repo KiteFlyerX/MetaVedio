@@ -19,6 +19,7 @@
 #include "team.h"
 #include "brace.h"
 #include "anatomy.h"
+#include "fit.h"
 BOOL haulFilm(Surface *s);
 BOOL slipFilm(Surface *s);
 BOOL teamFilm(Surface *s,BOOL stills);
@@ -2839,6 +2840,72 @@ static BOOL takeStill(int frame,int width,int height){
     wsprintfW(name,L"Pose-%03d.jpg",frame);
     return saveStill(name,width,height);
 }
+// Repeat the exact same facial pose under a moving key before testing
+// lids/gaze separately. Keep the exposure test independent of the street.
+static int lampStudy(void){
+    enum { SIDE=608 };
+    const WCHAR *projects[]={L"..\\Zhou-acting.ehp",L"..\\Lin-acting.ehp"};
+    static const int gaze[]={-32,-16,0,16,32,16,0,0,0};
+    static const int lid[]={100,100,100,100,100,74,43,0,60};
+    static const char columns[]="actor,view,step,angle,night,gaze,lid,depth,look\r\n";
+    static char csv[4096];
+    int end=sizeof columns-1,actors=0;
+    memcpy(csv,columns,end);
+    for(int actor=0;actor<COUNT(projects);actor++){
+        if(GetFileAttributesW(projects[actor])==INVALID_FILE_ATTRIBUTES)continue;
+        CHECK(loadProject(projects[actor],&copy)&&copy.count==1&&copy.obj->type==ACTOR);
+        setup(&p,0);
+        CHECK(insertObject(&p,ACTOR,vec(0,0,0))==0);
+        copyLook(&p,0,&copy,0);
+        CHECK(p.profiles->photo&&p.faces->guides[FRONT_REF].enabled);
+        U32 look=digest(p.profiles,sizeof *p.profiles)^digest(p.faces,sizeof *p.faces);
+        for(int view=0;view<3;view++){
+            int yaw=view==1?52:0;
+            p.obj->base.angle=(float)yaw;
+            Camera *c=p.cam;
+            pictureCamera(c,p.profiles->shape.height,yaw,FALSE);
+            c->fov=16.5f;
+            c->eye.z+=.021f;
+            if(view==2){c->fov=8.25f;c->eye.z+=.024f;c->eye.x=0;}
+            U32 geometry=0,first=0,previous=0,partial=0;
+            EyePreview eyes={0,0,1,FALSE,TRUE};
+            for(int step=0;step<(view==2?COUNT(lid):16);step++){
+                int night=step>=12,angle=view==2?0:night?(step-12)*90:step*30;
+                int aim=view==2?gaze[step]:0,open=view==2?lid[step]:100;
+                eyes.x=aim*.1f;eyes.opening=open*.01f;
+                p.night=night?0:MAX_FRAMES;
+                p.lightAngle=(float)angle;
+                renderPortrait(&s,&p,0,SIDE,&eyes);
+                CHECK(s.ids[(SIDE/2)*(SIDE+1)]==p.obj->id);
+                U32 z=digest(s.depth,SIDE*SIDE*4),image=digest(s.pixels,SIDE*SIDE*4);
+                if(!step){geometry=z;first=image;}
+                if(view!=2)CHECK(z==geometry&&(!step||image!=previous));
+                if(view==2&&step==6)partial=z;
+                if(view==2&&step==7)CHECK(z!=partial&&z!=geometry);
+                previous=image;
+                WCHAR path[64],line[96];
+                wsprintfW(path,L"Lamp-%d-%d-%02d.jpg",actor,view,step);
+                CHECK(saveStill(path,SIDE,SIDE));
+                int n=wsprintfW(line,L"%d,%d,%d,%d,%d,%d,%d,%08X,%08X\r\n",
+                    actor,view,step,angle,night,aim,open,z,look);
+                CHECK(n>0&&end+n<(int)sizeof csv);
+                for(int k=0;k<n;k++)csv[end++]=(char)line[k];
+            }
+            p.night=MAX_FRAMES;p.lightAngle=0;
+            eyes.x=view==2?gaze[0]*.1f:0;eyes.opening=1;
+            renderPortrait(&s,&p,0,SIDE,&eyes);
+            CHECK(digest(s.depth,SIDE*SIDE*4)==geometry&&digest(s.pixels,SIDE*SIDE*4)==first);
+        }
+        actors++;
+    }
+    if(!actors){logLine(L"Provide Zhou-acting.ehp or Lin-acting.ehp in the working directory.\r\n");return 1;}
+    HANDLE f=CreateFileW(L"Lamp.csv.part",GENERIC_WRITE,0,NULL,CREATE_NEW,0,NULL);
+    CHECK(f!=INVALID_HANDLE_VALUE);
+    if(!writeAll(f,csv,end)){CloseHandle(f);return 1;}
+    CHECK(finishFile(f,L"Lamp.csv.part",L"Lamp.csv",FALSE));
+    logLine(L"Fixed-depth daylight, night, eye poses and repeat render PASS\r\n");
+    return 0;
+}
 static int stumbleScene(int *subject){
     setup(&p,0);
     p.frames=p.cut=p.night=p.fog=1;p.lightAngle=16;
@@ -3503,6 +3570,11 @@ int tests(void){
     CHECK(GlobalMemoryStatusEx(&memory));
     wsprintfW(msg,L"Host physical %u MiB, available %u MiB\r\n",
         (U32)(memory.ullTotalPhys>>20),(U32)(memory.ullAvailPhys>>20));logLine(msg);
+    if(argument(L"--relight")){
+        initSurface(&s);
+        CHECK(exposureTest()&&skinTransportTest()&&globeTest());
+        return lampStudy();
+    }
     if(argument(L"--stumble-preview")||argument(L"--stumble")){
         initSurface(&s);return stumbleFilm(argument(L"--stumble-preview"));
     }
