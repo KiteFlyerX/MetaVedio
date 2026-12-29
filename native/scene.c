@@ -9,7 +9,9 @@
 #include "life.h"
 #include "grip.h"
 
-enum { BATCH=64 };
+// Both the actor and the exploded anatomy viewer write the same scratch
+// mesh. Budget for the high-detail jaw, neck and hair in the same pass.
+enum { BATCH=64, MOVING_FACETS=2560*BATCH };
 static void reserveMesh(Mesh *mesh,int capacity){
     if(mesh->capacity)return;
     mesh->capacity=capacity;
@@ -552,7 +554,7 @@ void inspectBody(Surface *s,const Project *p,int actor,int frame,Inspection view
     s->street=FALSE;s->clay=FALSE;s->study=TRUE;s->makeup=NULL;
     s->light=light;r.eye=s->eye;
     shadowBegin(s,vec(0,0,.96f),TRUE);studyDirty=TRUE;
-    reserveMesh(&moving,147456);
+    reserveMesh(&moving,MOVING_FACETS);
     if(follow)follow->trunk.eye=follow->head.eye=s->eye;
     for(int id=0;id<PART_COUNT;id++)if(view.visible&PART_BIT(id)){
         body.visible=PART_BIT(id);
@@ -606,7 +608,7 @@ static void drawScene(Surface *s,const Project *p,int frame,int which,int w,int 
     static BOOL hasHarbor;
     startFrame(s,w,h,cameraAt(p,frame,which),frame>=p->night,frame>=p->fog);
     s->light=turn(s->light,p->lightAngle);
-    reserveMesh(&moving,147456);
+    reserveMesh(&moving,MOVING_FACETS);
     s->clay=eyes&&eyes->clay;
     s->matched[0]=s->matched[1]=0;
     memset(s->fitRows,0,sizeof s->fitRows);s->fitYaw=0;

@@ -214,7 +214,8 @@ BOOL checkCervical(int frame,BOOL fitted){
     }
     if(frame==0){
         WCHAR line[112];
-        wsprintfW(line,L"Cervical skin: %d to %d vertices, %d strips, %d triangles\r\n",c->count,c->sides,c->steps,count);
+        wsprintfW(line,L"Cervical skin: %d to %d vertices, %d strips, %d triangles, mesh %d/%d\r\n",
+            c->count,c->sides,c->steps,count,c->mesh->count,c->mesh->capacity);
         logLine(line);
     }
     return TRUE;

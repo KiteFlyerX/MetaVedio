@@ -622,8 +622,19 @@ static BOOL legacyFormat(const Project *p,Project *copy,int version){
         if(f==INVALID_HANDLE_VALUE){release(raw);return FALSE;}
         ok=writeAll(f,header,sizeof header)&&writeAll(f,raw,bytes);
         if(version>=4&&p->profiles[2].photo){
-            int length;const U8 *png=getOriginal(p->profiles[2].photo,&length);
-            ok=ok&&png&&writeAll(f,&length,sizeof length)&&writeAll(f,png,length);
+            // EHP4 has only the frontal view. EHP5/6 store every distinct
+            // reference once, even when both shots reuse the same actor.
+            U64 seen[VIEW_TOTAL]={0};
+            for(int v=0;ok&&v<(version==4?1:VIEW_TOTAL);v++){
+                U64 id=referenceId(p,2,v);
+                if(!id)continue;
+                int j=0;
+                while(j<v&&seen[j]!=id)j++;
+                if(j<v)continue;
+                seen[v]=id;
+                int length;const U8 *png=getOriginal(id,&length);
+                ok=png&&writeAll(f,&length,sizeof length)&&writeAll(f,png,length);
+            }
         }
         CloseHandle(f);release(raw);
         if(version>=4)clearPhotoCache();
@@ -634,6 +645,10 @@ static BOOL legacyFormat(const Project *p,Project *copy,int version){
         }else ok=ok&&loadProject(name,copy);
         U32 compare=version==6?sizeof *p:size+(version>=3?ROUTE_GROWTH:0);
         if(!ok||digest(p,compare)!=digest(copy,compare)||copy->profiles[1].photo||!validProject(copy))return FALSE;
+        if(version>=5)for(int v=0;v<VIEW_TOTAL;v++){
+            U64 id=referenceId(p,2,v);
+            if(referenceId(copy,2,v)!=id||(id&&!getPhoto(id)))return FALSE;
+        }
     }
     return TRUE;
 }
@@ -802,16 +817,16 @@ int auditionTest(Surface *s){
     lstrcpyW(p->drama.roles[2].memory,L"哥哥临行前，把船钥匙交给了我。");
     U32 pngHash=digest(original,bytes);
     VERIFY(legacyFormat(p,&again,4)&&getPhoto(again.profiles[2].photo));
-    VERIFY(legacyFormat(p,&again,5)&&getPhoto(again.profiles[2].photo));
-    VERIFY(legacyFormat(p,&again,6)&&getPhoto(again.profiles[2].photo));
-    VERIFY(again.faces[2].guides[FRONT_REF].enabled==real);
     for(int j=OBLIQUE_REF;j<VIEW_TOTAL;j++){
         // The cold v4 import restores the front only. Reopen these through
         // the same PNG reader as a new user-supplied reference.
         U64 id=referenceId(p,2,j);
         if(id&&id!=a->photo)VERIFY(id==readReference(j==SIDE_REF?L"..\\Lin-90.png":L"..\\Lin-45.png"));
     }
-    logLine(L"Legacy EHP4 and EHB4 with embedded portrait PASS\r\n");
+    VERIFY(legacyFormat(p,&again,5)&&getPhoto(again.profiles[2].photo));
+    VERIFY(legacyFormat(p,&again,6)&&getPhoto(again.profiles[2].photo));
+    VERIFY(again.faces[2].guides[FRONT_REF].enabled==real);
+    logLine(L"Legacy EHP/EHB 4 to 6 with embedded portraits PASS\r\n");
     BOOL pair=real&&GetFileAttributesW(L"..\\Zhou.png")!=INVALID_FILE_ATTRIBUTES;
     if(pair){
         Profile *other=&p->profiles[1];
