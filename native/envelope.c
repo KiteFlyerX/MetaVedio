@@ -67,7 +67,7 @@ static Vec mid(const Vec *p){return mixV(p[0],p[1],.5f);}
 // Reduced scapulothoracic glide in rib-cage coordinates. The posterior
 // ridge moves around the ribs as the humerus rises. The collar follows
 // the medial end of the clavicle much less than the sleeve cap does.
-typedef struct {float elevation,reach,brace,load,socket,lift;} Girdle;
+typedef struct {float elevation,reach,brace,load,socket,lift;Vec trap;} Girdle;
 static Girdle girdle(const DropSample *f,int k,float w,float h){
     Vec arm=unit(sub(f->pos[D_ELBOW+k],f->pos[D_SHOULDER+k]));
     Vec a=projectAxes(&f->torso,arm);
@@ -80,7 +80,8 @@ static Girdle girdle(const DropSample *f,int k,float w,float h){
     float pull=clamp(.54f*a.y+.26f*f->reach[k]+offset.y*6,-.55f,1);
     float effort=clamp(.40f*p[LONG_TRICEPS].belly+.34f*p[LONG_BICEPS].belly+
         .4f*liftArm+.34f*brace+.20f*f->guard,0,1);
-    return (Girdle){liftArm,pull,brace,effort,clamp((k?1:-1)*offset.x-.174f*w,-.04f,.04f),lift};
+    return (Girdle){liftArm,pull,brace,effort,clamp((k?1:-1)*offset.x-.174f*w,-.04f,.04f),lift,
+        f->field.side[k][SOFT_TRAP].skin.pull};
 }
 static float ridge(float t){float d=1+t*t;return 1/(d*d);}
 static Vec ribCage(const Girdle *g,float x,float back,float level,float w,float h){
@@ -90,13 +91,20 @@ static Vec ribCage(const Girdle *g,float x,float back,float level,float w,float 
     float blade=ridge((u-.54f-.21f*g->reach)/.27f)*
         ridge((level-1.352f-.052f*g->elevation+.077f*(1-u))/.102f);
     float clavicle=ridge((level-1.400f-.031f*u-.021f*g->elevation*u)/.021f);
-    float pec=ridge((level-1.33f-.024f*u)/.084f)*ridge((u-.44f)/.44f);
+    // The anterior fold runs from the sternum towards the moving
+    // insertion on the humerus. Shift its high point as the arm lifts.
+    float pec=ridge((level-1.324f-(.036f+.050f*g->elevation)*u)/.083f)*
+        ridge((u-.47f+.11f*g->reach)/.48f);
+    float insert=ridge((u-.70f)/.24f)*ridge((level-1.334f-.057f*g->elevation)/.059f);
     float slope=ridge((level-1.475f+.025f*u)/.04f)*u;
-    return vec(side*cap*(.70f*g->socket+w*(.005f*g->load-.006f*g->reach)),
-        w*(.023f*g->reach*cap+front*(pec*(.005f+.006f*g->load)+clavicle*.004f)-
+    Vec tissue=mul(g->trap,slope*(.85f-.38f*front));
+    tissue.z=clamp(tissue.z,-.006f,.006f);
+    return add(tissue,vec(side*cap*(.70f*g->socket+w*(.005f*g->load-.006f*g->reach)),
+        w*(.023f*g->reach*cap+front*(pec*(.006f+.008f*g->load)+clavicle*.004f+
+            insert*(.006f+.006f*g->brace))-
             rear*(.005f+.009f*g->load)*blade),
         cap*(g->lift*.84f+h*(.017f*g->elevation-.005f*g->brace))-
-            h*slope*(.018f-.011f*g->elevation)+h*front*clavicle*.001f);
+            h*slope*(.018f-.011f*g->elevation)+h*front*clavicle*.001f));
 }
 static void trunk(Envelope *e,const DropMap *map,float breath,const Expression *cues){
     const DropSample *f=map->sample;
@@ -142,8 +150,11 @@ static void trunk(Envelope *e,const DropMap *map,float breath,const Expression *
                 if(j==8&&i>=12)offset.y-=.004f;
             }
             if(i>=PIT&&i<=TOP&&at<=8){
-                float fwd=at==0||at==8?1.f:0.f;
-                offset.x+=side*(.011f*(1-fwd)-.007f*fwd);
+                // A continuous oval rim avoids the old 18 mm lateral
+                // step at the corners of the rectangular ring cutout.
+                float rim=clamp(2*c*c-1,0,1);
+                float under=clamp((1.39f-v.along)*9,0,1);
+                offset.x+=side*w*((.015f-.023f*under)*rim-.004f);
                 if(i==PIT)offset.z+=.019f*(1-c*c);
                 if(i==TOP)offset.z+=.009f*c*c;
             }
@@ -266,11 +277,26 @@ static Binding attachment(int arm,float side,float t,float c,float s,Vec x,Vec y
     Axes axes={mul(x,side),mul(y,-side),mul(along,-1)};
     return bindSolid(vec(side*(2.5f+1.44f*c),-side*1.94f*s,18-8.97f*t),axes);
 }
+// Join the actual armhole to the shaft along each material meridian.
+// The medial rim may start more than 100 mm below the shoulder pivot.
+// A circular first row there would run back up through the rib cage.
+// Add a Hermite correction to the moving sleeve, with zero offset and
+// slope at the insertion. Over the acromion the departure direction
+// blends from the shoulder slope into the arm's instantaneous axis.
+#define CAP_END .61f
+static Vec sleeveCap(Vec anchor,Vec p,Vec span,Vec tangent,float s,float u){
+    Vec delta=sub(anchor,sub(p,mul(span,u)));
+    float crown=clamp((s+.12f)*.92f,0,1);
+    crown*=crown*(3-2*crown);
+    Vec initial=mixV(mul(delta,-1),sub(tangent,span),crown);
+    return add(p,mul(add(mul(delta,1+2*u),mul(initial,u)),(1-u)*(1-u)));
+}
 static void limb(Envelope *e,const DropMap *map,int arm,int k){
     const DropSample *f=map->sample;
     float w=map->scene.width,side=k?1.f:-1.f;
-    int rows[2][LIMB];
+    int rows[2][LIMB],rim[LIMB];
     outlet(e,rows[0],arm,k);
+    memcpy(rim,rows[0],sizeof rim);
     const Cut *path=arm?sleeve:pants;
     int count=arm?COUNT(sleeve):COUNT(pants);
     Vec start=f->pos[(arm?D_SHOULDER:D_HIP)+k],hinge=f->pos[(arm?D_ELBOW:D_KNEE)+k];
@@ -283,7 +309,10 @@ static void limb(Envelope *e,const DropMap *map,int arm,int k){
     float elevate=clamp(.5f+.5f*dot(a,f->torso.up),0,1);
     float abduct=clamp(side*dot(a,f->torso.right),0,1);
     float glide=arm?elevate:abduct;
-    Girdle cap=girdle(f,k,w,map->scene.height);
+    Girdle cap=arm?girdle(f,k,w,map->scene.height):(Girdle){0};
+    Vec span=mul(sub(hinge,start),CAP_END);
+    Vec tangent=add(mul(f->torso.right,side),mul(f->torso.up,.39f*cap.elevation-.31f));
+    tangent=mul(unit(add(tangent,mul(a,.24f))),(.161f+.017f*cap.load)*w);
     Vec socket=arm?add(mul(f->torso.up,.022f*glide),mul(f->torso.front,.011f*dot(a,f->torso.front))):
         mul(f->torso.right,.008f*side*glide);
     for(int j=0;j<count;j++){
@@ -332,9 +361,8 @@ static void limb(Envelope *e,const DropMap *map,int arm,int k){
             Vec p=add(origin,mul(x,c*cut.x*stretch+move.x));
             p=add(p,mul(y,s*cut.y*stretch+move.y));
             p=add(add(p,mul(along,move.z)),mul(radial,w*detail));
-            // A short fabric transition follows the same vertices as the
-            // torso even when the upper arm is raised over the shoulder.
-            if(!j)p=mixV(e->p[lo[i]],p,arm?.67f:.78f);
+            if(arm&&t<CAP_END)p=sleeveCap(e->p[rim[i]],p,span,tangent,s,t/CAP_END);
+            if(!arm&&!j)p=mixV(e->p[lo[i]],p,.78f);
             hi[i]=point(e,p,attachment(arm,side,t,c,s,x,y,along));
             if(t<2){
                 Garment *g=e->cloth+hi[i];
@@ -342,6 +370,12 @@ static void limb(Envelope *e,const DropMap *map,int arm,int k){
                 int distal=(arm?D_WRIST:D_ANKLE)+k;
                 float upper=arm?.307f:.438f,lower=arm?.267f:.438f;
                 float axial=t<=1?t*upper:upper+u*lower;
+                // A neutral sleeve has a long outer crown and a shorter
+                // underarm. Preserve these lengths when raising the arm.
+                if(arm&&t<CAP_END){
+                    float v=t/CAP_END;
+                    axial+=(.022f-.078f*s)*(1-v)*(1-v)*(1+v);
+                }
                 g->panel=2+arm*2+k;g->upstream=j?lo[i]+1:0;
                 g->rest=vec(c*cut.x*w,s*cut.y*w,axial*map->scene.height);
                 g->drift=mixV(f->cloth[t<=1?rootJoint:bendJoint].drift,
@@ -1011,11 +1045,68 @@ static BOOL coupledTests(DropMap *m){
     logLine(msg);
     return maxSites>20&&indent>.0001f&&response>1.e-9f;
 }
+// Sweep both upper arms from rest past horizontal. Check the actual
+// cut mesh before material relaxation can hide a folded-back axilla.
+static BOOL shoulderTests(Envelope *e,DropMap *m){
+    DropSample *f=&m->snapshot;
+    *f=*dropAt(&m->scene,0);
+    m->sample=f;
+    Vec last[2]={0};
+    float minDrop=1,maxStep=0;
+    for(int j=0;j<=36;j++){
+        float a=(10+4*j)*DEG;
+        for(int k=0;k<2;k++){
+            Vec direction=rotateAxes(&f->torso,vec((k?.8f:-.8f)*sine(a),.6f*sine(a),-cosine(a)));
+            Vec p=f->pos[D_SHOULDER+k];
+            f->pos[D_ELBOW+k]=add(p,mul(direction,.307f));
+            f->pos[D_WRIST+k]=add(p,mul(direction,.574f));
+            f->pos[D_HAND+k]=add(p,mul(direction,.679f));
+        }
+        build(e,m,.1f);
+        for(int k=0;k<2;k++){
+            int first=0;
+            while(first<e->nodes&&e->cloth[first].panel!=4+k)first++;
+            if(first+2*LIMB>e->nodes)return FALSE;
+            Vec crown=e->p[first+LIMB+6];
+            if(!j){
+                Vec pit=e->p[e->torso[PIT][k?0:16]];
+                float drop=dot(sub(pit,e->p[first+18]),f->torso.up);
+                if(!(drop>.002f&&drop<.04f))return FALSE;
+                if(drop<minDrop)minDrop=drop;
+            }else{
+                Vec delta=sub(crown,last[k]);
+                float step=root(dot(delta,delta));
+                if(!(step<.018f))return FALSE;
+                if(step>maxStep)maxStep=step;
+            }
+            last[k]=crown;
+        }
+    }
+    // Change only muscle drive and verify local response on the loaded
+    // side without moving the other sleeve.
+    f->field.bank[1].path[LONG_TRICEPS].belly=1;
+    build(e,m,.1f);
+    float lift=0;
+    for(int k=0;k<2;k++){
+        int first=0;
+        while(first<e->nodes&&e->cloth[first].panel!=4+k)first++;
+        if(first+2*LIMB>e->nodes)return FALSE;
+        Vec delta=sub(e->p[first+LIMB+6],last[k]);
+        if(!k&&dot(delta,delta)>1.e-12f)return FALSE;
+        if(k)lift=root(dot(delta,delta));
+    }
+    WCHAR line[148];
+    wsprintfW(line,L"Sleeve: pit descent %d um, crown step %d um per 4 deg, loaded shift %d um\r\n",
+        (int)(1.e6f*minDrop),(int)(1.e6f*maxStep),(int)(1.e6f*lift));
+    logLine(line);
+    return lift>.0001f;
+}
 BOOL envelopeTests(void){
     static Envelope e;
     static DropMap m;
     memset(&m.scene,0,sizeof m.scene);
     m.scene.height=1;m.scene.width=.96f;m.scene.friction=.71f;m.scene.cue=(DropCue){0,3};
+    if(!shoulderTests(&e,&m))return FALSE;
     for(int d=0;d<4;d++){
         m.scene.cue.direction=d;
         for(int i=0;i<=DROP_SECONDS*DROP_HZ;i+=10){
