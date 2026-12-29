@@ -55,6 +55,7 @@ typedef struct Makeup {
     Projection map[VIEW_TOTAL];
     Projection grain;
     float grainWeight,lightX,lightZ,halfX,halfZ;
+    Vec crease[2]; // Frontalis, corrugator and outer eye compression.
     const U32 *hairGuide;
     const FaceSet *source;
     U64 frontId;

@@ -21,12 +21,6 @@ Vec turn(Vec v,float yaw){
     float s=sine(yaw*DEG),c=cosine(yaw*DEG);
     return vec(v.x*c-v.y*s,v.y*c+v.x*s,v.z);
 }
-U32 mixColor(U32 a,U32 b,int t){
-    U32 u=(U32)limit(t,0,256);
-    U32 rb=((a&0xff00ff)*(256-u)+(b&0xff00ff)*u)>>8;
-    U32 g=((a&0xff00)*(256-u)+(b&0xff00)*u)>>8;
-    return (rb&0xff00ff)|(g&0xff00);
-}
 int findObject(const Project *p,int id){
     for(int i=0;i<p->count;i++)if(p->obj[i].id==id)return i;
     return -1;

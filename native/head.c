@@ -436,7 +436,7 @@ static void fittedMesh(Rig *r,int longHair,int detail,float opening,int layer){
     const Features *f=r->features;
     Makeup *m=r->makeup;
     // prepareHead has fitted the shared cranial frame.
-    if(m&&m->grain.pixels&&layer<0){
+    if(m&&m->grainWeight>0&&layer<0){
         // Front UVs decrease along local X and Z. Keep both tangent
         // directions aligned with the actor through head tilt and nod.
         Vec tx=vec(m->grain.mirror?-1.f:1.f,0,0),tz=vec(0,0,1);
@@ -446,6 +446,11 @@ static void fittedMesh(Rig *r,int longHair,int detail,float opening,int layer){
         Vec halfVector=unit(add(unit(sub(r->eye,face)),r->light));
         m->lightX=dot(tx,r->light);m->lightZ=dot(tz,r->light);
         m->halfX=dot(tx,halfVector);m->halfZ=dot(tz,halfVector);
+        for(int i=0;i<2;i++){
+            const Muscles *a=r->expression.muscle+i;
+            m->crease[i]=mul(vec(clamp(a->frontalis,0,1),clamp(a->corrugator,0,1),
+                clamp(a->orbital+.24f*a->zygomatic+.21f*(1-opening),0,1)),m->grainWeight);
+        }
     }
     float l=f->lipZ*.001f,e=f->eyeZ*.001f;
     float aperture=clamp(f->lid*.00060f,.005f,.007f);

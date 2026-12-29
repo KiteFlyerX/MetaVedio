@@ -13,7 +13,7 @@ enum { GRID=33, SKIN_GRID=2*GRID-1 };
 typedef struct {
     U64 front,last;
     FaceSet set;
-    float gain[VIEW_TOTAL][SKIN_GRID*SKIN_GRID];
+    float *gain[VIEW_TOTAL];
     float eyeGain[GRID*GRID];
     BOOL valid[VIEW_TOTAL];
 } Exposure;
@@ -24,6 +24,7 @@ void clearTextureCache(void){
     for(int i=0;i<TEXTURES;i++){
         release(recent[i].pixels);release(recent[i].grain);
     }
+    for(int i=0;i<COUNT(fields);i++)for(int v=0;v<VIEW_TOTAL;v++)release(fields[i].gain[v]);
     memset(recent,0,sizeof recent);
     memset(fields,0,sizeof fields);
     serial=0;
@@ -299,6 +300,7 @@ static BOOL estimate(float *skin,Projection p,int view,float tilt,float *referen
 }
 // Known illumination gradient on a constant skin colour. An uninformative
 // neutral image must not acquire a correction in the fallback path.
+static BOOL foldTest(void);
 BOOL exposureTest(void){
     U32 *pixels=allocate(PHOTO_PIXELS*sizeof(U32));
     float *gain=allocate(SKIN_GRID*SKIN_GRID*sizeof(float));
@@ -350,7 +352,7 @@ BOOL exposureTest(void){
     p.gain=NULL;release(eyes);
     memset(pixels,0,PHOTO_PIXELS*sizeof(U32));
     ok=ok&&!estimate(gain,p,FRONT_REF,0,&reference,NULL);
-    release(pixels);release(gain);return ok;
+    release(pixels);release(gain);return ok&&foldTest();
 }
 static void separate(Makeup *m){
     Exposure *slot=fields;
@@ -373,9 +375,13 @@ static void separate(Makeup *m){
             Projection p=m->map[v];
             p.pixels=getPhoto(v==FRONT_REF?m->frontId:v==OBLIQUE_REF?slot->set.oblique:slot->set.side);
             p.side=PHOTO_SIDE;
-            slot->valid[v]=m->map[v].pixels&&p.pixels&&(v==FRONT_REF||slot->valid[0])&&
-                estimate(slot->gain[v],p,v,v==FRONT_REF?m->tilt:0,&reference,
-                         v==FRONT_REF?slot->eyeGain:NULL);
+            // Grow only for views actually supplied. On eviction keep the
+            // storage and completely refill the field for its new owner.
+            slot->valid[v]=FALSE;
+            if(!m->map[v].pixels||!p.pixels||(v!=FRONT_REF&&!slot->valid[0]))continue;
+            if(!slot->gain[v])slot->gain[v]=allocate(SKIN_GRID*SKIN_GRID*sizeof(float));
+            slot->valid[v]=estimate(slot->gain[v],p,v,v==FRONT_REF?m->tilt:0,&reference,
+                                    v==FRONT_REF?slot->eyeGain:NULL);
         }
     }
     slot->last=++serial;
@@ -494,6 +500,65 @@ void frontUV(const Makeup *m,float x,float z,float *outU,float *outV){
     v-=smooth((z-m->eye-30)*.035f)*(m->cropped?1.45f:2.25f);
     *outU=u;*outV=v;
 }
+// Opposing slopes of a small compressed fold. Their integral is zero:
+// changing the key swaps the light and dark banks, without painting
+// a dark line into the actor's pigment. Distances in rest-space mm.
+static float foldSlope(float d){
+    return d/square(1+d*d);
+}
+static void skinFolds(const Makeup *m,float x,float y,float z,float *diffuse,float *specular){
+    float h=z-m->eye,ax=x<0?-x:x;
+    if(h< -18||h>55||ax>62||y<=26)return;
+    Vec strain=m->crease[x>0];
+    float sx=0,sz=0;
+    if(h>21&&strain.x>0){
+        float pressure=strain.x*smooth((49-ax)/15)*smooth((h-21)/7)*smooth((55-h)/7);
+        float t=h+.0026f*x*x-.029f*x;
+        sz=pressure*(.39f*foldSlope((t-33)*.85f)+.24f*foldSlope(t-40));
+    }
+    if(ax<15&&h>3&&h<36&&strain.y>0){
+        float pressure=strain.y*smooth((h-3)/9)*smooth((36-h)/12)*smooth((15-ax)/6)*smooth(ax/3);
+        sx=pressure*.42f*foldSlope(ax-3.2f-.16f*h);
+        sz-=.16f*sx;
+    }
+    float corner=ax-m->eyeCenter-12;
+    if(corner>0&&corner<20&&h<12&&strain.z>0){
+        float pressure=strain.z*smooth(corner/5)*smooth((20-corner)/9)*smooth((h+18)/6)*smooth((12-h)/5);
+        float upper=.23f*foldSlope(1.3f*(h-.22f*corner));
+        float lower=.36f*foldSlope(1.15f*(h+2+.38f*corner));
+        sx=pressure*(.38f*lower-.22f*upper);
+        sz=pressure*(upper+lower);
+    }
+    float strength=smooth((y-26)/17);
+    sx*=strength*((x<0)!=m->grain.mirror?-1.f:1.f);
+    sz*=strength;
+    *diffuse-=sx*m->lightX+sz*m->lightZ;
+    *specular*=clamp(1-5*(sx*m->halfX+sz*m->halfZ),.45f,1.6f);
+}
+static BOOL foldTest(void){
+    Makeup m={0};
+    m.eye=110;m.eyeCenter=31;m.lightZ=m.halfZ=1;
+    float neutral=0,gloss=.2f;
+    skinFolds(&m,16,62,144,&neutral,&gloss);
+    if(neutral!=0||gloss!=.2f)return FALSE;
+    m.crease[1]=vec(1,1,1);
+    float lit=0,dark=0;
+    skinFolds(&m,16,62,144,&lit,&gloss);
+    if(lit>=-.04f||gloss>=.2f)return FALSE;
+    m.lightZ=-1;
+    skinFolds(&m,16,62,144,&dark,&gloss);
+    if(lit!=-dark)return FALSE;
+    skinFolds(&m,-16,62,144,&neutral,&gloss);
+    skinFolds(&m,31,62,110,&neutral,&gloss);
+    if(neutral!=0)return FALSE;
+    m.lightZ=0;m.lightX=1;
+    skinFolds(&m,7,62,126,&neutral,&gloss);
+    if(neutral>=-.04f)return FALSE;
+    float rim=0;
+    m.lightZ=1;
+    skinFolds(&m,50,50,106,&rim,&gloss);
+    return rim<-.02f;
+}
 // The face, ear and scalp use the neutral local head frame (mm). The nape
 // and neck use coordinates along their own surfaces. The frontal portrait
 // anchors the features and facial marks throughout the shot.
@@ -590,6 +655,7 @@ U32 sampleMakeup(const Makeup *m,int part,float x,float y,float z,float *diffuse
     }
     float u,v;frontUV(m,x,z,&u,&v);
     U32 neutral=bilinear(a,u,v),central=neutral;
+    if(diffuse&&specular&&part==FACE_MAP&&m->grainWeight>0)skinFolds(m,x,y,z,diffuse,specular);
     if(diffuse&&m->grain.pixels&&part==FACE_MAP&&y>38&&ax<56&&z>8&&z<m->eye+62){
         float lid=z-m->eye,lip=z-m->mouth;
         float guard=1-smooth((ax-3)*.22f)*smooth((55-ax)*.17f)*
@@ -652,7 +718,7 @@ U32 sampleMakeup(const Makeup *m,int part,float x,float y,float z,float *diffuse
         }
         central=mixColor(central,lateral,(int)(outer*256));
         U32 cheek=m->skin;
-        if(side->pixels){
+        if(edge>0&&side->pixels){
             // The ear is a separate surface. Do not project its helix or
             // the photographed earlobe a second time onto the cheek.
             float uSide=side->u+(y+14)*side->scale;

@@ -11,7 +11,7 @@ typedef unsigned char U8;
 typedef unsigned long long U64;
 typedef struct { float x,y,z; } Vec;
 #define COUNT(a) ((int)(sizeof(a)/sizeof((a)[0])))
-#define RENDER_VERSION 0x20270131u
+#define RENDER_VERSION 0x20270201u
 #define PI 3.14159265f
 #define DEG (PI/180.f)
 static inline int minI(int a,int b){return a<b?a:b;}
@@ -30,7 +30,14 @@ static inline Vec mixV(Vec a,Vec b,float t){return add(a,mul(sub(b,a),t));}
 float sine(float rad);
 static inline float cosine(float rad){return sine(rad+PI*.5f);}
 Vec turn(Vec a,float yaw);
-U32 mixColor(U32 a,U32 b,int weight);
+// In the portrait sampler each bilinear read performs three mixes.
+// Keep constant and already bounded weights visible to the optimizer.
+static inline U32 mixColor(U32 a,U32 b,int t){
+    U32 u=(U32)limit(t,0,256);
+    U32 rb=((a&0xff00ff)*(256-u)+(b&0xff00ff)*u)>>8;
+    U32 g=((a&0xff00)*(256-u)+(b&0xff00)*u)>>8;
+    return (rb&0xff00ff)|(g&0xff00);
+}
 U32 digest(const void *ptr,U32 n);
 void *allocate(SIZE_T size);
 void release(void *p);
