@@ -420,6 +420,7 @@ void frontUV(const Makeup *m,float x,float z,float *outU,float *outV){
 // and neck use coordinates along their own surfaces. The frontal portrait
 // anchors the features and facial marks throughout the shot.
 U32 sampleMakeup(const Makeup *m,int part,float x,float y,float z,float *diffuse,float *specular){
+    if(part==JUNCTION_MAP)return shadeCervical(m,x,y,z,diffuse);
     const Projection *a=m->map,*ob=a+1,*side=a+2;
     float ax=x<0?-x:x;
     if(part==NECK_MAP){

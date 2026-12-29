@@ -8,7 +8,7 @@
 #include "tumble.h"
 
 // World coordinates are metres, Z up. Only the street mesh is retained between frames.
-enum { PLASTER, STONE, TILE, FOLIAGE, WOOD, GLASS, LEATHER, CLOTH, PAVER, BARK, PORE, HAIR_FIBER, RIB, EYE, FACE_MAP, EAR_MAP, HAIR_MAP, LOCK_MAP, NECK_MAP, CORNEA_MAP, ROOT_MAP, SOLID=-1 };
+enum { PLASTER, STONE, TILE, FOLIAGE, WOOD, GLASS, LEATHER, CLOTH, PAVER, BARK, PORE, HAIR_FIBER, RIB, EYE, FACE_MAP, EAR_MAP, HAIR_MAP, LOCK_MAP, NECK_MAP, CORNEA_MAP, ROOT_MAP, JUNCTION_MAP, SOLID=-1 };
 enum { UNLIT=0x1000000, METAL=0x2000000, SKIN=0x4000000, LEAF=0x8000000, WATER=0x10000000, PERSON=0x20000000, INTERIOR=0x40000000 };
 #define TERRACE 0x80000000u
 // Outside the physical range of sample(). Negative tags distinguish
@@ -69,6 +69,7 @@ typedef struct Makeup {
     float lipV,noseV,tilt,profile,sweep;
     float skinGain[3];
     U32 skin,hair;
+    struct Cervical *neck;
 } Makeup;
 BOOL bindMakeup(Makeup *out,const Project *p,int i,float pixels);
 BOOL exposureTest(void);
@@ -115,6 +116,12 @@ typedef struct {
     const struct Spine *spine;
     BOOL envelope;
 } Rig;
+// Body and head are built in separate local frames. Share their final
+// world-space boundaries, after contact, jaw motion and skin correction.
+Vertex *beginCervical(Makeup *m,int count);
+void joinCervical(Rig *r,const Vertex *chin,int sides);
+U32 shadeCervical(const Makeup *m,float lower,float upper,float t,float *light);
+BOOL checkCervical(int frame,BOOL fitted);
 Vec spineSurface(const struct Spine *spine,Vec p,Vec *normal);
 Features headFeatures(const Rig *r);
 void prepareHead(Rig *r,int longHair,FacialFrame *frame);

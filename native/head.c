@@ -363,13 +363,33 @@ static void facialRing(Rig *r,FacePoint *ring,int sides,float z,int longHair,flo
     for(int i=0;i<=sides;i++){
         float a=((float)i/sides-.5f)*2*PI;
         a-=.50f*sine(a);
-        Vec rest=restPoint(r,a,z,longHair,t,d,fit);
+        float level=z;
+        Vec rest;
+        if(m&&m->neck&&z<.081f){
+            // Open the bottom ring along the ramus toward the mastoid.
+            // Preserve the frontal chin, lip split, and all upper rows.
+            float c=cosine(a),h=clamp(f->lipZ*.001f-z,0,.08f);
+            float arc=clamp((1-c)*.89f,0,1);
+            float chin=.758f*arc*h*(.81f+.19f*h/(.003f+.001f*f->lipZ));
+            // Raise the nape independently of the actor's lip height.
+            // Reparameterize both lip rows identically behind the jaw.
+            float mastoid=eased((.06f-c)*1.65f);
+            float nape=(.081f-z)*(.48f-.19f*c)*(.77f+.23f*(.081f-z)/.084f);
+            level+=chin+mastoid*(nape-chin);
+        }
+        if(level==z)rest=restPoint(r,a,z,longHair,t,d,fit);
+        else{
+            float q=(f->eyeZ-level*1000)/(f->eyeZ+3.f);
+            Correction section=cosine(a)<-.45f?(Correction){0}:sectionFit(r,level,longHair);
+            rest=restPoint(r,a,level,longHair,q,surfaceAdjustment(m->surface,q),section);
+        }
         int eyePatch=m&&m->iris[rest.x>0].valid&&rest.y>.029f&&absF(z*1000-m->eye)<14;
         float center=m?m->eyeCenter:31*ratio(r->shape->eyes);
-        ring[i].posed=expressPoint(&r->expression,r->face,rest,z,lower,f,center,eyePatch?1.f:opening);
+        ring[i].posed=expressPoint(&r->expression,r->face,rest,level,lower,f,center,eyePatch?1.f:opening);
         if(eyePatch)shapeEye(m,&ring[i].posed,z*1000-m->eye);
-        ring[i].neutral=vec(rest.x*1000,rest.y*1000,z*1000);
+        ring[i].neutral=vec(rest.x*1000,rest.y*1000,level*1000);
     }
+    if(m&&m->neck)ring[sides]=ring[0];
 }
 enum { CLOSE_SIDES=160 };
 // An identical neutral equator locates the iris pivots for both views.
@@ -528,6 +548,7 @@ static void fittedMesh(Rig *r,int longHair,int detail,float opening,int layer){
                 if(n)corner=prior[i];
                 prior[i]=v;left=v;
             }
+            if(!n&&layer<0&&m->neck)joinCervical(r,prior,sides);
         }
     }
 }

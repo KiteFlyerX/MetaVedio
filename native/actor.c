@@ -162,6 +162,11 @@ static void hand(Rig *r,Vec wrist,Vec swing,Vec forearm,float k,float pendulum,f
         exchangeAt(&r->route->brace,r->brace.time):NULL;
     const HandLoad *h=x?x->hand+(k<0):NULL;
     float pad=x?x->sleeve[k<0].palm*open:patch&&r->helping?r->brace.pad.palm*open:0;
+    if(r->drop){
+        const DropSample *f=r->drop->sample;
+        float force=f->pad[D_HAND+(k>0)].force;
+        pad=.0028f*force/(force+94.f);
+    }
     Vec grip=add(wrist,mul(down,.066f));
     if(arm){
         arm->palm=world(r,grip);
@@ -171,13 +176,13 @@ static void hand(Rig *r,Vec wrist,Vec swing,Vec forearm,float k,float pendulum,f
     static const float stations[]={0,.020f,.049f,.066f,.076f};
     static const float widths[]={.024f,.033f,.039f,.036f,.026f};
     static const float depths[]={.020f,.020f,.017f,.014f,.006f};
-    int slices=open?12:10;
-    Vertex ring[13];
+    int slices=r->detail>=2?20:open?12:10;
+    Vertex ring[21];
     for(int i=0;!arm&&i<COUNT(stations);i++){
         Vec centre=add(wrist,mul(down,stations[i]));
         Vertex prev={0},corner={0};
         for(int j=0;j<=slices;j++){
-            float angle=open?2*PI*j/slices:j*.2f*PI;
+            float angle=2*PI*j/slices;
             float u=cosine(angle),v=sine(angle);
             float depth=depths[i];
             if(guard->side&&v>0)depth-=clamp(depth-.017f,0,.004f)*open;
@@ -186,10 +191,18 @@ static void hand(Rig *r,Vec wrist,Vec swing,Vec forearm,float k,float pendulum,f
             Vec point=add(centre,add(mul(side,u*(widths[i]+.42f*load)),mul(inward,v*depth)));
             Vec normal=add(mul(side,u/widths[i]),mul(inward,v/depths[i]));
             if(i==4)normal=add(normal,mul(down,94));
-            Vertex next=sample(r,point,normal,0,0);
+            // Four extensor ridges spread out from the same wrist.
+            // Keep the contact plane of the palm and distal pads fixed.
+            float spread=.41f+.59f*clamp(stations[i]/.066f,0,1);
+            float ridge=0;
+            for(int digit=0;digit<4;digit++)
+                ridge+=mound(u*widths[i]-(.027f-.018f*digit)*spread,stations[i]-.045f,.006f,.04f);
+            point=sub(point,mul(inward,clamp(-v,0,1)*ridge*(.0009f+.0012f*open)));
+            Vertex next=sample(r,point,normal,(float)j/slices*.46f,stations[i]*2);
             if(i&&j){
-                emit(r,corner,ring[j],next,skin,SOLID);
-                emit(r,corner,next,prev,skin,SOLID);
+                U32 tone=mixColor(skin,0x923f32,(int)(13+19*ridge+8*open))|SKIN;
+                emit(r,corner,ring[j],next,tone,PORE);
+                emit(r,corner,next,prev,tone,PORE);
             }
             if(i)corner=ring[j];
             ring[j]=prev=next;
@@ -222,7 +235,12 @@ static void hand(Rig *r,Vec wrist,Vec swing,Vec forearm,float k,float pendulum,f
     }
     if(!arm&&patch)
         braceDigit(r,0,down,side,inward,base,proximal,thumbJoint,thumb,skin,h?.5f*h->pad[0].compression:0);
-    else if(!arm){line(r,base,joint,.013f,skin);line(r,joint,thumb,.010f,skin);}
+    else if(!arm&&r->detail){
+        // The tapered last ring lies at 1.34 of the terminal segment.
+        // Keep the visible tip on the same point as the grasp solver.
+        braceDigit(r,0,down,side,inward,base,proximal,thumbJoint,
+            mixV(thumbJoint,thumb,1/1.34f),skin,pad);
+    }else if(!arm){line(r,base,joint,.013f,skin);line(r,joint,thumb,.010f,skin);}
     static const float length[]={.071f,.078f,.073f,.061f};
     for(int i=0;i<4;i++){
         float gap=.027f-.018f*i;
@@ -264,6 +282,9 @@ static void hand(Rig *r,Vec wrist,Vec swing,Vec forearm,float k,float pendulum,f
         }else if(patch){
             Vec rootJoint=add(wrist,add(mul(down,.051f),mul(side,.82f*gap)));
             braceDigit(r,i+1,down,side,inward,rootJoint,p,q,tip,skin,h?.5f*h->pad[i+1].compression:pad);
+        }else if(r->detail){
+            Vec rootJoint=sub(p,mul(down,.009f));
+            braceDigit(r,i+1,down,side,inward,rootJoint,q,last,mixV(last,tip,1/1.34f),skin,pad);
         }else{
             line(r,p,q,.0089f,skin);line(r,q,last,.0076f,skin);line(r,last,tip,.0071f,skin);
         }
@@ -849,6 +870,11 @@ static void neckline(Rig *r,float width,float yaw,int sides,U32 skin,U32 shirt,i
     Vertex previous[41];
     for(int cloth=0;cloth<=1;cloth++){
         int count=cloth?COUNT(collar):COUNT(neck);
+        Vertex *base=NULL;
+        if(!cloth&&r->makeup){
+            count=6;
+            base=beginCervical(r->makeup,sides);
+        }
         for(int row=0;row<=count;row++){
             if(row<count){
                 Section s=cloth?collar[row]:neck[row];
@@ -921,6 +947,7 @@ static void neckline(Rig *r,float width,float yaw,int sides,U32 skin,U32 shirt,i
                 Vertex v=sample(r,curr[k],normal,u,curr[k].z*.8f);
                 int material=cloth?fabric:r->makeup?NECK_MAP:SOLID;
                 if(material==NECK_MAP){v.u=cosine(2*PI*u);v.v=sine(2*PI*u);v.bounce=curr[k].z*1000;}
+                if(base&&i==count-1&&j<sides)base[j]=v;
                 if(i&&j){
                     emit(r,last,previous[j],v,cloth?shirt:skin,material);
                     emit(r,last,v,prev,cloth?shirt:skin,material);

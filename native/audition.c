@@ -509,6 +509,7 @@ static BOOL shootTest(Surface *s,const Project *p,int index){
     BOOL second=index==1;
     pictureCamera(c,cm,0,FALSE);
     render(s,shot,0,0,640,640);
+    if(shot->faces[i].guides[FRONT_REF].enabled&&!checkCervical(0,TRUE)){release(shot);return FALSE;}
     U32 before=digest(s->depth,640*640*4);
     WCHAR report[128];
     wsprintfW(report,L"Face rows: %d / %d / %d, estimated oblique yaw %d\r\n",

@@ -2999,6 +2999,7 @@ static int identityViews(int index,BOOL preview){
             int hits=0;
             for(int i=0;i<SIDE*SIDE;i++)hits+=s.ids[i]==p.obj[index].id;
             CHECK(hits>SIDE*SIDE/6&&s.ids[(SIDE/2)*(SIDE+1)]==p.obj[index].id);
+            CHECK(checkCervical(frame,p.profiles[index].photo!=0));
             WCHAR path[48];wsprintfW(path,L"Face-%03d-%02d.jpg",frame,angle[v]<0?-angle[v]:angle[v]);
             CHECK(saveStill(path,SIDE,SIDE));
         }
@@ -3006,7 +3007,41 @@ static int identityViews(int index,BOOL preview){
     logLine(preview?L"Stumble 3 x 3 portrait views PASS\r\n":L"Stumble 48 x 3 portrait views PASS\r\n");
     return 0;
 }
+// Hold the camera on the head and upper chest across the solver change.
+// The performance, global light and body's actual rotation are untouched.
+static int contactViews(int index){
+    enum { W=768,H=432 };
+    copy=p;
+    Camera *c=copy.cam;
+    c->count=0;c->mode=FREE;c->fov=39;c->pitch=-20;
+    Vec offset=vec(-.47f,.83f,.22f);
+    c->yaw=stageHeading(offset,vec(0,0,0),0);
+    for(int frame=35;frame<=58;frame++){
+        static Object actor;
+        Pose mark=stagePose(&p,p.obj+index,frame,&actor);
+        Rig r={.cs=1,.shape=&p.profiles[index].shape};
+        authoredCues(&r,&p,index,&actor,mark,frame);
+        Vec center;
+        if(r.drop&&r.drop->sample)center=add(mark.position,turn(r.drop->sample->pos[D_HEAD],mark.angle));
+        else{
+            static StudyPose study;
+            capturePose(&r,&actor,mark,frame,p.fps,&study);
+            center=add(mark.position,turn(world(&study.head,vec(0,-.016f,1.666f)),mark.angle));
+        }
+        c->eye=add(center,offset);
+        render(&s,&copy,frame,0,W,H);
+        CHECK(checkCervical(frame,p.profiles[index].photo!=0));
+        int hits=0;
+        for(int j=0;j<W*H;j++)hits+=s.ids[j]==p.obj[index].id;
+        CHECK(hits>W*H/24&&s.ids[(H/3)*W+W/2]==p.obj[index].id);
+        WCHAR path[48];wsprintfW(path,L"Contact-%03d.jpg",frame);
+        CHECK(saveStill(path,W,H));
+    }
+    logLine(L"24 head and shoulder views through contact PASS\r\n");
+    return 0;
+}
 static int stumbleFilm(BOOL preview){
+    U64 start=ticks();
     int index;
     CHECK(!stumbleScene(&index));
     enum {W=960,H=540};
@@ -3030,7 +3065,7 @@ static int stumbleFilm(BOOL preview){
             if(!preview)pauseMovie(&movie);
             return 1;
         }
-        if(!checkContactMesh(&stitch,!j)){
+        if(!checkContactMesh(&stitch,!j)||!checkCervical(j,p.profiles[index].photo!=0)){
             WCHAR note[72];wsprintfW(note,L"FAILED contact mesh frame %d\r\n",j);logLine(note);
             if(!preview)pauseMovie(&movie);
             return 1;
@@ -3040,7 +3075,7 @@ static int stumbleFilm(BOOL preview){
         hash[j]=digest(s.pixels,W*H*4);
         if(!appendMovie(&movie,s.pixels)){pauseMovie(&movie);return 1;}
     }
-    if(preview)return identityViews(index,TRUE);
+    if(preview)return identityViews(index,TRUE)||contactViews(index);
     CHECK(finishMovie(&movie)&&checkMovie(L"Stumble.avi",W,H,p.fps,p.frames));
     clearTextureCache();
     CHECK(loadProject(L"Stumble.ehp",&copy));
@@ -3054,7 +3089,9 @@ static int stumbleFilm(BOOL preview){
         CHECK(hash[j]==digest(s.pixels,W*H*4));
     }
     logLine(L"Stumble framing, second camera and 18 reverse seeks after reload PASS\r\n");
-    return identityViews(index,FALSE);
+    CHECK(!identityViews(index,FALSE));
+    WCHAR time[80];wsprintfW(time,L"Stumble film and portraits %u ms\r\n",(U32)(ticks()-start));logLine(time);
+    return contactViews(index);
 }
 static int walkTake(BOOL crossing,BOOL continuous,BOOL autonomy){
     enum { W=960,H=540 };

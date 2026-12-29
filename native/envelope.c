@@ -711,9 +711,30 @@ static void drawSurface(Rig *r,Envelope *e,const U32 *palette){
         foldShadow(v,t.b,t.c,clothNormals[t.b]);
         foldShadow(v,t.c,t.a,clothNormals[t.c]);
     }
+    // Keep the volume solver's cap closed. In the visible mesh replace
+    // only the cap beyond this row. Every split edge is a real boundary
+    // vertex, including its post-contact Loop displacement.
+    enum { BRIDGE_ROW=25 };
+    BOOL join=r->drop&&r->makeup;
+    if(join){
+        Vertex *base=beginCervical(r->makeup,full?2*RING:RING);
+        for(int i=0;i<RING;i++){
+            int a=e->torso[BRIDGE_ROW][i],b=e->torso[BRIDGE_ROW][(i+1)%RING];
+            base[full?2*i:i]=neckTexture(v[a],e,a);
+            if(full){
+                int edge=dense.head[minI(a,b)];
+                while(edge>=0&&dense.edge[edge].to!=maxI(a,b))edge=dense.edge[edge].next;
+                if(edge<0)ExitProcess(ERROR_INVALID_DATA);
+                int j=e->nodes+edge;
+                base[2*i+1]=neckTexture(v[j],e,j);
+            }
+        }
+    }
     for(int i=0;i<faces;i++){
         Patch t=patch[i];
         if(t.cloth==NECK_SKIN&&r->makeup){
+            Patch parent=e->face[full?i/4:i];
+            if(join&&maxI(parent.a,maxI(parent.b,parent.c))>=e->torso[BRIDGE_ROW+1][0])continue;
             emit(r,neckTexture(v[t.a],e,t.a),neckTexture(v[t.b],e,t.b),
                 neckTexture(v[t.c],e,t.c),palette[NECK_SKIN],NECK_MAP);
         }else emit(r,v[t.a],v[t.b],v[t.c],palette[t.cloth],

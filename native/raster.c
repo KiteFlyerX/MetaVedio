@@ -148,7 +148,9 @@ static void fill(Surface *s,Vertex a,Vertex b,Vertex c,U32 color,int texture){
             if(color&PERSON){
                 if(texture==HAIR_MAP||texture==LOCK_MAP||texture==ROOT_MAP)
                     s->bounce[i]=PHOTO_FILL+((int)(191*clamp(sheen,0,1))+.5f*sky)/256;
-                else if(texture>=FACE_MAP){
+                // Calibrated hands and wrist rings share the face's
+                // diffuse transport; keep the nail and knuckle tint.
+                else if(texture>=FACE_MAP||(texture==PORE&&s->makeup&&(color&SKIN))){
                     s->bounce[i]=PHOTO_SKIN-clamp(sheen,0,1);
                 }
                 else s->bounce[i]=(a.bounce+(b.bounce-a.bounce)*u+(c.bounce-a.bounce)*v)*inv;
