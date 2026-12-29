@@ -18,6 +18,8 @@ typedef struct {
     Vec orbit,malar,angle,temple;
     Vec highPad,lowPad;
     float highDepth,lowDepth;
+    // Per-pose transport in the fitted head frame, in millimetres.
+    Vec highFlow,lowFlow,drift;
     FaceLine line[FACE_LINES];
 } FaceSide;
 typedef struct {

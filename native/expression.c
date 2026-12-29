@@ -433,14 +433,6 @@ Vec expressPoint(const Expression *e,const FacialFrame *face,Vec rest,float rowZ
     float eye=z-f->eyeZ,dx=x-eyeCenter;
     float mouth=z-f->lipZ,width=f->mouth?(float)f->mouth:25.f;
     Vec move={0};
-    // Transport the malar and lower cheek pads in the head frame.
-    // Fade at the eyelid, nasal bridge, vermilion and jaw attachments.
-    if(eye< -8&&x>12&&mouth> -20){
-        float pad=bell(x-40,24)*bell(eye+32,31)*ease((-eye-8)/16)*ease((x-12)/19)*
-            ease((mouth+20)/18)*ease((77-x)/18);
-        pad*=1-bell(mouth,13)*bell(x,width+7);
-        move=add(move,mul(e->cheekLag,1000*pad));
-    }
     // The floor of the mouth lifts toward the mandible at deglutition.
     if(e->swallow&&mouth<-8){
         float floor=bell(x,28)*bell(z-11,21)*e->swallow;
@@ -555,6 +547,47 @@ static BOOL speechContinuity(void){
     speak(&peak,L"啊",.5f,.5f,1);
     return first.jaw<.25f&&last.jaw<first.jaw&&peak.jaw>.8f;
 }
+// A pant without a speech track must draw the lower cheek towards the
+// mandible. A lateral impact then loads the two fitted planes differently
+// while the lip seam, bridge and globe remain registered to the skull.
+static BOOL padContinuity(Rig *rig,FacialFrame *face){
+    const Features *f=rig->features;
+    Expression *e=&rig->expression;
+    *e=(Expression){.jaw=.7f,.flare=.46f,.exertion=.62f};
+    resolveExpression(e);prepareHead(rig,0,face);
+    Vec pad=face->side[1].lowPad;
+    Vec draw=movePad(face,pad,f,e);
+    if(draw.y>-.20f||draw.z>-.20f||dot(draw,draw)>6.25f)return FALSE;
+    Vec rest[5]={face->side[0].highPad,face->side[1].highPad,
+        vec(31,70,f->eyeZ-8.f),vec(0,80,(float)f->noseZ),face->lip};
+    Vec base[5];
+    for(int i=0;i<5;i++){
+        rest[i]=mul(rest[i],.001f);
+        base[i]=expressPoint(e,face,rest[i],rest[i].z,FALSE,f,31,1);
+    }
+    float left=0,right=0;
+    for(int j=1;j<=10;j++){
+        e->cheekLag=vec(j*.00025f,0,0);
+        prepareHead(rig,0,face);
+        for(int i=0;i<5;i++){
+            Vec p=expressPoint(e,face,rest[i],rest[i].z,FALSE,f,31,1);
+            Vec d=mul(sub(p,base[i]),1000);
+            if(i>=2){
+                if(dot(d,d)>1.e-8f)return FALSE;
+            }else{
+                float *last=i?&right:&left;
+                if(!(d.x>*last&&d.x-*last<=.251f&&dot(d,d)<=.06251f*j*j))return FALSE;
+                *last=d.x;
+            }
+        }
+    }
+    if(right<=left+.1f)return FALSE;
+    WCHAR line[128];
+    wsprintfW(line,L"Cheek: gasp draw %d um down %d um, 2500 um impulse shift left/right %d/%d um\r\n",
+        (int)(-1000*draw.y),(int)(-1000*draw.z),(int)(left*1000),(int)(right*1000));
+    logLine(line);
+    return TRUE;
+}
 BOOL muscleTest(void){
     if(!speechContinuity())return FALSE;
     Features f={111,10,15,70,14,36,23,12,0,0};
@@ -591,5 +624,5 @@ BOOL muscleTest(void){
             if(a.z<b.z||((!k||x>=23)&&a.z!=b.z))return FALSE;
         }
     }
-    return TRUE;
+    return padContinuity(&rig,&face);
 }
