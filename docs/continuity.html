@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>海港步道 · 演员近景与衣物对照</title>
+<title>海港步道 · 定妆近景与动作对照</title>
 <style>
 *{box-sizing:border-box}
 :root{color-scheme:dark;--mint:#91dfc9;--dim:#a7b5b8;--stroke:#364041;--black:#101618;--text:#f4f4f1}
@@ -46,7 +46,15 @@ output{width:42px;color:#dce9e7}
 .transport{display:flex;align-items:center;gap:12px;margin-top:18px}
 .transport input{min-width:40px;flex:1;cursor:pointer;accent-color:var(--mint)}
 .transport button{font-size:13px;min-width:62px;padding:7px 10px}
-#play{min-width:102px;color:var(--mint);border-color:#56897d}
+#play,#runContact{min-width:102px;color:var(--mint);border-color:#56897d}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:20px}
+.pair img{aspect-ratio:16/9}
+.pair figure[hidden]+figure{grid-column:1/-1;max-width:768px;margin:auto}
+.pair figure:first-child figcaption{color:#eac293}
+.pair figure:last-child figcaption,#atFrame{color:var(--mint)}
+#atFrame{font-weight:600;font-size:16px;width:3em}
+#readings{display:flex;flex-wrap:wrap;gap:6px 28px;color:var(--dim);font-size:13px;margin-top:12px}
+#readings output{display:inline-block;width:74px;margin-left:10px}
 #prior:disabled{color:var(--dim);cursor:default;border-color:var(--stroke)}
 #compare{margin:21px auto 0;aspect-ratio:16/9;--split:50%}
 #old,#handle,#slider{position:absolute;inset:0}
@@ -65,6 +73,8 @@ footer{padding-top:20px;border-top:1px solid var(--stroke)}
  h1,h2{font-size:21px}section{padding:19px 0}button,.watch{font-size:13px;padding:7px 10px}
  .legend{gap:6px 12px}.indicator{gap:6px}.indicator i{width:38px}.legend .note{font-size:12px}
  .gallery{grid-template-columns:1fr 1fr;margin-top:14px}.gallery figure:first-child{grid-column:1/-1}
+ .pair{grid-template-columns:1fr;gap:6px;margin-top:14px}
+ #readings{gap:4px 10px}#readings output{margin-left:5px;width:auto}
  figcaption,.label{font-size:11px;left:6px;bottom:6px;padding:3px 6px}.label{top:6px;bottom:auto}.label.right{right:6px}
 }
 </style>
@@ -76,7 +86,7 @@ footer{padding-top:20px;border-top:1px solid var(--stroke)}
 <section>
  <div class="row">
   <div><h1><span class="num">01</span>定妆人物近景</h1>
-   <p class="note">同一帧切换三个机位，观察眼睑、唇线和下颌。</p></div>
+   <p class="note">三个机位同步呈现眼睑、唇线和下颌的变化。</p></div>
   <div class="controls"><nav id="shots" aria-label="表演时刻"></nav><button id="prior" hidden>看调整前</button></div>
  </div>
  <div class="gallery">
@@ -90,9 +100,29 @@ footer{padding-top:20px;border-top:1px solid var(--stroke)}
   <button id="slow" aria-pressed="false" aria-label="半速播放">0.5×</button>
  </div>
 </section>
+<section id="impact" hidden>
+ <div class="row">
+  <div><h2><span class="num">02</span>扶墙与落地</h2>
+   <p class="note">跟随演员的头部，观察手掌受力后肩颈、下颌和脸颊的变化。</p></div>
+  <nav id="moments" aria-label="接触时刻"></nav>
+ </div>
+ <div class="pair">
+  <figure><img id="pastContact" alt="调整前的肩颈跟拍"><figcaption>调整前</figcaption></figure>
+  <figure><img id="newContact" alt="本版的肩颈跟拍"><figcaption>本版</figcaption></figure>
+ </div>
+ <div class="transport">
+  <button id="runContact">▶ 0.5× 慢放</button><input id="atContact" type="range" min="0" aria-label="跟拍帧号">
+  <span class="num" id="atFrame"></span>
+ </div>
+ <div id="readings">
+  <span>右掌峰值<output id="palm"></output></span>
+  <span>体表滞后<output id="skin"></output></span>
+  <span>面颊滞后<output id="cheek"></output></span>
+ </div>
+</section>
 <section>
  <div class="row">
-  <div><h2><span class="num">02</span>体表与衣物</h2>
+  <div><h2><span class="num" id="bodyNumber">02</span>体表与衣物</h2>
    <p class="note" id="help">左右拖动分界线，对照同一帧的肩颈、衣领和袖口。</p></div>
   <nav id="poses" aria-label="动作关键帧"></nav>
  </div>
@@ -139,6 +169,7 @@ const indicators=["下颌开度","眼睑闭合","胸廓扩张"].map(label=>{
 });
 const photos=document.querySelectorAll(".gallery img");
 const shots=take.shots,full=shots.length===48,keys=full?[11,24,40]:[0,1,2];
+const paired=shots.every(shot=>shot.prior.length===3);
 const seek=get("seek"),play=get("play"),slow=get("slow"),previous=get("prior");
 get("transport").hidden=!full;
 previous.hidden=!shots.some(shot=>shot.prior.length);
@@ -148,7 +179,7 @@ function display(i){
  const shot=shots[i];
  const show=prior&&shot.prior.length>0;
  if(!task)play.textContent=index===shots.length-1?"↺ 重新播放":"▶ 同步播放";
- previous.disabled=!shot.prior.length||!!task;
+ previous.disabled=!shot.prior.length||(!paired&&!!task);
  previous.textContent=show?"返回本版":"看调整前";
  previous.title=previous.disabled?"先选上方三个时刻之一":"对比相同机位的近景";
  previous.setAttribute("aria-pressed",show);
@@ -176,21 +207,76 @@ function tick(now){
 }
 play.onclick=()=>{
  if(task){pauseViews();return}
+ pauseImpact();
  get("frame").parentElement.setAttribute("aria-live","off");
  last=performance.now();task=requestAnimationFrame(tick);
- prior=false;display(firstPlay||index===shots.length-1?0:index);
+ if(!paired)prior=false;
+ display(firstPlay||index===shots.length-1?0:index);
  firstPlay=false;
  play.textContent="Ⅱ 暂停";
 };
-document.addEventListener("visibilitychange",()=>{if(document.hidden)pauseViews()});
+document.addEventListener("visibilitychange",()=>{if(document.hidden){pauseViews();pauseImpact()}});
 slow.onclick=()=>{
  const half=slow.getAttribute("aria-pressed")!=="true";
  slow.setAttribute("aria-pressed",half);delay=1000/(half?12:24);
 };
-seek.oninput=()=>{pauseViews();prior=false;firstPlay=false;display(Number(seek.value))};
+seek.oninput=()=>{pauseViews();if(!paired)prior=false;firstPlay=false;display(Number(seek.value))};
 previous.onclick=()=>{prior=!prior;display(index)};
 buttons("shots",keys,(k,i)=>["张口换气",shots[k].lids>830?"闭眼":"换气中","缓和"][i],k=>{pauseViews();display(k)});
 get("shots").addEventListener("click",()=>{firstPlay=false});
+
+const contact=take.contact||[],at=get("atContact"),run=get("runContact");
+let tracking=0,atIndex=0,startImpact=true,previousTime=0;
+function pauseImpact(){
+ cancelAnimationFrame(tracking);
+ tracking=0;
+ run.textContent=atIndex===contact.length-1?"↺ 0.5× 重播":"▶ 0.5× 慢放";
+}
+if(contact.length){
+ get("impact").hidden=false;
+ get("bodyNumber").textContent="03";
+ const markers=[[40,"失衡"],[42,"触墙"],[44,"支撑"],[53,"落地"],[55,"缓冲"]];
+ const before=get("pastContact");
+ before.parentElement.hidden=!contact[0].prior;
+ at.max=contact.length-1;
+ function displayImpact(i){
+  atIndex=i;
+  const row=contact[i];
+  at.value=i;
+  at.setAttribute("aria-valuetext","第 "+row.frame+" 帧");
+  get("atFrame").textContent="F"+row.frame;
+  get("newContact").src=image(row.image);
+  if(row.prior)before.src=image(row.prior);
+  get("palm").textContent=row.palm+" N";
+  for(const k of ["skin","cheek"])get(k).textContent=(row[k]/1000).toFixed(2)+" mm";
+  [...get("moments").children].forEach((b,n)=>b.setAttribute("aria-pressed",markers[n][0]===row.frame));
+ }
+ function goTo(i){
+  displayImpact(i);startImpact=false;pauseImpact();
+ }
+ function step(now){
+  const period=1000/12;
+  if(now-previousTime>=period){
+   previousTime+=period;
+   if(now-previousTime>period)previousTime=now;
+   displayImpact(atIndex+1);
+   if(atIndex===contact.length-1){pauseImpact();return}
+  }
+  tracking=requestAnimationFrame(step);
+ }
+ run.onclick=()=>{
+  if(tracking){pauseImpact();return}
+  pauseViews();
+  if(startImpact||atIndex===contact.length-1)displayImpact(0);
+  startImpact=false;previousTime=performance.now();
+  run.textContent="Ⅱ 暂停";
+  tracking=requestAnimationFrame(step);
+ };
+ at.oninput=()=>goTo(Number(at.value));
+ buttons("moments",markers,([frame,name])=>name+"  "+frame,([frame])=>goTo(frame-contact[0].frame));
+ displayImpact(44-contact[0].frame);
+ startImpact=true;
+}
 buttons("poses",take.poses,(row,i)=>["肩颈","失衡","扶墙","落地","撑起"][i]+"  "+row.frame,row=>{
  get("now").src=image(row.image);
  get("wipe").hidden=!row.prior;

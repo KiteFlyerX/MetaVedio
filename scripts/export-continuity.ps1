@@ -37,6 +37,8 @@ $keyDelays = @(12,25,41)
 $count = @(Get-ChildItem -LiteralPath $root -Filter 'Face-*.jpg' -File).Count
 if ($count -ne 9 -and $count -ne 144) { throw 'Incomplete close-up sequence' }
 $delays = if ($count -eq 144) { 1..48 } else { $keyDelays }
+$priorCount = if ($BeforeFace) { @(Get-ChildItem -LiteralPath $BeforeFace -Filter 'Face-*.jpg' -File).Count } else { 0 }
+if ($BeforeFace -and $priorCount -notin 9,144) { throw 'Incomplete reference sequence' }
 $views = foreach ($delay in $delays) {
     $frame = $rows.Count-49+$delay
     $row = $rows[$frame]
@@ -46,7 +48,7 @@ $views = foreach ($delay in $delays) {
     foreach ($angle in 0,41,68) {
         $name = 'Face-{0:000}-{1:00}.jpg' -f $frame,$angle
         $pictures += Read-NativeStill $root $name
-        if ($BeforeFace -and $keyDelays -contains $delay) {
+        if ($BeforeFace -and ($priorCount -eq 144 -or $keyDelays -contains $delay)) {
             $reference += Read-NativeStill $BeforeFace $name
         }
     }
@@ -58,8 +60,27 @@ $poses = foreach ($frame in 250,40,44,85,135) {
     $prior = if ($Before) { Read-NativeStill $Before $name } else { $null }
     @{ frame=$frame; image=(Read-NativeStill $root $name); prior=$prior }
 }
+# Older releases have the same movie but no additional tracking camera.
+function Test-ContactViews([string]$folder) {
+    if (!$folder) { return $false }
+    $n = @(Get-ChildItem -LiteralPath $folder -Filter 'Contact-*.jpg' -File).Count
+    if ($n -ne 0 -and $n -ne 24) { throw "Incomplete tracking camera in $folder" }
+    return $n -eq 24
+}
+$compareImpact = Test-ContactViews $Before
+$contact = @()
+if (Test-ContactViews $root) {
+    $contact = foreach ($frame in 35..58) {
+        $row = $rows[$frame]
+        if (!$row -or [int]$row.frame -ne $frame) { throw "Bad contact sample $frame" }
+        $name = 'Contact-{0:000}.jpg' -f $frame
+        $prior = if ($compareImpact) { Read-NativeStill $Before $name } else { $null }
+        @{ frame=$frame; image=(Read-NativeStill $root $name); prior=$prior;
+           palm=[int]$row.palm_peak_N; cheek=[int]$row.cheek_um; skin=[int]$row.skin_um }
+    }
+}
 $movie = Test-Path -LiteralPath (Join-Path ([IO.Path]::GetDirectoryName($output)) 'Stumble.html') -PathType Leaf
-$data = @{ shots=$views; poses=$poses; movie=$movie } | ConvertTo-Json -Depth 6 -Compress
+$data = @{ shots=$views; poses=$poses; movie=$movie; contact=$contact } | ConvertTo-Json -Depth 6 -Compress
 $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\docs\continuity.html'))
 if (!$template.Contains('@@TAKE@@')) { throw 'Invalid comparison page' }
 $enc = [Text.UTF8Encoding]::new($false)
