@@ -88,6 +88,7 @@ static void fill(Surface *s,Vertex a,Vertex b,Vertex c,U32 color,int texture){
                     !clipFibre(1-u-v,rw,&lo,&hi)||hi-lo<.035f)continue;
                 float mid=.5f*(lo+hi);
                 u+=du*mid;v+=dv*mid;coverage=hi-lo;
+                if(texture==ROOT_MAP)coverage*=.38f;
             }else if(u<-.00001f||v<-.00001f||u+v>1.00001f)continue;
             int i=y*s->w+x;
             float z=a.p.z+d.z*u+e.z*v;
@@ -151,7 +152,7 @@ static void fill(Surface *s,Vertex a,Vertex b,Vertex c,U32 color,int texture){
                 // Calibrated hands and wrist rings share the face's
                 // diffuse transport; keep the nail and knuckle tint.
                 else if(texture>=FACE_MAP||(texture==PORE&&s->makeup&&(color&SKIN))){
-                    s->bounce[i]=PHOTO_SKIN-clamp(sheen,0,1);
+                    s->bounce[i]=(texture==EAR_MAP?PHOTO_EAR:PHOTO_SKIN)-clamp(sheen,0,1);
                 }
                 else s->bounce[i]=(a.bounce+(b.bounce-a.bounce)*u+(c.bounce-a.bounce)*v)*inv;
             }else s->bounce[i]=0;

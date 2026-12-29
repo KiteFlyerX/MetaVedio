@@ -442,7 +442,8 @@ static void fittedMesh(Rig *r,int longHair,int detail,float opening,int layer){
         Vec tx=vec(m->grain.mirror?-1.f:1.f,0,0),tz=vec(0,0,1);
         if(r->nodCos){tx=headRotation(r,tx);tz=headRotation(r,tz);}
         tx=normalOf(r,tx);tz=normalOf(r,tz);
-        Vec halfVector=unit(add(unit(sub(r->eye,r->origin)),r->light));
+        Vec face=world(r,vec(0,.07f,.001f*f->eyeZ));
+        Vec halfVector=unit(add(unit(sub(r->eye,face)),r->light));
         m->lightX=dot(tx,r->light);m->lightZ=dot(tz,r->light);
         m->halfX=dot(tx,halfVector);m->halfZ=dot(tz,halfVector);
     }
@@ -500,12 +501,12 @@ static void fittedMesh(Rig *r,int longHair,int detail,float opening,int layer){
                 Vec dv=sub(next[i].posed,prev[i].posed);
                 Vec uv=ring[i].neutral;
                 Vec normal=cross(dv,du);
-                Vertex v=sample(r,ring[i].posed,normal,uv.x,uv.y);
+                Vec nrm;
+                Vertex v=sampleSurface(r,ring[i].posed,normal,uv.x,uv.y,&nrm);
                 if(layer<0&&uv.y>25&&v.light>0){
                     // The dry cheek has a broader, dimmer reflection than
                     // the T-zone. Follow the deformed normal and the camera.
-                    if(r->nodCos)normal=headRotation(r,normal);
-                    Vec view=unit(sub(r->eye,v.p)),nrm=normalOf(r,normal);
+                    Vec view=unit(sub(r->eye,v.p));
                     Vec halfVector=unit(add(view,r->light));
                     float h=clamp(dot(nrm,halfVector),0,1);
                     float fresnel=1-clamp(dot(view,halfVector),0,1);
@@ -1218,9 +1219,12 @@ static void hairlineFibres(Rig *r,const HairShape *h,int detail){
         float a=3.36f*((i+random01(&seed))/count-.5f);
         float side=a>0?1.f:-1.f;
         float temple=mound(absF(a)-1.19f,0,.38f,1);
-        float spread=.001f+.009f*random01(&seed)+.005f*temple;
+        // Most terminal roots end near the visible border. Keep the
+        // length distribution continuous, with only sparse outliers.
+        float reach=random01(&seed);
+        float spread=.0007f+(.0067f+.0036f*temple)*reach*reach;
         float angle=side*(-.01f+.16f*random01(&seed))-.035f*h->sign;
-        float width=.00016f+.00023f*random01(&seed);
+        float width=.00008f+.00015f*random01(&seed);
         float height=.00045f+.0013f*random01(&seed);
         float phase=random01(&seed)*6.28f;
         Vec n,base=hairCap(h,a,0,&n);
@@ -1468,6 +1472,8 @@ static void earMesh(Rig *r,float k,U32 skin,int detail){
                 Vec normal=vec(k,c*curl+.43f,s*curl-.16f);
                 Vertex current=sample(r,vec(k*x,y,z),normal,rise,u);
                 current.bounce=v;
+                // Thin helix and thicker bowl/lobule follow the same pose.
+                current.sheen=eased((radius[i]-.42f)*1.98f)*(1-.63f*lobe);
                 if(i&&j){
                     emit(r,last,prior[j],current,skin,EAR_MAP);
                     emit(r,last,current,prev,skin,EAR_MAP);

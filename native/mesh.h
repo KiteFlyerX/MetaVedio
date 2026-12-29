@@ -16,6 +16,8 @@ enum { UNLIT=0x1000000, METAL=0x2000000, SKIN=0x4000000, LEAF=0x8000000, WATER=0
 // the interpolated specular lobe without another full-screen buffer.
 #define PHOTO_FILL (-2.f)
 #define PHOTO_SKIN (-3.f)
+// The pinna uses [-6,-5] for thin tissue, never for surface gloss.
+#define PHOTO_EAR (-5.f)
 // The interval [-2,-1.25] stores the longitudinal hair highlight.
 static inline BOOL hairSample(float value){return value>=PHOTO_FILL&&value<=PHOTO_FILL+.75f;}
 // Integer part stores the glint and the fractional part stores how
@@ -163,13 +165,14 @@ static inline Vec normalOf(Rig *r,Vec n){
 static inline float sunTerm(Rig *r,Vec n){
     return dot(n,r->light)+n.z*.13f;
 }
-static inline Vertex sample(Rig *r,Vec p,Vec n,float u,float v){
+static inline Vertex sampleSurface(Rig *r,Vec p,Vec n,float u,float v,Vec *outNormal){
     if(r->spine)p=spineSurface(r->spine,p,&n);
     if(r->nodCos)n=headRotation(r,n);
     Vec norm=normalOf(r,n);
     Vec point=world(r,p);
     if(r->pressure)compressSurface(r->pressure,&point,&norm);
     if(r->envelope)deformDrop(r->drop,&point,&norm);
+    if(outNormal)*outNormal=norm;
     Vertex out={point,u,v,sunTerm(r,norm),0};
     if(r->person){
         Vec view=unit(sub(r->eye,out.p));
@@ -179,6 +182,9 @@ static inline Vertex sample(Rig *r,Vec p,Vec n,float u,float v){
         out.bounce=.22f*fill+.095f*facing+.21f*rim*rim*rim;
     }
     return out;
+}
+static inline Vertex sample(Rig *r,Vec p,Vec n,float u,float v){
+    return sampleSurface(r,p,n,u,v,NULL);
 }
 static inline float random01(U32 *seed){
     *seed=1664525u*(*seed)+1013904223u;

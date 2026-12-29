@@ -561,6 +561,16 @@ U32 sampleMakeup(const Makeup *m,int part,float x,float y,float z,float *diffuse
         U32 flesh=mixColor(m->skin,0x763423,35);
         return mixColor(flesh,tint(m,source),(int)(warmth*edge*235));
     }
+    if(part==ROOT_MAP){
+        // Hair coordinates include the offset towards the denser roots.
+        // A projection below the hairline can contain bare skin. Sample
+        // only dark strands there, never paint skin-coloured fibres.
+        float u=a->u-x*m->span;
+        float v=a->v+(m->eye-z-4)*a->scale;
+        U32 source=raw(a,u,v);
+        float hair=smooth((channel(m->hair,1)+39-channel(source,1))*.029f);
+        return mixColor(m->hair,source,(int)(172*hair));
+    }
     if(part==HAIR_MAP){
         float reach=clamp(m->span*1.06f,.27f,1.25f);
         float u=a->u-x*reach*.974f;

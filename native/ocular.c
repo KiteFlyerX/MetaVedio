@@ -265,12 +265,15 @@ void traceEye(const Makeup *m,Vec ray,float x,float h,float *depth,float *diffus
     float sky=ease((altitude-.12f)*4)*ease((.92f-altitude)*3);
     float fresnel=sq(sq(1-view));
     float sheen=(14+18*limbus+57*fresnel)*sky;
-    paint=mixColor(paint,0xfff7ec,(int)((231*spec+sheen)*ease((1-t)*6)));
     // Keep the photographed lash shadow and iris fibres around the
     // limbus. As gaze moves, expose more of the refracted pigment.
     float motion=ease((mag(eye->aimX)+mag(m->gazeZ))*.46f);
     float blend=.48f+.27f*motion+.17f*limbus;
-    *color=mixColor(*color&0xffffff,paint,(int)(256*show*blend))|PERSON;
+    // Blend the iris and sclera first. The reflection is on the tear
+    // film in front of both and must not dim when gaze is at rest.
+    U32 base=mixColor(*color&0xffffff,paint,(int)(256*show*blend));
+    float film=show*ease((1-t)*6)*(242*spec+sheen);
+    *color=mixColor(base,0xfff7ec,minI(256,(int)film))|PERSON;
     *diffuse+=show*(dot(m->key,normal)+.13f*normal.z-*diffuse);
     float distance=mm+show*hit/length;
     if(distance>0)*depth=1000/distance;
