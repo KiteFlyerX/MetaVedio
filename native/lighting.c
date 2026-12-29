@@ -78,10 +78,12 @@ U32 materialColor(int material,U32 c,int x,int y){
     return (c&0xff000000)|((((c&0xff00ff)*k)>>8)&0xff00ff)|((((c&0xff00)*k)>>8)&0xff00);
 }
 
-// Orthographic depth in light space. The street and animated objects use separate
-// layers so moving an actor doesn't force a full shadow map rebuild.
+// Keep a pristine street depth and a composite depth. Only rows touched
+// by moving objects need restoring before the next view, including seeks.
 enum { MAP=2048 };
-static float *fixedDepth,*dynamicDepth;
+static float *fixedDepth,*shadowDepth;
+typedef struct {int first,past;} ShadowSpan;
+static ShadowSpan dirty[MAP];
 static Vec center;
 static Vec lightPoint(const Surface *s,Vec v){
     Vec d=sub(v,center);
@@ -180,15 +182,30 @@ void shadowBegin(Surface *s,Vec origin,BOOL changed){
     Vec side=unit(cross(s->light,vec(0,0,1)));
     s->sunRight=mul(side,56);
     s->sunUp=mul(cross(s->light,side),56);
-    if(!fixedDepth){
-        fixedDepth=allocate(MAP*MAP*sizeof(float));dynamicDepth=allocate(MAP*MAP*sizeof(float));
+    if(!shadowDepth){
+        shadowDepth=allocate(MAP*MAP*sizeof(float));
         changed=TRUE;
     }
-    if(changed)for(int i=0;i<MAP*MAP;i++)fixedDepth[i]=-10000;
-    for(int i=0;i<MAP*MAP;i++)dynamicDepth[i]=-10000;
+    if(changed){
+        for(int i=0;i<MAP*MAP;i++)shadowDepth[i]=-10000;
+        if(fixedDepth)for(int i=0;i<MAP*MAP;i++)fixedDepth[i]=-10000;
+    }
+    for(int y=0;y<MAP;y++){
+        if(!changed&&dirty[y].first<dirty[y].past){
+            int first=y*MAP+dirty[y].first,end=y*MAP+dirty[y].past;
+            if(fixedDepth)for(int i=first;i<end;i++)shadowDepth[i]=fixedDepth[i];
+            else for(int i=first;i<end;i++)shadowDepth[i]=-10000;
+        }
+        dirty[y]=(ShadowSpan){MAP,0};
+    }
 }
 void castShadow(Surface *s,const Mesh *mesh,int fixed){
-    float *depth=fixed?fixedDepth:dynamicDepth;
+    // The fixed street is submitted first on rebuilds. A portrait or
+    // empty stage never needs a second 2048 x 2048 depth allocation.
+    if(fixed&&!fixedDepth){
+        fixedDepth=allocate(MAP*MAP*sizeof(float));
+        for(int i=0;i<MAP*MAP;i++)fixedDepth[i]=-10000;
+    }
     for(int j=0;j<mesh->count;j++){
         const Facet *f=&mesh->faces[j];
         if(f->color&UNLIT)continue;
@@ -209,7 +226,15 @@ void castShadow(Surface *s,const Mesh *mesh,int fixed){
             for(int x=x0;x<=x1;x++,u+=dx,v+=ex){
                 if(u<0||v<0||u+v>1)continue;
                 float z=a.z+d.z*u+e.z*v;
-                if(z>depth[y*MAP+x])depth[y*MAP+x]=z;
+                int i=y*MAP+x;
+                if(z>shadowDepth[i]){
+                    shadowDepth[i]=z;
+                    if(fixed)fixedDepth[i]=z;
+                    else{
+                        dirty[y].first=minI(dirty[y].first,x);
+                        dirty[y].past=maxI(dirty[y].past,x+1);
+                    }
+                }
             }
         }
     }
@@ -219,16 +244,15 @@ static float lit(Vec p,float bias){
     if((U32)x>=MAP-1||(U32)y>=MAP-1)return 1;
     float u=p.x-.5f-x,v=p.y-.5f-y,z=p.z+bias;
     int i=x+y*MAP;
-    float a=(float)(fixedDepth[i]<z&&dynamicDepth[i]<z);
-    float b=(float)(fixedDepth[i+1]<z&&dynamicDepth[i+1]<z);
+    float a=(float)(shadowDepth[i]<z);
+    float b=(float)(shadowDepth[i+1]<z);
     i+=MAP;
-    float c=(float)(fixedDepth[i]<z&&dynamicDepth[i]<z);
-    float d=(float)(fixedDepth[i+1]<z&&dynamicDepth[i+1]<z);
+    float c=(float)(shadowDepth[i]<z);
+    float d=(float)(shadowDepth[i+1]<z);
     return (a+(b-a)*u)*(1-v)+(c+(d-c)*u)*v;
 }
 static float skinTap(int i,float z){
-    float stop=fixedDepth[i]>dynamicDepth[i]?fixedDepth[i]:dynamicDepth[i];
-    return clamp(.5f+(z-stop)*21.f,0,1);
+    return clamp(.5f+(z-shadowDepth[i])*21.f,0,1);
 }
 static float softShadow(Vec p,float bias){
     int x=(int)(p.x-.5f),y=(int)(p.y-.5f);
@@ -652,16 +676,23 @@ static void CALLBACK drawRows(PTP_CALLBACK_INSTANCE instance,PVOID context,PTP_W
 }
 void develop(Surface *s){
     static U32 *resolved;
-    static int workers;
+    static int workers,capacity;
+    int area=s->w*s->h;
     if(!resolved){
         SYSTEM_INFO info;
         GetSystemInfo(&info);
         workers=limit((int)info.dwNumberOfProcessors,1,4);
-        resolved=allocate(MAX_W*MAX_H*4);
+    }
+    // The preceding view joined both passes before releasing its job.
+    // Only grow the buffer at a new high-water mark for this process.
+    if(area>capacity){
+        release(resolved);
+        resolved=allocate(area*sizeof *resolved);
+        capacity=area;
     }
     RowJob job={s,resolved,0,FALSE};
     PTP_WORK work=NULL;
-    if(workers>1&&s->w>=480)work=CreateThreadpoolWork(drawRows,&job,NULL);
+    if(workers>1&&area>=480*270)work=CreateThreadpoolWork(drawRows,&job,NULL);
     for(int pass=0;pass<2;pass++){
         job.filter=pass;
         job.nextRow=0;
