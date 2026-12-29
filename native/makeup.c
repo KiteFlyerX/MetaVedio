@@ -9,11 +9,11 @@ typedef struct { U64 id,last; U32 *pixels; int side; U32 *grain; } Cached;
 static Cached recent[TEXTURES];
 // Low frequency gains in guide coordinates, shared across both texture
 // resolutions. The source PNG, analysis pixels and hair remain untouched.
-enum { GRID=33 };
+enum { GRID=33, SKIN_GRID=2*GRID-1 };
 typedef struct {
     U64 front,last;
     FaceSet set;
-    float gain[VIEW_TOTAL][GRID*GRID];
+    float gain[VIEW_TOTAL][SKIN_GRID*SKIN_GRID];
     float eyeGain[GRID*GRID];
     BOOL valid[VIEW_TOTAL];
 } Exposure;
@@ -108,31 +108,38 @@ static float smooth(float x){
 }
 static int channel(U32 color,int i){return (color>>(16-8*i))&255;}
 static float square(float x){return x*x;}
-U32 readPortrait(const Projection *p,float u,float v){
-    U32 c=raw(p,u,v);
-    if(!p->gain)return c;
-    float x=clamp(u*.125f,0,GRID-1.001f),y=clamp(v*.125f,0,GRID-1.001f);
-    const float *a=p->gain+(int)y*GRID+(int)x;
+static inline float gainAt(const float *field,int size,float u,float v){
+    float scale=(size-1)*(1.f/PHOTO_SIDE);
+    float x=clamp(u*scale,0,size-1.001f),y=clamp(v*scale,0,size-1.001f);
+    const float *a=field+(int)y*size+(int)x;
     x-=(int)x;y-=(int)y;
-    float k=(a[0]+x*(a[1]-a[0]))*(1-y)+(a[GRID]+x*(a[GRID+1]-a[GRID]))*y;
+    return (a[0]+x*(a[1]-a[0]))*(1-y)+(a[size]+x*(a[size+1]-a[size]))*y;
+}
+static inline U32 adjust(U32 c,float k){
     // Preserve channel ratios, rolling off the gain before white clips.
     int r=channel(c,0),g=channel(c,1),b=channel(c,2);
     if(k>0)k*=smooth((255-maxI(r,maxI(g,b)))*.015f);
     k+=1;
     return (U32)(r*k+.5f)<<16|(U32)(g*k+.5f)<<8|(U32)(b*k+.5f);
 }
+U32 readPortrait(const Projection *p,float u,float v){
+    U32 c=raw(p,u,v);
+    if(!p->gain)return c;
+    // Only the iris locator has a separate, coarse calibration. Lateral
+    // views share their public gain with the denser surface estimate.
+    int n=p->gain==p->surfaceGain?SKIN_GRID:GRID;
+    return adjust(c,gainAt(p->gain,n,u,v));
+}
 static U32 bilinear(const Projection *p,float u,float v){
     if(!p->surfaceGain)return readPortrait(p,u,v);
-    Projection skin=*p;
-    skin.gain=p->surfaceGain;
-    return readPortrait(&skin,u,v);
+    return adjust(raw(p,u,v),gainAt(p->surfaceGain,SKIN_GRID,u,v));
 }
-typedef struct {float u,v,light,trust;} Probe;
+typedef struct {float u,v,light,trust,warmth;} Probe;
 // Reject clipped highlights, non-skin colours and high contrast edges.
 // Sample on the immutable preview so a cut to a close-up cannot rebalance
 // the shot. Positions below are in mm from the eye line of each image.
 static Probe measure(const Projection *p,float u,float v){
-    float sum=0,squares=0,n=0;
+    float sum=0,squares=0,n=0,warmth=0;
     for(int j=-2;j<=2;j++)for(int i=-2;i<=2;i++){
         float x=u+i*2.6f*p->scale,y=v+j*2.6f*p->scale;
         if(x<1||y<1||x>255||y>255)continue;
@@ -140,14 +147,62 @@ static Probe measure(const Projection *p,float u,float v){
         int r=channel(c,0),g=channel(c,1),b=channel(c,2);
         float l=(r+2*g+b)*.25f;
         if(l<24||l>236||r>251||r<b+5||2*r>5*g||r+5<g||b>g+10)continue;
-        sum+=l;squares+=l*l;n++;
+        sum+=l;squares+=l*l;warmth+=r-b;n++;
     }
-    if(n<13)return (Probe){u,v,0,0};
+    if(n<13)return (Probe){u,v,0,0,0};
     float mean=sum/n;
     float trust=smooth((n-12)/10)*smooth(1.23f-(squares/n-mean*mean)/(65+.012f*mean*mean));
-    return (Probe){u,v,mean,trust};
+    return (Probe){u,v,mean,trust,warmth/sum};
 }
-static BOOL estimate(float *field,Projection p,int view,float tilt,float *reference,float *eyes){
+// A broad key estimate still leaves white studio reflections on skin.
+// Compare smaller patches to neighbouring, already balanced diffuse skin.
+// An additive neutral reflection reduces (R-B)/Y, whereas a multiplicative
+// shadow approximately preserves it. Reject isolated pigment differences.
+// Bake the residual into the gain grid once, without filtering the photo.
+static void refineSkin(float *field,const float *broad,Projection p,int view,float center,
+                       float tilt,const Probe *probe,int count,float mean){
+    Projection patch=p;
+    patch.scale*=.48f;
+    float radius=36*p.scale,step=(float)PHOTO_SIDE/(SKIN_GRID-1);
+    for(int y=0;y<SKIN_GRID;y++)for(int x=0;x<SKIN_GRID;x++){
+        float u=x*step,v=y*step;
+        float base=gainAt(broad,GRID,u,v);
+        float *out=field+y*SKIN_GRID+x;
+        *out=base;
+        float dx=(u-center)/p.scale,dy=(v-p.v-(u-center)*tilt)/p.scale;
+        float ax=dx<0?-dx:dx;
+        float mask=smooth((65-ax)/18)*smooth((dy+60)/16)*smooth((102-dy)/20);
+        // Exclude the eye band and moving mouth. Allow the bridge and
+        // tip of the nose on the frontal view, away from the nostrils.
+        float nose=view==FRONT_REF?smooth((15-ax)/10):0;
+        mask*=1-(1-nose)*smooth((dy+36)/14)*smooth((17-dy)/10);
+        float mouth=view==FRONT_REF?smooth((40-ax)/14):smooth((dx+4)/18);
+        mask*=1-mouth*smooth((dy-37)/12)*smooth((91-dy)/12);
+        if(mask<=0)continue;
+        Probe here=measure(&patch,u,v);
+        if(here.trust<=0||here.light<.60f*mean||here.light>1.52f*mean)continue;
+        float total=0,light=0,chroma=0;
+        for(int i=0;i<count;i++){
+            const Probe *q=probe+i;
+            float weight=1-square((q->u-u)/radius)-square((q->v-v)/radius);
+            if(weight<=0||q->light<mean*.68f||q->light>mean*1.4f)continue;
+            weight=weight*weight*q->trust;
+            total+=weight;
+            light+=weight*q->light*(1+gainAt(broad,GRID,q->u,q->v));
+            chroma+=weight*q->warmth;
+        }
+        if(total<.12f)continue;
+        float diffuse=light/total;
+        float loss=1-here.warmth*total/chroma;
+        float excess=here.light*(1+base)-diffuse;
+        float glare=smooth((loss-.025f)*5)*smooth((excess/diffuse-.025f)*8);
+        float same=smooth(1.16f-8*square(loss));
+        float support=mask*here.trust*smooth(total*1.35f);
+        float residual=(.34f*same+.55f*glare)*excess/(here.light+6);
+        *out=clamp(base-support*clamp(residual,-.060f,.125f),-.245f,.21f);
+    }
+}
+static BOOL estimate(float *skin,Projection p,int view,float tilt,float *reference,float *eyes){
     // The oblique and profile images face right after mirroring. Their
     // unobstructed cheek lies to the left of the nose, not centred on it.
     float center=p.u+(view==FRONT_REF?0:view==SIDE_REF?48:25)*p.scale;
@@ -208,6 +263,7 @@ static BOOL estimate(float *field,Projection p,int view,float tilt,float *refere
     // eyebrow, lip and iris detail is never blurred. Weak support fades
     // to an identity transform rather than extrapolating onto the scalp.
     float radius=54*p.scale;
+    float *field=allocate(GRID*GRID*sizeof(float));
     for(int y=0;y<GRID;y++)for(int x=0;x<GRID;x++){
         float sum=0,w=0;
         for(int j=0;j<count;j++){
@@ -237,13 +293,15 @@ static BOOL estimate(float *field,Projection p,int view,float tilt,float *refere
         reliability+=confidence*face*(1-reliability);
         field[y*GRID+x]=reliability*clamp(key/(local+6),-.175f,.21f);
     }
+    refineSkin(skin,field,p,view,center,tilt,probe,count,mean);
+    release(field);
     return TRUE;
 }
 // Known illumination gradient on a constant skin colour. An uninformative
 // neutral image must not acquire a correction in the fallback path.
 BOOL exposureTest(void){
     U32 *pixels=allocate(PHOTO_PIXELS*sizeof(U32));
-    float *gain=allocate(GRID*GRID*sizeof(float));
+    float *gain=allocate(SKIN_GRID*SKIN_GRID*sizeof(float));
     Projection p={pixels,NULL,PHOTO_SIDE,0,128,100,1};
     for(int y=0;y<PHOTO_SIDE;y++)for(int x=0;x<PHOTO_SIDE;x++){
         U32 k=limit(126+(x-128)/2,50,190);
@@ -251,7 +309,7 @@ BOOL exposureTest(void){
     }
     float reference=0;
     BOOL ok=estimate(gain,p,FRONT_REF,0,&reference,NULL);
-    p.gain=gain;
+    p.gain=p.surfaceGain=gain;
     int left=channel(readPortrait(&p,96,128),1),right=channel(readPortrait(&p,160,128),1);
     ok=ok&&left>110&&right<142&&right-left<11&&left<=right;
     // A mirrored light must produce a mirrored correction.
@@ -269,6 +327,27 @@ BOOL exposureTest(void){
         channel(test[c-1],0)<128&&channel(test[c+1],0)>128&&
         channel(test[c-stride],1)<128&&channel(test[c+stride],1)>128;
     release(test);
+    // Put a neutral studio reflection between the two cheek probes.
+    // Flatten its broad excess while retaining the fine pigment mark
+    // and the original eye locator's independent luminance signal.
+    float *eyes=allocate(GRID*GRID*sizeof(float));
+    p.gain=eyes;
+    for(int i=0;i<PHOTO_PIXELS;i++)pixels[i]=0xb98565;
+    ok=ok&&estimate(gain,p,FRONT_REF,0,&reference,eyes);
+    for(int i=0;i<SKIN_GRID*SKIN_GRID;i++)if(square(gain[i])>1.e-8f)ok=FALSE;
+    for(int y=122;y<134;y++)for(int x=122;x<134;x++)pixels[y*PHOTO_SIDE+x]+=0x222222;
+    pixels[128*PHOTO_SIDE+128]-=0x0a0a0a;
+    if(!estimate(gain,p,FRONT_REF,0,&reference,eyes))ok=FALSE;
+    int hot=channel(readPortrait(&p,129.5f,128.5f),1);
+    int balanced=channel(bilinear(&p,129.5f,128.5f),1);
+    int mark=channel(bilinear(&p,128.5f,128.5f),1);
+    ok=ok&&hot==167&&balanced>=133&&balanced<=157&&balanced-mark>=7&&
+        bilinear(&p,96,128)==0xb98565;
+    WCHAR line[96];
+    wsprintfW(line,L"Skin exposure: studio excess %d to %d, detail contrast %d/10\r\n",
+        hot-133,balanced-133,balanced-mark);
+    logLine(line);
+    p.gain=NULL;release(eyes);
     memset(pixels,0,PHOTO_PIXELS*sizeof(U32));
     ok=ok&&!estimate(gain,p,FRONT_REF,0,&reference,NULL);
     release(pixels);release(gain);return ok;
@@ -300,10 +379,9 @@ static void separate(Makeup *m){
         }
     }
     slot->last=++serial;
-    for(int v=0;v<VIEW_TOTAL;v++)if(slot->valid[v])m->map[v].gain=slot->gain[v];
-    if(slot->valid[FRONT_REF]){
-        m->map[FRONT_REF].surfaceGain=slot->gain[FRONT_REF];
-        m->map[FRONT_REF].gain=slot->eyeGain;
+    for(int v=0;v<VIEW_TOTAL;v++)if(slot->valid[v]){
+        m->map[v].surfaceGain=slot->gain[v];
+        m->map[v].gain=v==FRONT_REF?slot->eyeGain:slot->gain[v];
     }
 }
 static U32 tint(const Makeup *m,U32 c){
