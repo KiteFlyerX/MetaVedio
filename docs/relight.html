@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>电子好莱坞 · 定妆试光</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--mint:#91dfc9;--dim:#a7b5b8;--stroke:#364041;--ink:#101618;--text:#f4f4f1}
+body{margin:0;background:var(--ink);color:var(--text);font:15px/1.55 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:1300px;margin:auto;padding:0 36px 24px}
+header,.brand,.tools,nav,.row,.transport,.readout,footer{display:flex;align-items:center;gap:12px}
+header,.row,footer{justify-content:space-between}
+header{min-height:64px;border-bottom:1px solid var(--stroke)}
+.brand{gap:10px;font-weight:600;letter-spacing:.1em;white-space:nowrap}
+.brand svg{width:27px;height:27px;color:var(--mint)}
+p,footer,small{color:var(--dim);font-size:13px;font-weight:400}
+.brand small{border-left:1px solid var(--stroke);padding-left:14px;margin-left:4px;letter-spacing:.03em}
+a{color:var(--mint);font-size:14px;text-decoration:none}
+a:hover{text-decoration:underline}
+h1{font-size:24px;font-weight:600;margin:0;letter-spacing:.025em}
+p{margin:3px 0 0}
+.row{margin:20px 0 18px;flex-wrap:wrap}
+.tools,footer{flex-wrap:wrap}
+nav{gap:4px}
+button{font:inherit;font-size:14px;font-weight:500;color:#d5ddde;border:1px solid var(--stroke);border-radius:7px;background:#192123;padding:8px 14px;cursor:pointer}
+button:hover{border-color:var(--mint);color:var(--mint)}
+button[aria-pressed=true]{background:var(--mint);color:#092822;border-color:var(--mint)}
+:focus-visible{outline:3px solid #ffbf76;outline-offset:3px}
+.stage{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:auto;max-width:clamp(650px,calc(200svh - 524px),1228px)}
+figure{margin:0;position:relative;overflow:hidden;background:#202828;border-radius:8px}
+img{display:block;width:100%;aspect-ratio:1;user-select:none}
+figcaption{position:absolute;left:12px;bottom:12px;pointer-events:none;background:#0f191ce6;font-size:13px;padding:4px 11px;border-radius:5px;color:var(--mint)}
+#reference figcaption{color:#eac293}
+#reference[hidden]+figure{grid-column:1/-1;width:100%;max-width:clamp(320px,calc(100svh - 280px),608px);margin:auto}
+.transport{margin:18px 0}
+.transport button{font-size:14px;line-height:22px;min-width:40px;padding:7px 10px}
+#play{color:var(--mint);border-color:#56897d;min-width:96px}
+#seek{min-width:48px;flex:1;margin:0;accent-color:var(--mint);cursor:pointer}
+.readout{gap:6px;white-space:nowrap}
+.readout svg{height:29px;width:29px;color:var(--mint)}
+output,#count{font:15px/1.5 Consolas,monospace;font-variant-numeric:tabular-nums;color:var(--mint)}
+#angle{width:4ch;text-align:right}
+#gaze{min-width:7ch}
+#lid{min-width:4ch;text-align:right}
+#count{font-size:13px;color:var(--dim);white-space:nowrap}
+#eyes span{color:var(--dim);font-size:13px}
+footer{padding-top:14px;border-top:1px solid var(--stroke)}
+[hidden]{display:none!important}
+@media(max-width:1050px){
+ main{padding:0 18px 18px}.row{margin:14px 0}.row p{max-width:260px}
+ .tools,.transport{gap:8px}button{padding:7px 10px}
+}
+@media(max-width:800px){
+ .row p{max-width:none}.row{gap:10px}header{min-height:56px}.brand small{display:none}
+ h1{font-size:20px}button,a{font-size:13px}
+ .transport{flex-wrap:wrap;margin:12px 0}
+ .readout{order:2}#count{order:3;margin-left:auto}
+ .transport::after{content:"";order:1;flex-basis:100%;height:0;margin-top:-8px}
+}
+@media(max-width:600px){
+ main{padding:0 12px 16px}.tools{justify-content:space-between;width:100%}
+ #view{order:1}.stage{grid-template-columns:1fr;gap:6px;max-width:clamp(215px,calc(50svh - 156px),100%)}
+ #reference[hidden]+figure{width:100%}.stage.solo{max-width:100%}
+ figcaption{font-size:12px;left:7px;bottom:7px;padding:3px 8px}
+ .transport button{min-width:36px;padding:5px 8px}#play{min-width:80px}
+ #eyes{gap:4px}#eyes output{font-size:14px}
+}
+</style>
+<main>
+ <header>
+  <div class="brand"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M3 11V4h8m10 0h8v7m0 10v7h-8m-10 0H3v-7"/><circle cx="16" cy="16" r="7"/></svg>电子好莱坞<small>演员试镜</small></div>
+  <a id="continuity" href="Continuity.html" hidden>查看动作对照 ↗</a>
+ </header>
+ <section aria-labelledby="title">
+  <div class="row">
+   <div><h1 id="title">定妆试光</h1><p id="hint"></p></div>
+   <div class="tools">
+    <nav id="actor" aria-label="演员"></nav>
+    <nav id="view" aria-label="机位">
+     <button>正面</button><button>斜侧 52°</button><button>眼部特写</button>
+    </nav>
+    <nav id="period" aria-label="照明">
+     <button>日景</button><button>夜景</button>
+    </nav>
+   </div>
+  </div>
+  <div class="stage" id="stage">
+   <figure id="reference"><img id="before" alt="调整前的试光画面"><figcaption>调整前</figcaption></figure>
+   <figure><img id="after" alt="本版试光画面"><figcaption>本版</figcaption></figure>
+  </div>
+  <div class="transport">
+   <button id="play">▶ 播放</button>
+   <button id="prev" aria-label="上一帧" title="上一帧">‹</button>
+   <input id="seek" type="range" min="0" step="1" value="0" aria-label="试拍帧号">
+   <button id="next" aria-label="下一帧" title="下一帧">›</button>
+   <div id="lighting" class="readout">
+    <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+     <circle cx="16" cy="16" r="12" stroke-opacity=".35"/>
+     <path d="M16 4v3M4 16h3m18 0h3M16 25v3" stroke-opacity=".55"/>
+     <g id="pointer"><path d="M16 16V4"/><circle cx="16" cy="4" r="2.7" fill="currentColor"/></g>
+    </svg>
+    <span>光位</span><output id="angle" for="seek"></output>
+   </div>
+   <div id="eyes" class="readout" hidden>
+    <span>视线偏移</span><output id="gaze" for="seek"></output>
+    <span>眼睑开度</span><output id="lid" for="seek"></output>
+   </div>
+   <span id="count"></span>
+  </div>
+ </section>
+ <footer>
+  <span>光位角从场景默认光向开始计量。眼部特写固定日景光位，读数为动画控制值。</span>
+  <span id="match" hidden>两版的演员、试拍参数和逐帧深度摘要一致</span>
+ </footer>
+</main>
+<script>
+"use strict";
+const take=@@LAMP@@;
+const get=id=>document.getElementById(id);
+const seek=get("seek"),play=get("play"),actors=[...new Set(take.frames.map(f=>f.actor))];
+let actor=actors[0],view=0,night=0,rotation=0,eyeStep=0,timer=0,frames=[];
+get("continuity").hidden=!take.continuity;
+get("reference").hidden=get("match").hidden=!take.paired;
+get("stage").classList.toggle("solo",!take.paired);
+for(const id of actors){
+ const button=document.createElement("button");
+ button.textContent=id?"演员 B":"演员 A";
+ get("actor").append(button);
+}
+function select(group,index){
+ [...get(group).children].forEach((button,i)=>button.setAttribute("aria-pressed",i===index));
+}
+function show(i){
+ const f=frames[i],image="data:image/jpeg;base64,";
+ if(take.paired)get("before").src=image+f.prior;
+ get("after").src=image+f.image;
+ seek.value=i;
+ get("count").textContent=(i+1)+" / "+frames.length;
+ if(view===2){
+  eyeStep=i;
+  const offset=(f.gaze>0?"+":"")+(f.gaze/10).toFixed(1)+" mm";
+  get("gaze").textContent=offset;
+  get("lid").textContent=f.lid+"%";
+  seek.setAttribute("aria-valuetext","视线偏移 "+offset+"，眼睑开度 "+f.lid+"%");
+ }else{
+  rotation=f.angle;
+  get("angle").textContent=f.angle+"°";
+  get("pointer").setAttribute("transform","rotate("+f.angle+" 16 16)");
+  seek.setAttribute("aria-valuetext","光位 "+f.angle+"°");
+ }
+}
+function pause(){
+ clearInterval(timer);timer=0;
+ play.textContent=take.paired?"▶ 同步播放":"▶ 播放";
+ document.querySelectorAll("output").forEach(el=>el.setAttribute("aria-live","polite"));
+}
+function start(){
+ play.textContent="Ⅱ 暂停";
+ document.querySelectorAll("output").forEach(el=>el.setAttribute("aria-live","off"));
+ timer=setInterval(()=>show((Number(seek.value)+1)%frames.length),view===2?470:1050);
+}
+function loadView(){
+ pause();
+ select("actor",actors.indexOf(actor));select("view",view);select("period",night);
+ const eyes=view===2;
+ get("period").hidden=get("lighting").hidden=eyes;
+ get("eyes").hidden=!eyes;
+ get("hint").textContent=eyes?"固定光位，观察眼球转动和眼睑开合时的反光。":
+  "转动主光，观察额头、鼻翼和面颊的明暗变化。";
+ frames=take.frames.filter(f=>f.actor===actor&&f.view===view&&(eyes||f.night===night));
+ seek.max=frames.length-1;
+ // Select the nearest matching light when switching between day and night.
+ show(eyes?eyeStep:Math.round(rotation/(night?90:30))%frames.length);
+}
+function bind(group,choose){
+ [...get(group).children].forEach((button,i)=>{
+  button.onclick=()=>{choose(i);loadView()};
+ });
+}
+bind("actor",i=>actor=actors[i]);
+bind("view",i=>view=i);
+bind("period",i=>night=i);
+play.onclick=()=>timer?pause():start();
+seek.oninput=()=>{pause();show(Number(seek.value))};
+function step(by){
+ pause();show((Number(seek.value)+by+frames.length)%frames.length);
+}
+get("prev").onclick=()=>step(-1);
+get("next").onclick=()=>step(1);
+document.addEventListener("visibilitychange",()=>{if(document.hidden)pause()});
+loadView();
+if(!document.hidden&&!matchMedia("(prefers-reduced-motion: reduce)").matches)start();
+</script>
+</html>
