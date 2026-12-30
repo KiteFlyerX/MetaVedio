@@ -629,11 +629,11 @@ void lidLashes(Rig *r,Vec start,Vec end,int upper,int index){
         Vertex c=sample(r,sub(mid,mul(widthV,.70f)),n,0,0),d=sample(r,add(mid,mul(widthV,.70f)),n,0,0);
         Vertex e=sample(r,tip,n,0,0);
         // Narrow fibres cover only a fraction of a pixel in medium shots.
-        a.bounce=b.bounce=c.bounce=d.bounce=e.bounce=PHOTO_FILL+.012f;
+        a.sheen=b.sheen=c.sheen=d.sheen=e.sheen=.016f;
         U32 color=mixColor(m->hair,m->skin,(int)((upper?108:157)-49*coverage));
-        emit(r,a,b,d,color,SOLID);
-        emit(r,a,d,c,color,SOLID);
-        emit(r,c,d,e,color,SOLID);
+        emit(r,a,b,d,color,LASH_MAP);
+        emit(r,a,d,c,color,LASH_MAP);
+        emit(r,c,d,e,color,LASH_MAP);
     }
 }
 

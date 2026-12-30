@@ -471,6 +471,7 @@ static void fittedMesh(Rig *r,int longHair,int detail,float opening,int layer){
     // samples, then compute normals from the corrected surface.
     static FacePoint raw[3][CLOSE_SIDES+1],rings[3][CLOSE_SIDES+1];
     static Vertex prior[CLOSE_SIDES+1];
+    static Vec margin[2][CLOSE_SIDES+1];
     if(m)placeGlobes(r,longHair,opening,sides);
     int seam=divisions[0]+1,row=0;
     int bottom=seam+divisions[2],top=bottom+divisions[3];
@@ -537,8 +538,7 @@ static void fittedMesh(Rig *r,int longHair,int detail,float opening,int layer){
                     }
                 }
                 if(layer<0)v.bounce=uv.z;
-                if(layer<0&&i&&close&&(n==top||n==bottom)&&uv.y>29)
-                    lidLashes(r,ring[i-1].posed,ring[i].posed,n==top,i);
+                if(layer<0&&close&&(n==top||n==bottom))margin[n==top][i]=ring[i].posed;
                 if(i&&n&&n!=seam){
                     int mat=n>bottom&&n<=top?CORNEA_MAP:FACE_MAP;
                     U32 tint=0;
@@ -562,6 +562,11 @@ static void fittedMesh(Rig *r,int longHair,int detail,float opening,int layer){
             }
             if(!n&&layer<0&&m->neck)joinCervical(r,prior,sides);
         }
+    }
+    // Blend the subpixel strands over the completed eyelids. Submitting
+    // them during the row scan would leave the sky behind the upper lid.
+    if(layer<0&&close)for(int k=0;k<2;k++)for(int i=1;i<=sides;i++){
+        if(margin[k][i].y>.029f)lidLashes(r,margin[k][i-1],margin[k][i],k,i);
     }
 }
 void studySurface(Rig *rig,const Anatomy *body,int layer){

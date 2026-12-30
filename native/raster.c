@@ -72,7 +72,7 @@ static void fill(Surface *s,Vertex a,Vertex b,Vertex c,U32 color,int texture){
     float det=d.x*e.y-d.y*e.x;
     if(det>-.001f&&det<.001f)return;
     float dx=e.y/det,dy=-e.x/det,ex=-d.y/det,ey=d.x/det;
-    BOOL fibre=texture==ROOT_MAP||(texture==LOCK_MAP&&a.bounce<0&&b.bounce<0&&c.bounce<0);
+    BOOL fibre=texture==LASH_MAP||texture==ROOT_MAP||(texture==LOCK_MAP&&a.bounce<0&&b.bounce<0&&c.bounce<0);
     BOOL vertical=d.y*d.y+e.y*e.y>d.x*d.x+e.x*e.x;
     float du=vertical?dx:dy,dv=vertical?ex:ey;
     float ru=fibre&&du?1/du:0,rv=fibre&&dv?1/dv:0,rw=fibre&&du+dv?-1/(du+dv):0;
@@ -99,7 +99,9 @@ static void fill(Surface *s,Vertex a,Vertex b,Vertex c,U32 color,int texture){
             U32 pixel=color;
             float diffuse=(a.light+(b.light-a.light)*u+(c.light-a.light)*v)*inv;
             float sheen=0;
-            if(texture==EYE){
+            if(texture==LASH_MAP){
+                sheen=(a.sheen+(b.sheen-a.sheen)*u+(c.sheen-a.sheen)*v)*inv;
+            }else if(texture==EYE){
                 pixel=eyeColor((a.u+(b.u-a.u)*u+(c.u-a.u)*v)*inv,
                                (a.v+(b.v-a.v)*u+(c.v-a.v)*v)*inv)|PERSON;
             }else if(texture>=FACE_MAP&&s->makeup){
@@ -147,7 +149,7 @@ static void fill(Surface *s,Vertex a,Vertex b,Vertex c,U32 color,int texture){
             }
             s->diffuse[i]=diffuse;
             if(color&PERSON){
-                if(texture==HAIR_MAP||texture==LOCK_MAP||texture==ROOT_MAP)
+                if(texture==HAIR_MAP||texture==LOCK_MAP||texture==ROOT_MAP||texture==LASH_MAP)
                     s->bounce[i]=PHOTO_FILL+((int)(191*clamp(sheen,0,1))+.5f*sky)/256;
                 // Calibrated hands and wrist rings share the face's
                 // diffuse transport; keep the nail and knuckle tint.
