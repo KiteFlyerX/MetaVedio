@@ -296,51 +296,211 @@ static Vec condyle(const FacialFrame *face,int j){
     p.x=face->side[j].temple.x;
     return p;
 }
+// Reuse one local patch for both sides. Work in the inspector's
+// millimetres and take normals across actual adjacent sections.
+enum { VAULT=0xafa08a, MIDFACE=0xb5a38d, SOCKET=0x71543e };
+static Vec plate[17][33];
+static void boneSheet(Rig *r,int rows,int cols,float sign,BOOL loop,U32 base,U32 edge){
+    Vertex prior[33];
+    for(int j=0;j<rows;j++){
+        Vertex last={0},diagonal={0};
+        float v=(float)j/(rows-1);
+        U32 shade=mixColor(base,edge,(int)(256*clamp(v*1.38f,0,1)));
+        for(int i=0;i<=cols;i++){
+            int k=loop&&i==cols?0:i;
+            int left=k?k-1:loop?cols-1:0,right=loop?(k+1)%cols:minI(cols,k+1);
+            Vec du=sub(plate[j][right],plate[j][left]);
+            Vec dv=sub(plate[minI(j+1,rows-1)][k],plate[maxI(j-1,0)][k]);
+            Vertex p=sample(r,metres(plate[j][k]),mul(cross(du,dv),sign),0,0);
+            if(i&&j){
+                emit(r,diagonal,prior[i],p,shade,SOLID);
+                emit(r,diagonal,p,last,shade,SOLID);
+            }
+            if(j)diagonal=prior[i];
+            prior[i]=last=p;
+        }
+    }
+}
+static void vault(Rig *r){
+    const Cranium *bone=&r->face->bone;
+    float w=bone->breadth,depth=bone->depth;
+    float brow=(float)(r->features->eyeZ+r->features->brow);
+    // Explicit horizontal sections avoid tilting the whole forehead
+    // when the centre of the occipital lobe moves posteriorly.
+    Ring cap[]={ring(vec(0,-22,40),9,12),ring(vec(0,-27,50),33,44),
+        ring(vec(0,-30,67),w*.70f,57),ring(vec(0,-32,88),w*.81f,67),
+        ring(vec(0,-31,brow-16),w*.88f,71),ring(vec(0,-26,brow),w*.92f,79+depth),
+        ring(vec(0,-21,brow+10),w*.95f,86+depth),ring(vec(0,-18,157),w,86+.8f*depth),
+        ring(vec(0,-18,172),w*.99f,84+.72f*depth),ring(vec(0,-18,186),w*.94f,79+.55f*depth),
+        ring(vec(0,-18,198),w*.85f,70+.36f*depth),ring(vec(0,-18,208),w*.72f,59+.24f*depth),
+        ring(vec(0,-19,216),w*.54f,45),ring(vec(0,-20,221),w*.35f,29),
+        ring(vec(0,-20,223.5f),w*.17f,14),ring(vec(0,-20,224.3f),.1f,.1f)};
+    for(int j=0;j<COUNT(cap);j++)for(int i=0;i<32;i++){
+        float a=2*PI*i/32;
+        plate[j][i]=add(cap[j].p,vec(cap[j].w*sine(a),cap[j].d*cosine(a),0));
+    }
+    boneSheet(r,COUNT(cap),32,-1,TRUE,0x92816b,VAULT);
+}
+static void socketPlate(Rig *r,const FaceSide *s,const CranialSide *b,float k){
+    // A continuous tapered socket turns over the rim into the frontal
+    // and malar surfaces. Leave a small opening for the optic bundle.
+    Vec origin=mixV(b->medial,b->lateral,.5f);
+    Vec apex=add(s->orbit,vec(-5*k,-41,0));
+    for(int i=0;i<28;i++){
+        float a=2*PI*i/28,u=cosine(a),v=sine(a);
+        Vec p=orbitalRim(b,u,v),n=vec(k*u,0,v);
+        Vec start=add(apex,mul(n,3.4f));
+        Vec wall=add(p,vec(-2*k*u,-9,-1.5f*v));
+        plate[0][i]=start;
+        plate[1][i]=add(mixV(start,wall,.62f),mul(n,3));
+        plate[2][i]=wall;
+        plate[3][i]=add(p,vec(-2*k*u,.7f,-2*v));
+        plate[4][i]=add(p,vec(k*u,3.7f+v,1.7f*v));
+        float span=clamp(8+4*v+4*u,5,14);
+        plate[5][i]=add(p,vec(k*u*span,1-4*u*u,v*span));
+        Vec outer=add(p,vec(k*u*(span+7),-13-6*u,v*(span+8)));
+        outer.x=k*clamp(k*outer.x,0,r->face->bone.breadth-3);
+        if(v<0){
+            Vec cheek=add(s->malar,vec(5*k,-6,-11));
+            Vec base=mixV(b->maxilla,cheek,clamp(.52f+.75f*u,0,1));
+            outer=mixV(outer,base,-v*.86f);
+        }
+        if(u>.42f)outer=mixV(outer,add(b->arch,vec(0,-10,origin.z-b->arch.z+21*v)),(u-.42f)*.88f);
+        plate[6][i]=outer;
+    }
+    boneSheet(r,7,28,k,TRUE,0x48332b,MIDFACE);
+}
+static void upperJaw(Rig *r,const FaceSide *s,const CranialSide *b,float k,float width){
+    Vec lip=r->face->lip,nose=r->face->nasal;
+    // Join the curved alveolar process to the orbital floor. The medial
+    // free edge bounds the piriform opening below the nasal bridge.
+    for(int j=0;j<=8;j++){
+        float t=j/8.f;
+        float hole=clamp(sine(PI*clamp((t-.16f)/.73f,0,1))*1.32f,0,1);
+        for(int i=0;i<=12;i++){
+            float u=i/12.f,a=u*1.86f;
+            Vec base=add(lip,vec(k*(width+3)*sine(a),-7.7f-34*(1-cosine(a)),9+3*u));
+            Vec top=u<.58f?mixV(b->medial,b->floor,u/.58f):
+                mixV(b->floor,add(s->malar,vec(7*k,-9,2)),(u-.58f)/.42f);
+            top.y-=4;
+            Vec middle=mixV(b->maxilla,s->malar,u);
+            middle.y-=4+15*u*u;middle.z=.5f*(top.z+base.z);
+            Vec q=centreline(base,middle,top,t);
+            float inner=1-u;
+            float centreX=centreline(lip,b->maxilla,b->medial,t).x;
+            q.x+=inner*(k*10*hole-centreX);
+            q.x=k*clamp(k*q.x,0,70);
+            q.y+=inner*inner*(nose.y-8-q.y)*t;
+            q.y+=.58f*cosine(14*u)*(1-t)*(1-t);
+            plate[j][i]=q;
+        }
+    }
+    boneSheet(r,9,12,-k,FALSE,0xae9378,MIDFACE);
+    // A recessed nasal cavity and a thin central septum behind the ala.
+    for(int j=0;j<=8;j++){
+        Vec p=plate[j][0];
+        plate[j][2]=p;
+        plate[j][1]=add(p,vec(-p.x*.15f,-5,0));
+        plate[j][0]=vec(0,p.y-18,p.z);
+    }
+    boneSheet(r,9,2,-k,FALSE,0x301e19,SOCKET);
+    Vec tip=add(nose,vec(0,-5,8));
+    for(int j=0;j<=5;j++)for(int i=0;i<=5;i++){
+        float t=j*.2f,u=i*.2f;
+        Vec start=add(tip,vec(k*8*u,-6*u,4*u));
+        Vec rootPoint=add(b->medial,vec(0,-4,19));
+        Vec end=vec(rootPoint.x*u,rootPoint.y+4*(1-u),rootPoint.z);
+        Vec p=mixV(start,end,t);
+        p.y+=2*(1-u*u)-8*t*(1-t);
+        plate[j][i]=p;
+    }
+    boneSheet(r,6,5,-k,FALSE,MIDFACE,VAULT);
+}
 static void skull(Rig *r){
     const FacialFrame *face=r->face;
     studyHead(r);
-    float brow=(float)(r->features->eyeZ+r->features->brow);
-    float w=face->bone.breadth,depth=face->bone.depth;
-    Ring cap[]={ring(vec(0,-21,41),28,36),ring(vec(0,-27,62),42,51),
-        ring(vec(0,-32,97),w-12,64),ring(vec(0,-30,brow-8),w-6,72),
-        ring(vec(0,-20,brow+8),w-3,83+depth),ring(vec(0,-17,164),w,84+.76f*depth),
-        ring(vec(0,-19,190),w-6,76+.55f*depth),ring(vec(0,-18,209),w-21,57+.24f*depth),
-        ring(vec(0,-20,220),29,36),ring(vec(0,-21,224),1,1)};
-    sweep(r,cap,COUNT(cap),vec(1,0,0),28,IVORY,FALSE);
-    Vec lip=face->lip,chin=face->chin;
-    float arch=clamp((float)r->features->mouth,21,26);
-    bulge(r,add(lip,vec(0,-25,14)),arch+4,13,13,IVORY);
+    vault(r);
+    // Fuse the two halves at the mental symphysis and fill the
+    // glabella behind the adjoining nasal and frontal plates.
+    Vec chin=mandiblePoint(r,add(face->chin,vec(0,-3,2)));
+    oval(r,metres(chin),vec(.014f,.009f,.0128f),0xb6a086,SOLID,18,10);
+    Vec rootPoint=mixV(face->bone.side[0].medial,face->bone.side[1].medial,.5f);
+    oval(r,metres(add(rootPoint,vec(0,-7,10))),vec(.016f,.012f,.019f),MIDFACE,SOLID,14,9);
+    Vec nasal=add(face->nasal,vec(0,-11,13));
+    oval(r,metres(nasal),vec(.009f,.007f,.012f),MIDFACE,SOLID,14,8);
+    float width=clamp((float)r->features->mouth,21,26);
     for(int j=0;j<2;j++){
         const FaceSide *s=face->side+j;
-        float k=j?1.f:-1.f;
-        Ring orbit[25];
         const CranialSide *b=face->bone.side+j;
-        for(int i=0;i<COUNT(orbit);i++){
-            float a=2*PI*i/(COUNT(orbit)-1),u=cosine(a),v=sine(a);
-            Vec p=orbitalRim(b,u,v);
-            orbit[i]=ring(p,5+v,4.3f+.7f*v);
-        }
-        sweep(r,orbit,COUNT(orbit),vec(0,1,0),9,IVORY,FALSE);
-        Vec cheek=add(s->malar,vec(-k,-6,0));
-        bulge(r,cheek,13,11,12,IVORY);
-        Vec join=condyle(face,j);
-        pin(r,add(join,vec(0,0,8)),b->arch,5,6,JOINT);
-        pin(r,b->arch,cheek,6,8,IVORY);
-        Vec buttress=add(b->maxilla,vec(0,-7,-6));
-        pin(r,cheek,buttress,10,8,IVORY);
-        pin(r,buttress,add(lip,vec(k*arch,-25,11)),7,8,IVORY);
-        Vec bridge=add(face->nasal,vec(6*k,-8,0));
-        pin(r,b->medial,bridge,5,4,IVORY);
-        pin(r,bridge,buttress,3,7,IVORY);
-        Vec front=add(chin,vec(0,-4,0));
-        Vec side=b->body;
-        Ring jaw[]={ring(join,7,9),ring(mixV(join,s->angle,.5f),6,14),
-            ring(s->angle,8,13),ring(mixV(s->angle,side,.62f),7,11),
-            ring(side,8,10),ring(add(mixV(side,front,.56f),vec(4*k,5,0)),8,9),ring(front,8,9)};
+        float k=j?1.f:-1.f;
+        socketPlate(r,s,b,k);
+        upperJaw(r,s,b,k,width);
+        Vec join=condyle(face,j),cheek=add(s->malar,vec(2*k,-5,-2));
+        // Flare the body of the zygoma as the arch reaches the maxilla.
+        Vec ear=add(join,vec(0,-6,9));
+        Ring arch[]={ring(ear,6,6),ring(mixV(ear,b->arch,.5f),5,5),
+            ring(b->arch,5,6),ring(mixV(b->arch,cheek,.58f),7,10),
+            ring(cheek,11,14),ring(mixV(cheek,b->maxilla,.52f),9,11),
+            ring(add(b->maxilla,vec(0,-11,-7)),6,7),
+            ring(add(b->maxilla,vec(-k*3,-15,-8)),.5f,.5f)};
+        sweep(r,arch,COUNT(arch),vec(1,0,0),12,0xb29c80,FALSE);
+        Vec front=add(face->chin,vec(0,-4,1)),side=b->body;
+        // A broad ramus tapers into the tooth-bearing body. The narrow
+        // medial ends meet beneath the incisors on the same jaw hinge.
+        Vec turnPoint=add(s->angle,vec(0,7,4));
+        Ring jaw[]={ring(join,8,8),ring(mixV(join,turnPoint,.20f),6,10),
+            ring(add(mixV(join,turnPoint,.38f),vec(0,6,0)),7,17),
+            ring(add(mixV(join,turnPoint,.65f),vec(0,6,0)),7,18),
+            ring(turnPoint,8,15),ring(mixV(turnPoint,side,.23f),8,13),
+            ring(mixV(turnPoint,side,.64f),8,14),ring(side,8,13),
+            ring(add(mixV(side,front,.48f),vec(1*k,2,0)),8,13),
+            ring(front,8,12)};
         for(int i=0;i<COUNT(jaw);i++)jaw[i].p=mandiblePoint(r,jaw[i].p);
-        sweep(r,jaw,COUNT(jaw),vec(1,0,0),12,IVORY,FALSE);
-        bulge(r,jaw[0].p,9,7,6,JOINT);
+        sweep(r,jaw,COUNT(jaw),vec(1,0,0),14,0xb6a086,FALSE);
+        bulge(r,jaw[0].p,9,7,6,0x9c866a);
     }
+}
+// Fan-shaped attachments follow the arch and the moving ramus rather
+// than narrowing to a point like the long limb muscles.
+static void jawFan(Rig *r,const FaceSide *s,const CranialSide *b,float k){
+    Vec angle=mandiblePoint(r,s->angle);
+    Vec side=mandiblePoint(r,b->body);
+    Vec top=mixV(s->temple,b->arch,.32f);
+    for(int j=0;j<=8;j++){
+        float t=j*.125f,bellyShape=4*t*(1-t);
+        for(int i=0;i<=10;i++){
+            float u=i*.1f;
+            Vec base=mixV(angle,side,.35f*u);
+            Vec start=centreline(top,b->arch,s->malar,u);
+            Vec q=mixV(start,base,t);
+            float height=4*u*(1-u);
+            q.x+=k*(4+height*(4+bellyShape*(b->thickness+b->bulge-4))+.52f*(i%2));
+            q.y+=bellyShape*(3+4*u);
+            plate[j][i]=q;
+        }
+    }
+    boneSheet(r,9,10,-k,FALSE,0xb7785c,0x83312a);
+}
+static void foreheadFan(Rig *r,const CranialSide *b,float k,float effort){
+    float width=r->face->bone.breadth;
+    for(int j=0;j<=8;j++){
+        float t=j*.125f;
+        for(int i=0;i<=10;i++){
+            float u=i*.1f;
+            float spread=4*u*(1-u);
+            float fan=clamp(.70f+1.3f*t,0,1)*clamp(1.8f-t,0,1);
+            Vec start=add(b->roof,vec(k*(u-.5f)*40*fan,7-12*(1-spread)-4*u,effort*3+4*spread));
+            Vec q=start;
+            q.x-=k*t*(2+4*u);
+            q.z+=t*(48-9*u+9*spread);
+            float ratio=clamp(q.x/width,-.95f,.95f);
+            float height=(q.z-154)/75;
+            float depth=-18+(88+r->face->bone.depth)*root(clamp(1-ratio*ratio-height*height,.05f,1));
+            q.y+=clamp(t*3,0,1)*(depth-q.y)+2.8f*spread+.62f*(i%2)+3.6f*(1-t);
+            plate[j][i]=q;
+        }
+    }
+    boneSheet(r,9,10,-k,FALSE,0x843126,0x934231);
 }
 // Show the same attachment lines used by the skin solver. A common
 // commissure moves under the combined pull of all three corner muscles.
@@ -350,18 +510,15 @@ static void facialMuscles(Rig *r){
     for(int j=0;j<2;j++){
         const FaceSide *s=face->side+j;
         float k=j?1.f:-1.f;
-        Vec angle=mandiblePoint(r,s->angle);
         const CranialSide *b=face->bone.side+j;
-        Vec cheek=add(mixV(b->arch,angle,.51f),vec(k*(6+b->bulge),4,0));
-        belly(r,b->arch,cheek,angle,b->thickness+b->bulge,6,RED);
+        jawFan(r,s,b,k);
         for(int i=0;i<FACE_LINES;i++){
             const FaceLine *line=s->line+i;
             Vec origin=line->origin;
             Vec v=add(line->insertion,musclePull(s,line->insertion));
-            v.y-=3;
-            float stretch=1-line->travel/line->length;
-            Vec middle=add(mixV(origin,v,.5f),vec(1.5f*k,3,0));
-            belly(r,origin,middle,v,4.4f/root(stretch),2.1f,i%2?RED:LIGHT_RED);
+            float stretch=1-line->travel/clamp(line->length,1,100);
+            Vec middle=add(mixV(origin,v,.5f),vec(3*k,5,0));
+            belly(r,origin,middle,v,5.6f/root(stretch),2.8f,i%2?0x86352d:0xa54a35);
         }
         float squeeze=r->expression.muscle[j].orbital;
         Ring band[29];
@@ -369,11 +526,10 @@ static void facialMuscles(Rig *r){
             float a=2*PI*i/(COUNT(band)-1),x=cosine(a),z=sine(a);
             Vec rim=orbitalRim(b,x,z);
             Vec v=mixV(rim,s->orbit,.14f+.10f*squeeze);
-            band[i]=ring(add(v,vec(0,4,0)),2,4.5f+.5f*squeeze);
+            band[i]=ring(add(v,vec(0,7,0)),2.8f,6.2f+.5f*squeeze);
         }
-        sweep(r,band,COUNT(band),vec(0,1,0),8,RED,TRUE);
-        Vec brow=add(b->roof,vec(0,4,3*r->expression.muscle[j].frontalis));
-        belly(r,brow,add(brow,vec(-k*2,4,23)),add(brow,vec(-k*4,-9,51)),15,3,LIGHT_RED);
+        sweep(r,band,COUNT(band),vec(0,1,0),8,0x96352d,FALSE);
+        foreheadFan(r,b,k,r->expression.muscle[j].frontalis);
         Vec corner=s->line[SMILE_LINE].insertion;
         corner=add(corner,musclePull(s,corner));
         for(int lower=0;lower<=1;lower++){
