@@ -1351,6 +1351,10 @@ static __declspec(noinline) void articulateBody(Rig *r,const Object *o,Pose pose
             arms[i].wrist=toLocal(r,world(stance,fix->wrist[i]));
         }
     }
+    if(r->makeup&&!study)for(int i=0;i<2;i++){
+        const Shoulder *q=organs.shoulder+i;
+        cervicalLoad(r,width,i,q->socket,q->activation,q->compression);
+    }
     float restTurn=r->timeline?r->expression.restTurn:.045f*sine(time*1.81f);
     float cervical=organs.cervicalTurn-.73f*twist+restTurn;
     if(study){

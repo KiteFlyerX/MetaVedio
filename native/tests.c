@@ -3574,7 +3574,7 @@ int tests(void){
     if(argument(L"--relight")){
         initSurface(&s);
         CHECK(exposureTest()&&skinTransportTest()&&globeTest());
-        CHECK(muscleTest()&&tissueTest());
+        CHECK(muscleTest()&&tissueTest()&&cervicalTest());
         return lampStudy();
     }
     if(argument(L"--stumble-preview")||argument(L"--stumble")){
@@ -3598,6 +3598,7 @@ int tests(void){
     CHECK(dropTests());
     CHECK(riseTests());
     CHECK(envelopeTests());
+    CHECK(cervicalTest());
     CHECK(!checkDropTrack(24,DROP_FRONT,180,3));
     CHECK(!checkDropTrack(25,DROP_BACK,165,2));
     CHECK(!checkDropTrack(30,DROP_LEFT,188,1));

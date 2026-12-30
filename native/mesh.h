@@ -73,6 +73,8 @@ typedef struct Makeup {
     float lipV,noseV,tilt,profile,sweep;
     float skinGain[3];
     U32 skin,hair;
+    Vec sternum,clavicle[2];
+    float shoulderWork[2];
     struct Cervical *neck;
 } Makeup;
 BOOL bindMakeup(Makeup *out,const Project *p,int i,float pixels);
@@ -126,6 +128,8 @@ Vertex *beginCervical(Makeup *m,int count);
 void joinCervical(Rig *r,const Vertex *chin,int sides);
 U32 shadeCervical(const Makeup *m,float lower,float upper,float t,float *light);
 BOOL checkCervical(int frame,BOOL fitted);
+BOOL cervicalTest(void);
+void cervicalLoad(Rig *r,float width,int side,Vec socket,float activation,float compression);
 Vec spineSurface(const struct Spine *spine,Vec p,Vec *normal);
 Features headFeatures(const Rig *r);
 void prepareHead(Rig *r,int longHair,FacialFrame *frame);

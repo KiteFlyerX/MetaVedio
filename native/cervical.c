@@ -7,6 +7,8 @@ enum { BASE=64, JAW=160, STEPS=10 };
 typedef struct Cervical {
     Vertex base[BASE],row[2][JAW+1];
     Vec position[STEPS+1][JAW];
+    Vec medial[2][STEPS],lateral[2][STEPS],rear[2][STEPS];
+    float flex[2],traps[2];
     float phase[JAW+1];
     U32 tone[JAW+1];
     float shelter[STEPS+1][JAW+1];
@@ -34,16 +36,83 @@ static Vec footPoint(const Cervical *c,float u){
     int j=(int)u;
     return mixV(foot(c,j)->p,foot(c,j+1)->p,u-j);
 }
+// Sample attachments in the torso frame before switching the rig to the
+// head. The inner clavicle follows only part of the socket excursion.
+void cervicalLoad(Rig *r,float width,int side,Vec socket,float activation,float compression){
+    Makeup *m=r->makeup;
+    float sign=side?1.f:-1.f;
+    m->sternum=world(r,vec(0,.060f*width,1.459f));
+    Vec bone=vec(sign*.055f*width,.039f*width,1.462f);
+    float scale=.32f/root(1+dot(socket,socket)*230);
+    m->clavicle[side]=world(r,add(bone,mul(socket,scale)));
+    m->shoulderWork[side]=clamp(.57f*activation+.48f*compression+socket.z*6,0,1);
+}
+// Intersect the sternal and clavicular paths with local neck sections.
+// Their bearings, including the rotation of the head relative to the
+// collar, are shared by the entire ring. No history or camera input.
+static Vec bearing(Vec q,Vec axis){
+    return unit(sub(q,mul(axis,dot(q,axis))));
+}
+static void recruit(Cervical *c,const Makeup *m,Rig *r,Vec up,Vec headFront){
+    Vec back=footPoint(c,0),fore=footPoint(c,.5f*c->count);
+    Vec right=unit(sub(footPoint(c,.75f*c->count),footPoint(c,.25f*c->count)));
+    Vec axis=unit(cross(right,sub(fore,back)));
+    Vec centre=mixV(fore,back,.5f);
+    Vec atlas=world(r,vec(0,-.028f,.055f));
+    const Expression *e=&r->expression;
+    float turn=-dot(headFront,right),tilt=dot(up,right),nod=-dot(headFront,axis);
+    float brace=clamp(e->startle+.4f*e->exertion+.26f*e->press,0,1);
+    for(int k=0;k<2;k++){
+        float sign=k?1.f:-1.f;
+        Vec mastoid=world(r,vec(.052f*sign,-.036f,.059f));
+        Vec origin=mixV(m->sternum,m->clavicle[k],.17f);
+        Vec delta=sub(mastoid,origin);
+        float rest=.156f*clamp(r->scale.z,.8f,1.2f);
+        float shortening=clamp(1-root(dot(delta,delta))/rest,-.32f,.32f);
+        float load=m->shoulderWork[k];
+        float drive=clamp(.19f+sign*(.82f*turn+.74f*tilt)+.76f*shortening+
+            .36f*nod+.50f*brace+.23f*load,0,1);
+        c->flex[k]=drive;
+        c->traps[k]=clamp(.12f+.71f*load+.32f*brace-.55f*nod+sign*.53f*tilt,0,1);
+        float start=clamp(dot(sub(centre,origin),axis)/clamp(dot(delta,axis),.04f,.24f),.21f,.88f);
+        for(int j=1;j<c->steps;j++){
+            float t=(float)j/c->steps;
+            float h=start+(.95f-start)*t;
+            Vec z=unit(mixV(axis,up,t)),o=mixV(centre,atlas,t);
+            c->medial[k][j]=bearing(sub(mixV(origin,mastoid,h),o),z);
+            c->lateral[k][j]=bearing(sub(mixV(m->clavicle[k],mastoid,h),o),z);
+            c->rear[k][j]=bearing(sub(mixV(m->clavicle[k],atlas,.60f*t),o),z);
+            c->rear[k][j]=unit(sub(c->rear[k][j],mul(headFront,1.45f)));
+        }
+    }
+}
+static float bulge(float x){
+    // Surround each belly with a broad, shallow relief zone.
+    return 1.33f/sq(1+x)-.33f/sq(1+.26f*x);
+}
+static float contract(const Cervical *c,int j,Vec radial){
+    float t=(float)j/c->steps;
+    float amount=0;
+    for(int k=0;k<2;k++){
+        float s=bulge((1-dot(radial,c->medial[k][j]))*23);
+        float p=bulge((1-dot(radial,c->lateral[k][j]))*16);
+        float rear=bulge((1-dot(radial,c->rear[k][j]))*8);
+        amount+=(.00085f+.00285f*c->flex[k])*(.59f*s+.55f*p)
+            +(.00042f+.00235f*c->traps[k])*rear*(1-.59f*t);
+    }
+    return clamp(amount,-.00095f,.0045f);
+}
 static void curve(Cervical *c,Rig *r,const Vertex *edge,int i,Vec up,Vec right,Vec front){
     const Expression *e=&r->expression;
     float a=(2.f*i/c->sides-1)*PI;
     a-=.5f*sine(a);
-    float x=sine(a),y=cosine(a),ax=x<0?-x:x;
+    float x=sine(a),y=cosine(a);
     float u=clamp((a/(2*PI)+.5f)*c->count,0,(float)c->count);
     if(!i)u=0;
     c->phase[i]=u;
     Vec base=footPoint(c,u),top=edge->p;
-    Vec radius=unit(add(mul(right,x),mul(front,y)));
+    Vec high=unit(add(mul(right,x),mul(front,y)));
+    Vec low=unit(sub(base,mixV(footPoint(c,0),footPoint(c,.5f*c->count),.5f)));
     // Under the mandible the skin first follows the hyoid before
     // wrapping forward over the moving chin. Preserve the actor's scale.
     Vec neck=world(r,vec(x*.045f,y*.048f-.012f,0));
@@ -55,17 +124,16 @@ static void curve(Cervical *c,Rig *r,const Vertex *edge,int i,Vec up,Vec right,V
     float anterior=smooth((y+.17f)*1.32f);
     float hyoid=band(x/.47f)*anterior;
     float swallow=clamp(e->swallow,0,1);
-    float work=clamp(e->startle+.4f*e->exertion+.26f*e->press,0,1);
+    float jaw=clamp(e->jaw,0,1);
     c->position[0][i]=base;c->position[c->steps][i]=top;
     for(int j=1;j<c->steps;j++){
         float t=(float)j/c->steps;
         float window=4*t*(1-t);
-        float lift=band((t-.35f-.19f*swallow)/.23f);
-        float tendon=band((ax-.37f-.54f*t)/.19f)*anterior;
-        float pad=hyoid*band((t-.69f)/.23f);
-        float muscle=tendon*(.0017f+.0016f*tension+.0011f*work);
-        float relief=muscle+hyoid*lift*(.0025f+.0017f*swallow+.0009f*e->inhalation)
-            +pad*(.0018f*e->jaw-.0012f*tension);
+        Vec radius=unit(mixV(low,high,smooth(t)));
+        float lift=band((t-.35f-.19f*swallow+.08f*jaw)/.23f);
+        float pad=hyoid*band((t-.69f+.12f*jaw)/.23f);
+        float relief=contract(c,j,radius)+hyoid*lift*(.0025f+.0017f*swallow+.0009f*e->inhalation)
+            +pad*(.0018f*jaw-.0012f*tension-.0009f*swallow);
         // Endpoints remain exact even with large pitch or a compressed
         // throat. Side tension and swallowing move only interior rows.
         float width=clamp(length/.04f,0,1);
@@ -73,7 +141,7 @@ static void curve(Cervical *c,Rig *r,const Vertex *edge,int i,Vec up,Vec right,V
         float follow=window*(.16f+.61f*t)*(.84f+.40f*anterior);
         p=add(p,mul(shift,follow*width));
         p=add(p,mul(radius,window*width*relief));
-        p=add(p,mul(up,.0032f*window*width*hyoid*lift*swallow));
+        p=add(p,mul(up,window*width*(.0032f*hyoid*lift*swallow-.0017f*pad*jaw)));
         if(r->drop&&p.z<0)p.z=0;
         c->position[j][i]=p;
     }
@@ -107,6 +175,7 @@ void joinCervical(Rig *r,const Vertex *chin,int sides){
     Vec right=unit(sub(world(r,vec(1,0,0)),origin));
     Vec front=unit(sub(world(r,vec(0,1,0)),origin));
     Vec up=unit(cross(right,front));
+    recruit(c,m,r,up,front);
     for(int i=0;i<sides;i++){
         curve(c,r,chin+i,i,up,right,front);
         c->tone[i]=sampleMakeup(m,FACE_MAP,chin[i].u,chin[i].v,chin[i].bounce,NULL,NULL);
@@ -171,6 +240,58 @@ U32 shadeCervical(const Makeup *m,float lower,float upper,float t,float *light){
 // the adjacent skin. Exact positions expose even subpixel split edges.
 static BOOL samePoint(Vec a,Vec b){
     return a.x==b.x&&a.y==b.y&&a.z==b.z;
+}
+// Exercise the same attachment, recruitment and interior vertex paths as
+// a fitted actor. Rotate the complete test frame to exclude world-axis cues.
+static Vec probe(Cervical *c,Rig *r,float heading,float turn,float load,float swallow,float jaw){
+    r->cs=cosine(heading);r->sn=sine(heading);r->origin=vec(.23f,-.12f,.4f);
+    r->scale=vec(1,1,1);
+    r->expression.swallow=swallow;r->expression.jaw=jaw;
+    c->steps=10;c->count=40;c->sides=80;
+    for(int k=0;k<2;k++)
+        cervicalLoad(r,1,k,vec(0,0,k?.035f*load:0),k?load:0,0);
+    for(int i=0;i<c->count;i++){
+        float a=2*PI*i/c->count;
+        c->base[i].p=world(r,vec(.044f*cosine(a),.004f+.050f*sine(a),1.543f));
+    }
+    r->origin=world(r,vec(0,.032f,1.553f));
+    r->cs=cosine(heading+turn);r->sn=sine(heading+turn);
+    Vec right=vec(r->cs,r->sn,0),front=vec(-r->sn,r->cs,0),up=vec(0,0,1);
+    recruit(c,r->makeup,r,up,front);
+    Vertex chin={0};
+    chin.p=world(r,vec(0,.076f,0));
+    curve(c,r,&chin,40,up,right,front);
+    Vec q=sub(c->position[5][40],chin.p);
+    return vec(dot(q,right),dot(q,front),q.z);
+}
+BOOL cervicalTest(void){
+    Cervical *c=&scratch;
+    Rig *r=allocate(sizeof *r);
+    memset(r,0,sizeof *r);r->makeup=allocate(sizeof *r->makeup);
+    Vec rest=probe(c,r,0,0,0,0,0);
+    float trap=contract(c,3,c->rear[1][3]);
+    Vec lift=sub(probe(c,r,0,0,0,1,0),rest);
+    Vec drop=sub(probe(c,r,0,0,0,0,1),rest);
+    BOOL ok=lift.z>.001f&&drop.z<-.0005f;
+    probe(c,r,0,0,1,0,0);
+    float raise=contract(c,3,c->rear[1][3])-trap;
+    ok=ok&&raise>.0004f&&c->traps[1]>c->traps[0]+.45f;
+    Vec turned=probe(c,r,0,.48f,0,0,0);
+    float delta=c->flex[1]-c->flex[0];
+    float side=contract(c,5,c->medial[1][5]);
+    Vec diff=sub(probe(c,r,1.2f,.48f,0,0,0),turned);
+    ok=ok&&delta>.35f&&dot(diff,diff)<1.e-11f&&sq(side-contract(c,5,c->medial[1][5]))<1.e-11f;
+    probe(c,r,0,-.48f,0,0,0);
+    ok=ok&&sq(c->flex[0]-c->flex[1]-delta)<.00001f&&sq(side-contract(c,5,c->medial[0][5]))<1.e-11f;
+    Vec replay=probe(c,r,0,0,0,0,0);
+    ok=ok&&samePoint(rest,replay)&&samePoint(c->position[0][40],c->base[10].p)
+        &&samePoint(c->position[10][40],world(r,vec(0,.076f,0)));
+    WCHAR line[144];
+    wsprintfW(line,L"Neck: swallow %d um, jaw %d um, shoulder %d um, turn drive difference %d permille\r\n",
+        (int)(lift.z*1.e6f),(int)(drop.z*1.e6f),(int)(raise*1.e6f),(int)(delta*1000));
+    logLine(line);
+    release(r->makeup);release(r);
+    return ok;
 }
 static BOOL paired(const Cervical *c,BOOL jaw){
     const int n=jaw?c->sides:c->count;
