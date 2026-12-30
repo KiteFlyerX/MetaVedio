@@ -1,5 +1,6 @@
 #include "bodyfit.h"
 #include "solid.h"
+#include "cloth.h"
 
 // One indexed envelope. The bottom circle splits along a shared perineal
 // seam, the armholes are boundaries of the rib cage, and each limb uses
@@ -13,7 +14,7 @@ typedef struct {
     float ease,fold,indent;
     Vec rest;
     int panel,upstream;
-    float strain,occlusion,slide;
+    float strain,occlusion,speed2;
 } Garment;
 static void panelMotion(Garment *g,const Drape *a,const Drape *b,float t){
     g->drift=mixV(a->drift,b->drift,t);
@@ -485,8 +486,8 @@ static Vec tangent(Vec d,Vec n){return sub(d,mul(n,dot(d,n)));}
 // Outer face of the cloth relative to the skin, in metres. A folded
 // edge, lined coat, sleeve and trousers have different unloaded loft.
 static float fabricDepth(const Garment *g){
-    float loft=g->ease<.0025f?.002f:g->panel==1?.00215f:g->panel>=4?.0018f:.0013f;
-    return loft*(1-.34f*clamp(g->indent*420,0,1));
+    int material=g->ease<.0025f?FOLDED_EDGE:g->panel==1?LINED_COAT:g->panel>=4?SHIRT_SLEEVE:PANT_LEG;
+    return clothDepth(material,g->indent);
 }
 static Vec limitSlide(Vec v,float radius){
     float square=dot(v,v);
@@ -494,10 +495,9 @@ static Vec limitSlide(Vec v,float radius){
 }
 // Use the replayable velocity relative to the limb. Only motion along
 // the skin reduces static friction, not an inward impact.
-static float slideFactor(Vec rate,Vec n){
+static float tangentSpeed2(Vec rate,Vec n){
     Vec v=tangent(rate,n);
-    float speed2=dot(v,v);
-    return speed2/(speed2+.0225f);
+    return dot(v,v);
 }
 // One unilateral constraint. The correction left after skin compliance
 // is applied to the sheet, including when the shallow layer saturates.
@@ -507,7 +507,7 @@ static Vec pressFabric(Garment *g,Vec skin,Vec n,float feedback){
     float push=clamp(fabricDepth(g)-dot(delta,n),0,.009f);
     if(push<=0)return vec(0,0,0);
     float grip=(g->ease<.0025f?.64f:.50f)+.10f*clamp(g->strain*6,0,1);
-    Vec friction=limitSlide(tangent(delta,n),push*grip*(1-.43f*g->slide));
+    Vec friction=limitSlide(tangent(delta,n),push*grip*clothGrip(g->speed2));
     Vec force=sub(mul(n,push),friction);
     Vec before=g->shear;
     float depth=g->indent;
@@ -540,7 +540,7 @@ static void dress(Envelope *e,const DropMap *map,BodySolid *solid,float feedback
         float free=clamp(g->ease*230-.31f,.12f,1);
         gather(e,g);
         Vec n=e->normal[i],move=mul(g->drift,free);
-        g->slide=slideFactor(g->rate,n);
+        g->speed2=tangentSpeed2(g->rate,n);
         g->sheet=add(g->cut,add(move,mul(n,g->fold)));
         g->sheet=mixV(g->sheet,e->p[i],.21f);
     }
@@ -1076,8 +1076,8 @@ static BOOL fabricTests(void){
     // check that the restoring traction reverses with it.
     leg.sheet=vec(.008f,0,0);
     Garment fast=leg,reverse=leg;
-    fast.slide=slideFactor(vec(.35f,0,0),n);
-    leg.slide=slideFactor(vec(0,0,-.35f),n);
+    fast.speed2=tangentSpeed2(vec(.35f,0,0),n);
+    leg.speed2=tangentSpeed2(vec(0,0,-.35f),n);
     reverse.sheet.x=-leg.sheet.x;
     pressFabric(&leg,skin,n,1);pressFabric(&fast,skin,n,1);pressFabric(&reverse,skin,n,1);
     if(!(leg.shear.x>fast.shear.x&&fast.shear.x>0&&reverse.shear.x==-leg.shear.x))return FALSE;

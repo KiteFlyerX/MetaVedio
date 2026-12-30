@@ -7,6 +7,7 @@
 #include "solid.h"
 #include "drama.h"
 #include "skid.h"
+#include "cloth.h"
 
 // Recruitment is shared by the inspection bundles and the film envelope.
 // A grasp recruits the forearm even before the load leaves its support.
@@ -290,7 +291,7 @@ void balanceVolume(const Vec *rest,const Vec *posed,const float *profile,float *
 typedef struct {
     Vec pos,prior;
     float fascia,fat,skin,bulge;
-    float pressure,traction;
+    float pressure,traction,twist,drag,grip;
 } Node;
 typedef struct {
     Node nodes[PANEL_Y][PANEL_X];
@@ -304,21 +305,35 @@ static void constrain(Node *a,Node *b,float rest,float stiffness){
     Vec d=mul(delta,.5f*stiffness*(1-rest/length));
     a->pos=sub(a->pos,d);b->pos=add(b->pos,d);
 }
-// Carry a fraction of sleeve/trouser pressure and axial traction back
-// through the moving dermis. Unloaded fabric cannot drag the skin.
-static void panelContact(Node *v,Vec radial,float radius,float height){
+static float panelDepth(int material,float pressure){
+    // The coarse cylinder retains a safety margin for interpolation.
+    return clamp(clothDepth(material,.24f*pressure),.0012f,.0022f);
+}
+// Axial and circumferential slip share one friction budget. The skin
+// follows a fraction of both, with the rest corrected on the panel.
+static void panelContact(Node *v,Vec radial,float radius,float height,int material){
     float g=dot(v->pos,radial)-radius-v->bulge;
-    if(g>=.0012f)return;
-    float load=clamp(.0012f-g,0,.003f);
+    float load=clamp(panelDepth(material,v->pressure)-g,0,.003f);
+    if(load<=0)return;
+    Vec tangent=vec(-radial.y,radial.x,0);
     float slip=v->pos.z-height-v->skin;
-    float traction=clamp(slip,-.46f*load,.46f*load);
+    float turn=dot(v->pos,tangent)-v->twist;
+    float budget=.46f*load*v->grip;
+    float length2=slip*slip+turn*turn;
+    float scale=length2>budget*budget?budget/root(length2):1;
+    float traction=scale*slip,drag=scale*turn;
     v->pressure+=load;
     v->traction+=traction;
+    v->drag+=drag;
     v->bulge-=.24f*load;
-    v->skin=clamp(v->skin+.28f*traction,-.015f,.015f);
-    v->pos.z-=.72f*traction;
+    float old=v->skin,angle=v->twist;
+    v->skin=clamp(old+.28f*traction,-.015f,.015f);
+    v->twist=clamp(angle+.28f*drag,-.0016f,.0016f);
+    v->pos.z+=v->skin-old-traction;
+    v->pos=add(v->pos,mul(tangent,v->twist-angle-drag));
 }
 static void relax(Patch *panel,int region){
+    int material=region==SOFT_COAT?LINED_COAT:region==SOFT_UPPER?SHIRT_SLEEVE:PANT_LEG;
     float pitch=panel->pitch;
     float across=2*sine(PI/PANEL_X)*(panel->radius+panel->ease);
     float bias=root(across*across+pitch*pitch);
@@ -339,11 +354,11 @@ static void relax(Patch *panel,int region){
         for(int j=0;j<PANEL_Y;j++)for(int i=0;i<PANEL_X;i++){
             Node *v=&panel->nodes[j][i];
             Vec r=panel->radial[i];
-            if(j&&(j<PANEL_Y-1||region==SOFT_COAT))panelContact(v,r,panel->radius,pitch*j);
+            if(j&&(j<PANEL_Y-1||region==SOFT_COAT))panelContact(v,r,panel->radius,pitch*j,material);
             float support=panel->radius+v->bulge;
             float axial=pitch*j+v->skin;
             float delta=dot(v->pos,r)-support;
-            v->pos=add(v->pos,mul(r,clamp(delta,.0012f,.016f)-delta));
+            v->pos=add(v->pos,mul(r,clamp(delta,panelDepth(material,v->pressure),.016f)-delta));
             v->pos.z=clamp(v->pos.z,axial-.012f,axial+.014f);
             if(!j||(j==PANEL_Y-1&&region!=SOFT_COAT))
                 v->pos=add(mul(r,support+panel->ease),vec(0,0,axial));
@@ -454,7 +469,9 @@ static void advance(Patch *panel,int region,const PanelState *p,const PanelState
         for(int i=0;i<PANEL_X;i++){
             Vec r=panel->radial[i];
             Node *v=&panel->nodes[j][i];
-            v->pressure=v->traction=0;
+            v->pressure=v->traction=v->drag=0;
+            float old=v->skin;
+            v->twist*=.80f;
             float centre=mound(t-joint,.29f);
             float shear=.012f*bend*centre*r.y;
             float pull,bulge;
@@ -487,6 +504,9 @@ static void advance(Patch *panel,int region,const PanelState *p,const PanelState
             Vec delta=add(mul(sub(v->pos,v->prior),.78f),accel);
             v->prior=v->pos;
             v->pos=add(v->pos,add(delta,mul(sub(target,v->pos),.16f)));
+            Vec step=sub(v->pos,v->prior);
+            float axial=step.z-(v->skin-old),turn=step.y*r.x-step.x*r.y;
+            v->grip=clothGrip(3600*(axial*axial+turn*turn));
         }
     }
     relax(panel,region);
@@ -494,7 +514,8 @@ static void advance(Patch *panel,int region,const PanelState *p,const PanelState
 static float loadFade(const LoadPose *p){
     return p?clamp(8*p->seconds*p->phase,0,1)*clamp(8*p->seconds*(1-p->phase),0,1):1;
 }
-static void drape(Fabric *out,const LoadPose *p,const PoseTrace *trace,int region,float side){
+typedef float PanelDrag[PANEL_Y][PANEL_X];
+static void drape(Fabric *out,const LoadPose *p,const PoseTrace *trace,int region,float side,PanelDrag drag){
     out->squat=p?p->squat:trace->sample[0].bend[side>0];
     out->lean=p?p->lean:trace->sample[0].lean;
     memset(out->transport,0,sizeof out->transport);
@@ -530,6 +551,7 @@ static void drape(Fabric *out,const LoadPose *p,const PoseTrace *trace,int regio
         float gap=dot(v->pos,r)-panel->radius-v->bulge;
         float carry=v->pos.z-panel->pitch*j-v->skin;
         float skew=dot(v->pos,vec(-r.y,r.x,0));
+        if(drag)drag[j][i]=v->drag*fade;
         out->grid[j][i]=(Swatch){v->bulge*fade,v->skin*fade,
             panel->ease+fade*(gap-panel->ease),carry*fade,clamp(skew,-.012f,.012f)*fade,
             v->pressure*fade,v->traction*fade};
@@ -554,18 +576,19 @@ static Binding swatchBinding(int panel,float t,float c,float d){
     return bindSolid(vec(side*(4+12.93f*t),.97f*d,27-1.93f*side*c),basis);
 }
 void solveFabric(Fabric *out,const LoadPose *p,int region,float side){
-    drape(out,p,NULL,region,side);
+    drape(out,p,NULL,region,side,NULL);
 }
 static void couple(Fabric *out,const LoadPose *p,const PoseTrace *trace,const FibreField *field,float width,float height){
     static DropMap map;
     map.scene.width=width;map.scene.height=height;
     map.sample=&map.snapshot;
     map.snapshot.field=field?*field:(FibreField){0};
-    drape(out,p,trace,SOFT_COAT,1);
+    static PanelDrag drag[GARMENT_PANELS];
+    drape(out,p,trace,SOFT_COAT,1,drag[JACKET_PANEL]);
     for(int k=0;k<2;k++){
         float side=k?1.f:-1.f;
-        drape(out+ARM_PANEL+k,p,trace,SOFT_UPPER,side);
-        drape(out+LEG_PANEL+k,p,trace,SOFT_THIGH,side);
+        drape(out+ARM_PANEL+k,p,trace,SOFT_UPPER,side,drag[ARM_PANEL+k]);
+        drape(out+LEG_PANEL+k,p,trace,SOFT_THIGH,side,drag[LEG_PANEL+k]);
         JointDrive *elbow=&map.snapshot.joint[1][k],*knee=&map.snapshot.joint[0][k];
         if(trace){
             const MusclePair *pair=trace->sample[0].tone[k];
@@ -591,16 +614,20 @@ static void couple(Fabric *out,const LoadPose *p,const PoseTrace *trace,const Fi
             float a=2*PI*i/PANEL_X,c=cosine(a),d=sine(a);
             Binding b=swatchBinding(k,t,c,d);
             Swatch *q=&out[k].grid[j][i];
-            float normal=q->pressure,shear=q->traction;
+            float normal=q->pressure,shear=q->traction,turn=drag[k][j][i];
             if(pass){
                 Vec move=mul(readSolid(solid,&b),.47f*fade);
-                float overlap=c*move.x+d*move.y+.0012f-q->gap;
+                int material=k==JACKET_PANEL?LINED_COAT:k<LEG_PANEL?SHIRT_SLEEVE:PANT_LEG;
+                float overlap=c*move.x+d*move.y+panelDepth(material,normal)-q->gap;
                 normal=clamp(.59f*overlap,0,clamp(.009f-normal,0,.009f));
                 if(normal<=0)continue;
-                shear=clamp(-.46f*move.z,-.46f*normal,.46f*normal);
+                float twist=d*move.x-c*move.y;
+                float span=root(twist*twist+move.z*move.z);
+                float fraction=.46f*normal/clamp(span,normal,1);
+                shear=-fraction*move.z;turn=fraction*twist;
                 q->pressure+=normal;q->traction+=shear;
             }
-            transmitSolid(solid,&b,mul(vec(-c*normal,-d*normal,shear),.29f));
+            transmitSolid(solid,&b,mul(vec(-c*normal-d*turn,-d*normal+c*turn,shear),.29f));
         }
         commitTraction(solid);
         relaxSolid(solid,pass?3:4);
@@ -770,7 +797,7 @@ static __declspec(noinline) BOOL seatedFibres(void){
         if(frame==12){
             if(trace.sample[0].hip[0].z-trace.sample[8].hip[0].z<.15f)return FALSE;
             U32 stamp=digest(&field,sizeof field)^digest(suit,sizeof suit);
-            drape(&freeLeg,NULL,&trace,SOFT_THIGH,-1);
+            drape(&freeLeg,NULL,&trace,SOFT_THIGH,-1,NULL);
             for(int y=1;y<PANEL_Y-1;y++)for(int x=0;x<PANEL_X;x++){
                 float t=(float)y/(PANEL_Y-1),angle=2*PI*x/PANEL_X;
                 float c=cosine(angle),d=sine(angle);
@@ -884,12 +911,18 @@ int softTests(void){
         float ratio=volume(posed,radius,COUNT(profile))/volume(rest,profile,COUNT(profile));
         if(!(ratio>.99999f&&ratio<1.00001f)||(j==10&&radius[4]<1.20f))return FALSE;
     }
-    Node sampleNode={.pos={.06f,0,.014f}};
-    panelContact(&sampleNode,vec(1,0,0),.05f,.01f);
-    if(sampleNode.skin||sampleNode.bulge)return FALSE;
+    Node sampleNode={.pos={.06f,.003f,.014f},.grip=1};
+    panelContact(&sampleNode,vec(1,0,0),.05f,.01f,SHIRT_SLEEVE);
+    if(sampleNode.skin||sampleNode.bulge||sampleNode.twist)return FALSE;
     sampleNode.pos.x=.049f;
-    panelContact(&sampleNode,vec(1,0,0),.05f,.01f);
-    if(!(sampleNode.skin>0&&sampleNode.bulge<0&&sampleNode.pos.z<.014f))return FALSE;
+    Node fast=sampleNode;
+    fast.grip=clothGrip(.36f);
+    panelContact(&sampleNode,vec(1,0,0),.05f,.01f,SHIRT_SLEEVE);
+    panelContact(&fast,vec(1,0,0),.05f,.01f,SHIRT_SLEEVE);
+    float force=root(sampleNode.drag*sampleNode.drag+sampleNode.traction*sampleNode.traction);
+    if(!(sampleNode.skin>0&&sampleNode.bulge<0&&sampleNode.pos.z<.014f&&
+         sampleNode.twist>fast.twist&&fast.twist>0&&sampleNode.pos.y<fast.pos.y&&
+         force<=.46001f*sampleNode.pressure&&force>=.45999f*sampleNode.pressure))return FALSE;
     static Fabric panel;
     for(int region=SOFT_UPPER;region<=SOFT_COAT;region+=2){
         LoadPose held=sampleLoad(LIFT_CRATE,.399f,5);

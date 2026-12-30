@@ -1,5 +1,6 @@
 #include "anatomy.h"
 #include "bodyfit.h"
+#include "cloth.h"
 
 // Continuous garment in material coordinates. Station zero is the shoulder
 // centre. Distances follow the upper arm and forearm in the rest pose.
@@ -116,11 +117,13 @@ static Vec sleeveVertex(const Sleeve *s,const Ring *r,float c,float d,int folds)
         Vec movement=add(mul(normal,h.skin*q->width),mul(tangent,h.skew));
         skin=add(skin,add(movement,mul(cross(r->y,r->x),h.slide+h.carry)));
     }
+    float pressed=clamp(h.pressure*185,0,1);
+    float cuff=clamp((r->s-.52f)*31,0,1);
     if(folds){
         // Shortening is concentrated on the inside of the joint. The
         // fold crests wrap obliquely and fade on the stretched outside.
         float ruck=bell(t-1,.48f)*(.15f+.85f*inside)*clamp(1-strain*2,.45f,1.2f);
-        float angle=t+.054f*outer-.038f*d+.026f*q->lag+3*h.carry;
+        float angle=t+.054f*outer-.038f*d+.026f*q->lag+3*h.carry-2*h.traction;
         float first=sine(31*angle+1.8f*d);
         float second=sine(47*angle-2.8f*outer);
         ease+=ruck*(.0016f+.0059f*bend)*(.78f*first+.37f*second);
@@ -129,18 +132,20 @@ static Vec sleeveVertex(const Sleeve *s,const Ring *r,float c,float d,int folds)
         ease+=bell(t-1.60f,.14f)*.0026f*sine(43*t-2*outer+d);
         // Slightly fuller back and inside seam; both travel with the cloth.
         ease+=.0013f*bell(d+.29f,.15f)*clamp(-outer,0,1);
-        ease*=clamp((t+.04f)*8,0,1)*clamp((1.75f-t)*15,0,1);
+        ease*=clamp((t+.04f)*8,0,1)*clamp((1.75f-t)*15,0,1)*(1-.62f*pressed);
     }
     // Keep the innermost valley outside the skin. Cuff and top close
     // towards the body where the pattern has no allowance.
     float coverage=clamp((t+.17f)*10,0,1)*clamp((.587f-r->s)*130,0,1);
-    float gap=clamp(h.gap+ease-.004f*strain,.0012f,.016f)*coverage;
+    float gap=h.gap+ease-.004f*strain;
+    float compression=.24f*h.pressure;
     if(q->indent&&(q->rear?d<0:d>0)){
         // Broader soft tissue displacement under the heel of the hand.
         // Cloth gathers into a pair of ridges outside the contact patch.
         float along=r->s-(q->station?q->station:.096f);
         float across=c-.5f*s->side;
         float patch=bell(along,.093f)*bell(across,.86f);
+        compression+=q->indent*patch;
         float rim=bell(along+.055f,.024f)+bell(along-.065f,.023f);
         Vec axis=add(mul(r->x,c),mul(r->y,d));
         if(q->station){
@@ -156,7 +161,6 @@ static Vec sleeveVertex(const Sleeve *s,const Ring *r,float c,float d,int folds)
             skin=sub(skin,mul(s->upper,q->shear*patch));
             gap+=(-.13f*q->indent*narrow+.28f*q->shear*
                 (bell(along+.045f,.024f)-bell(along-.056f,.026f))*bell(across,.86f))/q->width;
-            gap=clamp(gap,.0008f,.019f);
         }else{
             skin=sub(skin,mul(axis,.67f*q->indent*patch));
             gap+=q->indent*(.30f*rim*bell(across,.92f)-.33f*patch)/q->width;
@@ -173,7 +177,17 @@ static Vec sleeveVertex(const Sleeve *s,const Ring *r,float c,float d,int folds)
             if(dist<2)depth+=tip->depth*(bell(dist,1)-.21f*bell(dist-1.2f,.8f));
         }
         skin=sub(skin,mul(add(mul(r->x,c),mul(r->y,d)),depth));
+        compression+=clamp(depth,0,.003f);
     }
+    // Project after palm and fingertip contact. The raised cuff is sewn
+    // down, while the elbow can hold a pleat on its shortened side.
+    float base=clothDepth(SHIRT_SLEEVE,compression);
+    float thickness=base+cuff*(clothDepth(FOLDED_EDGE,compression)-base);
+    float slack=clamp(1-3*strain,0,1);
+    float room=.005f+(.005f+clamp(ease,0,.005f))*slack;
+    room+=cuff*(.0037f-room);
+    room=thickness+(room-thickness)*(1-.80f*pressed);
+    gap=clamp(gap,thickness,room)*coverage;
     return add(skin,mul(add(mul(r->x,c),mul(r->y,d)),gap*q->width));
 }
 static Ring sleeveAt(const Sleeve *s,float at){
@@ -298,6 +312,26 @@ BOOL sleeveTestCases(void){
             if(i>7&&i<12){if(gap>high)high=gap;if(gap<low)low=gap;}
         }
     }
+    // Probe the same interpolated cloth used for walking and reaching.
+    // Even with a loose pattern the cuff stays close, and elbow pressure
+    // closes the air gap without erasing cloth thickness.
+    static Fabric panel;
+    s.panel=&panel;
+    Ring elbow=sleeveAt(&s,.316f),cuff=sleeveAt(&s,.566f);
+    float strain,freeGap=0;
+    Vec skin=skinEnvelope(&s,&elbow,0,1,&strain);
+    for(int pass=0;pass<2;pass++){
+        for(int y=0;y<PANEL_Y;y++)for(int x=0;x<PANEL_X;x++)
+            panel.grid[y][x]=(Swatch){.gap=.016f,.pressure=pass?.008f:0};
+        float gap=dot(sub(sleeveVertex(&s,&elbow,0,1,1),skin),elbow.y)/q.width;
+        if(!pass){
+            freeGap=gap;
+            Vec wrist=skinEnvelope(&s,&cuff,0,1,&strain);
+            float sewn=dot(sub(sleeveVertex(&s,&cuff,0,1,1),wrist),cuff.y)/q.width;
+            if(!(sewn>.0036f&&sewn<.0038f))return FALSE;
+        }else if(!(gap>.00119f&&gap<.0042f&&gap<freeGap-.002f))return FALSE;
+    }
+    s.panel=NULL;
     // Test actual garment vertices, not just the scalar pad state.
     q.station=.137f;
     Ring centre=sleeveAt(&s,q.station);
