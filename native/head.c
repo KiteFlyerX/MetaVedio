@@ -255,9 +255,13 @@ static float anatomy(const Features *f,float x,float z,float eyeCenter){
     }
     if(h>-64&&h<36){
         float orbit=x-eyeCenter;
-        float rim=h+12.5f-.012f*sq(orbit);
-        depth-=.79f*contour(orbit+6,rim,13.8f,3.9f);
-        depth+=1.54f*contour(orbit-9,h+20-.28f*orbit,17,13);
+        // The lower margin blends into the cheek on a shallow ramp.
+        // Keep a medial groove without stamping a second dark fold on
+        // the photographed lid. Fit its height to the actor's aperture.
+        float opening=clamp((f->lid-6)/6.f,0,1);
+        float rim=h+10.6f+2.4f*opening-.012f*sq(orbit);
+        depth-=(.18f+.16f*opening)*contour(orbit+7,rim,13.8f,5.2f);
+        depth+=(1.15f+.18f*opening)*contour(orbit-9,h+20-.28f*orbit,17,14.5f);
         depth-=1.01f*contour(orbit-13,h+44,16,16);
         depth+=1.06f*contour(orbit+6,h-f->brow+.018f*sq(orbit),20,6);
     }
@@ -343,8 +347,11 @@ static void fitBone(Rig *r,int hair,FacialFrame *face){
     const FaceSurface *surface=m?m->surface:NULL;
     float eye=m?m->eyeCenter:31*ratio(r->shape->eyes);
     float height=(float)f->eyeZ,lip=(float)f->lipZ;
-    float weight=surface?.38f+.24f*clamp(surface->rows[0]/23.f,0,1)
-        +.19f*clamp(surface->rows[1]/15.f,0,1)+.19f*clamp(surface->rows[2]/48.f,0,1):0;
+    // Preserve the physical spans used for confidence as sampling changes.
+    // Profile observations still count image rows, independent of FIT_ROWS.
+    float spacing=40.f/(FIT_ROWS-1);
+    float weight=surface?.38f+.24f*clamp(surface->rows[0]*spacing/23.f,0,1)
+        +.19f*clamp(surface->rows[1]*spacing/15.f,0,1)+.19f*clamp(surface->rows[2]/48.f,0,1):0;
     bone->confidence=weight;
     face->lip=landmark(r,hair,0,lip);
     face->nasal=add(landmark(r,hair,0,(float)f->noseZ),vec(0,-12,3));
@@ -657,6 +664,7 @@ static void fittedMesh(Rig *r,int longHair,int detail,float opening,int layer){
                 Vec normal=cross(dv,du);
                 Vec nrm;
                 Vertex v=sampleSurface(r,ring[i].posed,normal,uv.x,uv.y,&nrm);
+                if(!n&&layer<0&&m->neck&&i<sides)cervicalNormal(m,i,nrm,TRUE);
                 if(layer<0&&uv.y>25&&v.light>0){
                     // The dry cheek has a broader, dimmer reflection than
                     // the T-zone. Follow the deformed normal and the camera.

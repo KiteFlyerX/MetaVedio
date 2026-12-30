@@ -927,6 +927,7 @@ static void neckline(Rig *r,float width,float yaw,int sides,U32 skin,U32 shirt,i
         NeckRing *rings=cloth?rolls:throat;
         for(int row=0;row<count;row++){
             Section s=cloth?collar[row]:neck[row];
+            float spread=r->makeup?cervicalSpread(r->shape,width,s.t):0;
             for(int j=0;j<sides;j++){
                 float a=2*PI*j/sides,c=cosine(a),d=sine(a);
                 float h=clamp((s.t-1.485f)*8,0,1);
@@ -935,6 +936,14 @@ static void neckline(Rig *r,float width,float yaw,int sides,U32 skin,U32 shirt,i
                 const Shoulder *joint=body->shoulder+(side>0);
                 Vec socket=joint->socket;
                 float ax=c*rx*width,ay=0;
+                // Carry the extra width into the turned-down hem. Keep
+                // the anterior throat free for the moving larynx. The
+                // same posterior muscle crest supports skin and collar.
+                float trap=mound(c*side-.84f,s.t-1.489f,.49f,.054f)*clamp(.54f-d,0,1);
+                float support=trap*(.0016f+.0034f*joint->activation+.0022f*joint->compression);
+                rx+=spread+support;
+                ry+=.22f*spread+support;
+                z+=.72f*support;
                 if(cloth){
                     // Lower the front roll under the chin and let
                     // each diagonal fold flatten as it turns inward.
@@ -1002,10 +1011,14 @@ static void neckline(Rig *r,float width,float yaw,int sides,U32 skin,U32 shirt,i
                 Vec tangent=sub(curr[(k+1)%sides],curr[(k+sides-1)%sides]);
                 Vec normal=cross(tangent,sub(hi[k],lo[k]));
                 float u=(float)j/sides;
-                Vertex v=sample(r,curr[k],normal,u,curr[k].z*.8f);
+                Vec out;
+                Vertex v=sampleSurface(r,curr[k],normal,u,curr[k].z*.8f,&out);
                 int material=cloth?fabric:r->makeup?NECK_MAP:SOLID;
                 if(material==NECK_MAP){v.u=cosine(2*PI*u);v.v=sine(2*PI*u);v.bounce=curr[k].z*1000;}
-                if(base&&i==count-1&&j<sides)base[j]=v;
+                if(base&&i==count-1&&j<sides){
+                    base[j]=v;
+                    cervicalNormal(r->makeup,j,out,FALSE);
+                }
                 if(i&&j){
                     emit(r,last,previous[j],v,cloth?shirt:skin,material);
                     emit(r,last,v,prev,cloth?shirt:skin,material);

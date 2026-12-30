@@ -129,6 +129,8 @@ typedef struct {
 // Body and head are built in separate local frames. Share their final
 // world-space boundaries, after contact, jaw motion and skin correction.
 Vertex *beginCervical(Makeup *m,int count);
+void cervicalNormal(Makeup *m,int index,Vec normal,BOOL jaw);
+float cervicalSpread(const Shape *shape,float width,float height);
 void joinCervical(Rig *r,const Vertex *chin,int sides);
 U32 shadeCervical(const Makeup *m,float lower,float upper,float t,float *light);
 BOOL checkCervical(int frame,BOOL fitted);

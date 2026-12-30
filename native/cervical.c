@@ -6,6 +6,7 @@
 enum { BASE=64, JAW=160, STEPS=10 };
 typedef struct Cervical {
     Vertex base[BASE],row[2][JAW+1];
+    Vec collarNormal[BASE],jawNormal[JAW];
     Vec position[STEPS+1][JAW];
     Vec medial[2][STEPS],lateral[2][STEPS],rear[2][STEPS];
     float flex[2],traps[2];
@@ -22,9 +23,25 @@ Vertex *beginCervical(Makeup *m,int count){
     if(count<3||count>BASE)ExitProcess(ERROR_INVALID_DATA);
     m->neck=&scratch;
     scratch.count=count;scratch.written=0;
+    memset(scratch.collarNormal,0,count*sizeof(Vec));
+    memset(scratch.jawNormal,0,sizeof scratch.jawNormal);
     return scratch.base;
 }
+void cervicalNormal(Makeup *m,int index,Vec normal,BOOL jaw){
+    if((U32)index>=(U32)(jaw?JAW:BASE))ExitProcess(ERROR_INVALID_DATA);
+    (jaw?m->neck->jawNormal:m->neck->collarNormal)[index]=normal;
+}
 static float smooth(float x){x=clamp(x,0,1);return x*x*(3-2*x);}
+// The neck is shared by the fitted shirt and the collision shell. Its
+// transverse dimension follows the measured jaw as well as body build.
+// Return a correction in the unscaled torso frame for both cut patterns.
+float cervicalSpread(const Shape *shape,float width,float height){
+    if(!shape||height<=1.46f||height>=1.62f)return 0;
+    float face=shape->face?.01f*shape->face:1,jaw=shape->jaw?.01f*shape->jaw:1;
+    float target=.054f+.026f*(face-1)+.014f*(jaw-1)+.024f*(width-1);
+    float gain=clamp(target/clamp(width,.7f,1.3f)-.044f,.003f,.014f);
+    return gain*smooth((height-1.46f)/.078f)*smooth((1.62f-height)/.070f);
+}
 static float sq(float x){return x*x;}
 static float band(float x){return 1/sq(1+x*x);}
 static const Vertex *foot(const Cervical *c,int j){
@@ -35,6 +52,14 @@ static const Vertex *foot(const Cervical *c,int j){
 static Vec footPoint(const Cervical *c,float u){
     int j=(int)u;
     return mixV(foot(c,j)->p,foot(c,j+1)->p,u-j);
+}
+// Remove only the component that would cross the neighbouring skin.
+// Projecting the chord keeps tangential slip during large head turns.
+// Both derivatives shrink with the local gap on the compressed side.
+static Vec rimTangent(Vec chord,Vec normal){
+    float n=dot(normal,normal);
+    if(n<1.e-6f)return chord;
+    return sub(chord,mul(normal,dot(chord,normal)/n));
 }
 // Sample attachments in the torso frame before switching the rig to the
 // head. The inner clavicle follows only part of the socket excursion.
@@ -113,22 +138,28 @@ static void curve(Cervical *c,Rig *r,const Vertex *edge,int i,Vec up,Vec right,V
     Vec base=footPoint(c,u),top=edge->p;
     Vec high=unit(add(mul(right,x),mul(front,y)));
     Vec low=unit(sub(base,mixV(footPoint(c,0),footPoint(c,.5f*c->count),.5f)));
-    // Under the mandible the skin first follows the hyoid before
-    // wrapping forward over the moving chin. Preserve the actor's scale.
-    Vec neck=world(r,vec(x*.045f,y*.048f-.012f,0));
-    Vec shift=sub(neck,top);
-    shift=sub(shift,mul(up,dot(shift,up)));
     Vec delta=sub(top,base);
+    int column=(int)u;
+    const Vec *normals=c->collarNormal;
+    Vec bottom=mixV(normals[foot(c,column)-c->base],normals[foot(c,column+1)-c->base],u-column);
+    Vec start=rimTangent(delta,bottom),end=rimTangent(delta,c->jawNormal[i]);
     float length=root(dot(delta,delta));
     float tension=clamp((length-.035f)*18,-.45f,.85f);
     float anterior=smooth((y+.17f)*1.32f);
     float hyoid=band(x/.47f)*anterior;
     float swallow=clamp(e->swallow,0,1);
     float jaw=clamp(e->jaw,0,1);
+    // At large openings the tip of the jaw can descend below the
+    // anterior neck rim. Let the compressed floor of the mouth round
+    // underneath it instead of stretching a flat shelf to the chin.
+    // The paired digastric bellies span more of the jaw than the hyoid.
+    float crowd=smooth((.018f-dot(delta,up))/.021f);
+    float sling=anterior*band(x/.54f)*smooth(length/.006f)*
+        (.00045f+crowd*(.00025f+.0024f*jaw))*(1-.58f*swallow);
     c->position[0][i]=base;c->position[c->steps][i]=top;
     for(int j=1;j<c->steps;j++){
         float t=(float)j/c->steps;
-        float window=4*t*(1-t);
+        float window=sq(4*t*(1-t));
         Vec radius=unit(mixV(low,high,smooth(t)));
         float lift=band((t-.35f-.19f*swallow+.08f*jaw)/.23f);
         float pad=hyoid*band((t-.69f+.12f*jaw)/.23f);
@@ -137,11 +168,15 @@ static void curve(Cervical *c,Rig *r,const Vertex *edge,int i,Vec up,Vec right,V
         // Endpoints remain exact even with large pitch or a compressed
         // throat. Side tension and swallowing move only interior rows.
         float width=clamp(length/.04f,0,1);
-        Vec p=mixV(base,top,t);
-        float follow=window*(.16f+.61f*t)*(.84f+.40f*anterior);
-        p=add(p,mul(shift,follow*width));
+        // Cubic Hermite interpolation shares both tangent planes. A
+        // squared envelope keeps muscle displacement and its derivative
+        // zero at both rims. Keep the submental hollow behind the chin.
+        Vec p=add(mixV(base,top,smooth(t)),mul(sub(mul(start,1-t),mul(end,t)),t*(1-t)));
+        float hollow=clamp(dot(front,delta)*.14f,0,.006f)*hyoid*(1-.43f*swallow);
+        p=sub(p,mul(front,window*width*hollow));
         p=add(p,mul(radius,window*width*relief));
-        p=add(p,mul(up,window*width*(.0032f*hyoid*lift*swallow-.0017f*pad*jaw)));
+        float excursion=width*(.0032f*hyoid*lift*swallow-.0017f*pad*jaw);
+        p=add(p,mul(up,window*(excursion-1.65f*t*sling)));
         if(r->drop&&p.z<0)p.z=0;
         c->position[j][i]=p;
     }
@@ -248,11 +283,13 @@ static Vec probe(Cervical *c,Rig *r,float heading,float turn,float load,float sw
     r->scale=vec(1,1,1);
     r->expression.swallow=swallow;r->expression.jaw=jaw;
     c->steps=10;c->count=40;c->sides=80;
+    beginCervical(r->makeup,c->count);
     for(int k=0;k<2;k++)
         cervicalLoad(r,1,k,vec(0,0,k?.035f*load:0),k?load:0,0);
     for(int i=0;i<c->count;i++){
         float a=2*PI*i/c->count;
         c->base[i].p=world(r,vec(.044f*cosine(a),.004f+.050f*sine(a),1.543f));
+        cervicalNormal(r->makeup,i,normalOf(r,vec(cosine(a),sine(a),0)),FALSE);
     }
     r->origin=world(r,vec(0,.032f,1.553f));
     r->cs=cosine(heading+turn);r->sn=sine(heading+turn);
@@ -260,6 +297,7 @@ static Vec probe(Cervical *c,Rig *r,float heading,float turn,float load,float sw
     recruit(c,r->makeup,r,up,front);
     Vertex chin={0};
     chin.p=world(r,vec(0,.076f,0));
+    cervicalNormal(r->makeup,40,sub(mul(front,.6f),mul(up,.8f)),TRUE);
     curve(c,r,&chin,40,up,right,front);
     Vec q=sub(c->position[5][40],chin.p);
     return vec(dot(q,right),dot(q,front),q.z);
@@ -269,10 +307,23 @@ BOOL cervicalTest(void){
     Rig *r=allocate(sizeof *r);
     memset(r,0,sizeof *r);r->makeup=allocate(sizeof *r->makeup);
     Vec rest=probe(c,r,0,0,0,0,0);
+    // Neither rim may acquire a normal velocity from the interpolation.
+    // A collapsed edge must also yield a finite, stationary tangent.
+    Vec chord=sub(c->position[10][40],c->position[0][40]);
+    Vec lower=c->collarNormal[10],upper=c->jawNormal[40];
+    Vec first=rimTangent(chord,lower),last=rimTangent(chord,upper);
+    Shape shape={0};
+    float average=cervicalSpread(&shape,1,1.543f);
+    shape.jaw=115;
+    BOOL smoothJoin=sq(dot(first,lower))+sq(dot(last,upper))<1.e-11f&&
+        dot(first,chord)>0&&dot(last,chord)>0&&
+        samePoint(rimTangent(vec(0,0,0),upper),vec(0,0,0))&&
+        average>.009f&&average<.011f&&cervicalSpread(&shape,1,1.543f)>average+.001f&&
+        !cervicalSpread(&shape,1,1.45f)&&!cervicalSpread(&shape,1,1.62f);
     float trap=contract(c,3,c->rear[1][3]);
     Vec lift=sub(probe(c,r,0,0,0,1,0),rest);
     Vec drop=sub(probe(c,r,0,0,0,0,1),rest);
-    BOOL ok=lift.z>.001f&&drop.z<-.0005f;
+    BOOL ok=smoothJoin&&lift.z>.001f&&drop.z<-.0005f;
     probe(c,r,0,0,1,0,0);
     float raise=contract(c,3,c->rear[1][3])-trap;
     ok=ok&&raise>.0004f&&c->traps[1]>c->traps[0]+.45f;
@@ -286,6 +337,12 @@ BOOL cervicalTest(void){
     Vec replay=probe(c,r,0,0,0,0,0);
     ok=ok&&samePoint(rest,replay)&&samePoint(c->position[0][40],c->base[10].p)
         &&samePoint(c->position[10][40],world(r,vec(0,.076f,0)));
+    Vertex lowJaw={0};
+    lowJaw.p=world(r,vec(0,.049f,-.014f));
+    r->expression.jaw=1;
+    curve(c,r,&lowJaw,40,vec(0,0,1),vec(1,0,0),vec(0,1,0));
+    float round=lowJaw.p.z-c->position[6][40].z;
+    ok=ok&&round>.002f&&round<.010f&&samePoint(lowJaw.p,c->position[10][40]);
     WCHAR line[144];
     wsprintfW(line,L"Neck: swallow %d um, jaw %d um, shoulder %d um, turn drive difference %d permille\r\n",
         (int)(lift.z*1.e6f),(int)(drop.z*1.e6f),(int)(raise*1.e6f),(int)(delta*1000));

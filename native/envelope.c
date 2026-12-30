@@ -111,7 +111,7 @@ static Vec ribCage(const Girdle *g,float x,float back,float level,float w,float 
         cap*(g->lift*.84f+h*(.017f*g->elevation-.005f*g->brace))-
             h*slope*(.018f-.011f*g->elevation)+h*front*clavicle*.001f));
 }
-static void trunk(Envelope *e,const DropMap *map,float breath,const Expression *cues){
+static void trunk(Envelope *e,const DropMap *map,float breath,const Expression *cues,const Shape *shape){
     const DropSample *f=map->sample;
     const Axes *a=&f->torso;
     float w=map->scene.width,h=map->scene.height;
@@ -122,6 +122,8 @@ static void trunk(Envelope *e,const DropMap *map,float breath,const Expression *
     _Static_assert(COUNT(chest)<=COUNT(e->torso),"insufficient chest rings");
     for(int i=0;i<COUNT(chest);i++){
         Cut v=chest[i];
+        float spread=cervicalSpread(shape,w,v.along);
+        v.x+=spread;v.y+=.22f*spread;
         int *row=e->torso[i];
         float neck=clamp((v.along-1.486f)*7.4f,0,1);
         neck=neck*neck*(3-2*neck);
@@ -408,15 +410,15 @@ static void limb(Envelope *e,const DropMap *map,int arm,int k){
     }
     closeTip(e,rows[1-(count&1)],LIMB,mixV(end,tip,arm?.59f:.93f),arm?SKIN_TONE:SOLE);
 }
-static void poseEnvelope(Envelope *e,const DropMap *map,float breath,const Expression *cues){
+static void poseEnvelope(Envelope *e,const DropMap *map,float breath,const Expression *cues,const Shape *shape){
     e->nodes=e->faces=0;
-    trunk(e,map,breath,cues);
+    trunk(e,map,breath,cues,shape);
     for(int k=0;k<2;k++){
         limb(e,map,0,k);
         limb(e,map,1,k);
     }
 }
-static void build(Envelope *e,const DropMap *map,float breath){poseEnvelope(e,map,breath,NULL);}
+static void build(Envelope *e,const DropMap *map,float breath){poseEnvelope(e,map,breath,NULL,NULL);}
 static BodySolid *driveVolume(Envelope *e,const DropMap *map){
     BodySolid *solid=beginSolid(map);
     for(int i=0;i<e->nodes;i++){
@@ -760,12 +762,14 @@ static void drawSurface(Rig *r,Envelope *e,const U32 *palette){
         for(int i=0;i<RING;i++){
             int a=e->torso[BRIDGE_ROW][i],b=e->torso[BRIDGE_ROW][(i+1)%RING];
             base[full?2*i:i]=neckTexture(v[a],e,a);
+            cervicalNormal(r->makeup,full?2*i:i,clothNormals[a],FALSE);
             if(full){
                 int edge=dense.head[minI(a,b)];
                 while(edge>=0&&dense.edge[edge].to!=maxI(a,b))edge=dense.edge[edge].next;
                 if(edge<0)ExitProcess(ERROR_INVALID_DATA);
                 int j=e->nodes+edge;
                 base[2*i+1]=neckTexture(v[j],e,j);
+                cervicalNormal(r->makeup,2*i+1,clothNormals[j],FALSE);
             }
         }
     }
@@ -967,7 +971,7 @@ static void facing(Rig *r,const Envelope *e,int side,U32 coat,U32 trim){
 void continuousBody(Rig *stance,float breath,U32 coat,U32 trim,U32 trousers,U32 skin,U32 shirt){
     Envelope *e=&surface;
     U32 palette[COLOURS]={coat,trim,trousers,shirt,skin,0x513328,skin};
-    poseEnvelope(e,stance->drop,breath,&stance->expression);
+    poseEnvelope(e,stance->drop,breath,&stance->expression,stance->makeup?stance->shape:NULL);
     fitSurface(e,stance->drop,NULL);
     Rig r=*stance;
     r.scale.z=1;r.envelope=FALSE; // local gel and stage already applied
