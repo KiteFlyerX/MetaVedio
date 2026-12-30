@@ -1015,6 +1015,8 @@ static Vertex hairVertex(Rig *r,Vec p,Vec n){
 }
 // Sample the 256-square original analysis map, not the projected texture.
 // A focal-length change or eviction must not change the haircut.
+enum { GUIDE_ROWS=9, GUIDE_COLS=17 };
+typedef struct {Vec displacement[3][GUIDE_COLS][GUIDE_ROWS];} HairSupport;
 typedef struct {
     float line[25],lateral[2][17],height,part,drop,sign;
     float fullness[2][7];
@@ -1022,6 +1024,7 @@ typedef struct {
     U32 identity;
     Rig *rig;
     const struct CollarField *drape;
+    const HairSupport *settled;
     float separate[2][4][9];
 } HairShape;
 static int strandLuma(U32 q){return (int)(((q>>16)*3+((q>>8)&255)*6+(q&255))/10);}
@@ -1553,7 +1556,7 @@ static __declspec(noinline) void separateLocks(HairShape *h){
         }
     }
 }
-static Vec tuft(const HairShape *h,int section,float u,float t,Vec *n){
+static Vec separateGuide(const HairShape *h,int section,float u,float t,Vec *n){
     Vec p=bentGuide(h,section,u,t,n);
     if(section&&p.z<.104f){
         float bend=eased((.104f-p.z)/.193f);
@@ -1565,7 +1568,66 @@ static Vec tuft(const HairShape *h,int section,float u,float t,Vec *n){
             float b=strandCurve(h->separate[k][j+1],8,u*8);
             p.y+=bend*(k?1:-1)*(a+(b-a)*(v-j));
         }
-        p=lockContact(h,p,bend);
+    }
+    return p;
+}
+// Estimate how much of the bent lower shaft can settle under gravity.
+// Reconstruct from this pose's arc lengths so a seek needs no warmup.
+// Project each segment length, transmit the shoulder reaction back up
+// the shaft and retain a weak restoring force towards the styled curve.
+static void settleLock(const HairShape *h,const Vec *start,Vec *out){
+    Vec pos[GUIDE_ROWS];
+    float length[GUIDE_ROWS];
+    const Rig *r=h->rig;
+    Vec down=r->nodCos?vec(-r->tiltSin*r->nodCos,-r->nodSin,-r->tiltCos*r->nodCos):vec(0,0,-1);
+    pos[0]=start[0];
+    for(int i=1;i<GUIDE_ROWS;i++){
+        Vec edge=sub(start[i],start[i-1]);
+        length[i]=root(dot(edge,edge));
+        float sag=eased((.035f-start[i].z)/.108f)*sq((float)i/(GUIDE_ROWS-1));
+        pos[i]=add(start[i],mul(down,.017f*sag));
+    }
+    for(int pass=0;pass<10;pass++){
+        for(int j=1;j<GUIDE_ROWS;j++){
+            int i=pass&1?j:GUIDE_ROWS-j;
+            Vec d=sub(pos[i],pos[i-1]);
+            float span=root(dot(d,d));
+            if(span<1.e-6f)continue;
+            Vec correction=mul(d,.97f*(span-length[i])/span);
+            float share=i==1?1:.55f;
+            pos[i]=sub(pos[i],mul(correction,share));
+            if(i>1)pos[i-1]=add(pos[i-1],mul(correction,1-share));
+        }
+        for(int i=1;i<GUIDE_ROWS;i++){
+            float freedom=eased((.034f-start[i].z)/.079f);
+            Vec q=mixV(pos[i],start[i],.022f+.068f*(1-freedom));
+            pos[i]=lockContact(h,q,freedom);
+        }
+    }
+    for(int i=0;i<GUIDE_ROWS;i++)out[i]=sub(pos[i],start[i]);
+}
+static void settleHair(HairShape *h){
+    static HairSupport support;
+    Vec start[GUIDE_ROWS],n;
+    for(int k=0;k<(h->drop>.72f?3:2);k++)for(int i=0;i<GUIDE_COLS;i++){
+        for(int j=0;j<GUIDE_ROWS;j++)
+            start[j]=separateGuide(h,k+1,i/16.f,.55f+j/16.f,&n);
+        settleLock(h,start,support.displacement[k][i]);
+    }
+    h->settled=&support;
+}
+static Vec tuft(const HairShape *h,int section,float u,float t,Vec *n){
+    Vec p=separateGuide(h,section,u,t,n);
+    if(section&&p.z<.104f){
+        if(h->settled&&t>.55f){
+            float col=clamp(16*u,0,16),row=clamp(16*(t-.55f),0,8);
+            int i=minI((int)col,GUIDE_COLS-2),j=minI((int)row,GUIDE_ROWS-2);
+            const Vec *a=h->settled->displacement[section-1][i]+j;
+            const Vec *b=h->settled->displacement[section-1][i+1]+j;
+            Vec d=mixV(mixV(a[0],a[1],row-j),mixV(b[0],b[1],row-j),col-i);
+            p=add(p,mul(d,eased((.033f-p.z)/.085f)));
+        }
+        p=lockContact(h,p,eased((.104f-p.z)/.193f));
     }
     return p;
 }
@@ -2026,7 +2088,9 @@ static void fittedHair(Rig *r,int detail,U32 hair){
     measureHair(&h,r->makeup);
     h.rig=r;
     h.drape=h.shortCut?NULL:captureDrape(r);
+    h.settled=NULL;
     if(!h.shortCut&&h.drop>.72f)separateLocks(&h);
+    if(h.drape)settleHair(&h);
     int samples=detail==2?100:40;
     static Vertex ring[101];
     U32 seed=425^h.identity;
@@ -2095,6 +2159,24 @@ static __declspec(noinline) BOOL drapeTest(void){
     q.y=-q.y;
     Vec two=drapeOffset(cloth,q);
     // The two oblique chart axes give a 0.7 mm vertical clearance.
+    // A sloping tip hangs slightly above the measured garment. It
+    // should settle with the root pinned, then rise with the jacket.
+    HairShape guide={.rig=&rig,.drape=cloth};
+    Vec path[GUIDE_ROWS],sag[GUIDE_ROWS],lift[GUIDE_ROWS];
+    for(int j=0;j<GUIDE_ROWS;j++)
+        path[j]=vec(.083f+.043f*sq(j*.125f),-.032f,-.005f-.0099f*j);
+    settleLock(&guide,path,sag);
+    for(int j=0;j<2;j++){
+        faces[j].a.p.z+=.012f;faces[j].b.p.z+=.012f;faces[j].c.p.z+=.012f;
+    }
+    guide.drape=captureDrape(&rig);
+    settleLock(&guide,path,lift);
+    WCHAR report[128];
+    wsprintfW(report,L"Hair: tip sag %d um, jacket lift %d um, adjacent response %d um\r\n",
+        (int)(-sag[8].z*1.e6f),(int)(lift[8].z*1.e6f),(int)((lift[7].z-sag[7].z)*1.e6f));
+    logLine(report);
+    if(dot(sag[0],sag[0])||sag[8].z>=-.0001f||path[8].z+sag[8].z<-.0901f)return FALSE;
+    if(dot(lift[0],lift[0])||lift[8].z<.005f||lift[7].z<=sag[7].z)return FALSE;
     if(absF(one.z-.0067f)>.0001f||absF(one.z-two.z)>.00001f||absF(two.x)>.00001f)return FALSE;
     // The same section through a vertical roll should slide outwards.
     faces[0].material=faces[1].material=RIB;
