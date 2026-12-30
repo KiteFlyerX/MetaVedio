@@ -18,6 +18,13 @@ static FaceLine fibre(Vec origin,Vec insert,float radius,float effort,float stra
     float travel=effort*clamp(length*strain,0,limit);
     return (FaceLine){origin,insert,unit(path),length,travel,radius};
 }
+// Let the superficial pad slide in the actor's own tangent plane.
+// Reduce motion through the bone more strongly than motion away from it.
+static Vec slidePad(Vec recoil,Vec normal,float depth){
+    float along=dot(recoil,normal);
+    Vec travel=sub(recoil,mul(normal,along*(along<0?.81f:.59f)));
+    return mul(travel,clamp(.44f+.095f*depth,.61f,1.09f));
+}
 void attachLines(FaceSide *s,Vec corner,Vec lip,Vec maxilla,const Expression *e){
     float k=corner.x>0?1.f:-1.f;
     const Muscles *m=e->muscle+(corner.x>0);
@@ -56,6 +63,12 @@ void attachLines(FaceSide *s,Vec corner,Vec lip,Vec maxilla,const Expression *e)
         .59f*m->cheek-.72f*e->cheekLoad-.69f*draw,
         .75f*m->cheek-.38f*e->cheekLoad);
     s->lowFlow=add(s->lowFlow,mul(jaw,.21f));
+    // The lower plane turns with the mandible. Thick compartments slide
+    // farther than taut skin over the upper zygomatic attachment.
+    Vec rim=unit(add(mul(n,2),unit(sub(s->highPad,s->malar))));
+    Vec ramus=unit(add(mul(n,2),unit(sub(s->lowPad,angle))));
+    s->highFlow=add(s->highFlow,slidePad(e->upperRecoil,rim,s->highDepth));
+    s->lowFlow=add(s->lowFlow,slidePad(e->lowerRecoil,ramus,s->lowDepth));
 }
 static float padWeight(Vec q,Vec centre,float w,float h){
     return pad(q.x-centre.x,q.z-centre.z,w,h)*smooth((q.y-centre.y+32)/24);
@@ -104,7 +117,10 @@ static Vec transport(const FaceSide *s,Vec q,const Features *f,float recoil,BOOL
     float lip=q.z-f->lipZ,x=q.x>0?q.x:-q.x;
     if(x>72||q.y<=21||q.z>=f->eyeZ-14||q.z<=2)return vec(0,0,0);
     float range=smooth((f->eyeZ-q.z-14)/16)*smooth((q.z-2)/14);
-    float slip=range*smooth((q.y-21)/18)*smooth(x/13)*smooth((lip*lip-1)/49);
+    // Keep both halves of the split lip ring pinned at the mouth,
+    // but do not cut a stationary horizontal stripe across the jaw.
+    float split=smooth((lip*lip-1)/49);
+    float slip=range*smooth((q.y-21)/18)*smooth(x/13)*(split+(1-split)*smooth((x-f->mouth-5)/14));
     slip*=1-pad(x,lip,f->mouth+5.f,14);
     float high=padWeight(q,s->highPad,28,26)*s->highDepth*.20f;
     float low=padWeight(q,s->lowPad,22,26)*s->lowDepth*.25f;

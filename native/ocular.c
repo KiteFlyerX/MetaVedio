@@ -1,4 +1,5 @@
 #include "mesh.h"
+#include "life.h"
 
 // All distances are in the neutral head frame in millimetres. The pupil
 // guide is a search prior. A dark upper lash must not pull the centre of
@@ -64,6 +65,58 @@ static U32 irisSample(const Iris *eye,U32 raw,float coverage){
     float excess=ease((luma(raw)-luma(eye->pigment)-27)/59.f);
     return mixColor(raw,eye->pigment,(int)(247*coverage*excess));
 }
+// A fixation has small interspersed shifts. Use the actor's own clock
+// and a smooth return so a skipped frame or a camera cut has no effect.
+static Vec driftAt(U32 seed,float time){
+    float clock=time*1.87f;
+    int slot=(int)clock;
+    seed^=2654435761u*(U32)(slot+1);
+    float age=clock-slot-.05f-.25f*random01(&seed);
+    float reach=.035f+.105f*random01(&seed);
+    float angle=2*PI*random01(&seed);
+    float returnAt=.19f+.12f*random01(&seed);
+    float envelope=ease(age/.085f)*ease((returnAt+.36f-age)/.36f);
+    return mul(vec(cosine(angle),0,.65f*sine(angle)),reach*envelope);
+}
+// Compensate the uncommanded part of a head turn. Dialogue and deliberate
+// nods already include eye compensation in expressionAt. During contact
+// use a short arc on the physical head track instead of the actor's mark.
+static float headArc(const LifeSample *track,int frame,int fps){
+    int past=maxI(0,frame-maxI(1,(fps*70+500)/1000));
+    if(past==frame)return 0;
+    const LifeSample *a=track+past,*b=track+frame;
+    if(!(a->falling||a->held)||!(b->falling||b->held))return 0;
+    float delta=(b->heading-a->heading)*DEG;
+    // Reject discontinuous teleports and wrap the +/-180 degree seam.
+    float rate=.070f*fps/(frame-past);
+    return sine(delta)*rate*ease((cosine(delta)-.77f)/.17f);
+}
+static Vec stabilise(const Rig *r){
+    const Project *p=r->timeline;
+    if(!p||p->fps<=0||r->eyeFrame<0||r->eyeFrame>=p->frames||
+        r->eyeActor<0||r->eyeActor>=p->count)return vec(0,0,0);
+    const Expression *e=&r->expression;
+    const LifeSample *track=lifeTrack(p,r->eyeActor);
+    const LifeSample *now=track+r->eyeFrame;
+    float time=(float)r->eyeFrame/p->fps;
+    U64 id=r->makeup->frontId;
+    Vec drift=driftAt((U32)id^(U32)(id>>32),time);
+    float turn=e->restTurn,pitch=r->nodCos?r->nodSin-sine(e->pitch):0;
+    if(now->falling||now->held){
+        turn=headArc(track,r->eyeFrame,p->fps);
+        pitch=now->nod;
+    }
+    float gain=(1-.76f*e->avert)*(1-.62f*now->flinch);
+    float lock=clamp(.72f+.19f*now->bracing-.25f*e->startle,.32f,.95f);
+    Vec offset=vec(clamp(turn,-.145f,.145f),0,-clamp(pitch,-.078f,.078f));
+    return mul(add(mul(drift,1-.7f*now->alert),mul(offset,10.9f*lock)),gain);
+}
+// Consensual pupil response is shared between the two eyes. Lighting
+// changes the pupil paint and refraction sampling, never the depth buffer.
+static float pupilRadius(float key,float dark,float focus,float alarm){
+    float convergence=focus>0?ease((1.65f-focus)/1.13f):0;
+    return clamp(2.18f-.46f*clamp(key,0,1)+1.02f*dark-.31f*convergence+.32f*alarm,1.39f,3.4f);
+}
 void fitEyes(Rig *r,float opening){
     Makeup *m=r->makeup;
     // Invert the complete head transform, including asymmetric scaling.
@@ -91,13 +144,25 @@ void fitEyes(Rig *r,float opening){
         .93f*e->round+.69f*e->press+.6f*e->purse);
     BOOL manual=r->preview&&(r->preview->aim||r->preview->x||r->preview->z);
     float focus=manual?0:r->expression.focusMeters;
+    float lag=0;
+    if(!manual){
+        Vec offset=stabilise(r);
+        m->gazeX=clamp(m->gazeX+offset.x,-3.8f,3.8f);
+        m->gazeZ=clamp(m->gazeZ+offset.z,-2.9f,2.1f);
+        lag=e->lidLag;
+    }
+    float dark=r->night?1.f:0.f;
+    if(r->night&&r->timeline&&r->timeline->night>0&&r->timeline->fps>0)
+        dark=ease(((float)(r->eyeFrame-r->timeline->night)/r->timeline->fps-.18f)/1.14f);
+    float pupil=pupilRadius(m->key.y,dark,focus,e->startle);
     for(int side=0;side<2;side++){
         Iris *eye=m->iris+side;
         *eye=locate(m,side?1:-1);
         if(!eye->valid)continue;
         const Muscles *a=&r->expression.muscle[side];
         eye->squeeze=clamp(.72f*a->orbital+.27f*a->zygomatic+.17f*a->corrugator,-.7f,1);
-        eye->lift=clamp(.41f*a->frontalis-.12f*a->corrugator,-.4f,.58f);
+        eye->lift=clamp(.41f*a->frontalis-.12f*a->corrugator+lag,-.85f,.96f);
+        eye->pupil=pupil;
         eye->aimX=fixation(m->gazeX,eye->x*r->scale.x,focus);
         eye->axis=unit(vec(eye->aimX,10.9f,m->gazeZ));
         eye->right=unit(cross(eye->axis,vec(0,0,1)));
@@ -133,6 +198,14 @@ static Margins margins(const Makeup *m,const Iris *eye,float x){
     float gaze=eye->aimX*(eye->x<0?-1.f:1.f);
     float upper=offset+m->aperture*arc*(.93f-.13f*t)*(1-.18f*m->squint);
     float lower=offset-m->aperture*arc*(.76f+.08f*t)*(1-.12f*m->squint);
+    // Let the relaxed upper lid cover part of the calibrated limbus.
+    // Follow the pupil slightly across the arch without moving either
+    // canthus. Frontalis recruitment can still expose the upper iris.
+    if(eye->radius>0){
+        float cover=clamp(.93f*m->aperture-eye->radius+.74f,0,.97f);
+        float arcCentre=(x-eye->x-.46f*eye->aimX)/12;
+        upper-=q*cover*ease(1-sq(arcCentre));
+    }
     // The apex follows the iris before the lid reaches the canthus.
     // During closure the lower margin rises a little, then settles on
     // the seam. Orbicularis tightens the temporal half more strongly.
@@ -247,13 +320,18 @@ void traceEye(const Makeup *m,Vec ray,float x,float h,float *depth,float *diffus
     float lateral=dot(contact,eye->right);
     U32 paint=scleraAt(m,eye,lateral,dot(contact,eye->up));
     if(limbus>0){
-        U32 sample=frontal(m,eye->x+u,eye->z+clamp(v,-3.45f,3.35f));
+        // Transport the iris pigment between the moving pupil and fixed
+        // limbus, keeping both boundaries continuous as the pupil dilates.
+        float pupil=eye->pupil>0?eye->pupil:2;
+        float source=radius<pupil?radius*2/pupil:
+            2+(radius-pupil)*(eye->radius-2)/(eye->radius-pupil);
+        float scale=radius>.001f?source/radius:1;
+        U32 sample=frontal(m,eye->x+u*scale,eye->z+clamp(v*scale,-3.45f,3.35f));
         U32 fibre=mixColor(irisSample(eye,sample,1),eye->pigment,44);
         float radial=sine(53*u/(radius+.03f)+37*v/(radius+.03f));
         fibre=mixColor(fibre,0xcaa886,(int)((6+5*radial)*ease((radius-1.9f)*.7f)));
         float rim=ease((radius-eye->radius+1.3f)/.82f);
         fibre=mixColor(fibre,0x211719,(int)(78*rim));
-        float pupil=2.26f-.46f*clamp(dot(m->key,eye->axis),0,1);
         fibre=mixColor(fibre,0x100e12,(int)(178*ease((pupil+.31f-radius)/.62f)));
         paint=mixColor(paint,fibre,(int)(256*limbus));
     }
@@ -288,6 +366,33 @@ void traceEye(const Makeup *m,Vec ray,float x,float h,float *depth,float *diffus
     float distance=mm+show*hit/length;
     if(distance>0)*depth=1000/distance;
 }
+static BOOL reflexTest(void){
+    // Heading across the branch cut is a small turn, not a full spin.
+    LifeSample track[5]={0};
+    for(int i=0;i<5;i++)track[i].falling=TRUE;
+    track[0].heading=179;track[2].heading=-179;
+    float arc=headArc(track,2,24);
+    track[3].heading=42;track[4].heading=-79;
+    if(arc<.025f||arc>.034f||arc!=headArc(track,2,24)||headArc(track,4,24))return FALSE;
+    track[0].falling=FALSE;
+    if(headArc(track,2,24))return FALSE;
+    // Re-sampling shifts at the same physical time at twice the FPS
+    // yields the same position and never a run-away random walk.
+    float peak=0;
+    for(int j=0;j<=96;j++){
+        Vec a=driftAt(557,j/24.f),b=driftAt(557,2*j/48.f);
+        if(a.x!=b.x||a.z!=b.z||dot(a,a)>.020f)return FALSE;
+        if(dot(a,a)>peak)peak=dot(a,a);
+    }
+    float day=pupilRadius(1,0,0,0),close=pupilRadius(1,0,.57f,0);
+    float night=pupilRadius(1,1,0,0);
+    if(peak<.00025f||close>=day||night<=day||day>=pupilRadius(1,0,0,.5f))return FALSE;
+    WCHAR line[132];
+    wsprintfW(line,L"Orbit: turn arc %d mrad, pupil near / far / night %d / %d / %d um\r\n",
+        (int)(arc*1000),(int)(close*1000+.5f),(int)(day*1000+.5f),(int)(night*1000+.5f));
+    logLine(line);
+    return TRUE;
+}
 // Exercise the complete calibration and manual-override paths on a pair
 // of symmetric pupils. No project, current frame or photo cache required.
 static BOOL focusTest(void){
@@ -306,6 +411,12 @@ static BOOL focusTest(void){
     Iris *a=m.iris,*b=m.iris+1;
     BOOL ok=a->valid&&b->valid&&!a->aimX&&!b->aimX;
     Margins open=margins(&m,a,a->x);
+    ok=ok&&open.high<a->z+a->radius-.4f;
+    r.expression.lidLag=-.32f;
+    fitEyes(&r,1);
+    Margins delayed=margins(&m,a,a->x);
+    ok=ok&&delayed.high<open.high-.31f&&delayed.low==open.low;
+    r.expression.lidLag=0;
     // Vertical fixation raises the upper margin farther than the
     // lower one. The nasal attachment must stay put throughout.
     Margins inner=margins(&m,a,a->x+15.4f);
@@ -326,8 +437,9 @@ static BOOL focusTest(void){
     ok=ok&&a->aimX>gaze&&a->aimX<=.64f&&b->aimX>=-.64f&&
         left.low>open.low&&left.high<open.high&&mag(right.low-open.low)<.01f;
     EyePreview manual={0};manual.aim=TRUE;r.preview=&manual;
+    r.expression.lidLag=.39f;
     fitEyes(&r,1);
-    ok=ok&&!a->aimX&&!b->aimX;
+    ok=ok&&!a->aimX&&!b->aimX&&b->lift==0&&b->pupil==a->pupil;
     r.expression.gazeX=3;
     fitEyes(&r,0);
     left=margins(&m,a,a->x);
@@ -399,7 +511,7 @@ static BOOL profileTest(void){
     return last==luma(front[0])&&luma(bridge)<last-60;
 }
 BOOL globeTest(void){
-    if(!focusTest()||!lidTest()||!profileTest()||!filmTest())return FALSE;
+    if(!reflexTest()||!focusTest()||!lidTest()||!profileTest()||!filmTest())return FALSE;
     if(fixation(1,32,0)!=1||fixation(0,32,1)>=fixation(0,32,2)||
        fixation(0,32,.01f)<-.641f||fixation(0,-32,.01f)!=-fixation(0,32,.01f))return FALSE;
     // Look straight down either optical axis. The 7.8 mm cap must sit

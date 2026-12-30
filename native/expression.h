@@ -1,5 +1,6 @@
 #pragma once
 #include "core.h"
+#include "cranial.h"
 
 // Evaluated at the requested frame, never accumulated between frames.
 // Gaze is the iris displacement in local head millimetres, +Z up.
@@ -27,6 +28,7 @@ typedef struct {
 typedef struct {
     Vec hinge,chin,lip,nasal;
     FaceSide side[2];
+    Cranium bone;
 } FacialFrame;
 typedef struct {
     float jaw,round,spread;
@@ -42,6 +44,8 @@ typedef struct {
     float lead;
     Muscles muscle[2];
     Vec hinge;
+    Vec upperRecoil,lowerRecoil; // residual relative to the fitted pose, mm
+    float lidLag;
 } Expression;
 Vec jawPoint(const Expression *e,Vec rest);
 void resolveExpression(Expression *e);

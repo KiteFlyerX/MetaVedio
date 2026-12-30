@@ -319,10 +319,12 @@ void authoredCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int frame
     }
     // Every late body cue must reach the facial muscles and jaw hinge.
     resolveExpression(e);
+    if(r->features)facialDynamics(r,p,i,frame);
     r->speech=e->jaw;
 }
 static void bodyCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int frame,const LifeSample *life){
     r->timeline=p;
+    r->eyeFrame=frame;r->eyeActor=i;
     r->seated=sittingAt(p,o->id,frame,&r->cushion);
     const Beat *beat=speakingAt(p,frame);
     r->expression=expressionAt(p,i,frame,a,beat);

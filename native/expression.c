@@ -3,6 +3,7 @@
 #include "cargo.h"
 #include "slip.h"
 #include "walk.h"
+#include "life.h"
 
 static float magnitude(float v){return v<0?-v:v;}
 static float ease(float t){
@@ -532,6 +533,114 @@ Vec expressPoint(const Expression *e,const FacialFrame *face,Vec rest,float rowZ
     return add(add(rest,mul(jawMove,1-front)),mul(move,.001f*front));
 }
 
+// The observable displacement already contains the jaw hinge, muscle
+// shortening and impact lag. Integrate two masses relative to these moving
+// supports, adding only the transient residual to the fitted geometry.
+// This makes a sustained expression settle back to the fitted face.
+typedef struct { Vec upper,lower; } PadPair;
+typedef struct { PadPair position,velocity; } PadMotion;
+enum { UPPER_K=2370, LOWER_K=1210, SHEAR_K=340 };
+static PadPair equilibrium(PadPair goal){
+    float k=SHEAR_K/(1.f+(float)SHEAR_K/UPPER_K+(float)SHEAR_K/LOWER_K);
+    Vec shear=mul(sub(goal.lower,goal.upper),k);
+    return (PadPair){add(goal.upper,mul(shear,1.f/UPPER_K)),sub(goal.lower,mul(shear,1.f/LOWER_K))};
+}
+static Vec respond(Vec error,Vec velocity,Vec coupling,float spring,float damping,float dt){
+    Vec a=add(mul(error,-spring),coupling);
+    return mul(add(velocity,mul(a,dt)),1/(1+damping*dt));
+}
+static void relaxPads(PadMotion *s,PadPair goal,float dt){
+    Vec upper=sub(s->position.upper,goal.upper),lower=sub(s->position.lower,goal.lower);
+    Vec shear=mul(sub(s->position.lower,s->position.upper),SHEAR_K);
+    // Tissue over the malar bone follows faster than the mobile lower
+    // compartment. Equal and opposite shear transmits their difference.
+    s->velocity.upper=respond(upper,s->velocity.upper,shear,UPPER_K,56,dt);
+    s->velocity.lower=respond(lower,s->velocity.lower,mul(shear,-1),LOWER_K,32,dt);
+    s->position.upper=add(s->position.upper,mul(s->velocity.upper,dt));
+    s->position.lower=add(s->position.lower,mul(s->velocity.lower,dt));
+}
+static Vec residual(Vec position,Vec goal,float response){
+    Vec d=mul(sub(position,goal),response);
+    return mul(d,1/root(1+dot(d,d)/.81f));
+}
+// The input curve is sampled on the shot clock. Use the same stimulus
+// for every camera, including live speech and the recovery breath.
+static PadPair padTarget(const Expression *e,const LifeSample *life,int frame,int fps,int appearance){
+    float chest=.5f+.43f*sine(1.64f*frame/fps+appearance+life->breath);
+    float jaw=e->jaw+(1-e->jaw)*life->pant*(1-.72f*life->flinch)*(.18f+.64f*chest)*(1-e->press);
+    float lift=.5f*(e->muscle[0].cheek+e->muscle[1].cheek);
+    float close=life->flinch+.35f*life->bracing;
+    PadPair drive={vec(0,1.4f*lift-.51f*jaw,2.24f*lift+.67f*close),
+        vec(0,.64f*lift-1.34f*jaw-.65f*e->round,.66f*lift-2.67f*jaw+.9f*life->swallow)};
+    return drive;
+}
+void facialDynamics(Rig *r,const Project *p,int index,int frame){
+    if(frame<=0||frame>=p->frames)return;
+    const Object *o=p->obj+index;
+    const LifeSample *track=lifeTrack(p,index);
+    int fps=p->fps,first=maxI(0,frame-(fps+2)/3);
+    int steps=(DROP_HZ+fps-1)/fps;
+    float dt=1.f/(steps*fps);
+    PadMotion s={0};
+    PadPair previous={0};
+    float priorGaze=0;
+    // Work entirely from the most recent third of a second. A held rise
+    // has already been rebased to its new mark, so never request history
+    // from that transformed scene. Fade impact input before the handoff.
+    BOOL falling=r->drop&&r->action&&frame<r->action->last;
+    for(int j=first;j<=frame;j++){
+        Pose pose=stagePose(p,o,j,NULL);
+        Expression source=expressionAt(p,index,j,pose,speakingAt(p,j));
+        if(j==frame-1)priorGaze=source.gazeZ;
+        if(j==frame)r->expression.lidLag=clamp((priorGaze-source.gazeZ)*(.017f*fps),-.54f,.54f);
+        PadPair goal=padTarget(&source,track+j,j,fps,o->appearance);
+        if(falling&&j>=r->action->first){
+            int tick=((j-r->action->first)*DROP_HZ+fps/2)/fps;
+            const DropSample *sample=dropAt(&r->drop->scene,tick);
+            if(sample){
+                Vec impulse=mul(sample->cheekLag,1000*ease((r->action->last-j)*5.f/fps));
+                goal.upper=add(goal.upper,impulse);
+                goal.lower=add(goal.lower,impulse);
+            }
+        }
+        if(j==first)s.position=equilibrium(goal);
+        else for(int step=1;step<=steps;step++){
+            float t=(float)step/steps;
+            PadPair at={mixV(previous.upper,goal.upper,t),mixV(previous.lower,goal.lower,t)};
+            relaxPads(&s,at,dt);
+        }
+        previous=goal;
+    }
+    PadPair expected=equilibrium(previous);
+    r->expression.upperRecoil=residual(s.position.upper,expected.upper,.40f);
+    r->expression.lowerRecoil=residual(s.position.lower,expected.lower,.54f);
+}
+static BOOL recoilTest(void){
+    PadPair rest={0},goal={.lower={1.2f,-.8f,1.7f}};
+    PadMotion s={0};
+    float peak=0,trough=0,upper=0;
+    for(int i=0;i<120;i++){
+        relaxPads(&s,i<12?goal:rest,1.f/240);
+        if(s.position.upper.z>upper)upper=s.position.upper.z;
+        if(s.position.lower.z>peak)peak=s.position.lower.z;
+        if(s.position.lower.z<trough)trough=s.position.lower.z;
+        if(i==11&&!(s.position.lower.x>.2f&&s.position.lower.y<-.1f&&
+            s.position.upper.z<s.position.lower.z))return FALSE;
+    }
+    if(peak>2.1f||peak<.5f||upper<.015f||trough>-.02f||dot(s.position.lower,s.position.lower)>.0001f)return FALSE;
+    PadPair fixed=equilibrium(goal);
+    s=(PadMotion){.position=fixed};
+    for(int i=0;i<80;i++)relaxPads(&s,goal,1.f/240);
+    Vec delta=sub(s.position.upper,fixed.upper),d=sub(s.position.lower,fixed.lower);
+    if(dot(delta,delta)+dot(d,d)>1.e-9f)return FALSE;
+    Vec bounded=residual(vec(20,20,20),vec(0,0,0),.54f);
+    if(dot(bounded,bounded)>.811f)return FALSE;
+    WCHAR line[124];
+    wsprintfW(line,L"Fascia: 50 ms lower pad pulse, travel %d um, transfer %d um, rebound %d um\r\n",
+        (int)(1000*peak),(int)(1000*upper),(int)(-1000*trough));
+    logLine(line);
+    return TRUE;
+}
 static BOOL speechContinuity(void){
     // Compare both sides of an exact syllable boundary. The tongue
     // must arrive at the new target without snapping the final step.
@@ -606,7 +715,7 @@ static BOOL padContinuity(Rig *rig,FacialFrame *face){
     return TRUE;
 }
 BOOL muscleTest(void){
-    if(!speechContinuity())return FALSE;
+    if(!speechContinuity()||!recoilTest())return FALSE;
     Features f={111,10,15,70,14,36,23,12,0,0};
     Vec corner=vec(.023f,.066f,.036f);
     Rig rig={0};Shape shape={0};FacialFrame face;
