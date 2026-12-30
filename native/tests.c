@@ -2875,26 +2875,30 @@ static int portraitMotion(int actor,U32 look){
     p.frames=FRAMES;p.fps=24;p.cut=p.night=p.fog=FRAMES;
     Object *o=p.obj;
     Beat *beat=p.drama.beats;
-    *beat=(Beat){o->id,0,STAY,5,54,o->base,o->base,L"你看，天亮了。"};
+    // A playing beat overrides object keyframes. Express both turns
+    // on the performance track and verify the rendered pose below.
+    Pose side=o->base;side.angle=34;
+    p.drama.count=3;
+    beat[0]=(Beat){o->id,0,STAY,3,17,o->base,o->base,L"你看，"};
+    beat[1]=(Beat){o->id,0,FACE_ACTOR,18,40,o->base,side,L"天亮了。"};
+    beat[2]=(Beat){o->id,0,FACE_ACTOR,41,71,side,o->base,L""};
     Camera lens=portraitLens(SIDE);
     p.cam[0]=lens;
     // Keep the film and its neutral study paired without embedding a
     // source image. Include both camera and performance in the cue ID.
-    const int times[]={0,6,30,37,62,71},yaw[]={0,0,38,38,-12,0};
-    o->count=0;
-    for(int j=0;j<COUNT(times);j++){
-        Pose point=o->base;point.angle=(float)yaw[j];
-        CHECK(setKey(o->keys,&o->count,times[j],point,0)>=0);
-    }
-    U32 cue=digest(times,sizeof times)^digest(yaw,sizeof yaw)^digest(beat,sizeof *beat)^
+    CHECK(stagePose(&p,o,30,NULL).angle>33&&stagePose(&p,o,71,NULL).angle==0);
+    U32 cue=digest(beat,3*sizeof *beat)^
         digest(&lens.eye,sizeof lens.eye)^digest(&lens.fov,sizeof lens.fov);
     EyePreview clean={0,0,-1,FALSE,FALSE,TRUE};
     U32 hashes[FRAMES],skull=0;
     WCHAR path[96];
     int closed=-1,changes=0;
+    Vec straight={0},turned={0};
     for(int j=0;j<FRAMES;j++){
         s.skullId=0;
         renderPortrait(&s,&p,j,SIDE,&clean);
+        if(!j)straight=s.profileRoot;
+        if(j==32)turned=s.profileRoot;
         if(!j){
             skull=s.skullId;
             wsprintfW(path,L"Motion-%d-%08X%08X-%08X.avi",actor,look,skull,cue);
@@ -2909,6 +2913,8 @@ static int portraitMotion(int actor,U32 look){
     }
     CHECK(finishMovie(&movie)&&checkMovie(path,SIDE,SIDE,p.fps,p.frames));
     CHECK(changes>=65&&closed>2&&closed<FRAMES-5);
+    CHECK(dot(sub(straight,turned),sub(straight,turned))>.0004f);
+    CHECK(dot(sub(s.profileRoot,straight),sub(s.profileRoot,straight))<.000225f);
     clearTextureCache();
     int probes[]={71,closed+4,closed+1,closed,closed-1,16,0};
     for(int j=0;j<COUNT(probes);j++){
