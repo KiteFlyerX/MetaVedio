@@ -113,6 +113,17 @@ static void fill(Surface *s,Vertex a,Vertex b,Vertex c,U32 color,int texture){
                     (a.v+(b.v-a.v)*u+(c.v-a.v)*v)*inv,
                     (a.bounce+(b.bounce-a.bounce)*u+(c.bounce-a.bounce)*v)*inv,
                     s->clay?NULL:&diffuse,&sheen)|PERSON;
+                if(texture==HAIR_MAP&&sheen<0){
+                    // Ease from the registered temple to opaque pigment
+                    // per pixel instead of switching an entire triangle.
+                    float x0mm=(a.u+(b.u-a.u)*u+(c.u-a.u)*v)*inv;
+                    float y0mm=(a.v+(b.v-a.v)*u+(c.v-a.v)*v)*inv;
+                    float z0mm=(a.bounce+(b.bounce-a.bounce)*u+(c.bounce-a.bounce)*v)*inv;
+                    U32 skin=sampleMakeup(s->makeup,FACE_MAP,x0mm,y0mm,z0mm,NULL,NULL);
+                    float weight=clamp(-sheen,0,1);
+                    pixel=mixColor(pixel&0xffffff,skin,(int)(256*weight*weight*(3-2*weight)))|PERSON;
+                    sheen=0;
+                }
                 // The corneal strip spans the entire head. Only the
                 // two exposed globes should stop diffuse transmission.
                 if(texture==CORNEA_MAP){

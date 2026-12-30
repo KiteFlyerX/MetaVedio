@@ -1814,6 +1814,12 @@ static void sideburnFibres(Rig *r,const HairShape *h,U32 hair){
         }
     }
 }
+// The root strip has no specular lobe. Carry its scalp exposure in the
+// negative half of the interpolated sheen channel, reaching zero before
+// the cap starts to shine. A shared vertex now agrees across both rows.
+static float scalpExposure(float t,float y){
+    return eased((.073f-t)/.075f)*eased((y+.004f)/.021f);
+}
 static void fittedHair(Rig *r,int detail,U32 hair){
     HairShape h;
     measureHair(&h,r->makeup);
@@ -1839,6 +1845,7 @@ static void fittedHair(Rig *r,int detail,U32 hair){
                 float retreat=section?eased((t-.64f)/.36f)*recess:0;
                 Vec n,p=tuft(&h,section,u,t-retreat,&n);
                 Vertex v=hairVertex(r,p,n);
+                if(!section&&row<=1)v.sheen=-scalpExposure(t,p.y);
                 if(row>1){
                     Vec unused;
                     Vec prior=tuft(&h,section,u,t-retreat-.5f/steps,&unused);
@@ -1850,9 +1857,8 @@ static void fittedHair(Rig *r,int detail,U32 hair){
                     v.v=t;v.bounce=0;
                 }
                 if(row>first&&j){
-                    int layer=!section&&row<=1&&v.v>0?FACE_MAP:mat;
-                    emit(r,last,ring[j],v,hair,layer);
-                    emit(r,last,v,prev,hair,layer);
+                    emit(r,last,ring[j],v,hair,mat);
+                    emit(r,last,v,prev,hair,mat);
                 }
                 if(row>first)last=ring[j];
                 prev=ring[j]=v;
@@ -1919,6 +1925,10 @@ BOOL hairLayerTest(void){
     for(int y=100;y<140;y++)for(int x=140;x<176;x++)crop[y*256+x]=0x32221d;
     float hidden=exposedEar(&side,crop);
     if(seen<.99f||flipped!=seen||hidden>0||exposedEar(&side,NULL)){release(crop);return FALSE;}
+    float baseCover=scalpExposure(0,.06f),middle=scalpExposure(1/26.f,.06f);
+    if(baseCover<.98f||middle<.3f||middle>.65f||scalpExposure(2/26.f,.06f)||scalpExposure(0,-.01f)){
+        release(crop);return FALSE;
+    }
     // The silhouette must follow the calibrated side, not the camera.
     Makeup m={0};
     m.eye=110;m.hairGuide=crop;m.map[0]=(Projection){.u=128,.v=100,.scale=1};

@@ -957,7 +957,7 @@ U32 sampleMakeup(const Makeup *m,int part,float x,float y,float z,float *diffuse
         w*=m->lipMotion*smooth((y-42)*.056f);
         central=mixColor(central,neutral,(int)(256*w));
     }
-    if(y>29&&z>m->eye-13&&z<m->eye+13&&ax>5&&ax<59)
+    if(y>29&&z>m->eye-17&&z<m->eye+13&&ax>5&&ax<59)
         central=shadeEye(m,central,x,y,z,part);
     if(part==FACE_MAP&&diffuse&&specular)central=dermis(m,central,x,y,z,specular);
     central=tint(m,central);

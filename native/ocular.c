@@ -82,6 +82,28 @@ static void fitMargins(const Projection *p,const Makeup *m,Iris *eye,int side){
     eye->upperFit[side]=lidEdge(band+8,1,peak,upper);
     eye->lowerFit[side]=lidEdge(band+8,-1,peak,lower);
 }
+// Estimate the residual of the studio shadow *once* from the immutable
+// portrait. Compare several columns along the orbital rim to the cheek
+// below it. A lash, a freckle or hair should not steer the whole band.
+static void fitPad(const Projection *p,const Makeup *m,Iris *eye){
+    for(int k=0;k<5;k++){
+        float w=0,sum=0;
+        for(int i=-1;i<=1;i++){
+            float u=p->u-(eye->x+6*(k-2)+i*2.4f)*m->eyeSpan;
+            float v=p->v+(u-p->u)*m->tilt;
+            for(int j=0;j<3;j++){
+                U32 a=readPortrait(p,u,v+(8+j*2)*p->scale);
+                U32 b=readPortrait(p,u,v+(17+j*2)*p->scale);
+                int pad=luma(a),cheek=luma(b);
+                if(cheek<38||cheek>232||pad<.54f*cheek||warmth(a)<6||warmth(b)<6)continue;
+                float trust=ease(1.32f-sq((warmth(a)-warmth(b))/37.f));
+                sum+=trust*clamp((cheek-pad-3)/(pad+6.f),-.08f,.32f);
+                w+=trust;
+            }
+        }
+        eye->padGain[k]=ease(w/6)*clamp(.71f*sum/(w+.8f),0,.18f);
+    }
+}
 static Iris locate(const Makeup *m,int sign){
     Iris eye={0};
     float x0=sign*m->eyeCenter;
@@ -111,6 +133,7 @@ static Iris locate(const Makeup *m,int sign){
     eye.radius=irisRadius(samples,clamp(.18f*m->eyeCenter,5.15f,6.2f));
     fitMargins(&p,m,&eye,0);
     fitMargins(&p,m,&eye,1);
+    fitPad(&p,m,&eye);
     return eye;
 }
 
@@ -586,6 +609,14 @@ static BOOL apertureTest(void){
     m.aperture=6;m.eyeSpan=1;m.opening=1;
     Iris eye={0};
     eye.x=31;eye.radius=5.7f;
+    fitPad(&p,&m,&eye);
+    if(eye.padGain[2]){release(pixels);return FALSE;}
+    for(int y=136;y<=140;y++)for(int x=93;x<=101;x++)pixels[y*PHOTO_SIDE+x]=0x945941;
+    pixels[138*PHOTO_SIDE+97]=0x1b120e;
+    fitPad(&p,&m,&eye);
+    if(eye.padGain[2]<.09f||eye.padGain[2]>.18f||eye.padGain[0]||eye.padGain[4]){
+        release(pixels);return FALSE;
+    }
     Margins prior=margins(&m,&eye,23.4f);
     fitMargins(&p,&m,&eye,0);fitMargins(&p,&m,&eye,1);
     Margins nasal=margins(&m,&eye,23.4f);
@@ -1008,13 +1039,12 @@ U32 shadeEye(const Makeup *m,U32 skin,float x,float y,float z,int part){
             // under the lower lid. Estimate only its broad component
             // and recover some exposure before applying live lighting.
             // Leave individual skin marks and the lash line intact.
-            float band=mask*ease(rim/2.3f)*ease((13+h)/2.6f);
+            float band=mask*ease(rim/2.8f)*ease((17+h)/5.2f);
             if(band>0){
-                float col=eye->x+.71f*(x-eye->x);
-                int upper=luma(frontal(m,col-2,-10.5f))+luma(frontal(m,col+2,-10.5f));
-                int cheek=luma(frontal(m,col-2,-17))+luma(frontal(m,col+2,-17));
-                float shadow=clamp((cheek-upper-8)*.22f,0,15);
-                int gain=(int)(band*shadow+.5f);
+                float col=clamp(2+(x-eye->x)/6,0,3.9999f);
+                const float *q=eye->padGain+(int)col;
+                float shadow=q[0]+(q[1]-q[0])*ease(col-(int)col);
+                int gain=(int)(band*shadow*luma(skin)+.5f);
                 int peak=maxI((int)((skin>>16)&255),maxI((int)((skin>>8)&255),(int)(skin&255)));
                 skin+=0x010101u*minI(gain,255-peak);
             }
