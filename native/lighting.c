@@ -384,42 +384,55 @@ static float skinFlux(float n){
     float t=clamp(n+.32f,0,1.32f);
     return t<.54f?t*t*(.5f/.54f):t-.27f;
 }
-static float scatterRing(const Surface *s,int i,float z,int ax,int ay,float reach,float centre){
+// Diffuse light enters the skin *after* visibility. Store only irradiance
+// and two surface visibility terms, never the actor's RGB. Normalisation
+// leaves headroom for the wrapped cosine at normal incidence.
+typedef struct { WORD flux; U8 lit,shade; } SkinLight;
+static SkinLight incident(float cosine,float visibility,float shade){
+    float e=skinFlux(cosine)*(.24f+.76f*visibility)*(1-.78f*shade);
+    return (SkinLight){(WORD)(60000*clamp(e,0,1.09f)+.5f),
+        (U8)(255*visibility+.5f),(U8)(255*shade+.5f)};
+}
+static BOOL scattering(const Surface *s,int i){
+    return (s->pixels[i]&(PERSON|SKIN))==(PERSON|SKIN)&&s->bounce[i]<=PHOTO_SKIN;
+}
+static float scatterRing(const Surface *s,const SkinLight *map,int i,float z,int ax,int ay,float reach){
     int step[4]={ax,-ax,ay,-ay};
     float gain=0,weight=0;
     float inv=s->depth[i],scale=z*z/reach;
     for(int k=0;k<4;k++){
         int j=i+step[k];
-        if(!s->depth[j]||s->ids[j]!=s->ids[i]||s->bounce[j]>PHOTO_SKIN||!(s->pixels[j]&SKIN))continue;
+        if(!s->depth[j]||s->ids[j]!=s->ids[i]||!scattering(s,j))continue;
         float dz=(s->depth[j]-inv)*scale;
         float t=clamp(1-dz*dz,0,1);
         weight+=t*t;
-        gain+=t*t*(skinFlux(s->diffuse[j])-centre);
+        gain+=t*t*((int)map[j].flux-(int)map[i].flux);
     }
-    return gain/(1+weight);
+    return gain/(60000*(1+weight));
 }
 // Interpolate the two adjacent footprints around every half-pixel
 // threshold. This keeps the same millimetre-scale lobe during a dolly
 // without changing the z or pigment buffers. Never read past the guard.
-static float profileRing(const Surface *s,int i,float z,float radius,int start,int stop,
-                         int diagonal,float depth,float flux){
+static float profileRing(const Surface *s,const SkinLight *map,int i,float z,float radius,
+                         int start,int stop,int diagonal,float depth){
     float r=clamp(radius,(float)start,(float)stop);
     int k=(int)r;
     float t=clamp((r-k-.24f)/.52f,0,1);
     int a=diagonal?s->w-1:1,b=diagonal?s->w+1:s->w;
-    if(t>=1)return scatterRing(s,i,z,(k+1)*a,(k+1)*b,depth,flux);
-    float lo=scatterRing(s,i,z,k*a,k*b,depth,flux);
+    if(t>=1)return scatterRing(s,map,i,z,(k+1)*a,(k+1)*b,depth);
+    float lo=scatterRing(s,map,i,z,k*a,k*b,depth);
     if(t==0)return lo;
-    float hi=scatterRing(s,i,z,(k+1)*a,(k+1)*b,depth,flux);
+    float hi=scatterRing(s,map,i,z,(k+1)*a,(k+1)*b,depth);
     return lo+t*t*(3-2*t)*(hi-lo);
 }
 // Three diffusion profiles. The middle ring is staggered. Preserve the
 // surface reflection, local pigment and a narrow epidermal contribution.
-static Vec skinTransport(const Surface *s,int i,float z,float density,float flux){
+static Vec skinTransport(const Surface *s,const SkinLight *map,int i,float z,float density){
+    float flux=map[i].flux/60000.f;
     if(density<=.33f)return vec(flux,flux,flux);
-    float a=profileRing(s,i,z,density*.64f,1,5,0,.0025f,flux);
-    float b=profileRing(s,i,z,density*1.23f,1,7,1,.0048f,flux);
-    float c=profileRing(s,i,z,density*3.7f,2,10,0,.008f,flux);
+    float a=profileRing(s,map,i,z,density*.64f,1,5,0,.0025f);
+    float b=profileRing(s,map,i,z,density*1.23f,1,7,1,.0048f);
+    float c=profileRing(s,map,i,z,density*3.7f,2,10,0,.008f);
     float t=clamp((density-.33f)*1.7f,0,1);
     return vec(flux+t*(.24f*a+.31f*b+.33f*c),
                flux+t*(.4f*a+.22f*b+.09f*c),
@@ -469,30 +482,32 @@ static float transmitted(float tag,float diffuse,float visibility){
 BOOL skinTransportTest(void){
     enum { N=25, C=N*N/2 };
     static U32 color[N*N];
+    SkinLight map[N*N];
     static int id[N*N];
     static float depth[N*N],bounce[N*N],light[N*N];
     Surface s={0};
     s.w=s.h=N;s.pixels=color;s.depth=depth;s.ids=id;s.bounce=bounce;s.diffuse=light;
     for(int j=0;j<N*N;j++){
         color[j]=PERSON|SKIN;depth[j]=1;id[j]=7;bounce[j]=PHOTO_SKIN;light[j]=0;
+        map[j]=incident(0,1,0);
     }
-    float zero=skinFlux(0);
-    Vec flat=skinTransport(&s,C,1,1,zero);
+    float zero=map[C].flux/60000.f;
+    Vec flat=skinTransport(&s,map,C,1,1);
     if(flat.x!=zero||flat.y!=zero||flat.z!=zero)return FALSE;
-    light[C+4]=1;
-    Vec edge=skinTransport(&s,C,1,1,zero);
+    map[C+4]=incident(1,1,0);
+    Vec edge=skinTransport(&s,map,C,1,1);
     if(!(edge.x>edge.y&&edge.y>edge.z&&edge.z>zero))return FALSE;
     // Disconnected surfaces, another performer, hair and cornea must
     // contribute no light even where their projections touch.
     depth[C+4]=.95f;
-    light[C-4]=light[C+1]=light[C-N]=1;
+    map[C-4]=map[C+1]=map[C-N]=map[C+4];
     id[C-4]=3;bounce[C+1]=PHOTO_FILL;color[C-N]=PERSON;
-    edge=skinTransport(&s,C,1,1,zero);
+    edge=skinTransport(&s,map,C,1,1);
     if(edge.x!=zero||edge.y!=zero||edge.z!=zero)return FALSE;
     // A camera crossing the old radius rounding plane must stay smooth.
     depth[C+4]=1;
     float d=3.5f/3.7f;
-    Vec lo=skinTransport(&s,C,1,d-.0001f,zero),hi=skinTransport(&s,C,1,d+.0001f,zero);
+    Vec lo=skinTransport(&s,map,C,1,d-.0001f),hi=skinTransport(&s,map,C,1,d+.0001f);
     if(!(hi.x>lo.x&&hi.x-lo.x<.0002f&&lo.x>zero))return FALSE;
     s.focal=1000;
     Vec key=vec(.8f,0,-.6f);
@@ -504,13 +519,27 @@ BOOL skinTransportTest(void){
     if(reliefShadow(&s,N/2,N/2,1,1,key)!=0)return FALSE;
     if(transmitted(PHOTO_EAR-1,-1,1)!=1||transmitted(PHOTO_SKIN-1,-1,1)||
        transmitted(PHOTO_EAR-1,1,1)||transmitted(PHOTO_EAR-1,-1,0))return FALSE;
+    // A small contact shadow admits red light from adjacent tissue.
+    // A uniformly occluded patch must stay dark, even on bright pigment.
+    for(int j=0;j<N*N;j++)map[j]=incident(.8f,1,1);
+    float dark=map[C].flux/60000.f;
+    Vec shadow=skinTransport(&s,map,C,1,1);
+    if(shadow.x!=dark||shadow.y!=dark||shadow.z!=dark)return FALSE;
+    map[C+4]=incident(.8f,1,0);
+    Vec rim=skinTransport(&s,map,C,1,1);
+    if(!(rim.x>rim.y&&rim.y>rim.z&&rim.z>dark&&rim.x<skinFlux(.8f)))return FALSE;
+    color[C+4]|=0xffffff;
+    if(skinTransport(&s,map,C,1,1).x!=rim.x)return FALSE;
     WCHAR line[112];
     wsprintfW(line,L"Skin transport: radius crossing %u ppm, local occlusion %u permille\r\n",
         (U32)((hi.x-lo.x)*1.e6f),(U32)(occlusion*1000));
     logLine(line);
+    wsprintfW(line,L"Dermal shadow: uniform %d, edge RGB %d/%d/%d permille\r\n",
+        (int)(dark*1000),(int)(rim.x*1000),(int)(rim.y*1000),(int)(rim.z*1000));
+    logLine(line);
     return TRUE;
 }
-static U32 finishPixel(Surface *s,int i,Vec ray,int xPixel,int yPixel,Vec cameraKey){
+static U32 finishPixel(Surface *s,int i,Vec ray,int xPixel,int yPixel,const SkinLight *map){
     BOOL interior=xPixel>=10&&xPixel<s->w-10&&yPixel>=10&&yPixel<s->h-10;
     float iz=s->depth[i];
     if(!iz){
@@ -539,9 +568,14 @@ static U32 finishPixel(Surface *s,int i,Vec ray,int xPixel,int yPixel,Vec camera
     }
     float nl=clamp(diffuse,0,1);
     BOOL flesh=(color&PERSON)&&s->bounce[i]<=PHOTO_SKIN;
-    Vec sunPos=lightPoint(s,worldPos);
-    float bias=.023f+.064f*(1-nl);
-    float visibility=flesh?softShadow(sunPos,bias):lit(sunPos,bias);
+    BOOL prepared=map&&flesh&&(color&SKIN);
+    float visibility;
+    if(prepared)visibility=map[i].lit/255.f;
+    else{
+        Vec sunPos=lightPoint(s,worldPos);
+        float bias=.023f+.064f*(1-nl);
+        visibility=flesh?softShadow(sunPos,bias):lit(sunPos,bias);
+    }
     if(s->clay&&(color&PERSON)){
         float value=(112+78*diffuse+38*nl*visibility)*(.75f+.25f*ao);
         return pack(value*1.025f,value,value*.962f);
@@ -562,16 +596,15 @@ static U32 finishPixel(Surface *s,int i,Vec ray,int xPixel,int yPixel,Vec camera
             base=.89f+.048f*glancing;
             sun=.17f*nl*visibility;
             if(flesh&&(color&SKIN)){
-                float flux=skinFlux(diffuse);
                 float density=s->focal*iz*.001f; // pixels per millimetre
-                Vec scatter=interior?skinTransport(s,i,z,density,flux):vec(flux,flux,flux);
-                float shade=diffuse>-.24f?reliefShadow(s,xPixel,yPixel,z,density,cameraKey):0;
-                shade*=clamp((diffuse+.24f)*4,0,1);
+                float shade=map?map[i].shade/255.f:0;
+                float flux=map?map[i].flux/60000.f:skinFlux(diffuse)*(.24f+.76f*visibility);
+                Vec scatter=interior&&map?skinTransport(s,map,i,z,density):vec(flux,flux,flux);
                 float tag=s->bounce[i];
                 through=transmitted(tag,diffuse,visibility);
                 if(tag>PHOTO_EAR)reflection=(PHOTO_SKIN-tag)*visibility*(1-shade);
-                float key=.373f*(.24f+.76f*visibility)*(1-.78f*shade);
-                base=.770f+.060f*glancing-.052f*shade;
+                float key=.373f;
+                base=.770f+.060f*glancing-.035f*shade;
                 sun=key*scatter.y;
                 redScatter=key*(scatter.x-scatter.y);
                 blueScatter=key*(scatter.z-scatter.y);
@@ -696,19 +729,37 @@ typedef struct {
     Surface *surface;
     U32 *resolved;
     volatile LONG nextRow;
-    BOOL filter;
+    int pass;
     Vec cameraKey;
+    SkinLight *map;
 } RowJob;
 static void renderRows(RowJob *job,int from,int to){
     Surface *s=job->surface;
     U32 *resolved=job->resolved;
     int w=s->w,h=s->h;
-    if(!job->filter){
+    if(job->pass<0){
         for(int y=from;y<to;y++){
             Vec base=sub(s->skyline,mul(s->up,(float)y));
             for(int x=0;x<w;x++){
                 int i=y*w+x;
-                resolved[i]=finishPixel(s,i,add(base,mul(s->right,(float)x)),x,y,job->cameraKey);
+                if(!s->depth[i]||!scattering(s,i))continue;
+                float z=1/s->depth[i],n=s->diffuse[i];
+                Vec ray=add(base,mul(s->right,(float)x));
+                Vec point=add(s->eye,mul(ray,z/s->focal));
+                float visible=softShadow(lightPoint(s,point),.023f+.064f*(1-clamp(n,0,1)));
+                float density=s->focal*s->depth[i]*.001f;
+                float shade=n>-.24f?reliefShadow(s,x,y,z,density,job->cameraKey):0;
+                job->map[i]=incident(n,visible,shade*clamp((n+.24f)*4,0,1));
+            }
+        }
+        return;
+    }
+    if(!job->pass){
+        for(int y=from;y<to;y++){
+            Vec base=sub(s->skyline,mul(s->up,(float)y));
+            for(int x=0;x<w;x++){
+                int i=y*w+x;
+                resolved[i]=finishPixel(s,i,add(base,mul(s->right,(float)x)),x,y,job->map);
             }
         }
         return;
@@ -766,19 +817,29 @@ void develop(Surface *s){
         GetSystemInfo(&info);
         workers=limit((int)info.dwNumberOfProcessors,1,4);
     }
-    // The preceding view joined both passes before releasing its job.
+    // The preceding view joined all passes before releasing its job.
     // Only grow the buffer at a new high-water mark for this process.
     if(area>capacity){
         release(resolved);
         resolved=allocate(area*sizeof *resolved);
         capacity=area;
     }
-    RowJob job={s,resolved,0,FALSE};
+    RowJob job={s,resolved};
+    static SkinLight *map;
+    static int lightCapacity;
+    if(s->skinDetail&&!s->clay){
+        if(area>lightCapacity){
+            release(map);
+            map=allocate(area*sizeof *map);
+            lightCapacity=area;
+        }
+        job.map=map;
+    }
     job.cameraKey=vec(dot(s->light,s->right),-dot(s->light,s->up),dot(s->light,s->forward));
     PTP_WORK work=NULL;
     if(workers>1&&area>=480*270)work=CreateThreadpoolWork(drawRows,&job,NULL);
-    for(int pass=0;pass<2;pass++){
-        job.filter=pass;
+    for(int pass=job.map?-1:0;pass<2;pass++){
+        job.pass=pass;
         job.nextRow=0;
         if(work)for(int i=1;i<workers;i++)SubmitThreadpoolWork(work);
         drawRows(NULL,&job,NULL);

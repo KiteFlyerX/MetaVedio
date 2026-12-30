@@ -680,6 +680,7 @@ static void drawScene(Surface *s,const Project *p,int frame,int which,int w,int 
                 r.headDetail=headPixels>=92?2:headPixels>=12?1:0;
                 r.projectedHead=headPixels;
                 if(bindMakeup(&makeup,p,i,headPixels))r.makeup=&makeup;
+                if(r.makeup&&headPixels>=38)s->skinDetail=TRUE;
                 if(frame>0&&r.makeup&&(r.headDetail==2||(!r.makeup->cropped&&r.headDetail)))
                     lockMotion(&r,p,i,a,frame);
 

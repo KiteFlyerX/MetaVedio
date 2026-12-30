@@ -311,7 +311,7 @@ typedef struct {
     Vec profileRoot,profileBase;
     int fitRows[VIEW_TOTAL],fitYaw,matched[2];
     U32 skullId;
-    BOOL clay,study;
+    BOOL clay,study,skinDetail;
 } Surface;
 typedef struct {Vec p;float u,v,light,bounce,sheen;} Vertex;
 void initSurface(Surface *s);
