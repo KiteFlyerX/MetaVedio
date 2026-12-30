@@ -20,6 +20,7 @@
 #include "brace.h"
 #include "anatomy.h"
 #include "fit.h"
+#include "oral.h"
 BOOL haulFilm(Surface *s);
 BOOL slipFilm(Surface *s);
 BOOL teamFilm(Surface *s,BOOL stills);
@@ -3573,6 +3574,7 @@ int tests(void){
     if(argument(L"--relight")){
         initSurface(&s);
         CHECK(exposureTest()&&skinTransportTest()&&globeTest());
+        CHECK(muscleTest()&&tissueTest());
         return lampStudy();
     }
     if(argument(L"--stumble-preview")||argument(L"--stumble")){

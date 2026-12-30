@@ -37,7 +37,11 @@ void attachLines(FaceSide *s,Vec corner,Vec lip,Vec maxilla,const Expression *e)
     Vec n=unit(vec(-k*span.y,k*span.x,0));
     Vec lag=mul(e->cheekLag,1000);
     float depth=dot(lag,n);
-    s->drift=sub(lag,mul(n,depth*(depth<0?.68f:.38f)));
+    s->padNormal=n;
+    // Separate inward loading from translation. The displaced tissue
+    // flows around the loaded core below, once per impulse.
+    s->compression=clamp(-.32f*depth,0,1);
+    s->drift=sub(lag,mul(n,depth*(depth<0?1.f:.38f)));
     // The lower pad follows a fraction of the moving jaw. Speech
     // supplies delayed load, but a gasp can open the jaw without a
     // spoken line. Avoid lifting the cheek in opposition to that motion.
@@ -81,24 +85,48 @@ Vec musclePull(const FaceSide *s,Vec q){
     }
     return motion;
 }
+// Unit indentation in the fitted cheek plane. For squared elliptical
+// radius t, the normal profile integrates to zero over the footprint.
+// The in-plane divergence cancels its through-thickness strain to
+// first order. Both modes taper to zero with zero slope at the edge.
+static Vec pressureField(Vec delta,Vec normal,float width,float height,float depth){
+    Vec r=sub(delta,mul(normal,dot(delta,normal)));
+    float t=(r.x*r.x+r.y*r.y)/(width*width)+r.z*r.z/(height*height);
+    if(t>=1)return vec(0,0,0);
+    float a=1-t;
+    float axial=a*a*(1+2*t)*((10.f/3)*t-1);
+    float slide=.5f*a*a*a*(1+(4.f/3)*t)/depth;
+    return add(mul(normal,axial),mul(r,slide));
+}
 // Use the measured compartments for both expression and inertial
 // transport. Their overlap must not count the same impulse twice.
-static float transport(const FaceSide *s,Vec q,const Features *f,Vec *flow){
+static Vec transport(const FaceSide *s,Vec q,const Features *f,float recoil,BOOL support){
     float lip=q.z-f->lipZ,x=q.x>0?q.x:-q.x;
-    if(x>72||q.y<=21||q.z>=f->eyeZ-14||q.z<=2)return 0;
+    if(x>72||q.y<=21||q.z>=f->eyeZ-14||q.z<=2)return vec(0,0,0);
     float range=smooth((f->eyeZ-q.z-14)/16)*smooth((q.z-2)/14);
     float slip=range*smooth((q.y-21)/18)*smooth(x/13)*smooth((lip*lip-1)/49);
     slip*=1-pad(x,lip,f->mouth+5.f,14);
     float high=padWeight(q,s->highPad,28,26)*s->highDepth*.20f;
     float low=padWeight(q,s->lowPad,22,26)*s->lowDepth*.25f;
-    if(flow)*flow=mul(add(mul(s->highFlow,high),mul(s->lowFlow,low)),slip);
-    return slip*clamp(.85f*high+.67f*low,0,1)*smooth((x-11)/14);
+    float load=.85f*high+.67f*low;
+    float mobile=slip*smooth((x-11)/14)*smooth((72-x)/9)*recoil;
+    // Deep fascia travels with the pad, follows only part of muscle
+    // excursion and stays against bone under normal pressure.
+    Vec flow=mul(add(mul(s->highFlow,high),mul(s->lowFlow,low)),slip*(support?.46f:1));
+    if(!support&&s->compression>0&&mobile>0){
+        Vec a=sub(q,s->highPad),b=sub(q,s->lowPad);
+        Vec upper=pressureField(a,s->padNormal,28,26,2.7f+s->highDepth);
+        Vec lower=pressureField(b,s->padNormal,22,26,2.7f+s->lowDepth);
+        float wa=.85f*.20f*s->highDepth*smooth((a.y+32)/24);
+        float wb=.67f*.25f*s->lowDepth*smooth((b.y+32)/24);
+        Vec pressure=add(mul(upper,wa),mul(lower,wb));
+        flow=add(flow,mul(pressure,s->compression*mobile/(load>1?load:1)));
+    }
+    return add(flow,mul(s->drift,mobile*clamp(load,0,1)));
 }
 Vec movePad(const FacialFrame *face,Vec q,const Features *f,const Expression *e){
     const FaceSide *s=face->side+(q.x>0);
-    Vec flow={0};
-    float weight=transport(s,q,f,&flow);
-    return add(flow,mul(s->drift,weight*(1-.17f*e->press)));
+    return transport(s,q,f,1-.17f*e->press,FALSE);
 }
 // For a small patch, A0*h0 = A1*h1. The support under the patch follows
 // the mandible at the chin and the cranium at the cheekbone. A limited
@@ -110,7 +138,7 @@ static Vec restore(Vec restU,Vec restV,Vec u,Vec v,Vec displacement,float thickn
     Vec normal=mul(n1,1/root(b));
     float target=thickness*clamp(root(a/b)-1,-.24f,.24f);
     float depth=dot(displacement,normal);
-    float delta=target-.54f*depth;
+    float delta=target-depth;
     // Limit the correction continuously at extreme expressions.
     return mul(normal,delta/root(1+delta*delta*.55f));
 }
@@ -135,6 +163,8 @@ void conserveCheek(FacePoint *dst,const FacePoint *ring,const FacePoint *lo,
         // well before either edge, including the one-sided derivatives.
         mask*=smooth((lip*lip-4)/80);
         mask*=1-pad(x,lip,f->mouth+11.f,17);
+        // Keep the nasal support fixed without pinning the chin.
+        mask*=1-smooth((lip-6)/14)*(1-smooth((x-9)/10));
         if(mask<=0)continue;
         Vec rest=mul(q,.001f);
         float jaw=smooth((-lip-2)/21);
@@ -143,10 +173,8 @@ void conserveCheek(FacePoint *dst,const FacePoint *ring,const FacePoint *lo,
         // Translation of the fat pad is not a change of thickness.
         // Keep its spatial gradient in the area term, but measure the
         // normal displacement relative to the travelling compartment.
-        if(s->drift.x||s->drift.y||s->drift.z){
-            float slide=transport(s,q,f,NULL)*(1-.17f*e->press)*smooth((q.y-18)*.042f);
-            shift=sub(shift,mul(s->drift,slide));
-        }
+        Vec base=transport(s,q,f,1-.17f*e->press,TRUE);
+        shift=sub(shift,mul(base,smooth((q.y-18)*.042f)));
         Vec du=sub(ring[i+1].neutral,ring[i-1].neutral);
         Vec dv=sub(hi[i].neutral,lo[i].neutral);
         Vec u=mul(sub(ring[i+1].posed,ring[i-1].posed),1000);
@@ -182,8 +210,39 @@ static BOOL contourTest(void){
     conserveCheek(out,ring,lo,ring,4,&f,&e,&face);
     return out[2].posed.y==ring[2].posed.y;
 }
+// Sample equal-area annuli on an oblique patch. Measure the actual
+// deformed three-dimensional column with central differences, before
+// the surface correction or anatomical masks can hide a volume error.
+static BOOL pressureTest(void){
+    Vec n=vec(.6f,.8f,0),u=vec(.8f,-.6f,0),v=vec(0,0,1);
+    float net=0,worst=0;
+    for(int i=0;i<64;i++){
+        float radius=root((i+.5f)/64);
+        Vec p=add(mul(u,.6f*22*radius),mul(v,.8f*26*radius));
+        Vec d=pressureField(p,n,22,26,6);
+        float axial=dot(d,n);
+        if((i==0&&axial>-.9f)||(i==32&&axial<.25f)||dot(d,p)<0)return FALSE;
+        net+=axial;
+        Vec du=mul(u,.05f),dv=mul(v,.05f);
+        Vec dx=sub(pressureField(add(p,du),n,22,26,6),pressureField(sub(p,du),n,22,26,6));
+        Vec dz=sub(pressureField(add(p,dv),n,22,26,6),pressureField(sub(p,dv),n,22,26,6));
+        // 0.6 mm load over a 6 mm layer, sampled 0.1 mm apart.
+        Vec area=cross(add(v,mul(dz,6)),add(u,mul(dx,6)));
+        float ratio=dot(area,add(n,mul(d,.1f)));
+        if(!(ratio>.99f&&ratio<1.01f))return FALSE;
+        float error=ratio>1?ratio-1:1-ratio;
+        if(error>worst)worst=error;
+    }
+    Vec outside=pressureField(mul(u,23),n,22,26,6);
+    if(dot(outside,outside)||net<-.064f||net>.064f)return FALSE;
+    WCHAR line[128];
+    wsprintfW(line,L"Cheek pressure: 64 annuli, peak column volume error %d ppm at 600 um load\r\n",
+        (int)(worst*1000000));
+    logLine(line);
+    return TRUE;
+}
 BOOL tissueTest(void){
-    if(!contourTest())return FALSE;
+    if(!contourTest()||!pressureTest())return FALSE;
     Vec u=vec(1,0,0),v=vec(0,0,1),zero=vec(0,0,0);
     Vec neutral=restore(u,v,u,v,zero,6);
     Vec rigid=restore(u,v,vec(.8f,.6f,0),v,zero,6);
@@ -196,5 +255,8 @@ BOOL tissueTest(void){
     }
     Vec bulge=restore(u,v,u,v,vec(0,2,0),6);
     Vec flat=restore(u,v,zero,v,zero,6);
-    return bulge.y<-.5f&&bulge.y>-1.4f&&!dot(flat,flat);
+    // A compressed column already expanded laterally to preserve volume
+    // must not be corrected a second time.
+    Vec balanced=restore(u,v,mul(u,1.2f),v,vec(0,-1,0),6);
+    return bulge.y<-.5f&&bulge.y>-1.4f&&!dot(flat,flat)&&dot(balanced,balanced)<1.e-8f;
 }

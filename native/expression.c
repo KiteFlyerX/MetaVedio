@@ -582,6 +582,23 @@ static BOOL padContinuity(Rig *rig,FacialFrame *face){
         }
     }
     if(right<=left+.1f)return FALSE;
+    // A load normal to the fitted cheek displaces the centre inward
+    // while tissue above it slides up. On release, no render history
+    // may remain in either compartment.
+    e->cheekLag=vec(0,0,0);
+    prepareHead(rig,0,face);
+    Vec normal=face->side[1].padNormal,centre=face->side[1].highPad;
+    Vec edge=add(centre,vec(0,0,9));
+    Vec atRest=movePad(face,centre,f,e),above=movePad(face,edge,f,e);
+    e->cheekLag=mul(normal,-.002f);
+    prepareHead(rig,0,face);
+    Vec core=sub(movePad(face,centre,f,e),atRest);
+    Vec slip=sub(movePad(face,edge,f,e),above);
+    if(!(dot(core,normal)<-.1f&&dot(core,core)<.42f&&slip.z>.005f))return FALSE;
+    e->cheekLag=vec(0,0,0);
+    prepareHead(rig,0,face);
+    Vec released=sub(movePad(face,edge,f,e),above);
+    if(dot(released,released)>1.e-8f)return FALSE;
     WCHAR line[128];
     wsprintfW(line,L"Cheek: gasp draw %d um down %d um, 2500 um impulse shift left/right %d/%d um\r\n",
         (int)(-1000*draw.y),(int)(-1000*draw.z),(int)(left*1000),(int)(right*1000));
