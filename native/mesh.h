@@ -43,6 +43,7 @@ typedef struct {
     int side,mirror;
     float u,v,scale;
     const float *surfaceGain;
+    const float *veil; // Neutral studio reflection, in source channel units.
 } Projection;
 typedef struct {
     float x,z,radius,glintX,glintZ;
@@ -51,6 +52,7 @@ typedef struct {
     float aimX,squeeze,lift;
     float rimY,recess,oblique;
     U32 pigment,sclera;
+    float pupil;
 } Iris;
 typedef struct Makeup {
     Projection map[VIEW_TOTAL];
@@ -121,6 +123,7 @@ typedef struct {
     const Axes *basis; // segment rotation before the actor's stage heading
     const struct Spine *spine;
     BOOL envelope;
+    int eyeFrame,eyeActor;
 } Rig;
 // Body and head are built in separate local frames. Share their final
 // world-space boundaries, after contact, jaw motion and skin correction.
@@ -133,6 +136,7 @@ void cervicalLoad(Rig *r,float width,int side,Vec socket,float activation,float 
 Vec spineSurface(const struct Spine *spine,Vec p,Vec *normal);
 Features headFeatures(const Rig *r);
 void prepareHead(Rig *r,int longHair,FacialFrame *frame);
+void facialDynamics(Rig *r,const Project *p,int index,int frame);
 void placeGlobes(Rig *head,int longHair,float opening,int sides);
 void lidLashes(Rig *r,Vec start,Vec end,int upper,int index);
 void fitEyes(Rig *r,float opening);

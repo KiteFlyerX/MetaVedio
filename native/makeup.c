@@ -9,7 +9,7 @@ typedef struct { U64 id,last; U32 *pixels; int side; U32 *grain; } Cached;
 static Cached recent[TEXTURES];
 // Low frequency gains in guide coordinates, shared across both texture
 // resolutions. The source PNG, analysis pixels and hair remain untouched.
-enum { GRID=33, SKIN_GRID=2*GRID-1 };
+enum { GRID=33, SKIN_GRID=2*GRID-1, PLANE=SKIN_GRID*SKIN_GRID };
 typedef struct {
     U64 front,last;
     FaceSet set;
@@ -123,17 +123,32 @@ static inline U32 adjust(U32 c,float k){
     k+=1;
     return (U32)(r*k+.5f)<<16|(U32)(g*k+.5f)<<8|(U32)(b*k+.5f);
 }
-U32 readPortrait(const Projection *p,float u,float v){
+// A neutral studio reflection adds nearly the same offset to every
+// channel. Removing it as a gain would desaturate the skin and flatten
+// the contrast of small freckles caught inside a broad highlight.
+static U32 surfaceColor(const Projection *p,float u,float v){
     U32 c=raw(p,u,v);
-    if(!p->gain)return c;
+    float k=gainAt(p->surfaceGain,SKIN_GRID,u,v);
+    if(p->veil){
+        float white=gainAt(p->veil,SKIN_GRID,u,v);
+        if(white>.5f){
+            int floor=minI(channel(c,0),minI(channel(c,1),channel(c,2)));
+            U32 offset=(U32)(clamp(white,0,.32f*floor)+.5f);
+            c-=offset*0x010101u;
+        }
+    }
+    return adjust(c,k);
+}
+U32 readPortrait(const Projection *p,float u,float v){
+    if(!p->gain)return raw(p,u,v);
     // Only the iris locator has a separate, coarse calibration. Lateral
     // views share their public gain with the denser surface estimate.
-    int n=p->gain==p->surfaceGain?SKIN_GRID:GRID;
-    return adjust(c,gainAt(p->gain,n,u,v));
+    if(p->gain==p->surfaceGain)return surfaceColor(p,u,v);
+    return adjust(raw(p,u,v),gainAt(p->gain,GRID,u,v));
 }
 static U32 bilinear(const Projection *p,float u,float v){
     if(!p->surfaceGain)return readPortrait(p,u,v);
-    return adjust(raw(p,u,v),gainAt(p->surfaceGain,SKIN_GRID,u,v));
+    return surfaceColor(p,u,v);
 }
 typedef struct {float u,v,light,trust,warmth;} Probe;
 // Reject clipped highlights, non-skin colours and high contrast edges.
@@ -169,7 +184,7 @@ static void refineSkin(float *field,const float *broad,Projection p,int view,flo
         float u=x*step,v=y*step;
         float base=gainAt(broad,GRID,u,v);
         float *out=field+y*SKIN_GRID+x;
-        *out=base;
+        *out=base;out[PLANE]=0;
         float dx=(u-center)/p.scale,dy=(v-p.v-(u-center)*tilt)/p.scale;
         float ax=dx<0?-dx:dx;
         float mask=smooth((65-ax)/18)*smooth((dy+60)/16)*smooth((102-dy)/20);
@@ -199,7 +214,12 @@ static void refineSkin(float *field,const float *broad,Projection p,int view,flo
         float glare=smooth((loss-.025f)*5)*smooth((excess/diffuse-.025f)*8);
         float same=smooth(1.16f-8*square(loss));
         float support=mask*here.trust*smooth(total*1.35f);
-        float residual=(.34f*same+.55f*glare)*excess/(here.light+6);
+        // Split neutral glare from residual diffuse shading. The second
+        // plane is in original image units; bilinear() subtracts it before
+        // multiplying by the diffuse gain, independently for each view.
+        float white=clamp(.86f*glare*excess,0,29);
+        out[PLANE]=support*white/(1+base);
+        float residual=.34f*same*(excess-white)/(here.light+6);
         *out=clamp(base-support*clamp(residual,-.060f,.125f),-.245f,.21f);
     }
 }
@@ -301,9 +321,10 @@ static BOOL estimate(float *skin,Projection p,int view,float tilt,float *referen
 // Known illumination gradient on a constant skin colour. An uninformative
 // neutral image must not acquire a correction in the fallback path.
 static BOOL foldTest(void);
+static BOOL dermisTest(void);
 BOOL exposureTest(void){
     U32 *pixels=allocate(PHOTO_PIXELS*sizeof(U32));
-    float *gain=allocate(SKIN_GRID*SKIN_GRID*sizeof(float));
+    float *gain=allocate(2*PLANE*sizeof(float));
     Projection p={pixels,NULL,PHOTO_SIDE,0,128,100,1};
     for(int y=0;y<PHOTO_SIDE;y++)for(int x=0;x<PHOTO_SIDE;x++){
         U32 k=limit(126+(x-128)/2,50,190);
@@ -311,7 +332,7 @@ BOOL exposureTest(void){
     }
     float reference=0;
     BOOL ok=estimate(gain,p,FRONT_REF,0,&reference,NULL);
-    p.gain=p.surfaceGain=gain;
+    p.gain=p.surfaceGain=gain;p.veil=gain+PLANE;
     int left=channel(readPortrait(&p,96,128),1),right=channel(readPortrait(&p,160,128),1);
     ok=ok&&left>110&&right<142&&right-left<11&&left<=right;
     // A mirrored light must produce a mirrored correction.
@@ -336,23 +357,28 @@ BOOL exposureTest(void){
     p.gain=eyes;
     for(int i=0;i<PHOTO_PIXELS;i++)pixels[i]=0xb98565;
     ok=ok&&estimate(gain,p,FRONT_REF,0,&reference,eyes);
-    for(int i=0;i<SKIN_GRID*SKIN_GRID;i++)if(square(gain[i])>1.e-8f)ok=FALSE;
+    for(int i=0;i<2*PLANE;i++)if(square(gain[i])>1.e-8f)ok=FALSE;
     for(int y=122;y<134;y++)for(int x=122;x<134;x++)pixels[y*PHOTO_SIDE+x]+=0x222222;
     pixels[128*PHOTO_SIDE+128]-=0x0a0a0a;
     if(!estimate(gain,p,FRONT_REF,0,&reference,eyes))ok=FALSE;
     int hot=channel(readPortrait(&p,129.5f,128.5f),1);
-    int balanced=channel(bilinear(&p,129.5f,128.5f),1);
+    U32 clean=bilinear(&p,129.5f,128.5f);
+    int balanced=channel(clean,1);
     int mark=channel(bilinear(&p,128.5f,128.5f),1);
-    ok=ok&&hot==167&&balanced>=133&&balanced<=157&&balanced-mark>=7&&
+    int chroma=channel(clean,0)-channel(clean,2);
+    ok=ok&&hot==167&&balanced>=133&&balanced<=157&&balanced-mark>=8&&
+        chroma>=78&&chroma<=86&&gainAt(p.veil,SKIN_GRID,129.5f,128.5f)>5&&
         bilinear(&p,96,128)==0xb98565;
-    WCHAR line[96];
-    wsprintfW(line,L"Skin exposure: studio excess %d to %d, detail contrast %d/10\r\n",
-        hot-133,balanced-133,balanced-mark);
+    pixels[128*PHOTO_SIDE+128]=0;
+    ok=ok&&bilinear(&p,128.5f,128.5f)==0;
+    WCHAR line[120];
+    wsprintfW(line,L"Skin exposure: studio excess %d to %d, detail contrast %d/10, chroma %d/84\r\n",
+        hot-133,balanced-133,balanced-mark,chroma);
     logLine(line);
     p.gain=NULL;release(eyes);
     memset(pixels,0,PHOTO_PIXELS*sizeof(U32));
     ok=ok&&!estimate(gain,p,FRONT_REF,0,&reference,NULL);
-    release(pixels);release(gain);return ok&&foldTest();
+    release(pixels);release(gain);return ok&&foldTest()&&dermisTest();
 }
 static void separate(Makeup *m){
     Exposure *slot=fields;
@@ -379,7 +405,7 @@ static void separate(Makeup *m){
             // storage and completely refill the field for its new owner.
             slot->valid[v]=FALSE;
             if(!m->map[v].pixels||!p.pixels||(v!=FRONT_REF&&!slot->valid[0]))continue;
-            if(!slot->gain[v])slot->gain[v]=allocate(SKIN_GRID*SKIN_GRID*sizeof(float));
+            if(!slot->gain[v])slot->gain[v]=allocate(2*PLANE*sizeof(float));
             slot->valid[v]=estimate(slot->gain[v],p,v,v==FRONT_REF?m->tilt:0,&reference,
                                     v==FRONT_REF?slot->eyeGain:NULL);
         }
@@ -387,6 +413,7 @@ static void separate(Makeup *m){
     slot->last=++serial;
     for(int v=0;v<VIEW_TOTAL;v++)if(slot->valid[v]){
         m->map[v].surfaceGain=slot->gain[v];
+        m->map[v].veil=slot->gain[v]+PLANE;
         m->map[v].gain=v==FRONT_REF?slot->eyeGain:slot->gain[v];
     }
 }
@@ -558,6 +585,51 @@ static BOOL foldTest(void){
     m.lightZ=1;
     skinFolds(&m,50,50,106,&rim,&gloss);
     return rim<-.02f;
+}
+// Optical response in the actor's neutral frame, after the different
+// portrait projections have been blended. Apply only pointwise changes:
+// no skin-colour samples can leak across a mole, eyebrow or lip boundary.
+static U32 dermis(const Makeup *m,U32 c,float x,float y,float z,float *specular){
+    float h=z-m->eye,ax=x<0?-x:x;
+    if(ax>=66||y<=23||h>=64||z<=m->mouth-12)return c;
+    int r=channel(c,0),g=channel(c,1),b=channel(c,2);
+    float tissue=smooth((g-.28f*channel(m->skin,1))*.031f)*smooth((r-b-4)*.054f);
+    tissue*=smooth((y-23)/17)*smooth((66-ax)/14)*smooth((64-h)/14)*smooth((z-m->mouth+12)/9);
+    float orbit=square((ax-m->eyeCenter)/22)+square(h/12);
+    tissue*=smooth((orbit-.82f)*2.2f);
+    tissue*=1-smooth((m->lipWidth+10-ax)/9)*smooth((196-square(z-m->mouth))/120);
+    if(tissue<=0)return c;
+    float cheek=smooth(1-square((ax-m->eyeCenter-3)/31)-square((h+29)/25));
+    float nose=smooth(1-square(ax/18)-square((z-m->nose)/26));
+    float brow=smooth(1-square(ax/47)-square((h-37)/25));
+    // The cheek has a broad, matte response. Keep more of the narrow
+    // specular lobe on the bridge and centre of the forehead.
+    *specular*=1+tissue*(.14f*nose+.07f*brow-.35f*cheek-.095f);
+    // Approximate capillary blanching just below a contracting eyelid
+    // and a slight increase in colour immediately below that band.
+    float pad=smooth(1-square((ax-m->eyeCenter)/24)-square((h+16)/11));
+    float load=m->crease[x>0].z;
+    float blood=tissue*((.69f+.31f*load)*cheek+.38f*nose-.87f*pad*load);
+    int red=limit((int)(r+1.8f*blood+.5f),0,255);
+    int green=limit((int)(g-3.2f*blood+.5f),0,255);
+    int blue=limit((int)(b-4.4f*blood+.5f),0,255);
+    return (U32)(red<<16|green<<8|blue);
+}
+static BOOL dermisTest(void){
+    Makeup m={0};
+    m.eye=110;m.eyeCenter=31;m.nose=76;m.mouth=43;m.lipWidth=26;m.skin=0xb98565;
+    float cheek=.5f,nose=.5f,guard=.5f;
+    U32 rest=dermis(&m,m.skin,34,67,81,&cheek);
+    U32 spot=dermis(&m,m.skin-0x101010,34,67,81,&guard);
+    dermis(&m,m.skin,0,85,76,&nose);
+    if(cheek>=.34f||nose<=.5f||rest-spot!=0x101010u)return FALSE;
+    guard=.5f;
+    if(dermis(&m,m.skin,31,67,110,&guard)!=m.skin||dermis(&m,m.skin,10,76,43,&guard)!=m.skin||
+       dermis(&m,0x25130b,34,67,81,&guard)!=0x25130b||guard!=.5f)return FALSE;
+    U32 freePad=dermis(&m,m.skin,31,67,94,&guard);
+    m.crease[1].z=1;
+    U32 pressed=dermis(&m,m.skin,31,67,94,&guard);
+    return channel(pressed,1)>channel(freePad,1)&&dermis(&m,m.skin,-31,67,94,&guard)==freePad;
 }
 // The face, ear and scalp use the neutral local head frame (mm). The nape
 // and neck use coordinates along their own surfaces. The frontal portrait
@@ -780,6 +852,7 @@ U32 sampleMakeup(const Makeup *m,int part,float x,float y,float z,float *diffuse
     }
     if(y>29&&z>m->eye-13&&z<m->eye+13&&ax>5&&ax<59)
         central=shadeEye(m,central,x,y,z,part);
+    if(part==FACE_MAP&&diffuse&&specular)central=dermis(m,central,x,y,z,specular);
     central=tint(m,central);
     // Under the jaw the front camera would project the neck/collar.
     float under=smooth((33-y)*.031f)*smooth((52-z)*.047f);
