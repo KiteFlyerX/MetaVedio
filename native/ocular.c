@@ -656,10 +656,19 @@ void shapeEye(const Makeup *m,Vec *point,float h){
     // Pulling skin all the way down the sphere leaves a dark trench.
     float d=mag(h)-gap;
     if(h<0&&d>0){
-        float span=ease(d/4.6f)*ease((1.06f-mag(a.t))/.45f);
-        float pad=clamp(.24f*(eye->recess-2.5f),0,.65f);
+        float span=ease(d/5.9f)*ease((1.06f-mag(a.t))/.45f);
+        float pad=clamp(.10f*(eye->recess-2.5f),0,.30f);
         depth+=span*(pad-depth);
-        if(surface<depth)contact*=1-.98f*span;
+        if(surface<depth){
+            // As the globe curves away, loose areolar tissue separates
+            // the lower plate from the sphere. Keep the free margin on
+            // the globe and limit the hollow beneath it continuously.
+            float travel=ease(d/2.8f);
+            float limit=1.13f+.36f*eye->recess;
+            float gapDepth=depth-surface;
+            surface+=travel*(gapDepth-gapDepth*limit/root(limit*limit+gapDepth*gapDepth));
+            contact*=1-.98f*span;
+        }
     }
     depth+=contact*(surface-depth);
     // Turn the free edge back into the eye. The upper lid is thicker

@@ -662,6 +662,22 @@ static void fittedMesh(Rig *r,int longHair,int detail,float opening,int layer){
                 Vec dv=sub(next[i].posed,prev[i].posed);
                 Vec uv=ring[i].neutral;
                 Vec normal=cross(dv,du);
+                // Broad support of the lower orbital fat pad. Use the
+                // horizontal tangent of this deformed ring to estimate
+                // the wider lighting footprint below the wet margin. Keep
+                // the true normal at the rim, at the eye corners and
+                // during strong contraction. Geometry and UVs do not move.
+                if(layer<0&&uv.y>29&&uv.z<f->eyeZ-4&&uv.z>f->eyeZ-22){
+                    float dy=f->eyeZ-uv.z;
+                    float dx=absF(uv.x)-m->eyeCenter;
+                    float pad=eased((dy-4)/4)*eased((22-dy)/8)*eased((21-absF(dx))/10);
+                    float squeeze=m->crease[uv.x>0].z;
+                    if(pad>0&&dot(normal,normal)>1.e-14f){
+                        Vec broad=cross(vec(0,0,1),du);
+                        if(dot(normal,broad)>0)
+                            normal=mixV(unit(normal),unit(broad),pad*(.62f-.31f*squeeze));
+                    }
+                }
                 Vec nrm;
                 Vertex v=sampleSurface(r,ring[i].posed,normal,uv.x,uv.y,&nrm);
                 if(!n&&layer<0&&m->neck&&i<sides)cervicalNormal(m,i,nrm,TRUE);
@@ -898,6 +914,7 @@ static Vertex hairVertex(Rig *r,Vec p,Vec n){
 // A focal-length change or eviction must not change the haircut.
 typedef struct {
     float line[25],lateral[2][17],height,part,drop,sign;
+    float fullness[2][7];
     int shortCut;
     U32 identity;
     Rig *rig;
@@ -933,7 +950,38 @@ static float exposedEar(const Projection *side,const U32 *photo){
     }
     return eased((votes-12)/17.f);
 }
+// Measure the outer edge independently on either side, below the crown.
+// Require a persistent dark run with a lighter background just outside.
+// A clipped portrait, dark backdrop or garment is not evidence of volume.
+static float lockWidth(const Makeup *m,float px,int side,int row,int threshold){
+    const Projection *a=m->map;
+    float z=130.f-30*row,sum=0;
+    int count=0;
+    float sign=side?1.f:-1.f;
+    for(int r=-2;r<=2;r++){
+        int y=(int)(a->v+(m->eye-z+4*r)*a->scale);
+        if(y<1||y>254)continue;
+        int run=0;
+        for(int j=(int)(px*143);j>px*72;j--){
+            int x=(int)(a->u-sign*j);
+            if(x<9||x>246)continue;
+            run=hairTone(m,x,y)<threshold?run+1:0;
+            if(run!=4)continue;
+            int outer=hairTone(m,x-(int)sign*7,y);
+            int inner=hairTone(m,x,y);
+            if(outer>threshold&&outer>inner+26){
+                sum+=(j+3)/px;
+                count++;
+            }
+            break;
+        }
+    }
+    if(count<3)return 0;
+    float expected=87+row*3.3f;
+    return .001f*clamp((sum/count-expected)*.84f,-4,19);
+}
 static void measureHair(HairShape *h,const Makeup *m){
+    memset(h->fullness,0,sizeof h->fullness);
     h->identity=(U32)m->frontId^(U32)(m->frontId>>32);
     const Projection *a=m->map;
     float px=clamp(m->span*1.06f,.27f,1.25f);
@@ -1019,6 +1067,13 @@ static void measureHair(HairShape *h,const Makeup *m){
     }
     if(dark&&!m->cropped){
         int coverage=0;
+        for(int side=0;side<2;side++){
+            float observed[7];
+            for(int row=0;row<7;row++)observed[row]=lockWidth(m,px,side,row,threshold);
+            for(int row=0;row<7;row++)
+                h->fullness[side][row]=.25f*(observed[maxI(0,row-1)]+
+                    2*observed[row]+observed[minI(6,row+1)]);
+        }
         for(int i=0;i<10;i++){
             int x=(int)(a->u-h->sign*(57+2*i)*px);
             int y=(int)(a->v+12*a->scale);
@@ -1105,7 +1160,7 @@ static Vec hairCap(const HairShape *h,float a,float t,Vec *normal){
     *normal=vec(sn*c,cs*c,lat);
     return p;
 }
-static Vec fallPoint(float u,float t,Vec *normal){
+static Vec fallPoint(const HairShape *h,float u,float t,Vec *normal){
     float a=1.84f+u*(2*PI-3.68f),front=cosine(u*PI);
     float turn=.078f*eased(t/.28f)-.50f*eased((t-.34f)/.45f);
     a+=front*turn+.039f*sine(8*t+u*13)+.029f*sine(6*t+u*31);
@@ -1115,8 +1170,20 @@ static Vec fallPoint(float u,float t,Vec *normal){
     float w=.085f+.007f*sine(6*t)+.014f*t+.018f*t*t*t+wave;
     w+=.003f*front*eased(t*4)*sine(PI*t);
     float d=.098f+.009f*sine(PI*t)+.004f*t*t+wave;
-    *normal=vec(sine(a),cosine(a),.21f-.36f*t);
-    return vec(w*sine(a),d*cosine(a)-.019f,z);
+    float sn=sine(a),cs=cosine(a);
+    float fullness=strandCurve(h->fullness[sn>0],6,(.130f-z)/.030f);
+    float lower=eased((.157f-z)/.059f);
+    // The rear layers have room to loft away from the head, then turn
+    // forward below the ear. Fade the left/right fit at the centre back.
+    float hem=eased((.042f-z)/.112f);
+    w+=lower*sn*sn*(fullness*(1-.88f*hem)+.003f-.007f*hem);
+    w+=eased((.164f-z)/.082f)*(1-.79f*hem)*sq(front)*(.0022f+.0036f*sn*h->sign);
+    d+=lower*(.006f+.29f*fullness*sn*sn);
+    float curl=eased((.066f-z)/.081f)*sq(front);
+    float forward=curl*(.011f+.006f*sine(16*u+5*t));
+    w+=curl*(.003f*sine(14*u+7*t)-.002f);
+    *normal=unit(vec(sn,cs+.2f*curl,.21f-.36f*t));
+    return vec(w*sn,d*cs-.019f+forward,z);
 }
 // The lock at the more covered temple follows the subject's part. A
 // broad front lock stays clear of the ear; rear strands pass behind it.
@@ -1179,7 +1246,7 @@ static Vec guidePoint(const HairShape *h,int section,float u,float t,Vec *n){
         return vec(x*h->sign,y,z);
     }
     if(section==2)return sweepPoint(h,u,t,n);
-    if(section==1)return fallPoint(u,t,n);
+    if(section==1)return fallPoint(h,u,t,n);
     return hairCap(h,(u-.5f)*2*PI,t,n);
 }
 // Resolve the lock against the collar and shoulders in torso space.
@@ -1338,6 +1405,12 @@ static LockPath lockPath(const HairShape *h,int section,int index){
     q.span=(section==0?.0058f:section==1?.0049f:.0037f)*(.66f+.55f*random01(&seed));
     q.lift=.0015f+.0025f*random01(&seed);
     q.length=section?.965f+.117f*random01(&seed):.64f+.31f*random01(&seed);
+    if(section){
+        // A curved group emerges from the undercoat. The follicle,
+        // direction and offset belong to the actor, not the camera.
+        q.lift+=.0025f+.0023f*sine(q.phase*1.6f);
+        q.length-=.026f;
+    }else q.lift*=1.34f;
     q.comb=section?.014f*sine(q.phase):h->shortCut?.116f:(q.u>.5f?-.082f:.082f);
     q.shade=.13f+.68f*random01(&seed);
     return q;
@@ -1359,6 +1432,13 @@ static Vec followLock(const HairShape *h,const LockPath *q,int section,float t,V
     float s=q->u+q->comb*t+.003f*sine(q->phase+t*7);
     float along=section?t*q->length:.133f+t*(q->length-.133f);
     Vec p=tuft(h,section,s,along,n);
+    if(section){
+        float lower=eased((t-.38f)*2.1f);
+        float turn=sine(q->phase+4.9f*t);
+        Vec across=vec(-n->y,n->x,0);
+        p=add(p,mul(across,.0055f*lower*turn));
+        p=add(p,mul(*n,lower*(.0025f+.0035f*sine(8*t+q->phase))));
+    }
     return add(p,filamentLag(h,section,t,*n,.55f+.41f*q->shade));
 }
 // Approximate attenuation inside a clump. The grazing path is longer
@@ -1380,7 +1460,7 @@ static void hairLocks(Rig *r,const HairShape *h,int section,U32 hair){
         Vec prior={0};
         for(int j=0;j<=steps;j++){
             float t=(float)j/steps;
-            float taper=eased(t*6)*eased((1-t)*4);
+            float taper=eased(t*6)*eased((1-t)*(section?5.6f:4));
             Vec n,p=followLock(h,&path,section,t,&n);
             Vec tangent=j?sub(p,prior):vec(0,0,section?-1.f:1.f);
             Vec width=unit(cross(n,tangent));
@@ -1423,7 +1503,7 @@ static void strands(Rig *r,const HairShape *h,int section,U32 *seed,U32 hair){
         float length=.988f+.068f*random01(seed);
         float size=.00014f+.00017f*random01(seed);
         if(section==3)size*=.75f;
-        if(section){length+=.070f*random01(seed);loose*=1.1f;}
+        if(section){length+=.043f*random01(seed);loose*=1.82f;}
         if(i%7==0){loose*=2.0f;size*=.83f;}
         if(section==2&&i%5==0){loose+=.003f;length+=.035f;}
         float shade=random01(seed);
@@ -1445,7 +1525,7 @@ static void strands(Rig *r,const HairShape *h,int section,U32 *seed,U32 hair){
                 float s=t*(.955f+.065f*length);
                 p=followLock(h,&path,section,s,&n);
                 float f=clamp(1.48f*drift+.12f*sine(phase+t*6),-1,1);
-                float taper=eased(t*6)*eased((1-t)*4);
+                float taper=eased(t*6)*eased((1-t)*(section?5.6f:4));
                 float crest=(path.lift*(1-f*f)-.00065f)*taper;
                 float fan=loose*eased(t*5)*(.54f+.46f*sine(phase+t*7));
                 float bury=section?0:.005f*(1-eased(5*t));
@@ -1598,11 +1678,14 @@ static void fittedHair(Rig *r,int detail,U32 hair){
             Vertex prev={0},last={0};
             for(int j=0;j<=count;j++){
                 float u=(float)j/count,t=(float)row/steps;
-                Vec n,p=tuft(&h,section,u,t,&n);
+                // Recess the continuous foundation before the tips. The
+                // final silhouette is made of independent tapered locks.
+                float retreat=section?eased((t-.64f)/.36f)*(.032f+.015f*sine(29*u+section)):0;
+                Vec n,p=tuft(&h,section,u,t-retreat,&n);
                 Vertex v=hairVertex(r,p,n);
                 if(row>1){
                     Vec unused;
-                    Vec prior=tuft(&h,section,u,t-.5f/steps,&unused);
+                    Vec prior=tuft(&h,section,u,t-retreat-.5f/steps,&unused);
                     float coverage=section?.26f*eased((t-.05f)*5):.45f;
                     v.sheen=coverage*strandSheen(r,v.p,sub(p,prior),n,0);
                 }
@@ -1625,7 +1708,7 @@ static void fittedHair(Rig *r,int detail,U32 hair){
     if(detail==2)for(int section=0;section<(h.shortCut?1:h.drop>.72f?4:3);section++)
         strands(r,&h,section,&seed,hair);
     hairlineFibres(r,&h,detail);
-    if(detail==2&&h.drop>.72f)templeFibres(r,&h,hair);
+    if(detail==2&&!h.shortCut)templeFibres(r,&h,hair);
     if(detail==2)sideburnFibres(r,&h,hair);
 }
 BOOL hairLayerTest(void){
@@ -1638,8 +1721,25 @@ BOOL hairLayerTest(void){
     float flipped=exposedEar(&side,crop);
     for(int y=100;y<140;y++)for(int x=140;x<176;x++)crop[y*256+x]=0x32221d;
     float hidden=exposedEar(&side,crop);
+    if(seen<.99f||flipped!=seen||hidden>0||exposedEar(&side,NULL)){release(crop);return FALSE;}
+    // The silhouette must follow the calibrated side, not the camera.
+    Makeup m={0};
+    m.eye=110;m.hairGuide=crop;m.map[0]=(Projection){.u=128,.v=100,.scale=1};
+    for(int i=0;i<PHOTO_PIXELS;i++)crop[i]=0x999999;
+    for(int y=65;y<96;y++)for(int x=22;x<=42;x++)crop[y*256+x]=0x32221d;
+    float left=lockWidth(&m,1,1,0,78),right=lockWidth(&m,1,0,0,78);
+    m.map->mirror=TRUE;
+    float mirrored=lockWidth(&m,1,0,0,78);
+    memset(crop,0,PHOTO_PIXELS*sizeof *crop);
+    float dark=lockWidth(&m,1,0,0,78);
     release(crop);
-    if(seen<.99f||flipped!=seen||hidden>0||exposedEar(&side,NULL))return FALSE;
+    if(left<.012f||right||dark||absF(mirrored-left)>.0011f)return FALSE;
+    HairShape flat={0},loft={0};
+    Vec n;
+    for(int i=0;i<7;i++)loft.fullness[1][i]=left;
+    Vec rootA=fallPoint(&flat,0,0,&n),rootB=fallPoint(&loft,0,0,&n);
+    Vec midA=fallPoint(&flat,0,.34f,&n),midB=fallPoint(&loft,0,.34f,&n);
+    if(dot(sub(rootA,rootB),sub(rootA,rootB))>1.e-12f||midB.x-midA.x<.008f)return FALSE;
     static Rig rig;
     HairShape h={0};
     h.rig=&rig;h.identity=7123321;h.shortCut=1;
