@@ -4,9 +4,9 @@
 // Shared coordinates for the frontal, oblique and profile observations.
 // The sampled head already satisfies the sagittal constraints. Its two
 // lateral radii and its off-axis relief remain free to move.
-enum { FIT_ROWS=41, FIT_ARC=20 };
+enum { FIT_ROWS=61, FIT_ARC=32 };
 // Coordinates are fractional radius (-1..1) and eye-to-chin height.
-enum { RELIEF_HALF=32, RELIEF_W=2*RELIEF_HALF+1, RELIEF_H=73, RELIEF_EYE=22, RELIEF_SCALE=50 };
+enum { RELIEF_HALF=48, RELIEF_W=2*RELIEF_HALF+1, RELIEF_H=109, RELIEF_EYE=33, RELIEF_SCALE=75 };
 typedef struct {
     Vec delta[FIT_ROWS]; // local mm: photo left, photo right, cheek depth
     float relief[RELIEF_H][RELIEF_W]; // signed depth corrections in mm

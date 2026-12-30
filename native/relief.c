@@ -15,7 +15,7 @@ typedef struct {
     Node grid[RELIEF_H][RELIEF_W];
     float lum[PHOTO_SIDE*PHOTO_SIDE];
 } Work;
-enum { RAD=2, PATCH=(RAD*2+1)*(RAD*2+1), RANGE=5 };
+enum { RAD=2, OUTER=3, PATCH=(RAD*2+1)*(RAD*2+1), RANGE=5 };
 typedef struct {
     float front[PATCH],fx[PATCH],fy[PATCH],power;
     int at[PATCH];
@@ -69,17 +69,20 @@ static void projectGrid(Work *w,const Makeup *m,const FaceSurface *s,HeadSection
 // Reject grazing or self-occluded regions. Columns increase from the
 // subject's far cheek to the near cheek (decreasing image coordinates).
 // A sign reversal folds the reference patch behind a nearer surface.
-static BOOL prepare(Patch *p,const Work *w,int j,int i,int view,float parallax){
+static BOOL prepare(Patch *p,const Work *w,int j,int i,int view,float parallax,int radius){
     int index=0;
     float sum=0;
-    for(int y=j-RAD;y<=j+RAD;y++){
+    for(int y=j-radius;y<=j+radius;y++){
         const Node *r=w->grid[y];
-        if(r[i-RAD].uv[view].u-r[i+RAD].uv[view].u<1.65f)return FALSE;
-        for(int x=i-RAD;x<=i+RAD;x++){
+        if(r[i-radius].uv[view].u-r[i+radius].uv[view].u<.55f*radius)return FALSE;
+        for(int x=i-radius;x<=i+radius;x++){
             const Node *n=r+x;
             UV at=n->uv[view];
             if(!inside(n->uv[0],1)||!inside(at,2+RANGE*parallax))return FALSE;
-            if(x>i-RAD&&at.u>=r[x-1].uv[view].u)return FALSE;
+            if(x>i-radius&&at.u>=r[x-1].uv[view].u)return FALSE;
+            // Keep the same sample budget on both scales. Check for a
+            // fold even at the unsampled points in the wider footprint.
+            if(radius==OUTER&&(mag((float)(y-j))==2||mag((float)(x-i))==2))continue;
             int u=(int)(at.u-.5f),v=(int)(at.v-.5f);
             p->at[index]=v*PHOTO_SIDE+u;
             p->fx[index]=at.u-.5f-u;p->fy[index]=at.v-.5f-v;
@@ -92,6 +95,21 @@ static BOOL prepare(Patch *p,const Work *w,int j,int i,int view,float parallax){
         p->power+=p->front[k]*p->front[k];
     }
     return p->power>PATCH*6.25f;
+}
+// Combine two independent depth measurements without privileging the
+// order of the cameras. Retain the more reliable one when they conflict.
+// A tie at incompatible depths is poor evidence for *either* surface.
+static void fuse(Node *n,float mm,float weight){
+    if(n->weight>0){
+        float miss=mag(n->target/n->weight-mm);
+        float reject=fade((miss-.8f)/2.2f);
+        float preference=clamp((n->weight-weight)*2,-1,1);
+        float keep=1-reject*(.92f-.82f*clamp(preference,0,1));
+        weight*=1-reject*(.92f-.82f*clamp(-preference,0,1));
+        n->target*=keep;
+        n->weight*=keep;
+    }
+    n->target+=mm*weight;n->weight+=weight;
 }
 static float correlation(const Patch *p,const float *light,float shift){
     float sum=0,sum2=0,xy=0;
@@ -130,18 +148,23 @@ static void gather(Work *w,FaceSurface *s,const Makeup *m,int view){
     if(!photo||!m->map[view].pixels||parallax<.14f||parallax>1.6f)return;
     for(int y=0;y<PHOTO_SIDE;y++)for(int x=0;x<PHOTO_SIDE;x++)
         w->lum[y*PHOTO_SIDE+x]=luminance(photo[y*PHOTO_SIDE+(m->map[view].mirror?PHOTO_SIDE-1-x:x)]);
-    for(int j=RAD;j<RELIEF_H-RAD;j++)for(int i=RAD;i<RELIEF_W-RAD;i++){
-        if(view==2&&i<=RELIEF_HALF+RAD)continue;
-        if(mag((float)(i-RELIEF_HALF))<2)continue;
+    for(int j=OUTER;j<RELIEF_H-OUTER;j++)for(int i=OUTER;i<RELIEF_W-OUTER;i++){
+        if(view==2&&i<=RELIEF_HALF+OUTER)continue;
+        if(mag((float)(i-RELIEF_HALF))<OUTER)continue;
         Patch p;
-        if(!prepare(&p,w,j,i,view,parallax))continue;
+        if(!prepare(&p,w,j,i,view,parallax,OUTER))continue;
         float mm=0,weight=measure(&p,w->lum,parallax,&mm);
         if(weight<.055f)continue;
-        Node *n=&w->grid[j][i];
-        // Independently generated views sometimes disagree. Downweight a
-        // contradictory side observation instead of pulling the cheek apart.
-        if(n->weight>.15f&&mag(n->target/n->weight-mm)>2.5f)weight*=.15f;
-        n->target+=mm*weight;n->weight+=weight;
+        // Recheck the interior of a successful patch. If the texture
+        // belongs to a nearby lip or eyelash, it will leave the smaller
+        // footprint or predict a different parallax.
+        float local=0,small=0;
+        if(prepare(&p,w,j,i,view,parallax,RAD))small=measure(&p,w->lum,parallax,&local);
+        float conflict=fade((mag(mm-local)-.5f)/1.5f);
+        weight*=.78f+small*(.22f-.92f*conflict);
+        mm+=(local-mm)*.45f*small*(1-conflict);
+        if(weight<.055f)continue;
+        fuse(&w->grid[j][i],mm,weight);
         s->matched[view-1]++;
     }
 }
@@ -152,22 +175,27 @@ void fitRelief(FaceSurface *s,const Makeup *m,HeadSection row,void *context){
     projectGrid(w,m,s,row,context);
     if(s->yaw)gather(w,s,m,1);
     if(s->rows[2])gather(w,s,m,2);
-    if(s->matched[0]+s->matched[1]>=18){
+    if(s->matched[0]+s->matched[1]>=40){
         // Screened Poisson smoothing. Weak symmetry fills the unobserved
         // cheek, while a zero prior prevents drift on untextured skin.
         float (*h)[RELIEF_W]=s->relief;
-        for(int pass=0;pass<24;pass++){
+        // A finer lattice needs a smaller screened term per node to
+        // maintain a similar physical radius of influence. Alternating
+        // sweep direction prevents a small left-right bias at low counts.
+        for(int pass=0;pass<44;pass++){
             for(int j=1;j<RELIEF_H-1;j++)for(int i=1;i<RELIEF_W-1;i++){
-                Node n=w->grid[j][i];
-                float nearSum=h[j][i-1]+h[j][i+1]+h[j-1][i]+h[j+1][i];
-                float prior=.16f*h[j][RELIEF_W-1-i];
-                float d=(nearSum+prior+.64f*n.target)/(4.25f+.64f*n.weight);
-                h[j][i]=clamp(d,-2.4f,2.4f);
+                int y=pass&1?RELIEF_H-1-j:j,x=pass&1?RELIEF_W-1-i:i;
+                const Node *n=&w->grid[y][x];
+                float nearSum=h[y][x-1]+h[y][x+1]+h[y-1][x]+h[y+1][x];
+                float symmetry=.071f*(1-.75f*fade(n->weight));
+                float prior=symmetry*h[y][RELIEF_W-1-x];
+                float d=(nearSum+prior+.32f*n->target)/(4.04f+symmetry+.32f*n->weight);
+                h[y][x]=clamp(d,-2.4f,2.4f);
             }
         }
         // Diffuse isolated high responses across a few neighbours. Skin
         // between matched features should not inherit individual dimples.
-        for(int pass=0;pass<5;pass++){
+        for(int pass=0;pass<9;pass++){
             for(int j=1;j<RELIEF_H-1;j++)for(int i=1;i<RELIEF_W-1;i++)
                 w->grid[j][i].target=.28f*h[j][i]+.18f*(h[j][i-1]+h[j][i+1]+h[j-1][i]+h[j+1][i]);
             for(int j=1;j<RELIEF_H-1;j++)for(int i=1;i<RELIEF_W-1;i++)
@@ -194,6 +222,12 @@ float depthCorrection(const FaceSurface *s,float fraction,float height){
 // A displaced, relit synthetic patch with a known parallax. Test both
 // signs, then require the same matcher to reject a textureless patch.
 BOOL reliefTest(void){
+    Node a={0},b={0},c={0};
+    fuse(&a,2,.9f);fuse(&a,-2,.15f);
+    fuse(&b,-2,.15f);fuse(&b,2,.9f);
+    fuse(&c,2,.9f);fuse(&c,-2,.9f);
+    if(a.weight<=.6f||a.target/a.weight<1.85f||c.weight>.2f||
+       mag(a.weight-b.weight)>.00001f||mag(a.target-b.target)>.00001f)return FALSE;
     static float rows[7*PHOTO_SIDE];
     Patch p={0};
     for(int j=0;j<PATCH;j++){

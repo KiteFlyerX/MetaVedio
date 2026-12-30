@@ -35,7 +35,8 @@ static float border(Image img,float at,int y,int dir,int radius,float *weight){
     *weight=0;
     int center=(int)at;
     if(!img.pixels||center<radius+5||center>250-radius||y<3||y>252)return at;
-    float best=0,found=at;
+    float best=0,found=at,scores[29];
+    if(radius<1||radius>14)return at;
     for(int x=center-radius;x<=center+radius;x++){
         int sum=0,smallest=800;
         for(int j=-1;j<=1;j++){
@@ -45,10 +46,18 @@ static float border(Image img,float at,int y,int dir,int radius,float *weight){
         float value=(sum+smallest)*.25f;
         float proximity=1-.73f*magnitude(x+.5f-at)/radius;
         float score=proximity*value;
+        scores[x-center+radius]=score;
         if(score>best){
             best=score;found=x+.5f;
             *weight=ease((value-42)/112)*clamp(proximity,0,1);
         }
+    }
+    // Neighbouring rows often straddle a source texel on a shallow
+    // mandibular slope. Preserve fractional border position there.
+    int k=(int)found-center+radius;
+    if(best>0&&k>0&&k<2*radius){
+        float a=scores[k-1],c=scores[k+1],bend=2*best-a-c;
+        if(bend>.001f)found+=clamp(.5f*(c-a)/bend,-.5f,.5f);
     }
     return found;
 }
@@ -116,16 +125,19 @@ static ContourRow observe(const Makeup *m,FaceSurface *s,Image front,Image ob,fl
         float w,u=m->map[0].u;
         float x=border(front,u+dir*width,(int)(eye+height*t),dir,limit((int)(height*.135f),6,14),&w);
         float measured=dir*(x-u);
-        // Jaw marks remain authoritative near their own row. Constrain
-        // both halves if one edge is hidden behind hair.
-        int j=4+side;
-        float y=p[j].y+.5f;
-        float influence=ease(1-magnitude(eye+t*height-y)/(.15f*height));
-        float markWidth=dir*(p[j].x+.5f-u);
+        // Both cheek and jaw guides constrain their own side. Keep the
+        // cheek prior soft since a visible ear can widen its outline.
+        for(int j=2+side;j<=5;j+=2){
+            float reach=(j<4?.11f:.15f)*height;
+            float pin=ease(1-magnitude(eye+t*height-p[j].y-.5f)/reach);
+            if(j<4)pin*=.55f;
+            float markWidth=dir*(p[j].x+.5f-u);
+            measured+=pin*(markWidth-measured);
+            w+=pin*(1-w);
+        }
         float correction=clamp(measured-width,-6,6);
-        float jaw=clamp(markWidth-width,-6,6);
-        halves[side]=clamp((correction*(1-influence)+jaw*influence)/(.944f*scale*s->width),-6,6);
-        confidence[side]=fade*(w+(1-w)*influence);
+        halves[side]=clamp(correction/(.944f*scale*s->width),-6,6);
+        confidence[side]=fade*w;
     }
     if(confidence[0]+confidence[1]>.3f)s->rows[0]++;
     ContourRow o={vec(halves[0],halves[1],0),{0},vec(confidence[0],confidence[1],0)};
@@ -144,8 +156,9 @@ static ContourRow observe(const Makeup *m,FaceSurface *s,Image front,Image ob,fl
         }
     }
     const Mark *q=m->source->guides[1].point;
-    float v=s->v+t*s->scale*m->length;
     float w,expect=s->u+support*s->scale;
+    float tilt=(float)(q[1].y-q[0].y)/(q[1].x-q[0].x);
+    float v=s->v+t*s->scale*m->length+tilt*(expect-s->u);
     float observed=border(ob,expect,(int)v,1,11,&w);
     float pin=ease(1-magnitude(v-q[3].y-.5f)/9);
     float difference=observed-expect+pin*(q[3].x+.5f-observed);
@@ -154,6 +167,13 @@ static ContourRow observe(const Makeup *m,FaceSurface *s,Image front,Image ob,fl
     o.weight.z=fade*(w+(1-w)*pin)*ease((dx+dy-.12f)/.4f);
     if(o.weight.z>.1f)s->rows[1]++;
     return o;
+}
+// A strand of hair or the edge of an ear can score higher than the
+// outline for a few rows. Penalize isolated jumps in relief, not a steady
+// slope down the cheek. Missing neighbours supply no evidence either way.
+static float consistency(float before,float at,float after,float w0,float w1){
+    float miss=magnitude(.5f*(before+after)-at);
+    return 1-.88f*ease((miss-1.25f)/2.75f)*ease((w0+w1-.5f)/.75f)*ease(w0*w1*15);
 }
 static void solve(const Makeup *m,FaceSurface *s,const Shape *shape,HeadSection sampleRow,void *context){
     const FaceSet *set=m->source;
@@ -168,26 +188,36 @@ static void solve(const Makeup *m,FaceSurface *s,const Shape *shape,HeadSection 
         sampleRow(context,t,arc);
         rows[j]=observe(m,s,front,ob,t,arc);
     }
-    if(s->rows[1]<6){s->yaw=0;s->rows[1]=0;}
-    if(s->rows[0]<6)s->rows[0]=0;
+    if(s->rows[1]<9){s->yaw=0;s->rows[1]=0;}
+    if(s->rows[0]<9)s->rows[0]=0;
+    Vec prior[FIT_ROWS];
+    for(int j=0;j<FIT_ROWS;j++)prior[j]=rows[j].weight;
+    for(int j=2;j<FIT_ROWS-2;j++){
+        Vec a=rows[j-2].target,b=rows[j].target,c=rows[j+2].target;
+        Vec u=prior[j-2],v=prior[j+2];
+        rows[j].weight.x*=consistency(a.x,b.x,c.x,u.x,v.x);
+        rows[j].weight.y*=consistency(a.y,b.y,c.y,u.y,v.y);
+        rows[j].weight.z*=consistency(a.z,b.z,c.z,u.z,v.z);
+    }
     // Damped relaxation of the weighted least squares problem. A zero
     // prior, vertical smoothness and left/right symmetry regularize gaps.
-    for(int pass=0;pass<25;pass++)for(int j=1;j<FIT_ROWS-1;j++){
+    // Scale the vertical penalty with the inverse squared row spacing.
+    for(int pass=0;pass<36;pass++)for(int j=1;j<FIT_ROWS-1;j++){
         ContourRow o=rows[j];
         Vec a=s->delta[j],adj=add(s->delta[j-1],s->delta[j+1]);
-        Vec gradient=sub(mul(adj,.77f),mul(a,1.86f));
+        Vec gradient=sub(mul(adj,1.73f),mul(a,3.78f));
         if(s->rows[0]){
             gradient.x+=o.weight.x*(o.target.x-a.x);
             gradient.y+=o.weight.y*(o.target.y-a.y);
         }
         gradient.x+=.46f*(a.y-a.x);gradient.y+=.46f*(a.x-a.y);
         if(s->yaw)gradient=add(gradient,mul(o.normal,1.6f*o.weight.z*(o.target.z-dot(a,o.normal))));
-        Vec value=add(a,mul(gradient,.177f));
+        Vec value=add(a,mul(gradient,.122f));
         s->delta[j]=vec(clamp(value.x,-4.5f,4.5f),clamp(value.y,-4.5f,4.5f),clamp(value.z,-5,5));
     }
     // The silhouette search is quantised to analysis texels. Do not
     // imprint its stair steps as horizontal stripes on the cheek normals.
-    for(int n=0;n<4;n++){
+    for(int n=0;n<9;n++){
         Vec last=s->delta[0];
         for(int j=1;j<FIT_ROWS-1;j++){
             Vec old=s->delta[j];
