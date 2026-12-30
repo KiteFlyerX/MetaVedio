@@ -61,7 +61,7 @@ static Mouth articulation(WCHAR raw){
         return (Mouth){.58f,.08f,.04f,1};
     if(member(c,L"ou我说过哦屋路去做舟出书住都送走好后有会修钥"))
         return (Mouth){.54f,.95f,0,0};
-    if(member(c,L"ah啊呀大拿他她那开看下船家海还来张发"))
+    if(member(c,L"ah啊呀大拿他她那开看下船家海还来张发亮"))
         return (Mouth){.90f,.04f,.14f,0};
     if(member(c,L"iey一你起以谢请这记定前里边见喜心"))
         return (Mouth){.39f,0,.88f,0};
@@ -73,11 +73,26 @@ static Mouth articulation(WCHAR raw){
 // closure. The tip rises towards the alveolar ridge for a coronal sound.
 static Vec lingual(WCHAR raw){
     WCHAR c=lowerCase(raw);
-    if(member(c,L"tdnlsz你来那里哪天了能他她灯拿这走再子钥匙是试只时事师知吃直"))
+    if(member(c,L"tdnlsz你来那里哪天了亮能他她灯拿这走再子钥匙是试只时事师知吃直"))
         return vec(.92f,.96f,0);
     if(member(c,L"iey一以前边见喜心"))return vec(.56f,.74f,0);
     if(member(c,L"kgq开可看给个过去港"))return vec(.44f,.07f,0);
     return vec(.10f,.28f,0);
+}
+// The place of consonant contact is independent of the following
+// vowel. Start preparing it in the previous syllable, then release
+// before maximum opening. Use the same curve on both sides of a cut.
+static Vec obstruction(WCHAR raw,float phase){
+    float w=ease((phase+.39f)/.51f)*ease((.63f-phase)/.45f);
+    if(!w)return vec(0,0,0);
+    WCHAR c=lowerCase(raw);
+    if(member(c,L"tdnl你来那里哪天了亮能他她灯拿大定都路"))
+        return vec(w,0,0);
+    if(member(c,L"sz这走再子钥匙是试只时事师知吃直"))
+        return vec(.62f*w,0,0);
+    if(member(c,L"kg开可看给个过港"))return vec(0,w,0);
+    if(member(c,L"fv发风分非放飞方服复访"))return vec(0,0,w);
+    return vec(0,0,0);
 }
 static void speak(Expression *e,const WCHAR *line,float t,float seconds,float gain){
     int n=lstrlenW(line);
@@ -102,15 +117,23 @@ static void speak(Expression *e,const WCHAR *line,float t,float seconds,float ga
     // Measure phrase attack and release in seconds. A short response
     // still needs time to open and a long one must not fade for seconds.
     float envelope=ease(t*seconds/.126f)*ease((1-t)*seconds/.173f);
+    Vec cue=obstruction(line[k*n/slots],phase);
+    if(k+1<slots)cue=add(cue,obstruction(line[(k+1)*n/slots],phase-1));
+    cue=mul(cue,envelope*(1-contact));
+    e->tipSeal=cue.x;
+    e->dorsalSeal=cue.y;
+    e->dentalCurl=cue.z;
+    // The jaw stays closer to the upper incisors through a consonant.
+    // Preserve the measured actor-specific hinge for the whole stroke.
     e->jaw=clamp((prev.open*before+cur.open*now+next.open*after)*accent*
-        (1-contact)*gain*envelope,0,1);
+        (1-contact)*gain*envelope*(1-.27f*cue.x-.15f*cue.y-.38f*cue.z),0,1);
     e->spread=(prev.spread*before+cur.spread*now+next.spread*after)*envelope;
     e->round=(prev.round*before+cur.round*now+next.round*after)*envelope;
     e->press=clamp(contact,0,1)*envelope;
     Vec tongue=lingual(line[k*n/slots]);
     if(k+1<slots)tongue=mixV(tongue,lingual(line[(k+1)*n/slots]),ease((phase-.42f)/.58f));
-    e->tongueUp=tongue.x*envelope*(1-.72f*contact);
-    e->tongueFront=tongue.y*envelope;
+    e->tongueUp=tongue.x*envelope*(1-.72f*contact)*(1-.52f*e->jaw);
+    e->tongueFront=tongue.y*envelope*(1-.31f*cue.y);
 }
 
 // Weights are intentionally independent of the measured rest shape.
@@ -287,7 +310,7 @@ float focusYaw(const Project *p,int index,int frame,Pose pose){
 static void actuate(Expression *e,float lead){
     float smile=clamp(e->smile,0,1),frown=clamp(-e->smile,0,1);
     e->purse=e->round*(1-.55f*smile);
-    e->mentalis=clamp(.57f*frown+.46f*e->press+.19f*e->round,0,1);
+    e->mentalis=clamp(.57f*frown+.46f*e->press+.19f*e->round+.32f*e->dentalCurl,0,1);
     float angle=.096f*e->jaw;
     e->jawSin=sine(angle);e->jawCos=cosine(angle);
     for(int j=0;j<2;j++){
@@ -518,6 +541,12 @@ Vec expressPoint(const Expression *e,const FacialFrame *face,Vec rest,float rowZ
             float bow=bell(x-5,4.7f)-.55f*bell(x,3.6f);
             float pad=lower?.84f+.22f*bell(x-6,6):.87f+.21f*bow;
             float open=(lower?lowerArc:arc)*e->jaw;
+            // The lower vermilion tucks toward the upper incisors while
+            // the elevator exposes the edge above it. Vanish at either
+            // commissure and at full closure, including a cut to silence.
+            float friction=e->dentalCurl*ease(open/.14f)*arc*bell(radial,1.5f);
+            move.y-=friction*(lower?1.84f:.18f);
+            move.z+=friction*(lower?.75f:.61f);
             // The moving lip bed supplies the rotation. Local surface
             // strain drives the remaining thickness in conserveCheek.
             float rounded=.48f*m->lipRing+.18f*e->press+.27f*advance;
@@ -660,7 +689,19 @@ static BOOL speechContinuity(void){
     speak(&b,L"我你",.50001f,1,1);
     speak(&c,L"啊妈",.5f,1,1);
     if(magnitude(a.tongueFront-b.tongueFront)>.001f||
-       magnitude(a.tongueUp-b.tongueUp)>.001f||c.jaw||c.press<.99f)return FALSE;
+       magnitude(a.tongueUp-b.tongueUp)>.001f||magnitude(a.tipSeal-b.tipSeal)>.001f||
+       a.tipSeal<.7f||c.jaw||c.press<.99f)return FALSE;
+    // At the same instant a coronal, a velar and a labiodental recruit
+    // different contacts. A sustained vowel releases every obstruction.
+    Expression tip={0},back={0},lip={0},vowel={0};
+    speak(&tip,L"天",.17f,1,1);
+    speak(&back,L"看",.17f,1,1);
+    speak(&lip,L"发",.17f,1,1);
+    speak(&vowel,L"发",.72f,1,1);
+    if(tip.tipSeal<.98f||tip.dorsalSeal||tip.dentalCurl||
+       back.dorsalSeal<.98f||back.tipSeal||back.dentalCurl||
+       lip.dentalCurl<.98f||lip.tipSeal||lip.dorsalSeal||
+       vowel.dentalCurl||lip.jaw>=vowel.jaw)return FALSE;
     Expression first={0},last={0},peak={0};
     speak(&first,L"啊",1.f/12,.5f,1);
     speak(&last,L"啊",11.f/12,.5f,1);
@@ -737,6 +778,22 @@ static BOOL lipRollTest(Rig *rig,FacialFrame *face){
     e->cheekLoad=.97f;
     Vec release=expressPoint(e,face,p,p.z,TRUE,f,31,1);
     if(!(release.y>attack.y+.00004f&&release.y<attack.y+.00046f))return FALSE;
+    // At identical jaw angle a labiodental must tuck the lower lip
+    // behind its vowel position without crossing the upper lip.
+    e->dentalCurl=1;
+    resolveExpression(e);prepareHead(rig,0,face);
+    Vec tuck=expressPoint(e,face,p,p.z,TRUE,f,31,1);
+    if(tuck.y>=release.y-.00091f||tuck.z<=release.z)return FALSE;
+    for(int i=0;i<=10;i++){
+        e->jaw=.1f*i;
+        resolveExpression(e);prepareHead(rig,0,face);
+        for(int k=-f->mouth;k<=f->mouth;k++){
+            p=vec(.001f*k,.071f,.001f*f->lipZ);
+            Vec a=expressPoint(e,face,p,p.z,TRUE,f,31,1);
+            Vec b=expressPoint(e,face,p,p.z,FALSE,f,31,1);
+            if(a.z>b.z||(!i&&a.z!=b.z))return FALSE;
+        }
+    }
     *e=(Expression){.press=1,.round=.33f,.lipLead=.84f,.cheekLoad=.56f};
     resolveExpression(e);prepareHead(rig,0,face);
     for(int j=-f->mouth;j<=f->mouth;j++){

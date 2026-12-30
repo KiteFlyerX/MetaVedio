@@ -37,6 +37,7 @@ typedef struct {
     float focusMeters,yaw;
     float pitch,roll,press,flare;
     float jawSin,jawCos,tongueUp,tongueFront,mentalis,purse;
+    float tipSeal,dorsalSeal,dentalCurl; // Independent speech contacts, 0..1.
     float cheekLoad,lipLead;
     float swallow,inhalation,avert,lidDrop;
     float breathOffset,pulseOffset,exertion,finger[2],restTurn,startle;

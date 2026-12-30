@@ -10,8 +10,25 @@ typedef struct {
     // Each column stores floor, depth of the slit, and ceiling.
     Vec slit[33],key;
     float extent;
+    // The two halves meet on the same midline. Only the lateral arch
+    // bends with the estimated bony support, never with a lip pull.
+    Vec bend[2];
 } MouthFrame;
 
+static void fitArch(MouthFrame *f){
+    const FacialFrame *face=f->rig->face;
+    if(!face||face->bone.confidence<=0)return;
+    const Cranium *b=&face->bone;
+    for(int i=0;i<2;i++){
+        const CranialSide *side=b->side+i;
+        float sign=i?1.f:-1.f;
+        float width=.16f*(sign*side->body.x-17)+.09f*(b->breadth-65);
+        float rise=.044f*(side->maxilla.z-face->lip.z-42);
+        float depth=.21f*(side->maxilla.y-face->lip.y+6);
+        f->bend[i]=mul(vec(sign*clamp(width,-1.8f,1.8f),clamp(depth,-2,2),
+            clamp(rise,-.48f,.48f)),.001f*b->confidence);
+    }
+}
 static float incident(Rig *r,Vec axis){
     return dot(normalOf(r,r->nodCos?headRotation(r,axis):axis),r->light);
 }
@@ -91,6 +108,14 @@ static void panel(Rig *r,Vertex a,Vertex b,Vertex c,Vertex d,U32 pigment){
     emit(r,a,b,c,pigment,SOLID);
     emit(r,a,c,d,pigment,SOLID);
 }
+// One upper support in the fixed jaw frame, shared by the visible
+// lining and active tongue. Its arch narrows near the incisors.
+static float palate(const MouthFrame *f,Vec p){
+    float back=smoothStep((f->centre.y-p.y-.014f)/.016f);
+    float x=clamp(p.x/(f->width*(.67f+.19f*back)),-1,1);
+    float edge=.0035f-f->bend[p.x>0].z;
+    return f->centre.z+.0068f+.0027f*back-edge*x*x;
+}
 
 // Follow the actual seam around the wet lip, soft lining, palate, floor
 // and back wall. The first and last vertices coincide with the facial
@@ -110,8 +135,10 @@ static void lining(const MouthFrame *f,Vec low,Vec high,Vertex *v){
         Vec inside=add(lip,vec(0,-.0041f*open,sign*.0028f*vault));
         v[j+2*d]=tissue(f,inside,vec(-x,0,-sign),.16f,.09f);
         Vec roof=add(lip,vec(0,-.019f*open,sign*.010f*vault));
+        if(top)roof.z+=vault*(palate(f,roof)-roof.z);
         v[j+3*d]=tissue(f,roof,vec(-x*.6f,0,-sign),.11f,0);
         Vec throat=add(lip,vec(-.30f*mid.x*open,-.038f*open,sign*.005f*vault));
+        if(top)throat.z+=vault*(palate(f,throat)-throat.z);
         v[j+4*d]=tissue(f,throat,vec(-x,1,-sign),.08f,0);
         // The wall at each commissure is nearby, unlike the deep
         // pharynx visible in the centre. Return light from the folds
@@ -129,10 +156,11 @@ static void lining(const MouthFrame *f,Vec low,Vec high,Vertex *v){
 // lower arch, the gingiva and the floor of the tongue follow the hinge.
 static Vec arch(const MouthFrame *f,float angle,BOOL lower){
     Vec q=f->centre;
-    q.x=f->width*(lower?.968f:1.f)*sine(angle);
+    float span=sine(angle);
+    q.x=f->width*(lower?.968f:1.f)*span;
     q.y-=(lower?.0104f:.0085f)+.034f*(1-cosine(angle));
     q.z-=lower?.00265f:.00215f;
-    return q;
+    return add(q,mul(f->bend[span>0],span*span));
 }
 static Vec hinge(const MouthFrame *f,Vec p,BOOL lower){
     return lower?jawPoint(&f->rig->expression,p):p;
@@ -150,7 +178,7 @@ static void crown(const MouthFrame *f,float a,float b,int index,BOOL lower){
     float light=f->aperture*(lower?.74f:.94f)*clamp(1-.085f*index,.24f,1);
     U32 shade=mixColor(0x50292c,0xffedd4,(int)(256*light));
     // Rounded shoulders and narrow enamel gaps at the contacts.
-    static const float section[]={.0f,.93f,1,.96f,.78f,0};
+    static const float section[]={.0f,.969f,1,.96f,.78f,0};
     static const float elevation[]={.0f,.025f,.29f,.68f,1,1};
     Vertex row[13];
     for(int j=0;j<COUNT(section);j++){
@@ -176,8 +204,8 @@ static void crown(const MouthFrame *f,float a,float b,int index,BOOL lower){
             float contact=u*u*u*u;
             float band=clamp(.53f+u*f->key.x*.37f,0,1);
             float enamel=face*(1-.52f*contact)*(.079f+.091f*band);
-            float edgeLoss=j<2?.147f:j>3?.062f:0;
-            cur.bounce+=.013f*sine(820*centre.x)-.128f*contact-edgeLoss;
+            float edgeLoss=j<2?.128f:j>3?.062f:0;
+            cur.bounce+=.013f*sine(820*centre.x)-.095f*contact-edgeLoss;
             cur.bounce+=1.1f*enamel*fill-.264f*(1-fill)-.085f*elevation[j];
             cur.bounce=clamp(cur.bounce,ORAL_FILL+.07f,ORAL_FILL+.96f);
             if(j&&k){
@@ -219,7 +247,19 @@ static Vec tonguePoint(const MouthFrame *f,float x,float t){
     p.z+=-.0024f+.0044f*sine(PI*t)-.0040f*x*x
         +.0055f*tip*e->tongueUp-.00067f/(1+49*x*x)
         -.005f*clamp(1-9.36f*t,0,1);
-    return jawPoint(e,p);
+    p=jawPoint(e,p);
+    if(e->tipSeal<=0&&e->dorsalSeal<=0)return p;
+    // Jaw rotation carries the tongue bed. Active tip and dorsum
+    // then reach for the *fixed* alveolar ridge and vaulted palate.
+    // Preserve the rounded leading edge and the pharyngeal attachment.
+    float middle=smoothStep((1-x*x)*1.4f);
+    float roll=smoothStep(12*t)*smoothStep((.43f-t)/.32f);
+    float back=smoothStep((t-.22f)/.32f)*smoothStep((.96f-t)/.32f);
+    float reach=middle*clamp(roll*e->tipSeal+back*e->dorsalSeal,0,1);
+    float forward=f->centre.y-.0156f-.008f*x*x;
+    p.y+=roll*middle*e->tipSeal*(forward-p.y);
+    p.z+=reach*(palate(f,p)-p.z);
+    return p;
 }
 static void tongue(const MouthFrame *f){
     Vertex row[21];
@@ -258,6 +298,7 @@ void oralCavity(Rig *r,const FacePoint *low,const FacePoint *high,int sides,BOOL
     float gap=high[mid].posed.z-low[mid].posed.z;
     MouthFrame f={r,mul(high[mid].neutral,.001f),clamp(.001f*r->features->mouth,.021f,.026f),
         clamp((gap-.00055f)/.0037f,0,1)};
+    fitArch(&f);
     measureSlit(&f,low,high,sides);
     static const U32 liningColor[]={0x8b4346,0x813b41,0x752730,0x6a212b,0x621b25,
         0x6d222c,0x792d34,0x78333c,0x91434a};
@@ -288,11 +329,46 @@ void oralStudy(Rig *rig,const Anatomy *body){
     studyHead(rig);
     float mouth=clamp(.001f*rig->features->mouth,.021f,.026f);
     MouthFrame f={rig,mul(rig->face->lip,.001f),mouth,1};
+    fitArch(&f);
     f.extent=.036f;f.key=vec(0,1,0);
     for(int i=0;i<COUNT(f.slit);i++)f.slit[i]=vec(.010f-.01f*body->jaw,.076f,.08f);
     dentition(&f,FALSE);dentition(&f,TRUE);tongue(&f);
 }
+static BOOL palateTest(void){
+    FacialFrame face={0};
+    Rig r={0};
+    r.face=&face;
+    face.lip=vec(0,76,40);
+    face.bone.breadth=65;
+    face.bone.confidence=1;
+    face.bone.side[0].body.x=-17;face.bone.side[1].body.x=23;
+    face.bone.side[0].maxilla=vec(-16,70,82);
+    face.bone.side[1].maxilla=vec(16,76,86);
+    MouthFrame f={&r,vec(0,.076f,.040f),.023f,1};
+    fitArch(&f);
+    Vec left=arch(&f,-1,FALSE),right=arch(&f,1,FALSE);
+    if(right.x+left.x<.00058f||right.y<left.y+.00065f||right.z<=left.z)return FALSE;
+    // Test both oral contact sites through a moving hinge. The tip
+    // must clear the central incisors and the root must stay seated.
+    for(int i=0;i<=10;i++){
+        Expression *e=&r.expression;
+        *e=(Expression){.jaw=i*.1f};
+        resolveExpression(e);
+        Vec base=tonguePoint(&f,0,1),tip=tonguePoint(&f,0,.10f),back=tonguePoint(&f,0,.6f);
+        e->tipSeal=1;
+        Vec raised=tonguePoint(&f,0,.10f);
+        if(raised.z<.0467f||raised.z<=tip.z||raised.y>=arch(&f,0,FALSE).y-.003f||
+           raised.z>palate(&f,raised)+.000001f||
+           tonguePoint(&f,0,.6f).z!=back.z)return FALSE;
+        e->tipSeal=0;e->dorsalSeal=1;
+        Vec lifted=tonguePoint(&f,0,.6f);
+        if(lifted.z<.0494f||lifted.z>palate(&f,lifted)+.000001f||
+           tonguePoint(&f,0,.10f).z!=tip.z||tonguePoint(&f,0,1).z!=base.z)return FALSE;
+    }
+    return TRUE;
+}
 BOOL oralTest(void){
+    if(!palateTest())return FALSE;
     Rig r={0};
     MouthFrame f={&r,vec(0,.076f,.040f),.023f,1};
     f.extent=.03f;
