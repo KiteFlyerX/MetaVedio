@@ -316,41 +316,182 @@ static Vec landmark(Rig *r,int hair,float x,float h){
     Correction fit=r->makeup?sectionFit(r,z,hair):(Correction){0};
     return mul(restPoint(r,a,z,hair,t,d,fit),1000);
 }
-void prepareHead(Rig *r,int hair,FacialFrame *face){
+// Fit the four orbital supports independently. The quadratic centre
+// interpolates all four samples without a tangent break at a quadrant.
+Vec orbitalRim(const CranialSide *s,float u,float v){
+    Vec across=add(mul(s->lateral,u*u+u),mul(s->medial,u*u-u));
+    Vec vertical=add(mul(s->roof,v*v+v),mul(s->floor,v*v-v));
+    return mul(add(across,vertical),.5f);
+}
+static float distanceMM(Vec a,Vec b){
+    Vec d=sub(a,b);
+    return root(dot(d,d));
+}
+// Project local skin samples inward along the measured cheek slope.
+// Soft tissue thickness is a bounded prior; a silhouette alone cannot
+// determine a person's bone depth. All fits use the neutral mesh.
+static Vec subdermal(Vec centre,Vec inner,Vec outer,float k,float depth){
+    Vec d=sub(outer,inner);
+    Vec normal=unit(vec(-k*d.y,k*d.x,0));
+    return sub(centre,mul(normal,depth));
+}
+static void fitBone(Rig *r,int hair,FacialFrame *face){
     const Features *f=r->features;
+    const Makeup *m=r->makeup;
+    Cranium *bone=&face->bone;
+    memset(bone,0,sizeof *bone);
+    const FaceSurface *surface=m?m->surface:NULL;
+    float eye=m?m->eyeCenter:31*ratio(r->shape->eyes);
+    float height=(float)f->eyeZ,lip=(float)f->lipZ;
+    float weight=surface?.38f+.24f*clamp(surface->rows[0]/23.f,0,1)
+        +.19f*clamp(surface->rows[1]/15.f,0,1)+.19f*clamp(surface->rows[2]/48.f,0,1):0;
+    bone->confidence=weight;
+    face->lip=landmark(r,hair,0,lip);
+    face->nasal=add(landmark(r,hair,0,(float)f->noseZ),vec(0,-12,3));
+    face->chin=add(landmark(r,hair,0,.38f*lip),vec(0,-11,0));
+    float jawH=clamp(.71f*lip+weight*(.12f*(height-lip-70)+2),23,39);
+    Section hinge=headSection(r,.001f*(height-21),hair);
+    face->hinge=vec(0,1000*hinge.front,clamp(height-21,78,102));
+    for(int j=0;j<2;j++){
+        float k=j?1.f:-1.f;
+        FaceSide *s=face->side+j;
+        CranialSide *b=bone->side+j;
+        Vec upper=landmark(r,hair,k*(eye+9),height-23);
+        Vec lower=landmark(r,hair,k*(f->mouth+10),lip+13);
+        Vec corner=landmark(r,hair,k*f->mouth,lip);
+        Vec centre=landmark(r,hair,k*eye,height);
+        Vec temple=landmark(r,hair,90*k,height-20);
+        Vec gonion=landmark(r,hair,90*k,jawH);
+        s->orbit=add(centre,vec(0,-9,0));
+        s->temple=add(temple,vec(-12*k,0,0));
+        s->angle=add(gonion,vec(-10*k,0,2));
+        s->highPad=add(upper,vec(-4*k,0,-5));s->lowPad=lower;
+        s->highDepth=clamp(5+.28f*f->cheekOffset+.10f*(upper.y-s->orbit.y-5),2.4f,8);
+        s->lowDepth=clamp(4+.12f*(absF(s->angle.x)-36)+.06f*(lower.y-corner.y),2,7);
+        float inner=clamp(eye-.63f*f->wing,16,23),outer=clamp(.55f*(k*temple.x-eye),16,23);
+        float rise=clamp(.48f*f->brow+.88f*f->lid,14,21);
+        float fall=clamp(.39f*(height-f->noseZ),14,21);
+        b->medial=add(landmark(r,hair,k*(eye-inner),height-1),vec(0,-10,0));
+        b->lateral=add(landmark(r,hair,k*(eye+outer),height+2),vec(-k,-9,0));
+        b->roof=add(landmark(r,hair,k*eye,height+rise),vec(0,-8,0));
+        b->floor=add(landmark(r,hair,k*eye,height-fall),vec(0,-5-s->highDepth,0));
+        Vec inside=landmark(r,hair,k*(eye+2),height-23);
+        Vec outside=landmark(r,hair,k*(eye+16),height-23);
+        Vec malar=subdermal(upper,inside,outside,k,5+s->highDepth);
+        s->malar=mixV(add(upper,vec(-k*4,-9,-1)),malar,weight);
+        b->maxilla=add(landmark(r,hair,k*(f->wing+1),f->noseZ+9.f),vec(0,-7,0));
+        Vec body=landmark(r,hair,k*.82f*f->mouth,.51f*lip);
+        b->body=add(body,vec(-2*k,-11-s->lowDepth,1));
+        // Follow the mandibular border inwards as the ramus thickens.
+        Vec angle=landmark(r,hair,.88f*gonion.x,jawH);
+        Vec hingeSide=landmark(r,hair,.91f*temple.x,height-20);
+        float inset=clamp(5+.71f*s->lowDepth,6,11);
+        s->angle=mixV(s->angle,add(gonion,vec(-k*inset,.20f*(angle.y-gonion.y),2)),weight);
+        s->temple.y+=weight*(hingeSide.y-temple.y)*.10f;
+        b->arch=mixV(s->temple,s->malar,.53f);
+        b->arch.x+=k*clamp((k*temple.x-k*b->arch.x)*.45f,2,8);
+        b->arch.z+=2;
+        b->thickness=clamp(.53f*inset+.08f*distanceMM(b->arch,s->angle),6,11);
+    }
+    float half=.5f*(face->side[1].temple.x-face->side[0].temple.x);
+    bone->breadth=clamp(half+8,54,76);
+    float brow=.5f*(bone->side[0].roof.y+bone->side[1].roof.y);
+    bone->depth=clamp((brow-59)*.44f,-5,5)*weight;
+    // A single axis through both sides keeps the jaw and teeth rigid.
+    float axisY=.5f*(face->side[0].temple.y+face->side[1].temple.y);
+    face->hinge.y+=weight*(axisY-face->hinge.y);
+    face->hinge.z+=weight*clamp(.12f*(height-lip-72),-2,2);
+}
+static void recruitJaw(const Expression *e,FacialFrame *face){
+    for(int j=0;j<2;j++){
+        CranialSide *b=face->bone.side+j;
+        Vec angle=face->side[j].angle;
+        Vec posed=mul(jawPoint(e,mul(angle,.001f)),1000);
+        b->length=distanceMM(b->arch,angle);
+        b->centre=mixV(b->arch,angle,.51f);
+        b->axis=unit(sub(angle,b->arch));
+        float force=clamp(.86f*e->press+.34f*e->exertion+.18f*e->startle,0,1)*(1-clamp(e->jaw,0,1));
+        float stretch=distanceMM(b->arch,posed)/clamp(b->length,10,120);
+        // A stretching belly loses cross section. Compression against
+        // the teeth adds an isometric component at nearly fixed length.
+        b->bulge=clamp(b->thickness*(1/root(clamp(stretch,.7f,1.45f))-1+.19f*force),-1.4f,2.1f);
+    }
+}
+static Vec masseter(const FacialFrame *face,Vec rest,Vec posed){
+    if(!face->bone.confidence||rest.z<.017f||rest.z>.114f||absF(rest.x)<.026f)return posed;
+    const CranialSide *b=face->bone.side+(rest.x>0);
+    Vec d=sub(mul(rest,1000),b->centre);
+    float along=dot(d,b->axis);
+    Vec radial=sub(d,mul(b->axis,along));
+    float w=eased(1-sq(along/(.62f*b->length))-dot(radial,radial)/sq(18+b->thickness));
+    w*=eased((absF(rest.x)-.026f)/.014f)*eased((rest.z-.017f)/.013f)*eased((.114f-rest.z)/.018f);
+    float k=rest.x>0?1.f:-1.f;
+    Vec normal=unit(vec(k,clamp(radial.y*.037f,-.42f,.66f),0));
+    return add(posed,mul(normal,.001f*w*b->bulge*face->bone.confidence));
+}
+// Fingerprint the neutral attachments before the jaw is articulated.
+static U32 cranialDigest(const FacialFrame *face){
+    return digest(&face->bone,sizeof face->bone)^digest(&face->hinge,sizeof(Vec))
+        ^digest(&face->side[0].angle,sizeof(Vec))^digest(&face->side[1].angle,sizeof(Vec));
+}
+// A one-sided width measurement must propagate into that side's
+// mandibular attachment without moving the other side. A change of
+// camera or effort must leave the fitted orbital scaffold untouched.
+BOOL craniumTest(void){
+    static FaceSurface surface;
+    static Rig r;
+    static Makeup m;
+    Features f={111,10,15,70,14,36,23,12,0,0};
+    Shape shape={0};
+    FacialFrame neutral,loaded;
+    memset(&surface,0,sizeof surface);memset(&r,0,sizeof r);
+    m.eye=111;m.eyeCenter=31;m.surface=&surface;
+    r.makeup=&m;r.shape=&shape;r.features=&f;
+    surface.rows[0]=28;surface.rows[1]=22;surface.rows[2]=56;
+    fitBone(&r,0,&neutral);
+    for(int j=0;j<FIT_ROWS;j++)surface.delta[j].x=3;
+    fitBone(&r,0,&loaded);
+    float shift=loaded.side[1].angle.x-neutral.side[1].angle.x;
+    if(shift<2||distanceMM(neutral.side[0].angle,loaded.side[0].angle)>.001f)return FALSE;
+    for(int j=0;j<2;j++){
+        const CranialSide *b=loaded.bone.side+j;
+        if(distanceMM(orbitalRim(b,0,1),b->roof)>.001f||
+            distanceMM(orbitalRim(b,-1,0),b->medial)>.001f||
+            distanceMM(b->roof,b->floor)<26)return FALSE;
+    }
+    U32 id=cranialDigest(&loaded);
+    r.eye=vec(1,0,0);r.expression.press=1;
+    fitBone(&r,0,&loaded);
+    if(id!=cranialDigest(&loaded))return FALSE;
+    recruitJaw(&r.expression,&loaded);
+    Vec p=mul(add(loaded.bone.side[1].centre,vec(7,0,0)),.001f);
+    Vec tense=masseter(&loaded,p,p);
+    float lift=1000*(tense.x-p.x);
+    Vec fixed=vec(0,.08f,.036f);
+    if(lift<.42f||lift>2.11f||distanceMM(fixed,masseter(&loaded,fixed,fixed)))return FALSE;
+    r.expression.press=0;recruitJaw(&r.expression,&loaded);
+    if(distanceMM(p,masseter(&loaded,p,p))>1.e-7f)return FALSE;
+    WCHAR line[128];
+    wsprintfW(line,L"Cranium: unilateral ramus shift %d um, masseter rise %d um\r\n",
+        (int)(shift*1000),(int)(lift*1000));
+    logLine(line);
+    return TRUE;
+}
+void prepareHead(Rig *r,int hair,FacialFrame *face){
     if(r->makeup){
         FitContext ctx={r,hair};
         r->makeup->surface=reconstruct(r->makeup,r->shape,measureRow,&ctx);
     }
-    float eye=r->makeup?r->makeup->eyeCenter:31*ratio(r->shape->eyes);
-    float floor=(float)f->lipZ;
-    float jawH=clamp(.71f*floor,23,36);
-    face->lip=landmark(r,hair,0,floor);
-    face->nasal=add(landmark(r,hair,0,(float)f->noseZ),vec(0,-12,3));
-    face->chin=add(landmark(r,hair,0,.38f*floor),vec(0,-11,0));
-    // Condyles share a transverse axis so the jaw rotates as one piece.
-    Section hinge=headSection(r,.001f*(f->eyeZ-21),hair);
-    face->hinge=vec(0,1000*hinge.front,clamp(f->eyeZ-21.f,78,102));
+    fitBone(r,hair,face);
+    if(r->makeup)r->makeup->skullId=cranialDigest(face);
     r->expression.hinge=mul(face->hinge,.001f);
+    recruitJaw(&r->expression,face);
+    const Features *f=r->features;
     for(int j=0;j<2;j++){
         float k=j?1.f:-1.f;
-        FaceSide *s=face->side+j;
-        Vec upper=landmark(r,hair,k*(eye+9),f->eyeZ-23.f);
-        Vec lower=landmark(r,hair,k*(f->mouth+10),floor+13);
-        Vec corner=landmark(r,hair,k*f->mouth,floor);
-        Vec lip=landmark(r,hair,k*.48f*f->mouth,floor+6);
-        Vec maxilla=landmark(r,hair,k*(f->wing+1),f->noseZ+9.f);
-        s->orbit=add(landmark(r,hair,k*eye,(float)f->eyeZ),vec(0,-9,0));
-        s->malar=add(upper,vec(-k*4,-9,-1));
-        s->temple=add(landmark(r,hair,90*k,f->eyeZ-20.f),vec(-12*k,0,0));
-        s->angle=add(landmark(r,hair,90*k,jawH),vec(-10*k,0,2));
-        // The high pad overlies the malar eminence. The lower pad fills
-        // the span between the oral commissure and the masseter.
-        s->highPad=add(upper,vec(-4*k,0,-5));
-        s->lowPad=lower;
-        s->highDepth=clamp(5+.28f*f->cheekOffset+.10f*(upper.y-s->orbit.y-5),2.4f,8);
-        s->lowDepth=clamp(4+.12f*(absF(s->angle.x)-36)+.06f*(lower.y-corner.y),2,7);
-        attachLines(s,corner,lip,add(maxilla,vec(0,-7,0)),&r->expression);
+        Vec corner=landmark(r,hair,k*f->mouth,(float)f->lipZ);
+        Vec lip=landmark(r,hair,k*.48f*f->mouth,f->lipZ+6.f);
+        attachLines(face->side+j,corner,lip,face->bone.side[j].maxilla,&r->expression);
     }
     r->face=face;
 }
@@ -386,6 +527,7 @@ static void facialRing(Rig *r,FacePoint *ring,int sides,float z,int longHair,flo
         int eyePatch=m&&m->iris[rest.x>0].valid&&rest.y>.029f&&absF(z*1000-m->eye)<14;
         float center=m?m->eyeCenter:31*ratio(r->shape->eyes);
         ring[i].posed=expressPoint(&r->expression,r->face,rest,level,lower,f,center,eyePatch?1.f:opening);
+        ring[i].posed=masseter(r->face,rest,ring[i].posed);
         if(eyePatch)shapeEye(m,&ring[i].posed,z*1000-m->eye);
         ring[i].neutral=vec(rest.x*1000,rest.y*1000,level*1000);
     }

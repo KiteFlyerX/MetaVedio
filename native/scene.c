@@ -553,6 +553,7 @@ void inspectBody(Surface *s,const Project *p,int actor,int frame,Inspection view
         view.yaw-=pose.angle-stagePose(p,obj,0,NULL).angle;
     }
     startFrame(s,w,h,studyCamera(&view,height,width,w,h,follow),0,0);
+    s->skullId=r.makeup?r.makeup->skullId:0;
     s->street=FALSE;s->clay=FALSE;s->study=TRUE;s->makeup=NULL;
     s->light=light;r.eye=s->eye;
     shadowBegin(s,vec(0,0,.96f),TRUE);studyDirty=TRUE;
@@ -684,6 +685,7 @@ static void drawScene(Surface *s,const Project *p,int frame,int which,int w,int 
                 if(p->count==1&&r.makeup){
                     memcpy(s->fitRows,r.makeup->surface->rows,sizeof s->fitRows);
                     s->fitYaw=r.makeup->surface->yaw;
+                    s->skullId=r.makeup->skullId;
                     memcpy(s->matched,r.makeup->surface->matched,sizeof s->matched);
                     s->profileRoot=world(&r,vec(0,.080f,r.makeup->eye*.001f));
                     s->profileBase=world(&r,vec(0,.080f,-.003f));
@@ -733,7 +735,7 @@ static void drawScene(Surface *s,const Project *p,int frame,int which,int w,int 
     release(contacts);
     develop(s);
     groundContact(s,p,frame);
-    drawDialogue(s,p,frame);
+    if(!eyes||!eyes->clean)drawDialogue(s,p,frame);
 }
 void render(Surface *s,const Project *p,int frame,int which,int w,int h){
     drawScene(s,p,frame,which,w,h,NULL,TRUE);

@@ -310,6 +310,7 @@ typedef struct {
     // Axis for comparing a single-actor side view against the photo.
     Vec profileRoot,profileBase;
     int fitRows[VIEW_TOTAL],fitYaw,matched[2];
+    U32 skullId;
     BOOL clay,study;
 } Surface;
 typedef struct {Vec p;float u,v,light,bounce,sheen;} Vertex;
@@ -319,7 +320,7 @@ void startFrame(Surface *s,int w,int h,View cam,int night,int fog);
 void triangle(Surface *s,Vertex a,Vertex b,Vertex c,U32 color,int texture);
 void render(Surface *s,const Project *p,int frame,int which,int w,int h);
 void renderUncorrected(Surface *s,const Project *p,int frame,int w,int h);
-typedef struct {float x,z,opening;BOOL clay,aim;} EyePreview;
+typedef struct {float x,z,opening;BOOL clay,aim,clean;} EyePreview;
 void renderPortrait(Surface *s,const Project *p,int frame,int side,const EyePreview *eyes);
 
 BOOL writeAll(HANDLE h,const void *data,U32 bytes);

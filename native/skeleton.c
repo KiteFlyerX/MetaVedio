@@ -300,11 +300,11 @@ static void skull(Rig *r){
     const FacialFrame *face=r->face;
     studyHead(r);
     float brow=(float)(r->features->eyeZ+r->features->brow);
-    float w=.5f*(face->side[1].temple.x-face->side[0].temple.x)+8;
+    float w=face->bone.breadth,depth=face->bone.depth;
     Ring cap[]={ring(vec(0,-21,41),28,36),ring(vec(0,-27,62),42,51),
         ring(vec(0,-32,97),w-12,64),ring(vec(0,-30,brow-8),w-6,72),
-        ring(vec(0,-20,brow+8),w-3,83),ring(vec(0,-17,164),w,84),
-        ring(vec(0,-19,190),w-6,76),ring(vec(0,-18,209),w-21,57),
+        ring(vec(0,-20,brow+8),w-3,83+depth),ring(vec(0,-17,164),w,84+.76f*depth),
+        ring(vec(0,-19,190),w-6,76+.55f*depth),ring(vec(0,-18,209),w-21,57+.24f*depth),
         ring(vec(0,-20,220),29,36),ring(vec(0,-21,224),1,1)};
     sweep(r,cap,COUNT(cap),vec(1,0,0),28,IVORY,FALSE);
     Vec lip=face->lip,chin=face->chin;
@@ -314,23 +314,26 @@ static void skull(Rig *r){
         const FaceSide *s=face->side+j;
         float k=j?1.f:-1.f;
         Ring orbit[25];
-        float radius=clamp(k*s->orbit.x-8,17,23);
+        const CranialSide *b=face->bone.side+j;
         for(int i=0;i<COUNT(orbit);i++){
             float a=2*PI*i/(COUNT(orbit)-1),u=cosine(a),v=sine(a);
-            Vec p=add(s->orbit,vec(k*radius*u,-5-11*u,18*v+1.7f*u));
+            Vec p=orbitalRim(b,u,v);
             orbit[i]=ring(p,5+v,4.3f+.7f*v);
         }
         sweep(r,orbit,COUNT(orbit),vec(0,1,0),9,IVORY,FALSE);
-        Vec cheek=add(s->malar,vec(-k,-10,0));
+        Vec cheek=add(s->malar,vec(-k,-6,0));
         bulge(r,cheek,13,11,12,IVORY);
         Vec join=condyle(face,j);
-        pin(r,add(join,vec(0,0,8)),cheek,6,8,JOINT);
-        pin(r,add(cheek,vec(-4*k,0,0)),add(lip,vec(k*arch,-25,11)),10,8,IVORY);
+        pin(r,add(join,vec(0,0,8)),b->arch,5,6,JOINT);
+        pin(r,b->arch,cheek,6,8,IVORY);
+        Vec buttress=add(b->maxilla,vec(0,-7,-6));
+        pin(r,cheek,buttress,10,8,IVORY);
+        pin(r,buttress,add(lip,vec(k*arch,-25,11)),7,8,IVORY);
         Vec bridge=add(face->nasal,vec(6*k,-8,0));
-        pin(r,add(s->orbit,vec(6*k-s->orbit.x,2,13)),bridge,5,4,IVORY);
-        pin(r,bridge,add(lip,vec(k*r->features->wing,-21,15)),3,7,IVORY);
+        pin(r,b->medial,bridge,5,4,IVORY);
+        pin(r,bridge,buttress,3,7,IVORY);
         Vec front=add(chin,vec(0,-4,0));
-        Vec side=vec(k*arch,lip.y-26,front.z+2);
+        Vec side=b->body;
         Ring jaw[]={ring(join,7,9),ring(mixV(join,s->angle,.5f),6,14),
             ring(s->angle,8,13),ring(mixV(s->angle,side,.62f),7,11),
             ring(side,8,10),ring(add(mixV(side,front,.56f),vec(4*k,5,0)),8,9),ring(front,8,9)};
@@ -348,9 +351,9 @@ static void facialMuscles(Rig *r){
         const FaceSide *s=face->side+j;
         float k=j?1.f:-1.f;
         Vec angle=mandiblePoint(r,s->angle);
-        Vec arch=add(s->malar,vec(k*7,-20,0));
-        Vec cheek=add(mixV(arch,angle,.5f),vec(k*8,4,0));
-        belly(r,arch,cheek,angle,10,6,RED);
+        const CranialSide *b=face->bone.side+j;
+        Vec cheek=add(mixV(b->arch,angle,.51f),vec(k*(6+b->bulge),4,0));
+        belly(r,b->arch,cheek,angle,b->thickness+b->bulge,6,RED);
         for(int i=0;i<FACE_LINES;i++){
             const FaceLine *line=s->line+i;
             Vec origin=line->origin;
@@ -364,11 +367,12 @@ static void facialMuscles(Rig *r){
         Ring band[29];
         for(int i=0;i<COUNT(band);i++){
             float a=2*PI*i/(COUNT(band)-1),x=cosine(a),z=sine(a);
-            Vec v=vec(k*(21-2*squeeze)*x,3-7*x,(13-2*squeeze)*z+x);
-            band[i]=ring(add(s->orbit,v),2,4.5f+.5f*squeeze);
+            Vec rim=orbitalRim(b,x,z);
+            Vec v=mixV(rim,s->orbit,.14f+.10f*squeeze);
+            band[i]=ring(add(v,vec(0,4,0)),2,4.5f+.5f*squeeze);
         }
         sweep(r,band,COUNT(band),vec(0,1,0),8,RED,TRUE);
-        Vec brow=add(s->orbit,vec(0,-1,15+3*r->expression.muscle[j].frontalis));
+        Vec brow=add(b->roof,vec(0,4,3*r->expression.muscle[j].frontalis));
         belly(r,brow,add(brow,vec(-k*2,4,23)),add(brow,vec(-k*4,-9,51)),15,3,LIGHT_RED);
         Vec corner=s->line[SMILE_LINE].insertion;
         corner=add(corner,musclePull(s,corner));

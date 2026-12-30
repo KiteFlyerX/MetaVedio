@@ -62,6 +62,7 @@ typedef struct Makeup {
     const U32 *hairGuide;
     const FaceSet *source;
     U64 frontId;
+    U32 skullId;
     const FaceSurface *surface;
     float gazeX,gazeZ;
     Iris iris[2];

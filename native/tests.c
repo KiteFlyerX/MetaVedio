@@ -2843,6 +2843,80 @@ static BOOL takeStill(int frame,int width,int height){
 }
 // Repeat the exact same facial pose under a moving key before testing
 // lids/gaze separately. Keep the exposure test independent of the street.
+// Same fitted actor, five viewing angles. The skull check reads the
+// neutral scaffold actually used by both the film and the inspector.
+static int portraitStudy(void){
+    enum { SIDE=608 };
+    const WCHAR *projects[]={L"..\\Zhou-acting.ehp",L"..\\Lin-acting.ehp"};
+    static const int angles[]={-68,-36,0,36,68};
+    static char csv[4096]="actor,pose,yaw,look,skull\r\n";
+    int end=sizeof "actor,pose,yaw,look,skull\r\n"-1,actors=0;
+    for(int actor=0;actor<COUNT(projects);actor++){
+        if(GetFileAttributesW(projects[actor])==INVALID_FILE_ATTRIBUTES)continue;
+        CHECK(loadProject(projects[actor],&copy)&&copy.count==1&&copy.obj->type==ACTOR);
+        setup(&p,0);
+        CHECK(insertObject(&p,ACTOR,vec(0,0,0))==0);
+        copyLook(&p,0,&copy,0);
+        CHECK(p.profiles->photo&&p.faces->guides[FRONT_REF].enabled);
+        U32 look=digest(p.profiles,sizeof *p.profiles)^digest(p.faces,sizeof *p.faces),skull=0;
+        p.night=MAX_FRAMES;p.drama.count=1;
+        Beat *beat=p.drama.beats;
+        *beat=(Beat){p.obj->id,0,STAY,4,28,p.obj->base,p.obj->base,L"啊"};
+        int speak=0;
+        float opening=0;
+        for(int t=beat->first;t<=beat->last;t++){
+            Expression e=expressionAt(&p,0,t,p.obj->base,beat);
+            if(e.jaw>opening){opening=e.jaw;speak=t;}
+        }
+        CHECK(opening>.32f);
+        for(int i=0;i<COUNT(angles);i++){
+            int yaw=angles[i];
+            p.obj->base.angle=(float)yaw;
+            beat->from=beat->to=p.obj->base;
+            Camera *c=p.cam;
+            pictureCamera(c,p.profiles->shape.height,yaw,FALSE);
+            c->fov=17.8f;c->eye.z+=.025f;
+            U32 rest=0;
+            for(int pose=0;pose<5;pose++){
+                int frame=pose==1||pose==4?speak:0;
+                s.skullId=0;
+                if(pose<3){
+                    EyePreview eyes={0,0,pose==2?0.f:1.f,FALSE,TRUE,TRUE};
+                    renderPortrait(&s,&p,frame,SIDE,&eyes);
+                    U32 geometry=digest(s.depth,SIDE*SIDE*4);
+                    if(!pose)rest=geometry;else CHECK(geometry!=rest);
+                    CHECK(s.ids[(SIDE/2)*(SIDE+1)]==p.obj->id);
+                }else{
+                    U32 mask=PART_BIT(SKULL)|PART_BIT(DENTAL)|PART_BIT(GLOBES);
+                    if(pose==4)mask|=PART_BIT(FACE_MUSCLE);
+                    Inspection view={mask,-1,0,(float)-yaw,0,.94f};
+                    inspectBody(&s,&p,0,frame,view,SIDE,SIDE);
+                    int visible=0;
+                    for(int a=0;a<SIDE*SIDE;a++)if(s.ids[a]==1+(pose==3?SKULL:FACE_MUSCLE))visible++;
+                    CHECK(visible>350);
+                }
+                if(!i&&!pose)skull=s.skullId;
+                CHECK(skull&&skull==s.skullId);
+                WCHAR path[64],line[96];
+                wsprintfW(path,L"Portrait-%d-%d-%d.jpg",actor,pose,yaw);
+                CHECK(saveStill(path,SIDE,SIDE));
+                int n=wsprintfW(line,L"%d,%d,%d,%08X,%08X\r\n",actor,pose,yaw,look,skull);
+                CHECK(n>0&&end+n<(int)sizeof csv);
+                for(int k=0;k<n;k++)csv[end++]=(char)line[k];
+            }
+        }
+        WCHAR report[128];
+        wsprintfW(report,L"Cranium: actor %d, neutral %08X, speech frame %d, jaw %d permille, 25 views PASS\r\n",
+            actor,skull,speak,(int)(opening*1000));
+        logLine(report);actors++;
+    }
+    CHECK(actors);
+    HANDLE f=CreateFileW(L"Portrait.csv.part",GENERIC_WRITE,0,NULL,CREATE_NEW,0,NULL);
+    CHECK(f!=INVALID_HANDLE_VALUE);
+    if(!writeAll(f,csv,end)){CloseHandle(f);return 1;}
+    CHECK(finishFile(f,L"Portrait.csv.part",L"Portrait.csv",FALSE));
+    return 0;
+}
 static int lampStudy(void){
     enum { SIDE=608 };
     const WCHAR *projects[]={L"..\\Zhou-acting.ehp",L"..\\Lin-acting.ehp"};
@@ -3571,10 +3645,16 @@ int tests(void){
     CHECK(GlobalMemoryStatusEx(&memory));
     wsprintfW(msg,L"Host physical %u MiB, available %u MiB\r\n",
         (U32)(memory.ullTotalPhys>>20),(U32)(memory.ullAvailPhys>>20));logLine(msg);
+    if(argument(L"--portrait-study")){
+        initSurface(&s);
+        CHECK(craniumTest());
+        return portraitStudy();
+    }
     if(argument(L"--relight")){
         initSurface(&s);
         CHECK(exposureTest()&&skinTransportTest()&&globeTest());
         CHECK(muscleTest()&&tissueTest()&&cervicalTest()&&collarTest());
+        CHECK(craniumTest());
         return lampStudy();
     }
     if(argument(L"--stumble-preview")||argument(L"--stumble")){
@@ -3599,6 +3679,7 @@ int tests(void){
     CHECK(riseTests());
     CHECK(envelopeTests());
     CHECK(cervicalTest()&&collarTest());
+    CHECK(craniumTest());
     CHECK(!checkDropTrack(24,DROP_FRONT,180,3));
     CHECK(!checkDropTrack(25,DROP_BACK,165,2));
     CHECK(!checkDropTrack(30,DROP_LEFT,188,1));
