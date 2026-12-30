@@ -185,6 +185,58 @@ static float headArc(const LifeSample *track,int frame,int fps){
     float rate=.070f*fps/(frame-past);
     return sine(delta)*rate*ease((cosine(delta)-.77f)/.17f);
 }
+// An unaddressed turn has no partner for expressionAt to follow. Start
+// both eyes before the shoulder turn, then track the remaining bearing
+// in the head frame. Release as the head arrives. No camera dependence.
+static float turnLead(float angle,float remaining,float age){
+    if(age<=-.126f)return 0;
+    angle*=DEG;
+    remaining*=DEG;
+    float reach=sine(remaining);
+    // Suppress ambiguous reversals, tiny corrective turns and cuts.
+    float weight=ease((cosine(angle)+.52f)/.54f)*ease(mag(sine(angle))/.14f);
+    float stroke=ease((age+.126f)/.114f);
+    return -stroke*weight*2.47f*reach/root(.068f+reach*reach);
+}
+// The fixed-camera hair take and hand-keyed actor turns have no beat.
+// Look only a short way along the active segment. Never anticipate a
+// held key, jump cut, walk or an unfinished lateral translation.
+static float keyLead(const Object *o,int frame,int fps){
+    if(o->walk)return 0;
+    for(int i=1;i<o->count;i++){
+        const Key *a=o->keys+i-1,*b=a+1;
+        if(a->hold||b->frame<=frame||b->frame-a->frame<2)continue;
+        float age=(float)(frame-a->frame)/fps;
+        if(age<=-.126f)return 0;
+        Vec delta=sub(b->pose.position,a->pose.position);
+        if(dot(delta,delta)>.0025f)continue;
+        float angle=b->pose.angle-a->pose.angle;
+        if(angle>180)angle-=360;
+        if(angle< -180)angle+=360;
+        if(mag(angle)<.5f)continue;
+        float seconds=(float)(b->frame-a->frame)/fps;
+        float ahead=clamp(seconds-(age>0?age:0),0,.19f);
+        return turnLead(angle,angle*ahead/seconds,age);
+    }
+    return 0;
+}
+static float orientEyes(const Project *p,int actor,int frame,const Expression *e){
+    if(e->focusMeters>0)return 0;
+    const Object *o=p->obj+actor;
+    if(!p->drama.count)return keyLead(o,frame,p->fps);
+    for(int i=0;i<p->drama.count;i++){
+        const Beat *b=p->drama.beats+i;
+        if(b->last<frame||b->actor!=o->id||b->action!=FACE_ACTOR||b->target)continue;
+        if(2*(frame-b->first)>=b->last-b->first)continue;
+        float age=(float)(frame-b->first)/p->fps;
+        if(age<=-.126f)return 0;
+        // The director can give an explicit turn target. Keep the
+        // existing eye / neck tracking in charge of those cues.
+        float heading=frame<b->first?b->from.angle:stagePose(p,o,frame,NULL).angle;
+        return turnLead(b->to.angle-b->from.angle,b->to.angle-heading,age);
+    }
+    return 0;
+}
 static Vec stabilise(const Rig *r){
     const Project *p=r->timeline;
     if(!p||p->fps<=0||r->eyeFrame<0||r->eyeFrame>=p->frames||
@@ -199,7 +251,7 @@ static Vec stabilise(const Rig *r){
     if(now->falling||now->held){
         turn=headArc(track,r->eyeFrame,p->fps);
         pitch=now->nod;
-    }
+    }else drift.x+=orientEyes(p,r->eyeActor,r->eyeFrame,e);
     float gain=(1-.76f*e->avert)*(1-.62f*now->flinch);
     float lock=clamp(.72f+.19f*now->bracing-.25f*e->startle,.32f,.95f);
     Vec offset=vec(clamp(turn,-.145f,.145f),0,-clamp(pitch,-.078f,.078f));
@@ -513,6 +565,20 @@ void traceEye(const Makeup *m,Vec ray,float x,float h,float *depth,float *diffus
     if(distance>0)*depth=1000/distance;
 }
 static BOOL reflexTest(void){
+    // A rightward change of stage yaw points down the negative local
+    // X axis. Opposing turns mirror, including across the heading seam.
+    float lead=turnLead(-326,-326,0),catching=turnLead(-326,8,.28f);
+    if(lead> -2||lead< -2.47f||catching<=lead||catching>=0||
+       turnLead(-326,-326,-.14f)||turnLead(-326,-326,-.08f)>=0||
+       turnLead(-326,0,.4f)||mag(turnLead(326,326,0)+lead)>.001f)return FALSE;
+    Object keyed={0};keyed.count=3;
+    keyed.keys[1].frame=6;keyed.keys[2].frame=18;keyed.keys[2].pose.angle=54;
+    float ahead=keyLead(&keyed,5,24);
+    if(ahead> -1.f||keyLead(&keyed,18,24)||keyLead(&keyed,17,24)<=ahead)return FALSE;
+    keyed.keys[1].frame*=2;keyed.keys[2].frame*=2;
+    if(keyLead(&keyed,10,48)!=ahead)return FALSE;
+    keyed.keys[1].hold=TRUE;
+    if(keyLead(&keyed,10,48))return FALSE;
     // Heading across the branch cut is a small turn, not a full spin.
     LifeSample track[5]={0};
     for(int i=0;i<5;i++)track[i].falling=TRUE;
@@ -821,11 +887,15 @@ void shapeEye(const Makeup *m,Vec *point,float h){
             // As the globe curves away, loose areolar tissue separates
             // the lower plate from the sphere. Keep the free margin on
             // the globe and limit the hollow beneath it continuously.
-            float travel=ease(d/2.8f);
+            // The mobile edge of the lower plate follows the globe.
+            // Its base is tethered to the cheek. Spread the slack
+            // towards the cheek as the eye turns against the plate.
+            float slip=clamp(.17f*mag(eye->aimX)+.22f*mag(m->gazeZ),0,1);
+            float travel=ease(d/(2.35f-.35f*slip));
             // The lower lid is backed by the cheek fat pad. A deep
             // socket should not leave an equally deep second hollow.
             // Restore a little definition under active contraction.
-            float limit=.70f+.16f*eye->recess+.53f*clamp(eye->squeeze,0,1);
+            float limit=.42f+.06f*eye->recess+.53f*clamp(eye->squeeze,0,1);
             float gapDepth=depth-surface;
             surface+=travel*(gapDepth-gapDepth*limit/root(limit*limit+gapDepth*gapDepth));
             contact*=1-.98f*span;
