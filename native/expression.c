@@ -434,6 +434,32 @@ Expression expressionAt(const Project *p,int index,int frame,Pose pose,const Bea
 
 
 
+// The paired mentalis fibres run from the lower incisor bed to the
+// superficial chin pad. Their inserting ends rotate with the mandible.
+// Fade out above the labiomental groove to preserve lip contact.
+static Vec chinPull(const FacialFrame *face,const Expression *e,float x,float z,float sign){
+    if(!e->mentalis||x>=20||z>=face->lip.z-3)return vec(0,0,0);
+    float axis=ease(x/6);
+    Vec opposite=face->bone.side[sign<0].body;
+    opposite.x=-opposite.x;
+    Vec bed=mixV(opposite,face->bone.side[sign>0].body,.5f+.5f*axis);
+    Vec origin=mixV(face->chin,bed,.35f);
+    origin.z=face->lip.z-8;
+    Vec end=add(face->chin,vec(sign*5,9,1));
+    Vec path=sub(origin,end);
+    float length=root(dot(path,path));
+    if(length<2)return vec(0,0,0);
+    float pull=e->mentalis*clamp(.14f*length,0,2.65f);
+    float bulge=(1/root(1-pull/length)-1)*9;
+    float w=bell(x-4,16)*bell(z-end.z,16)*ease((face->lip.z-z-3)/7);
+    // Blend across the symphysis so the two bellies meet smoothly.
+    w+=.22f*bell(x,5)*bell(z-end.z,13)*ease((face->lip.z-z-3)/7);
+    Vec d=mul(path,pull/length);
+    d.x*=axis;
+    d.y=bulge-.23f*d.y;
+    if(e->jaw>0)d=vec(d.x,d.y*e->jawCos+d.z*e->jawSin,d.z*e->jawCos-d.y*e->jawSin);
+    return mul(d,w);
+}
 // Work on actual skin vertices, preserving rest-space texture anchors.
 // All dimensions below are in mm. Both sides of the split lip ring
 // receive identical offsets except where the mouth opens.
@@ -487,13 +513,13 @@ Vec expressPoint(const Expression *e,const FacialFrame *face,Vec rest,float rowZ
         move.y+=mask*close*.8f;
     }
     float smile=e->smile;
-    // The alar base is lifted with the upper lip. The fold lengthens
+    // A fitted fibre lifts the alar base. Only lateral flare and the
+    // surface fold are added here. The fold lengthens
     // towards the mouth corner as the cheek rises on a smile.
     if(x<42&&z>f->lipZ&&z<f->noseZ+15){
         float n=z-f->noseZ,dxWing=x-f->wing;
         float wing=bell(dxWing+2,9)*bell(n+7,12);
         move.x+=side*(e->flare+.65f*smile)*wing;
-        move.z+=wing*(1.1f*m->levator+.32f*e->flare);
         float furrow=bell(dxWing-3+.39f*(n+9),6.2f)*bell(n+16,16);
         move.y-=furrow*(.83f*smile+.38f*e->squint);
     }
@@ -562,9 +588,7 @@ Vec expressPoint(const Expression *e,const FacialFrame *face,Vec rest,float rowZ
             Vec delta=mul(sub(jawPoint(e,rest),rest),1000);
             move.z+=delta.z*(jaw+lowerArc*(1-jaw)*.94f);
             move.y+=delta.y*(jaw+lowerArc*(1-jaw)*.55f);
-            float chin=bell(x,18)*bell(mouth+17,16)*e->mentalis;
-            move.y+=chin*1.2f;
-            move.z+=chin*1.68f;
+            move=add(move,chinPull(face,e,x,z,side));
         }else{
             float lift=(1.8f+.61f*positive+.19f*bell(x-6,7))*arc;
             move.z+=e->jaw*lift*ease((16-mouth)/16);
@@ -832,6 +856,9 @@ BOOL muscleTest(void){
     f.cheekOffset=0;f.eyeZ=111;shape=(Shape){0};
     e->smile=-1;actuate(e,0);prepareHead(&rig,0,&face);
     if(expressPoint(e,&face,corner,corner.z,FALSE,&f,31,1).z>=corner.z)return FALSE;
+    Vec chin=chinPull(&face,e,4,face.chin.z+1,1);
+    Vec contact=chinPull(&face,e,4,face.lip.z,1);
+    if(!(chin.z>.25f&&chin.z<2.65f&&chin.y>0)||dot(contact,contact))return FALSE;
     for(int k=0;k<=10;k++){
         e->jaw=k*.1f;actuate(e,0);prepareHead(&rig,0,&face);
         for(int x=0;x<=30;x++){

@@ -10,10 +10,11 @@ typedef struct {
 } Muscles;
 // In the head's neutral frame, in mm. The two sides are measured
 // independently. Insertion points move with the skin, origins with bone.
-enum { SMILE_LINE, WIDEN_LINE, LOWER_LINE, LIFT_LINE, FACE_LINES };
+enum { SMILE_LINE, WIDEN_LINE, LOWER_LINE, LIFT_LINE, ALAR_LINE, FACE_LINES };
 typedef struct {
     Vec origin,insertion,axis;
     float length,travel,radius;
+    float pull; // Tension divided by insertion stiffness, in mm.
 } FaceLine;
 typedef struct {
     Vec orbit,malar,angle,temple;

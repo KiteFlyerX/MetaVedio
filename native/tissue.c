@@ -16,7 +16,36 @@ static FaceLine fibre(Vec origin,Vec insert,float radius,float effort,float stra
     Vec path=sub(origin,insert);
     float length=root(dot(path,path));
     float travel=effort*clamp(length*strain,0,limit);
-    return (FaceLine){origin,insert,unit(path),length,travel,radius};
+    return (FaceLine){origin,insert,unit(path),length,travel,radius,travel};
+}
+// The three corner fibres end in a shared modiolus. Solve its excursion
+// against the surrounding lip ring. A loaded antagonist can carry tension
+// while lengthening, so keep force and actual shortening separate.
+static void coupleCorner(FaceLine *line,const float rest[3],float seal){
+    Vec shift={0};
+    for(int step=0;step<6;step++){
+        Vec sum={0};
+        for(int i=0;i<3;i++){
+            FaceLine *f=line+i;
+            if(rest[i]<1||f->length<1)continue;
+            Vec path=sub(sub(f->origin,f->insertion),shift);
+            float length=root(dot(path,path));
+            float extension=length-rest[i];
+            float recruited=clamp(f->travel/(rest[i]*.10f),0,1);
+            float stress=f->travel+(.17f+.25f*recruited)*extension;
+            float tension=clamp(stress,0,7);
+            if(step==5){
+                f->pull=tension;
+                f->travel=clamp(-extension,-.22f*f->length,.22f*f->length);
+            }
+            sum=add(sum,mul(unit(path),tension));
+        }
+        // The modiolus slides tangentially. Most of the inward force
+        // loads the dental support rather than translating the skin.
+        sum.y*=.18f;
+        shift=mixV(shift,mul(sum,1/(.78f+.62f*seal)),.55f);
+    }
+    for(int i=0;i<3;i++)line[i].pull/=.78f+.62f*seal;
 }
 // Let the superficial pad slide in the actor's own tangent plane.
 // Reduce motion through the bone more strongly than motion away from it.
@@ -29,15 +58,25 @@ void attachLines(FaceSide *s,Vec corner,Vec lip,Vec maxilla,const Expression *e)
     float k=corner.x>0?1.f:-1.f;
     const Muscles *m=e->muscle+(corner.x>0);
     Vec zygoma=add(s->malar,vec(6*k,4,-4));
-    Vec angle=mul(jawPoint(e,mul(s->angle,.001f)),1000);
+    Vec angle=e->jaw>0?mul(jawPoint(e,mul(s->angle,.001f)),1000):s->angle;
     Vec fascia=mixV(angle,s->malar,.35f);
     fascia.x+=8*k;fascia.y+=13;
     Vec base=add(s->angle,vec(-7*k,19,-6));
-    base=mul(jawPoint(e,mul(base,.001f)),1000);
+    Vec restFascia=add(mixV(s->angle,s->malar,.35f),vec(8*k,13,0));
+    Vec spanW=sub(restFascia,corner),spanD=sub(base,corner);
+    if(e->jaw>0)base=mul(jawPoint(e,mul(base,.001f)),1000);
     s->line[SMILE_LINE]=fibre(zygoma,corner,17,m->zygomatic,.118f,5.7f);
     s->line[WIDEN_LINE]=fibre(fascia,corner,14,m->risorius,.082f,3.9f);
     s->line[LOWER_LINE]=fibre(base,corner,14,m->depressor,.103f,5.6f);
     s->line[LIFT_LINE]=fibre(maxilla,lip,11,m->levator,.059f,2.24f);
+    float rest[]={s->line[SMILE_LINE].length,root(dot(spanW,spanW)),root(dot(spanD,spanD))};
+    coupleCorner(s->line,rest,m->lipRing);
+    // The alar slip runs medial to the upper-lip elevator. Derive both
+    // ends from the same maxillary measurement used by the bony shell.
+    Vec bridge=add(maxilla,vec(-5*k,-3,clamp(.43f*(s->orbit.z-maxilla.z),5,15)));
+    Vec wing=add(maxilla,vec(-2*k,8,-16));
+    float lift=clamp(.76f*m->levator+.29f*e->flare,0,1);
+    s->line[ALAR_LINE]=fibre(bridge,wing,10,lift,.068f,1.75f);
     // Fit the sliding plane to this side of the actor, once per pose.
     // The bony support limits inward recoil more than tangential slip.
     Vec span=sub(s->temple,s->orbit);
@@ -81,7 +120,7 @@ Vec musclePull(const FaceSide *s,Vec q){
     Vec motion={0};
     for(int j=0;j<FACE_LINES;j++){
         const FaceLine *f=s->line+j;
-        if(!f->travel||f->length<.01f)continue;
+        if((!f->pull&&!f->travel)||f->length<.01f)continue;
         Vec delta=sub(q,f->insertion);
         float along=dot(delta,f->axis);
         float u=along/(along>0?clamp(.97f*f->length,16,45):1.2f*f->radius);
@@ -92,8 +131,16 @@ Vec musclePull(const FaceSide *s,Vec q){
         // A shortening fibre thickens at the belly, not at either tendon.
         float stretch=1-f->travel/f->length;
         float bulge=(1/root(stretch)-1)*f->radius*4*t*(1-t);
-        Vec v=mul(f->axis,f->travel);
-        v.y=.18f*v.y+bulge;
+        Vec v=mul(f->axis,f->pull);
+        v.y*=.18f;
+        // Across the cheek, superficial tissue slips progressively over
+        // the contracting belly. Its expansion follows the local normal.
+        float cover=smooth(t*2)*smooth((1-t)*2);
+        if(j<=LOWER_LINE){
+            Vec n=unit(add(vec(0,1,0),mul(s->padNormal,cover)));
+            float grip=clamp(.24f+.044f*s->lowDepth,.24f,.62f);
+            v=add(mul(v,1-grip*cover),mul(n,bulge));
+        }else v.y+=bulge;
         motion=add(motion,mul(v,w));
     }
     return motion;
@@ -305,7 +352,42 @@ static BOOL pressureTest(void){
     logLine(line);
     return TRUE;
 }
+// Compare the same fibre recruitment under two levels of lip resistance.
+// An antagonist stretched by the smile should gain tension while its
+// cross section narrows. Mirror both sides of the same test head.
+static BOOL cornerTest(void){
+    Vec first={0};
+    for(int k=-1;k<=1;k+=2){
+        FaceSide s={0};
+        s.angle=vec(k*46.f,16,25);s.malar=vec(k*40.f,53,85);
+        s.temple=vec(k*56.f,20,89);s.orbit=vec(k*31.f,60,111);
+        Vec corner=vec(k*24.f,70,36),lip=vec(k*12.f,77,42),base=vec(k*16.f,72,79);
+        Expression e={0};
+        Muscles *m=e.muscle+(k>0);
+        m->zygomatic=1;m->levator=.76f;
+        attachLines(&s,corner,lip,base,&e);
+        Vec free=musclePull(&s,corner);
+        Vec wing=musclePull(&s,s.line[ALAR_LINE].insertion);
+        FaceLine down=s.line[LOWER_LINE];
+        if(!(free.x*k>0&&free.z>2&&wing.z>.5f&&down.pull>0&&down.travel<0))return FALSE;
+        m->lipRing=1;
+        attachLines(&s,corner,lip,base,&e);
+        Vec held=musclePull(&s,corner);
+        if(!(held.z>0&&held.z<free.z-.4f))return FALSE;
+        if(k<0)first=vec(-free.x,free.y,free.z);
+        else{
+            Vec d=sub(free,first);
+            if(dot(d,d)>1.e-8f)return FALSE;
+            WCHAR line[128];
+            wsprintfW(line,L"Muscle: corner lift free / held %d / %d um, alar lift %d um\r\n",
+                (int)(free.z*1000),(int)(held.z*1000),(int)(wing.z*1000));
+            logLine(line);
+        }
+    }
+    return TRUE;
+}
 BOOL tissueTest(void){
+    if(!cornerTest())return FALSE;
     if(!contourTest()||!lipStrainTest()||!pressureTest()||!cheekVolumeTest())return FALSE;
     Vec u=vec(1,0,0),v=vec(0,0,1),zero=vec(0,0,0);
     Vec neutral=restore(u,v,u,v,zero,6);
