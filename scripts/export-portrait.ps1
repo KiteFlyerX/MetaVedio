@@ -105,6 +105,7 @@ $review = @{
     references = $references
     relight = (Test-Path -LiteralPath (Join-Path $dir 'Relight.html') -PathType Leaf)
     continuity = (Test-Path -LiteralPath (Join-Path $dir 'Continuity.html') -PathType Leaf)
+    hair = (Test-Path -LiteralPath (Join-Path $dir 'Lin-hair.html') -PathType Leaf)
 } | ConvertTo-Json -Depth 4 -Compress
 $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\docs\portrait.html'))
 if (!$template.Contains('@@PORTRAIT@@')) { throw 'Invalid portrait template' }

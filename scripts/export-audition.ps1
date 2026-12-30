@@ -6,13 +6,17 @@
     Each HTML file contains the reference photo and all original JPEGs.
 .EXAMPLE
     .\scripts\export-audition.ps1 -Current out\test-EXAMPLE -OutputDirectory out\auditions
+.EXAMPLE
+    # Export just the --locks sample, using the matching cropped reference from --portrait-study-refs.
+    .\scripts\export-audition.ps1 -Current out\test-LOCKS -HairPreview out\test-POSE\Reference-1-12345678-0.jpg -OutputDirectory out\turn
 #>
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName='Cast')]
 param(
     [Parameter(Mandatory)][string]$Current,
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [string]$Photos,
-    [string]$Locks
+    [Parameter(ParameterSetName='Cast')][string]$Photos,
+    [Parameter(ParameterSetName='Cast')][string]$Locks,
+    [Parameter(Mandatory,ParameterSetName='Hair')][string]$HairPreview
 )
 $ErrorActionPreference = 'Stop'
 if (!$Photos) { $Photos = "$PSScriptRoot\..\out" }
@@ -22,6 +26,20 @@ $directory = (New-Item -ItemType Directory -Path $OutputDirectory -ErrorAction S
 $films = @('Lin-acting','Zhou-acting')
 if (Test-Path -LiteralPath "$Current/Lin-focus.avi" -PathType Leaf) { $films += 'Lin-focus' }
 if ($Locks) { $films += 'Lin-hair' }
+if ($HairPreview) {
+    $films = @('Lin-hair')
+    $Locks = $Current
+    $preview = Get-Item -LiteralPath $HairPreview
+    if ($preview.PSIsContainer -or ($preview.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        $preview.Name -notmatch '^Reference-1-[0-9a-f]{8}-0\.jpg$' -or $preview.Length -lt 64 -or $preview.Length -gt 4MB) {
+        throw 'Expected a frontal reference JPEG from actor B'
+    }
+    $bytes = [IO.File]::ReadAllBytes($preview.FullName)
+    if ($bytes[0] -ne 255 -or $bytes[1] -ne 216 -or $bytes[-2] -ne 255 -or $bytes[-1] -ne 217) {
+        throw 'Invalid reference JPEG'
+    }
+    $template[0] = $template[0].Replace('data:image/png;base64,@@PHOTO@@','data:image/jpeg;base64,@@PHOTO@@')
+}
 foreach ($key in $films) {
     $name = if ($key -eq 'Zhou-acting') { '林舟' } else { '林夏' }
     $image = if ($key -eq 'Zhou-acting') { 'Zhou.png' } else { 'Casting.png' }
@@ -45,10 +63,14 @@ foreach ($key in $films) {
     $marks = foreach ($j in 0..($points.Count-1)) {
         '<button data-frame="{0}">{1}</button>' -f $points[$j],$labels[$j]
     }
-    $png = Get-Item -LiteralPath "$Photos/$image"
     $movie = Get-Item -LiteralPath "$dir/$key.avi"
-    if ($png.Length -gt 16MB -or $movie.Length -gt 128MB) { throw "Sample exceeds review size limit: $key" }
-    $photo = [Convert]::ToBase64String([IO.File]::ReadAllBytes($png.FullName))
+    if ($movie.Length -gt 128MB) { throw "Sample exceeds review size limit: $key" }
+    if (!$HairPreview) {
+        $png = Get-Item -LiteralPath "$Photos/$image"
+        if ($png.Length -gt 16MB) { throw "Photo exceeds review size limit: $key" }
+        $bytes = [IO.File]::ReadAllBytes($png.FullName)
+    }
+    $photo = [Convert]::ToBase64String($bytes)
     $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($movie.FullName))
     try {
         # Fixed header and frame layout from native/media.c. Only the supplied
