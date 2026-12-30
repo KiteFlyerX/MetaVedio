@@ -37,6 +37,51 @@ static float irisRadius(const int sample[11][21],float prior){
     float observed=clamp(.5f*(radius[0]+radius[1]),5.1f,6.25f);
     return prior+.64f*confidence*(observed-prior);
 }
+// Where visible, the white on either side of the iris has less red
+// excess than the surrounding skin. A dark eyelash can also be neutral,
+// so require both brightness and a colour difference. Three columns
+// suppress a single highlight. All measurements use the fixed guide LOD.
+static int warmth(U32 c){return (int)((c>>16)&255)-(int)(c&255);}
+static float lidEdge(const float *band,int step,float peak,float predicted){
+    float sum=0,mass=0,strongest=0;
+    for(int i=1;i<=7;i++){
+        float in=band[(i-1)*step],out=band[(i+1)*step];
+        float slope=clamp(in-out,0,42);
+        float w=sq(slope)*ease(in/peak);
+        sum+=i*w;mass+=w;
+        if(slope>strongest)strongest=slope;
+    }
+    if(!mass)return 0;
+    float confidence=ease((peak-8)/19)*ease((strongest-6)/15);
+    return confidence*clamp(step*sum/mass-predicted,-1.25f,1.25f);
+}
+static void fitMargins(const Projection *p,const Makeup *m,Iris *eye,int side){
+    float sign=(eye->x<0?-1.f:1.f)*(side?1.f:-1.f);
+    float band[17]={0};
+    for(int i=-1;i<=1;i++){
+        float u=p->u-(eye->x+sign*(7.6f+i))*m->eyeSpan;
+        float v=p->v+(u-p->u)*m->tilt;
+        float ref=.5f*(warmth(readPortrait(p,u,v-8*p->scale))+
+                       warmth(readPortrait(p,u,v+8*p->scale)));
+        for(int j=-8;j<=8;j++){
+            U32 c=readPortrait(p,u,v-j*p->scale);
+            float bright=clamp(.75f*(luma(c)-39),0,42);
+            band[j+8]+=clamp(ref-warmth(c),0,bright)/3;
+        }
+    }
+    float peak=0;
+    for(int i=6;i<=10;i++)if(band[i]>peak)peak=band[i];
+    if(peak<=8)return;
+    // The columns straddle t = +/- 0.5 in margins(). Compare with the
+    // neutral arch, before muscle, gaze or blink displaces the plates.
+    float t=side?.5f:-.5f,center=eye->z+1.05f*t-.25f;
+    float arc=m->aperture*(.61f*.75f+.39f*root(.75f));
+    float cover=clamp(.93f*m->aperture-eye->radius+.74f,0,.97f);
+    float upper=center+arc*(.93f-.13f*t)-.75f*cover*ease(1-sq(7.6f/12));
+    float lower=center-arc*(.76f+.08f*t);
+    eye->upperFit[side]=lidEdge(band+8,1,peak,upper);
+    eye->lowerFit[side]=lidEdge(band+8,-1,peak,lower);
+}
 static Iris locate(const Makeup *m,int sign){
     Iris eye={0};
     float x0=sign*m->eyeCenter;
@@ -64,6 +109,8 @@ static Iris locate(const Makeup *m,int sign){
     eye.x=x0+clamp(dx/mass,-2.9f,2.9f);
     eye.z=clamp(dz/mass-.32f,-2.5f,2.f);
     eye.radius=irisRadius(samples,clamp(.18f*m->eyeCenter,5.15f,6.2f));
+    fitMargins(&p,m,&eye,0);
+    fitMargins(&p,m,&eye,1);
     return eye;
 }
 
@@ -141,6 +188,19 @@ static float pupilRadius(float key,float dark,float focus,float alarm){
     float convergence=focus>0?ease((1.65f-focus)/1.13f):0;
     return clamp(2.18f-.46f*clamp(key,0,1)+1.02f*dark-.31f*convergence+.32f*alarm,1.39f,3.4f);
 }
+// Integrate only the reopening stroke of a blink. Each newly exposed
+// strip leaves a short-lived, smoother film. A bounded time window and
+// fixed physical sampling interval keep seeks and frame-rate changes
+// independent of the order in which the renderer visits the frames.
+static float blinkFilm(float time,U32 id,int hair){
+    float open=blinkAperture(time,id,hair),amount=0;
+    for(int i=1;i<=32;i++){
+        float previous=blinkAperture(time-i*.025f,id,hair);
+        if(previous<open)amount+=(open-previous)*ease((33-i)/32.f);
+        open=previous;
+    }
+    return clamp(amount,0,1);
+}
 void fitEyes(Rig *r,float opening){
     Makeup *m=r->makeup;
     // Invert the complete head transform, including asymmetric scaling.
@@ -179,6 +239,11 @@ void fitEyes(Rig *r,float opening){
     if(r->night&&r->timeline&&r->timeline->night>0&&r->timeline->fps>0)
         dark=ease(((float)(r->eyeFrame-r->timeline->night)/r->timeline->fps-.18f)/1.14f);
     float pupil=pupilRadius(m->key.y,dark,focus,e->startle);
+    float refresh=0;
+    const Project *p=r->timeline;
+    if((!r->preview||r->preview->opening<0)&&p&&p->fps>0&&
+        r->eyeActor>=0&&r->eyeActor<p->count&&r->eyeFrame>=0&&r->eyeFrame<p->frames)
+        refresh=blinkFilm((float)r->eyeFrame/p->fps,(U32)m->frontId,p->obj[r->eyeActor].appearance);
     for(int side=0;side<2;side++){
         Iris *eye=m->iris+side;
         *eye=locate(m,side?1:-1);
@@ -187,6 +252,7 @@ void fitEyes(Rig *r,float opening){
         eye->squeeze=clamp(.72f*a->orbital+.27f*a->zygomatic+.17f*a->corrugator,-.7f,1);
         eye->lift=clamp(.41f*a->frontalis-.12f*a->corrugator+lag,-.85f,.96f);
         eye->pupil=pupil;
+        eye->refresh=refresh;
         eye->aimX=fixation(m->gazeX,eye->x*r->scale.x,focus);
         eye->axis=unit(vec(eye->aimX,10.9f,m->gazeZ));
         eye->right=unit(cross(eye->axis,vec(0,0,1)));
@@ -195,6 +261,9 @@ void fitEyes(Rig *r,float opening){
         eye->sclera=mixColor(frontal(m,eye->x-8,eye->z),frontal(m,eye->x+8,eye->z),128);
         Vec view=unit(sub(m->camera,vec(eye->x,73,m->eye+eye->z)));
         eye->oblique=ease(((side?-view.x:view.x)-.45f)/.44f);
+        // Also fade the baked iris on the near eye as the projection
+        // diverges from the frontal proof. Preserve the lash corners.
+        eye->oblique+=(1-eye->oblique)*.74f*ease((mag(view.x)-.26f)/.56f);
         Vec half=unit(add(view,m->key));
         // A catchlight travels across the cornea with the light and
         // camera, independently of the iris and the painted skin.
@@ -230,12 +299,19 @@ static Margins margins(const Makeup *m,const Iris *eye,float x){
         float arcCentre=(x-eye->x-.46f*eye->aimX)/12;
         upper-=q*cover*ease(1-sq(arcCentre));
     }
+    // Blend across the pupil, taper to both tendons and retain a
+    // minimum open gap even on a low-contrast, half-lidded portrait.
+    float side=ease(.5f+t);
+    float fit=.71f*q;
+    upper+=fit*(eye->upperFit[0]+side*(eye->upperFit[1]-eye->upperFit[0]));
+    lower+=fit*(eye->lowerFit[0]+side*(eye->lowerFit[1]-eye->lowerFit[0]));
     // The apex follows the iris before the lid reaches the canthus.
     // During closure the lower margin rises a little, then settles on
     // the seam. Orbicularis tightens the temporal half more strongly.
     float press=eye->squeeze*(1+.30f*t);
     upper+=q*(.57f*m->gazeZ+eye->lift-.81f*press+.32f*t*gaze+.52f*close);
     lower+=q*(.19f*m->gazeZ+1.24f*press-.11f*t*gaze+.74f*close);
+    if(upper<lower+.55f*q)upper=lower+.55f*q;
     return (Margins){t,weight,meet,meet+(lower-meet)*m->opening,meet+(upper-meet)*m->opening};
 }
 // The equatorial skin ring crosses both pupils. Use its *unposed* depth
@@ -287,14 +363,15 @@ static float wetRim(const Makeup *m,const Iris *eye,Margins a,float x,float h){
     if(below<0||below>1.f||gap<=.12f)return 0;
     float inner=ease((.16f-a.t)*1.26f);
     float roll=clamp(eye->squeeze+.42f*(1-m->opening),0,1);
-    float crest=.24f+.13f*inner+.10f*roll+.04f*clamp(eye->glintZ*.23f,-1,1);
-    float film=ease(1-sq((below-crest)/(.36f+.12f*inner)));
+    float fresh=eye->refresh*ease(m->opening);
+    float crest=.24f+.13f*inner+.10f*roll+.04f*clamp(eye->glintZ*.23f,-1,1)+.09f*fresh;
+    float film=ease(1-sq((below-crest)/(.36f+.12f*inner+.06f*fresh)));
     float visible=ease((gap-below)/.88f)*ease((.99f-mag(a.t))/.30f);
     float dx=x-eye->x-eye->glintX;
     float streak=1/sq(1+sq(dx/2.65f));
     // Sky fill remains weak on the shadowed side. The sharper lobe
     // moves with the corneal apex as gaze and key direction change.
-    return visible*film*(19+127*streak*rimLight(m,below,gap-below));
+    return visible*film*(19+8*fresh+(127+24*fresh)*streak*rimLight(m,below,gap-below));
 }
 void traceEye(const Makeup *m,Vec ray,float x,float h,float *depth,float *diffuse,U32 *color){
     const Iris *eye=m->iris+(x>0);
@@ -376,7 +453,12 @@ void traceEye(const Makeup *m,Vec ray,float x,float h,float *depth,float *diffus
     // A finite light has a penumbra. Test its lower edge separately
     // when the upper lid cuts into the reflected centre of the key.
     float soft=rimLight(m,below,above+.76f);
-    float spec=.70f*direct/sq(1+208*alignment)+.30f*soft/sq(1+50*alignment);
+    // The upper lid uncovers the lower cornea first. During recovery
+    // the freshest band tracks the advancing edge. Redistribute energy
+    // from the broad reflection into the sharp lobe, never into pigment.
+    float fresh=eye->refresh*(.41f+.59f*ease(1-above/4));
+    float sharp=.70f+.14f*fresh;
+    float spec=sharp*direct/sq(1+(208+56*fresh)*alignment)+(1-sharp)*soft/sq(1+50*alignment);
     spec*=ease(dot(normal,m->key)*6)*(clear?1.f:.06f);
     // A broad reflected sky stays visible with a backlit key. Its
     // position follows the curved surface, independent of iris pigment.
@@ -400,7 +482,7 @@ void traceEye(const Makeup *m,Vec ray,float x,float h,float *depth,float *diffus
     // Blend the iris and sclera first. The reflection is on the tear
     // film in front of both and must not dim when gaze is at rest.
     U32 base=mixColor(*color&0xffffff,paint,(int)(256*show*blend));
-    float film=show*ease((1-t)*8)*(254*spec+sheen);
+    float film=show*ease((1-t)*8)*(254*spec+sheen*(1+.22f*fresh));
     *color=mixColor(base,0xfff7ec,minI(256,(int)film))|PERSON;
     *diffuse+=show*(dot(m->key,normal)+.13f*normal.z-*diffuse);
     float distance=mm+show*hit/length;
@@ -488,6 +570,43 @@ static BOOL focusTest(void){
     return ok;
 }
 static BOOL lidTest(void);
+static BOOL apertureTest(void){
+    // A narrow nasal crescent and an equally neutral but dark lash
+    // on the other side. Only the visible white should alter the fit.
+    Makeup m={0};
+    U32 *pixels=allocate(PHOTO_PIXELS*sizeof(U32));
+    for(int y=0;y<PHOTO_SIDE;y++)for(int x=0;x<PHOTO_SIDE;x++){
+        int row=128-y,col=x-97;
+        BOOL band=row>=-2&&row<=2;
+        pixels[y*PHOTO_SIDE+x]=band&&col>=6&&col<=10?0xc4c1ba:
+            band&&col>=-10&&col<=-6?0x161515:0xb87352;
+    }
+    Projection p={pixels,NULL,PHOTO_SIDE,0,128.5f,128.5f,1};
+    m.aperture=6;m.eyeSpan=1;m.opening=1;
+    Iris eye={0};
+    eye.x=31;eye.radius=5.7f;
+    Margins prior=margins(&m,&eye,23.4f);
+    fitMargins(&p,&m,&eye,0);fitMargins(&p,&m,&eye,1);
+    Margins nasal=margins(&m,&eye,23.4f);
+    BOOL ok=nasal.high<prior.high-.4f&&nasal.low>prior.low+.4f&&
+        !eye.upperFit[1]&&!eye.lowerFit[1];
+    p.mirror=1;eye.x=-31;
+    eye.upperFit[0]=eye.lowerFit[0]=0;
+    fitMargins(&p,&m,&eye,0);
+    Margins mirror=margins(&m,&eye,-23.4f);
+    release(pixels);
+    if(!ok||mag(mirror.high-nasal.high)+mag(mirror.low-nasal.low)>.01f)return FALSE;
+    // Extreme squint and eccentric fixation cannot cross the margins.
+    m.squint=1;m.gazeZ=-2.9f;eye.squeeze=1;eye.lift=-.85f;eye.aimX=4.2f;
+    for(int step=0;step<=8;step++){
+        m.opening=step*.125f;
+        for(int i=-15;i<=15;i++){
+            Margins a=margins(&m,&eye,eye.x+i);
+            if(step?a.high<=a.low:a.high!=a.low)return FALSE;
+        }
+    }
+    return TRUE;
+}
 static BOOL limbusTest(void){
     int patch[11][21]={0};
     float prior=5.7f;
@@ -513,6 +632,12 @@ static BOOL filmTest(void){
     float shine=wetRim(&m,&eye,a,eye.x,a.low+.28f);
     // A visible point below the upper margin can still be in its shadow.
     if(shine<90||rimLight(&m,1,.4f)||rimLight(&m,1,3)<.99f)return FALSE;
+    float fresh=blinkFilm(33/24.f,49,1);
+    if(fresh<.8f||fresh>1||blinkFilm(1.19f,49,1)||blinkFilm(2.35f,49,1)||
+        fresh!=blinkFilm(66/48.f,49,1)||blinkFilm(33/24.f,49,0))return FALSE;
+    eye.refresh=fresh;
+    if(wetRim(&m,&eye,a,eye.x,a.low+.39f)<shine+10)return FALSE;
+    eye.refresh=0;
     eye.glintX=4;
     if(wetRim(&m,&eye,a,eye.x,a.low+.28f)>.4f*shine)return FALSE;
     eye.glintX=0;eye.squeeze=.85f;
@@ -566,7 +691,8 @@ static BOOL profileTest(void){
     return last==luma(front[0])&&luma(bridge)<last-60;
 }
 BOOL globeTest(void){
-    if(!limbusTest()||!reflexTest()||!focusTest()||!lidTest()||!profileTest()||!filmTest())return FALSE;
+    if(!limbusTest()||!reflexTest()||!focusTest()||!lidTest()||!profileTest()||
+        !filmTest()||!apertureTest())return FALSE;
     if(fixation(1,32,0)!=1||fixation(0,32,1)>=fixation(0,32,2)||
        fixation(0,32,.01f)<-.641f||fixation(0,-32,.01f)!=-fixation(0,32,.01f))return FALSE;
     // Look straight down either optical axis. The 7.8 mm cap must sit
@@ -664,7 +790,10 @@ void shapeEye(const Makeup *m,Vec *point,float h){
             // the lower plate from the sphere. Keep the free margin on
             // the globe and limit the hollow beneath it continuously.
             float travel=ease(d/2.8f);
-            float limit=1.13f+.36f*eye->recess;
+            // The lower lid is backed by the cheek fat pad. A deep
+            // socket should not leave an equally deep second hollow.
+            // Restore a little definition under active contraction.
+            float limit=.70f+.16f*eye->recess+.53f*clamp(eye->squeeze,0,1);
             float gapDepth=depth-surface;
             surface+=travel*(gapDepth-gapDepth*limit/root(limit*limit+gapDepth*gapDepth));
             contact*=1-.98f*span;

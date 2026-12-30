@@ -53,6 +53,8 @@ typedef struct {
     float rimY,recess,oblique;
     U32 pigment,sclera;
     float pupil;
+    float upperFit[2],lowerFit[2]; // Neutral mm correction at nasal / temporal sclera.
+    float refresh; // Reconstructed from the blink clock, not a persistent state.
 } Iris;
 typedef struct Makeup {
     Projection map[VIEW_TOTAL];
