@@ -3,6 +3,8 @@
   Review a native --portrait-study take in one self-contained HTML file.
 .EXAMPLE
   .\scripts\export-portrait.ps1 -Current out\test-A -OutputFile out\Portrait.html
+.PARAMETER Before
+  Optional earlier study with the same actors and calibration. Neutral bone fingerprints may differ.
 .PARAMETER IncludeReferences
   Include cropped source photos produced with --portrait-study-refs.
   Treat the output page as private when this is enabled.
@@ -11,14 +13,13 @@
 param(
     [Parameter(Mandatory)][string]$Current,
     [Parameter(Mandatory)][string]$OutputFile,
+    [string]$Before,
     [switch]$IncludeReferences
 )
 $ErrorActionPreference = 'Stop'
 $output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputFile)
 if ([IO.Path]::GetExtension($output) -ne '.html') { throw 'Expected an HTML output path' }
 if (Test-Path -LiteralPath $output) { throw "Output already exists at $output" }
-$root = Get-Item -LiteralPath $Current
-if (!$root.PSIsContainer) { throw 'Expected a portrait study directory' }
 
 function Read-PortraitBytes([string]$Name,[int]$MaxBytes) {
     $file = Get-Item -LiteralPath (Join-Path $root.FullName $Name)
@@ -54,48 +55,69 @@ function Read-PortraitImage([string]$Name) {
     throw "Expected a 608 by 608 native JPEG in $Name"
 }
 
-$manifest = [Text.Encoding]::ASCII.GetString((Read-PortraitBytes 'Portrait.csv' 8KB))
-$rows = ($manifest -replace '\r?\n\z','') -split '\r?\n'
-if ($rows.Count -notin 26,51 -or $rows[0] -cne 'actor,pose,yaw,look,skull') {
-    throw 'Unexpected portrait study manifest'
-}
-$cast = @{}
-$seen = @{}
-foreach ($line in $rows[1..($rows.Count-1)]) {
-    if ($line -cnotmatch '^([01]),([0-4]),(-68|-36|0|36|68),([0-9A-Fa-f]{8}),([0-9A-Fa-f]{8})$') {
-        throw 'Invalid portrait study sample'
-    }
-    $actor = $Matches[1]
-    $id = $actor+'-'+$Matches[2]+'-'+$Matches[3]
-    $appearance = $Matches[4]+$Matches[5]
-    if ($seen.ContainsKey($id)) { throw "Duplicate sample $id" }
-    if ($cast.ContainsKey($actor) -and $cast[$actor] -ne $appearance) {
-        throw "Appearance changed within actor $actor"
-    }
-    $seen[$id] = $true
-    $cast[$actor] = $appearance
-}
-# Require every pose at every angle, including a take with only actor B.
-# No CSV text, filenames, digests or paths are interpolated into the page.
 $angles = @(-68,-36,0,36,68)
-$images = @{}
-$references = @{}
-foreach ($actor in ($cast.Keys | Sort-Object)) {
-    if ($IncludeReferences) {
-        $look = $cast[$actor].Substring(0,8)
-        foreach ($view in 0..2) {
-            $name = "Reference-$actor-$look-$view.jpg"
-            if ($view -ne 0 -and !(Test-Path -LiteralPath (Join-Path $root.FullName $name))) { continue }
-            $references["$actor-$view"] = Read-PortraitImage $name
+function Read-PortraitStudy([string]$Directory,[bool]$WithPhotos) {
+    $root = Get-Item -LiteralPath $Directory
+    if (!$root.PSIsContainer) { throw 'Expected a portrait study directory' }
+    $manifest = [Text.Encoding]::ASCII.GetString((Read-PortraitBytes 'Portrait.csv' 8KB))
+    $rows = ($manifest -replace '\r?\n\z','') -split '\r?\n'
+    if ($rows.Count -notin 26,51 -or $rows[0] -cne 'actor,pose,yaw,look,skull') {
+        throw 'Unexpected portrait study manifest'
+    }
+    $cast = @{}
+    $seen = @{}
+    foreach ($line in $rows[1..($rows.Count-1)]) {
+        if ($line -cnotmatch '^([01]),([0-4]),(-68|-36|0|36|68),([0-9A-Fa-f]{8}),([0-9A-Fa-f]{8})$') {
+            throw 'Invalid portrait study sample'
+        }
+        $actor = $Matches[1]
+        $id = $actor+'-'+$Matches[2]+'-'+$Matches[3]
+        $appearance = $Matches[4]+$Matches[5]
+        if ($seen.ContainsKey($id)) { throw "Duplicate sample $id" }
+        if ($cast.ContainsKey($actor) -and $cast[$actor] -ne $appearance) {
+            throw "Appearance changed within actor $actor"
+        }
+        $seen[$id] = $true
+        $cast[$actor] = $appearance
+    }
+    # Require every pose at every angle, including a take with only actor B.
+    # No CSV text, filenames, digests or paths are interpolated into the page.
+    $images = @{}
+    $references = @{}
+    foreach ($actor in ($cast.Keys | Sort-Object)) {
+        if ($WithPhotos) {
+            $look = $cast[$actor].Substring(0,8)
+            foreach ($view in 0..2) {
+                $name = "Reference-$actor-$look-$view.jpg"
+                if ($view -ne 0 -and !(Test-Path -LiteralPath (Join-Path $root.FullName $name))) { continue }
+                $references["$actor-$view"] = Read-PortraitImage $name
+            }
+        }
+        foreach ($pose in 0..4) {
+            foreach ($angle in $angles) {
+                $id = "$actor-$pose-$angle"
+                if (!$seen.ContainsKey($id)) { throw "Missing portrait sample $id" }
+                $images[$id] = Read-PortraitImage "Portrait-$id.jpg"
+            }
         }
     }
-    foreach ($pose in 0..4) {
-        foreach ($angle in $angles) {
-            $id = "$actor-$pose-$angle"
-            if (!$seen.ContainsKey($id)) { throw "Missing portrait sample $id" }
-            $images[$id] = Read-PortraitImage "Portrait-$id.jpg"
+    return @{ cast=$cast; images=$images; references=$references }
+}
+$take = Read-PortraitStudy $Current $IncludeReferences.IsPresent
+$cast = $take.cast
+$images = $take.images
+$references = $take.references
+$previous = @{}
+if ($Before) {
+    $prior = Read-PortraitStudy $Before $false
+    if ($cast.Count -ne $prior.cast.Count) { throw 'Different actor counts' }
+    foreach ($actor in $cast.Keys) {
+        if (!$prior.cast.ContainsKey($actor) -or
+            $prior.cast[$actor].Substring(0,8) -ne $cast[$actor].Substring(0,8)) {
+            throw "Different reference or calibration for actor $actor"
         }
     }
+    $previous = $prior.images
 }
 $dir = [IO.Path]::GetDirectoryName($output)
 $review = @{
@@ -103,6 +125,7 @@ $review = @{
     angles = $angles
     images = $images
     references = $references
+    previous = $previous
     relight = (Test-Path -LiteralPath (Join-Path $dir 'Relight.html') -PathType Leaf)
     continuity = (Test-Path -LiteralPath (Join-Path $dir 'Continuity.html') -PathType Leaf)
     hair = (Test-Path -LiteralPath (Join-Path $dir 'Lin-hair.html') -PathType Leaf)
