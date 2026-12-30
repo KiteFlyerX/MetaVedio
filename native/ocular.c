@@ -786,6 +786,18 @@ static BOOL profileTest(void){
         float x=k?31.f:-31.f;
         Iris *iris=m.iris+k;
         iris->valid=TRUE;iris->x=x;
+        // An open portrait can have a lash beyond the corner. Only
+        // the temporal skin should replace it during a blink. The
+        // medial attachment and open eye must retain their pigment.
+        float outer=x+(k?19.f:-19.f),inner=x+(k?-19.f:19.f);
+        m.opening=1;
+        if(shadeEye(&m,side[0],outer,60,110,FACE_MAP)!=side[0])return FALSE;
+        m.opening=.5f;
+        int half=luma(shadeEye(&m,side[0],outer,60,110,FACE_MAP));
+        m.opening=0;
+        int closed=luma(shadeEye(&m,side[0],outer,60,110,FACE_MAP));
+        if(half<=luma(side[0])||closed<=half+32||
+           shadeEye(&m,side[0],inner,60,110,FACE_MAP)!=side[0])return FALSE;
         for(int j=0;j<5;j++){
             m.profile=.06f+j*.14f;
             for(int b=0;b<=4;b++){
@@ -956,6 +968,18 @@ void shapeEye(const Makeup *m,Vec *point,float h){
         float valley=ease(1-sq((d-foldAt)/1.9f));
         depth+=wrap*(.61f*band*m->opening-.58f*valley);
         point->z+=.00061f*w*wrap*ease(d*.41f)*m->opening;
+        // The inferior septum spans from the tarsal edge to the fixed
+        // rim. At closure the plate rotates with the globe and the
+        // superficial fat supports a broad ramp instead of folding
+        // back against the underside of the cornea a second time.
+        if(d>0){
+            float edge=eyeSurface(eye,x,m->eye+a.low)-1000*point->y;
+            float span=ease(d/(6.7f+.8f*close));
+            float seat=clamp(edge,-2.7f,3.6f)+.94f;
+            float support=seat*(1-span)+(.12f+.23f*press)*span;
+            float carry=(.28f+.69f*close)*ease(d/.95f)*ease((.93f-mag(a.t))/.5f);
+            depth+=carry*(support-depth);
+        }
     }
     if(h>0)depth+=.44f*ease(1-sq((d-1.6f)/2.1f))*width*m->opening;
     point->x-=.00058f*(x<0?-1.f:1.f)*press*w*lateral;
@@ -1005,6 +1029,18 @@ static BOOL socketTest(Makeup *m,Iris *eye){
     Vec pad=vec(.001f*x,.07885f,.0992f);
     shapeEye(m,&pad,-10.8f);
     if(pad.y<.0785f||pad.y>.07965f)return FALSE;
+    // A 4.8 mm strip immediately under the shut lid must continue to
+    // bridge the underlying sphere. A moving lower lid may slide along
+    // the cheek, but must not form a second hollow as the eye closes.
+    m->opening=0;
+    float prior=.08f;
+    for(int j=0;j<=12;j++){
+        float h=-6-.4f*j;
+        Vec q=vec(.001f*x,.07885f,(110+h)*.001f);
+        shapeEye(m,&q,h);
+        if(q.y<.0779f||q.y>.0799f||(j&&mag(q.y-prior)>.00065f))return FALSE;
+        prior=q.y;
+    }
     eye->squeeze=.56f;
     for(int gaze=-1;gaze<=1;gaze++){
         eye->aimX=3.4f*gaze;m->gazeZ=-1.8f*gaze;
@@ -1100,9 +1136,25 @@ void lidLashes(Rig *r,Vec start,Vec end,int upper,int index){
     }
 }
 
+// The painted outer lash extends beyond the anatomical opening. As
+// the temporal tendon closes, expose nearby orbital skin instead of
+// leaving the dark outer wedge of the open portrait on the lid.
+static U32 templeCover(const Makeup *m,U32 skin,float x,float y,float h,float lateral){
+    float t=ease((lateral-8)/7)*ease((28-lateral)/8);
+    t*=ease((11-mag(h-.6f))/7)*ease((y-29)/8)*sq(1-m->opening);
+    if(t<=0)return skin;
+    U32 lower=frontal(m,x,-14),upper=frontal(m,x,8);
+    U32 tone=mixColor(lower,upper,(int)(128+10*h));
+    tone=mixColor(tone,m->skin,46);
+    float trust=.47f+.53f*ease((luma(tone)-luma(skin))/34.f);
+    return mixColor(skin,tone,(int)(226*t*trust));
+}
 U32 shadeEye(const Makeup *m,U32 skin,float x,float y,float z,int part){
     const Iris *eye=m->iris+(x>0);
-    if(!eye->valid||mag(x-eye->x)>18)return skin;
+    if(!eye->valid)return skin;
+    float lateral=mag(x)-mag(eye->x);
+    if(lateral>10&&m->opening<1)skin=templeCover(m,skin,x,y,z-m->eye,lateral);
+    if(mag(x-eye->x)>18)return skin;
     Margins a=margins(m,eye,x);
     float h=z-m->eye,close=1-m->opening;
     float mask=a.weight*ease((y-29)/14);
@@ -1143,6 +1195,14 @@ U32 shadeEye(const Makeup *m,U32 skin,float x,float y,float z,int part){
                 int peak=maxI((int)((skin>>16)&255),maxI((int)((skin>>8)&255),(int)(skin&255)));
                 int low=minI((int)((skin>>16)&255),minI((int)((skin>>8)&255),(int)(skin&255)));
                 skin+=0x010101u*maxI(-low,minI(gain,255-peak));
+            }
+            // The original lower lid already has a fold. At closure
+            // distribute that contrast over the rising mobile cheek
+            // rather than pulling a copy of the fold onto the sphere.
+            float pad=mask*ease(rim/1.7f)*ease((17+h)/5)*(.27f+.73f*close);
+            if(pad>0){
+                U32 cheek=frontal(m,x,h*.35f-14);
+                skin=mixColor(skin,cheek,(int)(144*pad));
             }
         }
         return mixColor(skin,mixColor(m->hair,0x41221b,152),(int)(mask*w*line*(h>0?179:94)));
