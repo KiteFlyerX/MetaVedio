@@ -1,16 +1,23 @@
 <#
 .SYNOPSIS
   Package native Lamp.csv and Lamp-*.jpg captures into an offline lighting review.
+.PARAMETER CompareGeometry
+  Allow depth differences between releases. Each capture still needs fixed geometry
+  across the lighting sweep and the same actor and pose in corresponding samples.
 .EXAMPLE
   .\scripts\export-relight.ps1 -Current out\test-B -Before out\test-A -OutputFile out\Relight.html
+.EXAMPLE
+  .\scripts\export-relight.ps1 -Current out\test-B -Before out\test-A -CompareGeometry -OutputFile out\Shape.html
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Current,
     [Parameter(Mandatory)][string]$OutputFile,
-    [string]$Before
+    [string]$Before,
+    [switch]$CompareGeometry
 )
 $ErrorActionPreference = 'Stop'
+if ($CompareGeometry -and [string]::IsNullOrWhiteSpace($Before)) { throw '-CompareGeometry requires -Before' }
 $output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputFile)
 if ([IO.Path]::GetExtension($output) -ne '.html') { throw 'Expected an HTML output path' }
 if (Test-Path -LiteralPath $output) { throw "Output already exists at $output" }
@@ -82,6 +89,7 @@ function Read-LampImage([string]$Folder,[string]$Name) {
 
 $root = (Get-Item -LiteralPath $Current).FullName
 $currentFrames = Read-LampSeries $root
+$depthChanges = 0
 if ($Before) {
     $prior = (Get-Item -LiteralPath $Before).FullName
     $priorFrames = Read-LampSeries $prior
@@ -90,6 +98,10 @@ if ($Before) {
         if (!$priorFrames.ContainsKey($name)) { throw "Missing comparison frame $name" }
         foreach ($field in $currentFrames[$name].Keys) {
             if ($currentFrames[$name][$field] -ne $priorFrames[$name][$field]) {
+                if ($CompareGeometry -and $field -eq 'depth') {
+                    $depthChanges++
+                    continue
+                }
                 throw "Mismatched $field for $name"
             }
         }
@@ -99,11 +111,13 @@ $frames = foreach ($name in ($currentFrames.Keys | Sort-Object)) {
     $frame = $currentFrames[$name]
     $frame.image = Read-LampImage $root $name
     if ($Before) { $frame.prior = Read-LampImage $prior $name }
+    if ($CompareGeometry) { $frame.priorDepth = $priorFrames[$name].depth.ToUpperInvariant() }
+    $frame.depth = $frame.depth.ToUpperInvariant()
     $frame
 }
 $link = Join-Path ([IO.Path]::GetDirectoryName($output)) 'Continuity.html'
 $review = @{
-    frames=$frames; paired=[bool]$Before
+    frames=$frames; paired=[bool]$Before; compareGeometry=[bool]$CompareGeometry; depthChanges=$depthChanges
     continuity=([IO.Path]::GetFileName($output) -ne 'Continuity.html' -and (Test-Path -LiteralPath $link -PathType Leaf))
 } | ConvertTo-Json -Depth 4 -Compress
 $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\docs\relight.html'))
