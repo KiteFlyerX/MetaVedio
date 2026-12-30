@@ -5,6 +5,10 @@
   .\scripts\export-portrait.ps1 -Current out\test-A -OutputFile out\Portrait.html
 .PARAMETER Before
   Optional earlier study with the same actors and calibration. Neutral bone fingerprints may differ.
+.PARAMETER Motion
+  Optional --portrait-motion directory from the same cast and build as Current.
+.PARAMETER BeforeMotion
+  Optional --portrait-motion directory matching Before and the same shot.
 .PARAMETER IncludeReferences
   Include cropped source photos produced with --portrait-study-refs.
   Treat the output page as private when this is enabled.
@@ -14,7 +18,9 @@ param(
     [Parameter(Mandatory)][string]$Current,
     [Parameter(Mandatory)][string]$OutputFile,
     [string]$Before,
-    [switch]$IncludeReferences
+    [switch]$IncludeReferences,
+    [string]$Motion,
+    [string]$BeforeMotion
 )
 $ErrorActionPreference = 'Stop'
 $output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputFile)
@@ -28,8 +34,7 @@ function Read-PortraitBytes([string]$Name,[int]$MaxBytes) {
     return ,([IO.File]::ReadAllBytes($file.FullName))
 }
 
-function Read-PortraitImage([string]$Name) {
-    $b = Read-PortraitBytes $Name 4MB
+function Convert-PortraitImage([byte[]]$b,[string]$Name) {
     if ($b[0] -ne 255 -or $b[1] -ne 216 -or $b[-2] -ne 255 -or $b[-1] -ne 217) {
         throw "Incomplete portrait JPEG $Name"
     }
@@ -53,6 +58,56 @@ function Read-PortraitImage([string]$Name) {
         $i += 2+$length
     }
     throw "Expected a 608 by 608 native JPEG in $Name"
+}
+
+function Read-PortraitImage([string]$Name) {
+    return Convert-PortraitImage (Read-PortraitBytes $Name 4MB) $Name
+}
+
+function Read-PortraitMotion([string]$Directory,[hashtable]$Actors,[hashtable]$Cues) {
+    $frames = @{}
+    if (!$Directory) { return $frames }
+    $files = @(Get-ChildItem -LiteralPath $Directory -File -Filter 'Motion-*.avi')
+    if ($files.Count -ne $Actors.Count) { throw 'Unexpected motion take count' }
+    foreach ($file in $files) {
+        if (($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -gt 48MB -or
+            $file.Name -cnotmatch '^Motion-([01])-([0-9A-F]{16})-([0-9A-F]{8})\.avi$') {
+            throw 'Invalid portrait motion file'
+        }
+        $actor = $Matches[1]
+        $cue = $Matches[3]
+        if ($frames.ContainsKey("$actor-0") -or $Actors[$actor] -ne $Matches[2] -or
+            ($Cues.ContainsKey($actor) -and $Cues[$actor] -ne $cue)) {
+            throw "Incompatible motion for actor $actor"
+        }
+        $Cues[$actor] = $cue
+        $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($file.FullName))
+        try {
+            $header = foreach ($i in 0..55) { $reader.ReadUInt32() }
+            if ($header[0] -ne 0x46464952 -or $header[1]+8 -ne $file.Length -or $header[2] -ne 0x20495641 -or
+                $header[12] -ne 72 -or $header[16] -ne 608 -or $header[17] -ne 608 -or
+                $header[28] -ne 0x47504a4d -or $header[32] -ne 1 -or $header[33] -ne 24 -or
+                $header[35] -ne 72 -or $header[55] -ne 0x69766f6d) { throw 'Unexpected portrait film format' }
+            $sizes = [int[]]::new(72)
+            foreach ($i in 0..71) {
+                if ($reader.ReadUInt32() -ne 0x63643030) { throw "Missing frame $i" }
+                $size = $reader.ReadInt32()
+                if ($size -lt 64 -or $size -gt 2MB) { throw "Invalid frame size at $i" }
+                $sizes[$i] = $size
+                $frames["$actor-$i"] = Convert-PortraitImage ($reader.ReadBytes($size)) "actor $actor frame $i"
+                if ($size -band 1) { [void]$reader.ReadByte() }
+            }
+            if ($reader.ReadUInt32() -ne 0x31786469 -or $reader.ReadUInt32() -ne 1152) { throw 'Missing film index' }
+            $offset = 4
+            foreach ($size in $sizes) {
+                if ($reader.ReadUInt32() -ne 0x63643030 -or $reader.ReadUInt32() -ne 16 -or
+                    $reader.ReadUInt32() -ne $offset -or $reader.ReadUInt32() -ne $size) { throw 'Unexpected frame index' }
+                $offset += 8 + $size + ($size -band 1)
+            }
+            if ($reader.BaseStream.Position -ne $file.Length) { throw 'Trailing film data' }
+        } finally { $reader.Dispose() }
+    }
+    return $frames
 }
 
 $angles = @(-68,-36,0,36,68)
@@ -108,6 +163,10 @@ $cast = $take.cast
 $images = $take.images
 $references = $take.references
 $previous = @{}
+$previousMotion = @{}
+$cues = @{}
+if ($BeforeMotion -and (!$Motion -or !$Before)) { throw 'BeforeMotion requires both Motion and Before' }
+$currentMotion = Read-PortraitMotion $Motion $cast $cues
 if ($Before) {
     $prior = Read-PortraitStudy $Before $false
     if ($cast.Count -ne $prior.cast.Count) { throw 'Different actor counts' }
@@ -118,6 +177,7 @@ if ($Before) {
         }
     }
     $previous = $prior.images
+    $previousMotion = Read-PortraitMotion $BeforeMotion $prior.cast $cues
 }
 $dir = [IO.Path]::GetDirectoryName($output)
 $review = @{
@@ -126,6 +186,8 @@ $review = @{
     images = $images
     references = $references
     previous = $previous
+    motion = $currentMotion
+    previousMotion = $previousMotion
     relight = (Test-Path -LiteralPath (Join-Path $dir 'Relight.html') -PathType Leaf)
     continuity = (Test-Path -LiteralPath (Join-Path $dir 'Continuity.html') -PathType Leaf)
     hair = (Test-Path -LiteralPath (Join-Path $dir 'Lin-hair.html') -PathType Leaf)
@@ -137,4 +199,4 @@ try {
     $writer = [IO.StreamWriter]::new($file,[Text.UTF8Encoding]::new($false))
     try { $writer.Write($template.Replace('@@PORTRAIT@@',$review)) } finally { $writer.Dispose() }
 } finally { $file.Dispose() }
-"Saved $output ($($images.Count) portrait samples, $($references.Count) source previews)"
+"Saved $output ($($images.Count) portrait samples, $($references.Count) source previews, $($currentMotion.Count) motion frames, $($previousMotion.Count) prior frames)"

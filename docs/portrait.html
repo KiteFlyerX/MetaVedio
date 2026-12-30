@@ -35,6 +35,11 @@ figure:first-child figcaption{color:#eac293}
 select{background:#101b1e;color:inherit;border:1px solid #816e54;padding:3px 5px;font:inherit;cursor:pointer;border-radius:4px}
 .transport{display:grid;grid-template-columns:1fr auto 1fr;margin:18px 0}
 #angles button{min-width:68px;font-variant-numeric:tabular-nums}
+#timeline{display:flex;align-items:center;gap:9px;width:clamp(274px,36vw,480px)}
+#angles[hidden],#timeline[hidden]{display:none}
+#timeline button{padding:8px;color:var(--mint)}
+#seek{margin:0;flex:1;min-width:0;accent-color:var(--mint);cursor:pointer;height:32px}
+#frame{font-variant-numeric:tabular-nums;color:var(--mint);font-size:13px;white-space:nowrap}
 #play{justify-self:end;gap:6px;color:var(--mint);border-color:#56897d}
 #play[aria-pressed=true]{background:#203632}
 #play[aria-pressed=true] .go,#play[aria-pressed=false] .stop{display:none}
@@ -63,17 +68,19 @@ footer{border-top:1px solid var(--stroke);padding-top:14px;flex-wrap:wrap;gap:6p
  main{padding:0 12px 16px}header nav{gap:10px}header{min-height:48px}
  header{flex-wrap:wrap;gap:4px 10px;padding:8px 0}header nav{flex-wrap:wrap}
  .brand{gap:5px;font-size:14px}.brand svg{width:22px;height:22px}
- .row{display:grid;grid-template-columns:auto auto;gap:7px;margin:10px 0}
+ .row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px;margin:10px 0}
  .tools{display:contents}.row p{display:none}#actors{justify-self:end}
- #poses{grid-column:1/-1}#poses button,#angles button{flex:1}
+ #poses{grid-column:1/-1;min-width:0;gap:3px}#poses button,#angles button{flex:1}
+ #poses button{padding-inline:3px;min-width:0}
  .stage{grid-template-columns:1fr;gap:6px;max-width:clamp(196px,calc(50svh - 162px),100%)}
  figcaption{bottom:7px;left:7px;font-size:12px;padding:3px 8px}
  button{padding:7px 8px}#angles button{min-width:0;padding:7px 4px}
  .transport{margin:10px 0;grid-template-columns:1fr auto;gap:8px}
- #angles{grid-area:1/1/2/-1}#zoom{width:100%}
+ #angles,#timeline{grid-area:1/1/2/-1;width:100%;min-width:0}#zoom{width:100%}
  footer{padding-top:10px;font-size:12px}#keys{display:none}
 }
 @media(max-width:365px){#play svg{display:none}header nav{gap:6px}a{font-size:12px}}
+@media(max-width:350px){#poses button{font-size:12px;padding-inline:1px}}
 </style>
 <main>
  <header>
@@ -96,14 +103,20 @@ footer{border-top:1px solid var(--stroke);padding-top:14px;flex-wrap:wrap;gap:6p
    <option>完整画幅</option><option>眼周</option><option>下颌与颈部</option><option>发际线</option><option>发尾与肩部</option>
   </select><span id="camera"></span></label>
   <nav id="angles" aria-label="机位角度"></nav>
+  <div id="timeline" hidden>
+   <button id="prev" aria-label="上一帧"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 4v12m10-12-7 6 7 6Z"/></svg></button>
+   <input id="seek" type="range" min="0" max="71" value="0" aria-label="连拍帧">
+   <output id="frame" for="seek" aria-live="off"></output>
+   <button id="next" aria-label="下一帧"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M15 4v12M5 4l7 6-7 6Z"/></svg></button>
+  </div>
   <button id="play" aria-pressed="false">
    <svg viewBox="0 0 20 20" aria-hidden="true"><path class="go" d="M6 4l10 6-10 6z"/><path class="stop" d="M7 4v12m6-12v12"/></svg>
    <span id="action">往返播放</span>
   </button>
  </div>
  <footer>
-  <span>五个机位分别渲染，按角度切换。颅骨与面肌由定妆表面估算。</span>
-  <span id="keys">← → 机位　↑ ↓ 表情与解剖　A / B 演员<span id="compare">　V 前后对照</span></span>
+  <span id="note">五个机位分别渲染，按角度切换。颅骨与面肌由定妆表面估算。</span>
+  <span id="keys">← → <span id="step">机位</span>　↑ ↓ 表情与解剖　A / B 演员<span id="compare">　V 前后对照</span></span>
  </footer>
 </main>
 <script>
@@ -115,27 +128,40 @@ get("continuity").hidden=!take.continuity;
 get("hair").hidden=!take.hair;
 const poses=["自然表情","说话","闭眼","颅骨","面肌"];
 const hints=["对照眼距、鼻尖、嘴形和下颌轮廓。","对照张口时的下颌、嘴角和面颊轮廓。","对照眼睑闭合前后的眼角、眉弓和鼻根。","观察眉弓、颧骨和下颌对外部轮廓的支撑。","观察眼周与口周肌群在面部的位置。"];
+const clip=poses.length,seek=get("seek"),frames=Number(seek.max)+1;
+// Keep old exports usable and never pair a still with a missing motion frame.
+function fullClip(images){
+ return images&&take.actors.every(a=>{
+  for(let i=0;i<frames;i++)if(!images[a+"-"+i])return false;
+  return true;
+ });
+}
+if(fullClip(take.motion)){
+ poses.push("连拍");
+ hints.push("逐帧查看张口、转头、眨眼和回正时的五官变化。");
+}
 const sources=["正面定妆照","斜侧定妆照","侧面定妆照"];
 const source=get("source"),withPhotos=Object.keys(take.references).length>0;
 const paired=Object.keys(take.previous).length>0,canChoose=withPhotos||paired;
-const zoom=get("zoom");
-get("compare").hidden=!paired;
+const motionPair=!!fullClip(take.previousMotion),zoom=get("zoom"),staticNote=get("note").textContent;
 let alternate=withPhotos?"0":"sync";
 const actorName=i=>i===0?"演员 A":"演员 B";
 const angleName=a=>a===0?"0°":(a<0?"−":"+")+Math.abs(a)+"°";
 let actor=take.actors[0],pose=canChoose?0:1,index=take.angles.indexOf(0),direction=1,timer=0;
-function selectActor(n){
+let frame=0,stillSource="",motionSource=motionPair?"before":"";
+const hasPrior=()=>pose===clip?motionPair:paired;
+function selectActor(n,old=source.value){
  actor=n;
- if(!canChoose)return;
- const old=source.value;
  source.replaceChildren();
+ get("compare").hidden=!hasPrior();
+ source.hidden=!withPhotos&&!hasPrior();
+ if(source.hidden)return;
  sources.forEach((name,i)=>{
   if(take.references[actor+"-"+i])source.add(new Option(name,i));
  });
- if(paired)source.add(new Option("调整前 · 同机位","before"));
- source.add(new Option("自然表情 · 同机位","sync"));
+ if(hasPrior())source.add(new Option(pose===clip?"调整前 · 同帧":"调整前 · 同机位","before"));
+ source.add(new Option(pose===clip?"正面 · 自然表情":"自然表情 · 同机位","sync"));
  if([...source.options].some(o=>o.value===old))source.value=old;
- source.hidden=false;
 }
 source.onchange=()=>{
  pause();
@@ -154,49 +180,95 @@ function choices(id,items,label,select){
 function mark(id,i){
  [...get(id).children].forEach((b,j)=>b.setAttribute("aria-pressed",String(i===j)));
 }
-function draw(){
- const yaw=take.angles[index];
+function display(){
+ const running=pose===clip,yaw=running?0:take.angles[index];
  const before=source.value==="before",fixed=withPhotos&&!before&&source.value!=="sync";
  function view(id,caption,n,photo=false,prior=false){
-  const name=actorName(actor)+(prior?" · 调整前":before?" · 本版":"")+" · "+(photo?sources[source.value]:poses[n]+" · "+angleName(yaw));
-  const el=get(id),key=actor+"-"+(photo?source.value:n+"-"+yaw);
-  const frame=(prior?"old-":"")+key;
-  if(el.dataset.frame!==frame){
-   el.src="data:image/jpeg;base64,"+(photo?take.references:prior?take.previous:take.images)[key];
-   el.dataset.frame=frame;
+  const moving=n===clip;
+  const label=photo?sources[source.value]:poses[n]+" · "+(moving?"F"+frame:angleName(yaw));
+  const name=actorName(actor)+(prior?" · 调整前":before?" · 本版":"")+" · "+label;
+  const el=get(id),key=actor+"-"+(photo?source.value:moving?frame:n+"-"+yaw);
+  const stamp=(prior?"old-":"")+(moving?"clip-":"")+key;
+  if(el.dataset.frame!==stamp){
+   const images=moving?(prior?take.previousMotion:take.motion):photo?take.references:prior?take.previous:take.images;
+   el.src="data:image/jpeg;base64,"+images[key];
+   el.dataset.frame=stamp;
   }
   el.alt=name;
-  get(caption).textContent=canChoose&&id==="reference"?actorName(actor)+" · ":name;
-  const [scale,level]=[[1,50],[2.35,38],[1.95,65],[1.65,31],[1.5,66]][zoom.selectedIndex];
-  el.style.transform="scale("+scale+") translateY("+(50-level)+"%)";
+  get(caption).textContent=!source.hidden&&id==="reference"?actorName(actor)+" · ":name;
  }
  view("reference","left",before?pose:0,fixed,before);
  view("sample","right",pose);
- get("camera").textContent=fixed?"渲染机位 · 照片固定":"同步机位";
+ if(running){
+  seek.value=frame;
+  seek.setAttribute("aria-valuetext","第 "+frame+" 帧");
+  get("frame").textContent="F"+String(frame).padStart(2,"0")+" / "+seek.max;
+ }
+}
+function draw(){
+ const running=pose===clip;
+ get("angles").hidden=running;get("timeline").hidden=!running;
+ get("step").textContent=running?"逐帧":"机位";
+ get("note").textContent=running?"连拍共 72 帧，按每秒 24 帧播放。拖动进度条逐帧查看。":staticNote;
+ get("camera").textContent=running?(source.value==="before"?"同步连拍":"左图固定"):
+  withPhotos&&source.value!=="sync"&&source.value!=="before"?"渲染机位 · 照片固定":"同步机位";
+ if(!timer)get("action").textContent=running?"播放连拍":"往返播放";
  mark("actors",take.actors.indexOf(actor));mark("poses",canChoose?pose:pose-1);mark("angles",index);
  get("hint").textContent=hints[pose];
+ const [scale,level]=[[1,50],[2.35,38],[1.95,65],[1.65,31],[1.5,66]][zoom.selectedIndex];
+ for(const id of ["reference","sample"])get(id).style.transform="scale("+scale+") translateY("+(50-level)+"%)";
+ display();
 }
 function selectPose(n){
+ const switchMode=(n===clip)!==(pose===clip);
+ if(switchMode){
+  if(n===clip)stillSource=source.value;else motionSource=source.value;
+ }
  pose=n;
+ if(switchMode)selectActor(actor,n===clip?motionSource:stillSource);
  if(!pose&&source.value==="sync")source.value=withPhotos?"0":"before";
 }
 zoom.onchange=draw;
 function pause(){
- clearInterval(timer);timer=0;
- get("play").setAttribute("aria-pressed","false");get("action").textContent="往返播放";
+ if(pose===clip)cancelAnimationFrame(timer);else clearInterval(timer);
+ timer=0;
+ get("play").setAttribute("aria-pressed","false");get("action").textContent=pose===clip?"播放连拍":"往返播放";
 }
 function toggle(){
  if(timer){pause();return}
  get("play").setAttribute("aria-pressed","true");get("action").textContent="暂停播放";
- timer=setInterval(()=>{
-  if(index===0)direction=1;
-  if(index===take.angles.length-1)direction=-1;
-  index+=direction;draw();
- },1250);
+ if(pose!==clip){
+  timer=setInterval(()=>{
+   if(index===0)direction=1;
+   if(index===take.angles.length-1)direction=-1;
+   index+=direction;draw();
+  },1250);
+  return;
+ }
+ const start=performance.now(),first=frame;
+ let tick=0;
+ function advance(now){
+  const elapsed=Math.floor((now-start)*24/1000);
+  if(elapsed>tick){
+   tick=elapsed;
+   frame=(first+tick)%frames;
+   display();
+  }
+  timer=requestAnimationFrame(advance);
+ }
+ timer=requestAnimationFrame(advance);
 }
+function scrub(n){
+ pause();
+ frame=Math.max(0,Math.min(frames-1,n));display();
+}
+seek.onpointerdown=pause;
+seek.oninput=()=>scrub(Number(seek.value));
+get("prev").onclick=()=>scrub(frame-1);
+get("next").onclick=()=>scrub(frame+1);
 selectActor(actor);
 choices("actors",take.actors,actorName,selectActor);
-choices("poses",canChoose?[0,1,2,3,4]:[1,2,3,4],n=>poses[n],selectPose);
+choices("poses",poses.map((_,i)=>i).slice(canChoose?0:1),n=>poses[n],selectPose);
 choices("angles",take.angles,angleName,n=>index=take.angles.indexOf(n));
 get("play").onclick=toggle;
 document.addEventListener("keydown",e=>{
@@ -204,12 +276,15 @@ document.addEventListener("keydown",e=>{
  const key=e.key.toLowerCase();
  let group;
  if(key==="arrowleft"||key==="arrowright"){
+  if(pose===clip){e.preventDefault();scrub(frame+(key==="arrowright"?1:-1));return}
   index=Math.max(0,Math.min(take.angles.length-1,index+(key==="arrowright"?1:-1)));
   group="angles";
  }else if(key==="arrowup"||key==="arrowdown"){
+  if(e.target===seek)return;
   const first=canChoose?0:1,count=poses.length-first;
+  pause();
   selectPose(first+(pose-first+count+(key==="arrowup"?-1:1))%count);group="poses";
- }else if(key==="v"&&paired){
+ }else if(key==="v"&&hasPrior()){
   if(source.value==="before"){
    source.value=[...source.options].some(o=>o.value===alternate)?alternate:"0";
    if(!pose&&source.value==="sync")pose=1;
@@ -226,6 +301,18 @@ document.addEventListener("keydown",e=>{
  if(get(group).contains(e.target))get(group).querySelector('[aria-pressed="true"]').focus();
 });
 document.addEventListener("visibilitychange",()=>{if(document.hidden)pause()});
-draw();
+function bookmark(){
+ const point=/^#motion(-b)?(?:-([0-9]{1,2}))?$/.exec(location.hash);
+ if(poses.length>clip&&point){
+  pause();
+  selectPose(clip);
+  const target=point[1]?1:0;
+  selectActor(take.actors.includes(target)?target:take.actors[0],motionPair?"before":"0");
+  frame=point[2]?Math.min(frames-1,Number(point[2])):actor===1?29:11;
+ }
+ draw();
+}
+window.addEventListener("hashchange",bookmark);
+bookmark();
 </script>
 </html>
