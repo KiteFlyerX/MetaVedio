@@ -441,6 +441,17 @@ static U32 cranialDigest(const FacialFrame *face){
     return digest(&face->bone,sizeof face->bone)^digest(&face->hinge,sizeof(Vec))
         ^digest(&face->side[0].angle,sizeof(Vec))^digest(&face->side[1].angle,sizeof(Vec));
 }
+// Rows turned up towards the ramus reach the traced profile on the
+// sides before they reach it in the middle. At the neck seam this made
+// two forward ridges which descended with the opening jaw. Carry the
+// row's own sagittal support outwards over the floor of the mouth.
+static Vec chinFloor(Vec rest,float angle,float weight,float breadth,float axis){
+    float w=weight*eased((1.25f-absF(angle))/.55f);
+    float y=axis-.38f*clamp(axis-.053f,0,.032f)*sq(angle);
+    rest.x+=w*(breadth*.00048f*sine(angle)-rest.x);
+    rest.y+=w*(y-rest.y);
+    return rest;
+}
 // A one-sided width measurement must propagate into that side's
 // mandibular attachment without moving the other side. A change of
 // camera or effort must leave the fitted orbital scaffold untouched.
@@ -478,6 +489,18 @@ BOOL craniumTest(void){
     if(lift<.42f||lift>2.11f||distanceMM(fixed,masseter(&loaded,fixed,fixed)))return FALSE;
     r.expression.press=0;recruitJaw(&r.expression,&loaded);
     if(distanceMM(p,masseter(&loaded,p,p))>1.e-7f)return FALSE;
+    // Both edges of the submental arc must recede through a full
+    // opening, even where the underlying profile has a forward peak.
+    Expression open={.jaw=1,.hinge=mul(loaded.hinge,.001f)};
+    resolveExpression(&open);
+    Vec mid=jawPoint(&open,vec(0,.063f,-.003f));
+    for(int sign=-1;sign<=1;sign+=2){
+        Vec ridge=vec(.011f*sign,.074f,.001f);
+        Vec rim=chinFloor(ridge,sign*.51f,1,loaded.bone.breadth,.063f);
+        Vec drop=jawPoint(&open,rim);
+        if(drop.x*sign<.012f||drop.y>=mid.y||drop.z<=mid.z||rim.z!=ridge.z||
+           distanceMM(ridge,chinFloor(ridge,sign*.51f,0,loaded.bone.breadth,.063f)))return FALSE;
+    }
     WCHAR line[128];
     wsprintfW(line,L"Cranium: unilateral ramus shift %d um, masseter rise %d um\r\n",
         (int)(shift*1000),(int)(lift*1000));
@@ -508,6 +531,12 @@ static void facialRing(Rig *r,FacePoint *ring,int sides,float z,int longHair,flo
     float t=(f->eyeZ-z*1000)/(f->eyeZ+3.f);
     Vec d=surfaceAdjustment(m?m->surface:NULL,t);
     Correction fit=m?sectionFit(r,z,longHair):(Correction){0};
+    float floorWeight=m&&m->neck?eased((.008f-z)/.011f):0,axis=0;
+    if(floorWeight>0){
+        axis=restPoint(r,0,z,longHair,t,d,fit).y;
+        float support=clamp(r->face->chin.y*.001f-.005f,.055f,.069f);
+        axis+=.81f*clamp(support-axis,0,.008f);
+    }
     for(int i=0;i<=sides;i++){
         float a=((float)i/sides-.5f)*2*PI;
         a-=.50f*sine(a);
@@ -531,6 +560,8 @@ static void facialRing(Rig *r,FacePoint *ring,int sides,float z,int longHair,flo
             Correction section=cosine(a)<-.45f?(Correction){0}:sectionFit(r,level,longHair);
             rest=restPoint(r,a,level,longHair,q,surfaceAdjustment(m->surface,q),section);
         }
+        if(floorWeight>0&&absF(a)<1.25f)
+            rest=chinFloor(rest,a,floorWeight,r->face->bone.breadth,axis);
         int eyePatch=m&&m->iris[rest.x>0].valid&&rest.y>.029f&&absF(z*1000-m->eye)<14;
         float center=m?m->eyeCenter:31*ratio(r->shape->eyes);
         ring[i].posed=expressPoint(&r->expression,r->face,rest,level,lower,f,center,eyePatch?1.f:opening);
@@ -918,6 +949,7 @@ typedef struct {
     int shortCut;
     U32 identity;
     Rig *rig;
+    const struct CollarField *drape;
     float separate[2][4][9];
 } HairShape;
 static int strandLuma(U32 q){return (int)(((q>>16)*3+((q>>8)&255)*6+(q&255))/10);}
@@ -1166,7 +1198,7 @@ static Vec fallPoint(const HairShape *h,float u,float t,Vec *normal){
     a+=front*turn+.039f*sine(8*t+u*13)+.029f*sine(6*t+u*31);
     float wave=.0024f*sine(13*t+23*u)+.0014f*sine(97*u-5*t);
     float end=.095f+.003f*front+.008f*sine(22*u)+.005f*sine(49*u)+.002f*sine(91*u);
-    float z=.164f-(.164f+end)*t;
+    float z=.164f-(.164f+end)*t-.0065f*sq(front)*eased((t-.66f)*2.94f);
     float w=.085f+.007f*sine(6*t)+.014f*t+.018f*t*t*t+wave;
     w+=.003f*front*eased(t*4)*sine(PI*t);
     float d=.098f+.009f*sine(PI*t)+.004f*t*t+wave;
@@ -1213,6 +1245,12 @@ static Vec sweepPoint(const HairShape *h,float u,float t,Vec *normal){
     p.y+=tuck*clamp(-.045f-p.y,-.08f,0);
     p.x+=drop*drape*(k*x-p.x);
     p.y+=drop*drape*(y-p.y);
+    // Feather the leading edge into the temple before it turns back
+    // over the ear. Leave the outer volume of the sweep undisturbed.
+    float feather=mound(t-.405f,u,.174f,.29f)*(1-.65f*drop);
+    p.x-=k*.0032f*feather;
+    p.y-=.0064f*feather;
+    p.z+=.0026f*feather;
     p.z+=drop*ends*(.006f*sine(15*u+1.1f)+.003f*sine(64*u));
     p.x+=k*(.0020f*sine(13*t+3*u)+.0006f*sine(10*t+56*u))*sine(t*PI);
     *normal=unit(vec(k*(.35f+u*.71f),1-.93f*u,.47f-.66f*t));
@@ -1249,10 +1287,97 @@ static Vec guidePoint(const HairShape *h,int section,float u,float t,Vec *n){
     if(section==1)return fallPoint(h,u,t,n);
     return hairCap(h,(u-.5f)*2*PI,t,n);
 }
+// Unwrap the already posed neck, roll and jacket about the collar.
+// In a radial section, r-z increases going down the neck and out along
+// the shoulder. The greatest r+z at that station is the visible support.
+// Keep one 4 KiB scratch for the current actor, independent of the camera.
+enum { DRAPE=32 };
+typedef struct CollarField {float height[DRAPE][DRAPE];} CollarField;
+static float aroundNeck(float x,float y){
+    float u=y/clamp(absF(x)+absF(y),.00001f,1);
+    return (x<0?2-u:u<0?4+u:u)*(.25f*DRAPE);
+}
+static Vec collarChart(Vec q){
+    float radius=root(q.x*q.x+q.y*q.y);
+    return vec(aroundNeck(q.x,q.y),(radius-q.z)*100,radius+q.z);
+}
+static void coverCollar(CollarField *cloth,Vec a,Vec b,Vec c){
+    Vec o=collarChart(a),u=sub(collarChart(b),o),v=sub(collarChart(c),o);
+    // Continue through the cut on the +X axis. Very wide projections
+    // cross the centre of the neck, outside this contact chart.
+    if(absF(u.x)>DRAPE*.5f)u.x+=u.x>0?-DRAPE:DRAPE;
+    if(absF(v.x)>DRAPE*.5f)v.x+=v.x>0?-DRAPE:DRAPE;
+    if(absF(u.x)>8||absF(v.x)>8)return;
+    float det=u.x*v.y-u.y*v.x;
+    if(absF(det)<.00001f)return;
+    int lo=(int)(o.x+DRAPE)+minI(0,minI((int)u.x,(int)v.x))-1;
+    int hi=(int)(o.x+DRAPE)+maxI(0,maxI((int)u.x,(int)v.x))+1;
+    int start=maxI(0,(int)o.y+minI(0,minI((int)u.y,(int)v.y))-2);
+    int end=minI(DRAPE-1,(int)o.y+maxI(0,maxI((int)u.y,(int)v.y))+2);
+    for(int j=start;j<=end;j++)for(int i=lo;i<=hi;i++){
+        float dx=i-DRAPE-o.x,dy=j-o.y;
+        float f=(dx*v.y-dy*v.x)/det,g=(dy*u.x-dx*u.y)/det;
+        if(f<-.00001f||g<-.00001f||f+g>1.00001f)continue;
+        float high=o.z+u.z*f+v.z*g;
+        float *cell=&cloth->height[j][i&(DRAPE-1)];
+        if(high>*cell)*cell=high;
+    }
+}
+static const CollarField *captureDrape(const Rig *r){
+    static CollarField cloth;
+    if(!r->mesh||!r->collarWidth||r->basis)return NULL;
+    for(int j=0;j<DRAPE;j++)for(int i=0;i<DRAPE;i++)cloth.height[j][i]=-1;
+    float sn=sine(r->collarYaw),cs=cosine(r->collarYaw);
+    float sx=(r->shape->face?r->shape->face*.01f:.97f)/r->scale.x;
+    float sy=(r->shape->face?1.f:.96f)/r->scale.y;
+    float inv=1/(r->cs*r->cs+r->sn*r->sn);
+    Vec x=mul(vec(r->cs,r->sn,0),sx*inv),y=mul(vec(-r->sn,r->cs,0),sy*inv);
+    Vec right=sub(mul(x,cs),mul(y,sn)),front=add(mul(x,sn),mul(y,cs));
+    front.z=-r->collarLean/r->scale.z;
+    for(int i=0;i<r->mesh->count;i++){
+        const Facet *f=r->mesh->faces+i;
+        if(f->material!=RIB&&f->material!=CLOTH&&f->material!=NECK_MAP&&f->material!=JUNCTION_MAP)continue;
+        Vec p[3]={f->a.p,f->b.p,f->c.p};
+        int j;
+        for(j=0;j<3;j++){
+            Vec d=sub(p[j],r->origin);
+            float z=d.z/r->scale.z;
+            if(z<-.20f||z>.085f)break;
+            p[j]=vec(dot(d,right),dot(d,front)+.032f,z);
+            if(sq(p[j].x)+sq(p[j].y)>sq(.22f))break;
+        }
+        if(j==3)coverCollar(&cloth,p[0],p[1],p[2]);
+    }
+    return &cloth;
+}
+// Resolve along the profile normal. A vertical collar moves a strand
+// radially, a flat shoulder lifts it, and the intervening fold does both.
+static Vec drapeOffset(const CollarField *cloth,Vec q){
+    Vec zero={0};
+    if(!cloth)return zero;
+    Vec p=collarChart(q);
+    if(p.y<0||p.y>=DRAPE-1)return zero;
+    int i=(int)p.x,j=(int)p.y,lo=i&(DRAPE-1),hi=(i+1)&(DRAPE-1);
+    const float *a=cloth->height[j],*b=cloth->height[j+1];
+    if(a[lo]<-.5f||a[hi]<-.5f||b[lo]<-.5f||b[hi]<-.5f)return zero;
+    float h=a[lo]+(p.x-i)*(a[hi]-a[lo]),k=b[lo]+(p.x-i)*(b[hi]-b[lo]);
+    float depth=h+(k-h)*(p.y-j)+.0014f-p.z;
+    if(depth<=0)return zero;
+    // Centre the derivative on each row and interpolate it to avoid a
+    // change in contact direction as a strand crosses a row boundary.
+    const float *before=cloth->height[maxI(0,j-1)],*after=cloth->height[minI(DRAPE-1,j+2)];
+    float low=before[lo]<-.5f||before[hi]<-.5f?h:before[lo]+(p.x-i)*(before[hi]-before[lo]);
+    float high=after[lo]<-.5f||after[hi]<-.5f?k:after[lo]+(p.x-i)*(after[hi]-after[lo]);
+    float slope=clamp(50*((k-low)*(1-(p.y-j))+(high-h)*(p.y-j)),-1,1);
+    float shift=clamp(depth,0,.018f)/(2+2*slope*slope);
+    float radial=shift*(1-slope)/clamp(p.z-q.z,.001f,1);
+    return vec(q.x*radial,q.y*radial,shift*(1+slope));
+}
 // Resolve the lock against the collar and shoulders in torso space.
 // Transform just the correction back to the head, keeping the follicle
 // and the rigid part of the crown in their original coordinates.
-static Vec lockContact(const Rig *r,Vec p,float weight){
+static Vec lockContact(const HairShape *h,Vec p,float weight){
+    const Rig *r=h->rig;
     if(!r->collarWidth||weight<=0)return p;
     Vec pivot=vec(0,-.024f,.048f);
     Vec q=r->nodCos?add(pivot,headRotation(r,sub(p,pivot))):p;
@@ -1288,7 +1413,10 @@ static Vec lockContact(const Rig *r,Vec p,float weight){
         py+=ny*correction;
         dz+=correction;
     }
-    float dx=px-x,dy=py-startY;
+    Vec contact=drapeOffset(h->drape,vec(px,py-startY+y,q.z+dz));
+    float dx=px-x+contact.x,dy=py-startY+contact.y;
+    dz+=contact.z;
+    dy+=r->collarLean*dz;
     Vec d=vec((cs*dx+sn*dy)/sx,(cs*dy-sn*dx)/sy,dz);
     if(r->nodCos){
         float z=d.x*r->tiltSin+d.z*r->tiltCos;
@@ -1365,7 +1493,7 @@ static Vec tuft(const HairShape *h,int section,float u,float t,Vec *n){
             float b=strandCurve(h->separate[k][j+1],8,u*8);
             p.y+=bend*(k?1:-1)*(a+(b-a)*(v-j));
         }
-        p=lockContact(h->rig,p,bend);
+        p=lockContact(h,p,bend);
     }
     return p;
 }
@@ -1438,6 +1566,13 @@ static Vec followLock(const HairShape *h,const LockPath *q,int section,float t,V
         Vec across=vec(-n->y,n->x,0);
         p=add(p,mul(across,.0055f*lower*turn));
         p=add(p,mul(*n,lower*(.0025f+.0035f*sine(8*t+q->phase))));
+        // Release each group into a different shallow arc before it
+        // meets the shoulder. The last centimetres fan over the cloth.
+        float end=eased((t-.74f)*3.8f);
+        float roll=sine(q->phase+1.7f);
+        p=add(p,mul(*n,end*(.0019f+.0023f*roll)));
+        p.y+=end*(.0042f+.0038f*turn);
+        p.z+=end*(.0011f+.0028f*roll);
     }
     return add(p,filamentLag(h,section,t,*n,.55f+.41f*q->shade));
 }
@@ -1470,6 +1605,7 @@ static void hairLocks(Rig *r,const HairShape *h,int section,U32 hair){
                 float a=(k-1.5f)/1.5f;
                 Vec q=add(p,mul(width,a*span*taper));
                 q=add(q,mul(n,(lift*(1-a*a)-.00065f)*taper-(section?0:.005f*(1-eased(5*t)))));
+                if(section&&q.z<.042f)q=lockContact(h,q,eased((.042f-q.z)/.100f));
                 Vec normal=unit(add(n,mul(width,a*.65f)));
                 Vertex v=hairVertex(r,q,normal);
                 float transmission=fibreLight(.16f+.46f*a*a+.28f*(1-t),v.light);
@@ -1488,6 +1624,11 @@ static void hairLocks(Rig *r,const HairShape *h,int section,U32 hair){
             }
         }
     }
+}
+// At the end of a lock the common section narrows, but the individual
+// fibres continue on different arcs. Hold the root and midshaft fixed.
+static float tipStation(float t,float phase,float drift){
+    return t+eased((t-.60f)*2.5f)*(.008f+.038f*sine(3*phase)+.018f*drift);
 }
 // Grow tapered ribbons along scalp, nape and temple guides. The width
 // vector is transported in strand space. No camera-facing billboards or
@@ -1522,23 +1663,27 @@ static void strands(Rig *r,const HairShape *h,int section,U32 *seed,U32 hair){
                 p=add(p,filamentLag(h,section,t,n,1.42f));
                 p=add(p,mul(n,loose*(.62f+.38f*sine(phase+t*7))*eased(t*10)));
             }else{
-                float s=t*(.955f+.065f*length);
+                float s=section?tipStation(t,phase,drift):t*(.955f+.065f*length);
                 p=followLock(h,&path,section,s,&n);
                 float f=clamp(1.48f*drift+.12f*sine(phase+t*6),-1,1);
                 float taper=eased(t*6)*eased((1-t)*(section?5.6f:4));
                 float crest=(path.lift*(1-f*f)-.00065f)*taper;
                 float fan=loose*eased(t*5)*(.54f+.46f*sine(phase+t*7));
+                float tip=section?eased((t-.70f)*3.4f):0;
+                fan+=tip*(.0012f+.0022f*sine(phase+3*t));
                 float bury=section?0:.005f*(1-eased(5*t));
                 p=add(p,mul(n,crest+fan-bury));
                 Vec centreline=j?sub(p,shaft):vec(0,0,1);
                 shaft=p;
                 float spread=f*path.span*taper+drift*loose*eased((t-.57f)*3);
+                spread+=tip*(.007f*drift+.0018f*sine(phase+5*t));
                 p=add(p,mul(unit(cross(n,centreline)),spread));
                 p=add(p,filamentLag(h,section,t,n,drift*.56f));
             }
-            if(section&&p.z<.092f)p=lockContact(r,p,eased((.104f-p.z)/.193f));
+            if(section&&p.z<.092f)p=lockContact(h,p,eased((.104f-p.z)/.193f));
             Vec tangent=j?sub(p,prior):vec(0,0,section?-1.f:1.f);
-            Vec d=mul(unit(cross(n,tangent)),size*eased((1-t)*8)*eased(t*12));
+            float taper=eased((1-t)*(section?5.8f:8))*eased(t*12);
+            Vec d=mul(unit(cross(n,tangent)),size*taper);
             prior=p;
             Vertex left=sample(r,sub(p,d),n,shade,t),right=sample(r,add(p,d),n,shade,t);
             left.bounce=right.bounce=-1;
@@ -1565,12 +1710,17 @@ static void hairlineFibres(Rig *r,const HairShape *h,int detail){
         // length distribution continuous, with only sparse outliers.
         float reach=random01(&seed);
         float spread=.0007f+(.0067f+.0036f*temple)*reach*reach;
-        float angle=side*(-.01f+.16f*random01(&seed))-.035f*h->sign;
+        float flow=clamp((.07f*sine(a)-h->part)*75,-1,1);
+        float angle=(h->shortCut?side:flow)*(-.01f+.16f*random01(&seed))-.035f*h->sign;
         float width=.00008f+.00015f*random01(&seed);
         float height=.00045f+.0013f*random01(&seed);
         float phase=random01(&seed)*6.28f;
         Vec n,base=hairCap(h,a,0,&n);
         float endZ=base.z+.004f+.006f*random01(&seed);
+        // Blend from the scalp onto the lifted swept hair. The ramp
+        // follows each follicle instead of ending all roots on one row.
+        Vec cap=base;
+        if(!h->shortCut)cap=hairCap(h,a+.65f*angle,.105f+.049f*reach,&n);
         float offset=.5f+random01(&seed)*(2.1f+1.4f*temple);
         Vertex prev[2];
         Vec last={0};
@@ -1581,6 +1731,7 @@ static void hairlineFibres(Rig *r,const HairShape *h,int detail){
             Vec axis=vec(sine(arc),cosine(arc),0);
             Vec p=headPoint(r,arc,z,!h->shortCut);
             p=add(p,mul(axis,.00045f+height*sine(t*PI)));
+            if(!h->shortCut)p=mixV(p,cap,eased((t-.48f)/.52f));
             Vec tangent=j?sub(p,last):vec(0,0,1);
             Vec d=mul(unit(cross(axis,tangent)),width*sine(PI*t));
             last=p;
@@ -1603,6 +1754,9 @@ static void templeFibres(Rig *r,const HairShape *h,U32 hair){
         float a=h->sign*(.62f+.55f*u);
         Vec n,root=hairCap(h,a,0,&n);
         float reach=.010f+.017f*u+.012f*random01(&seed);
+        float brow=.001f*r->features->eyeZ+.023f;
+        float margin=clamp(root.z+.008f-brow,.006f,reach);
+        reach=margin+(reach-margin)*eased((u-.29f)*1.87f);
         float drift=.14f+.23f*random01(&seed);
         float lift=.0009f+.0016f*random01(&seed);
         float width=.00013f+.00023f*random01(&seed);
@@ -1664,6 +1818,7 @@ static void fittedHair(Rig *r,int detail,U32 hair){
     HairShape h;
     measureHair(&h,r->makeup);
     h.rig=r;
+    h.drape=h.shortCut?NULL:captureDrape(r);
     if(!h.shortCut&&h.drop>.72f)separateLocks(&h);
     int samples=detail==2?100:40;
     static Vertex ring[101];
@@ -1680,7 +1835,8 @@ static void fittedHair(Rig *r,int detail,U32 hair){
                 float u=(float)j/count,t=(float)row/steps;
                 // Recess the continuous foundation before the tips. The
                 // final silhouette is made of independent tapered locks.
-                float retreat=section?eased((t-.64f)/.36f)*(.032f+.015f*sine(29*u+section)):0;
+                float recess=detail==2?.074f+.017f*sine(29*u+section)+.012f*sine(71*u):.032f+.015f*sine(29*u+section);
+                float retreat=section?eased((t-.64f)/.36f)*recess:0;
                 Vec n,p=tuft(&h,section,u,t-retreat,&n);
                 Vertex v=hairVertex(r,p,n);
                 if(row>1){
@@ -1711,7 +1867,48 @@ static void fittedHair(Rig *r,int detail,U32 hair){
     if(detail==2&&!h.shortCut)templeFibres(r,&h,hair);
     if(detail==2)sideburnFibres(r,&h,hair);
 }
+static __declspec(noinline) BOOL drapeTest(void){
+    // A flat jacket crossing the polar seam must only lift the strand.
+    static Rig rig;
+    Shape shape={.face=100};
+    Facet faces[2]={0};
+    Mesh mesh={.faces=faces,.count=2};
+    rig.mesh=&mesh;rig.shape=&shape;
+    rig.scale=vec(1,1,1);rig.cs=1;rig.collarWidth=1;
+    faces[0].material=faces[1].material=CLOTH;
+    faces[0].a.p=faces[1].a.p=vec(.078f,-.070f,-.090f);
+    faces[0].b.p=vec(.145f,-.087f,-.090f);
+    faces[0].c.p=faces[1].b.p=vec(.145f,.023f,-.090f);
+    faces[1].c.p=vec(.078f,.006f,-.090f);
+    const CollarField *cloth=captureDrape(&rig);
+    Vec q=vec(.112f,-.001f,-.096f);
+    Vec one=drapeOffset(cloth,q);
+    q.y=-q.y;
+    Vec two=drapeOffset(cloth,q);
+    // The two oblique chart axes give a 0.7 mm vertical clearance.
+    if(absF(one.z-.0067f)>.0001f||absF(one.z-two.z)>.00001f||absF(two.x)>.00001f)return FALSE;
+    // The same section through a vertical roll should slide outwards.
+    faces[0].material=faces[1].material=RIB;
+    faces[0].a.p=faces[1].a.p=vec(.064f,-.050f,-.086f);
+    faces[0].b.p=vec(.064f,-.014f,-.086f);
+    faces[0].c.p=faces[1].b.p=vec(.064f,-.014f,-.008f);
+    faces[1].c.p=vec(.064f,-.050f,-.008f);
+    q=vec(.062f,0,-.038f);
+    Vec roll=drapeOffset(captureDrape(&rig),q);
+    mesh.count=0;
+    Vec gone=drapeOffset(captureDrape(&rig),q);
+    rig.mesh=NULL;rig.shape=NULL;
+    return roll.x>.005f&&roll.x<.007f&&absF(roll.z)<.00001f&&!dot(gone,gone);
+}
 BOOL hairLayerTest(void){
+    if(!drapeTest())return FALSE;
+    float prior=0;
+    for(int i=1;i<=32;i++){
+        float t=i/32.f;
+        float a=tipStation(t,.5f,.45f),b=tipStation(t,-.5f,-.45f);
+        if((t<=.60f&&(a!=t||b!=t))||b<=prior||(i==32&&a-b<.080f))return FALSE;
+        prior=b;
+    }
     Projection side={.u=128,.v=100,.scale=1};
     U32 *crop=allocate(PHOTO_PIXELS*sizeof(U32));
     for(int i=0;i<PHOTO_PIXELS;i++)crop[i]=0x32221d;

@@ -181,7 +181,29 @@ void conserveCheek(FacePoint *dst,const FacePoint *ring,const FacePoint *lo,
         mask*=1-pad(x,lip,f->mouth+11.f,17);
         // Keep the nasal support fixed without pinning the chin.
         mask*=1-smooth((lip-6)/14)*(1-smooth((x-9)/10));
-        if(mask<=0)continue;
+        float rim=0;
+        if(x<f->mouth&&lip>-14&&lip<14){
+            // Anchor at the split, then distribute compression over the
+            // measured red lip. The lower pad is deeper than the upper.
+            float h=clamp(f->lip*.5f,4.2f,8);
+            float distance=lip<0?-lip:lip;
+            rim=smooth(distance/(.40f*h))*smooth((1.46f-distance/h)/.86f)
+                *smooth((f->mouth-x)/10)*smooth((q.y-32)/15);
+        }
+        if(mask<=0&&rim<=0)continue;
+        Vec du=sub(ring[i+1].neutral,ring[i-1].neutral);
+        Vec dv=sub(hi[i].neutral,lo[i].neutral);
+        Vec u=mul(sub(ring[i+1].posed,ring[i-1].posed),1000);
+        Vec v=mul(sub(hi[i].posed,lo[i].posed),1000);
+        if(rim>0){
+            // Follow the rotating bed, including its translation. Its
+            // area change alone determines the passive thickness term.
+            float thickness=clamp(f->lip*(lip<0?.34f:.27f),2,5);
+            Vec delta=restore(du,dv,u,v,vec(0,0,0),thickness);
+            dst[i].posed=add(ring[i].posed,mul(delta,.00065f*rim));
+            if(mask<=0)continue;
+            mask*=1-rim;
+        }
         Vec rest=mul(q,.001f);
         float jaw=smooth((-lip-2)/21);
         Vec support=mixV(rest,jawPoint(e,rest),jaw);
@@ -191,13 +213,9 @@ void conserveCheek(FacePoint *dst,const FacePoint *ring,const FacePoint *lo,
         // normal displacement relative to the travelling compartment.
         Vec base=transport(s,q,f,1-.17f*e->press,TRUE);
         shift=sub(shift,mul(base,smooth((q.y-18)*.042f)));
-        Vec du=sub(ring[i+1].neutral,ring[i-1].neutral);
-        Vec dv=sub(hi[i].neutral,lo[i].neutral);
-        Vec u=mul(sub(ring[i+1].posed,ring[i-1].posed),1000);
-        Vec v=mul(sub(hi[i].posed,lo[i].posed),1000);
         float thickness=2.7f+fatDepth(s,q);
         Vec delta=restore(du,dv,u,v,shift,thickness);
-        dst[i].posed=add(ring[i].posed,mul(delta,.00068f*mask));
+        dst[i].posed=add(dst[i].posed,mul(delta,.00068f*mask));
     }
 }
 // A compressed patch at the cheek must still thicken if the nape is
@@ -225,6 +243,36 @@ static BOOL contourTest(void){
     if(out[2].posed.y!=ring[2].posed.y)return FALSE;
     conserveCheek(out,ring,lo,ring,4,&f,&e,&face);
     return out[2].posed.y==ring[2].posed.y;
+}
+// Stretch or compress the moving bed by 16 percent, with translation
+// and a rigid rotation. Measure the column along the rotated normal.
+static BOOL lipStrainTest(void){
+    Features f={.eyeZ=111,.lipZ=36,.mouth=24,.lip=12};
+    FacialFrame face={0};
+    Expression e={0};
+    Vec at=vec(.003f,.073f,.036f),t=vec(.8f,.6f,0),n=vec(-.6f,.8f,0);
+    FacePoint ring[5]={0},lo[5]={0},hi[5]={0},out[5];
+    for(int side=-1;side<=1;side+=2){
+        float z=36+3.f*side;
+        float depth=side<0?4.08f:3.24f;
+        lo[2]=(FacePoint){sub(at,vec(0,0,.001f)),vec(0,70,z-1)};
+        hi[2]=(FacePoint){add(at,vec(0,0,.001f)),vec(0,70,z+1)};
+        for(int k=-1;k<=1;k++){
+            float scale=1+.16f*k;
+            for(int j=-1;j<=1;j++){
+                ring[2+j]=(FacePoint){add(at,mul(t,.001f*scale*j)),vec((float)j,70,z)};
+            }
+            conserveCheek(out,ring,lo,hi,4,&f,&e,&face);
+            Vec delta=mul(sub(out[2].posed,at),1000);
+            float error=scale*(depth+dot(delta,n))-depth;
+            if(dot(delta,delta)>.63f||dot(delta,t)*dot(delta,t)>1.e-8f)return FALSE;
+            if(!k){if(dot(delta,delta)>1.e-8f)return FALSE;}
+            else if(error*error>.0064f*depth*depth)return FALSE;
+            conserveCheek(out,ring,side<0?lo:ring,side<0?ring:hi,4,&f,&e,&face);
+            if(dot(sub(out[2].posed,at),n))return FALSE;
+        }
+    }
+    return TRUE;
 }
 // Sample equal-area annuli on an oblique patch. Measure the actual
 // deformed three-dimensional column with central differences, before
@@ -258,7 +306,7 @@ static BOOL pressureTest(void){
     return TRUE;
 }
 BOOL tissueTest(void){
-    if(!contourTest()||!pressureTest())return FALSE;
+    if(!contourTest()||!lipStrainTest()||!pressureTest())return FALSE;
     Vec u=vec(1,0,0),v=vec(0,0,1),zero=vec(0,0,0);
     Vec neutral=restore(u,v,u,v,zero,6);
     Vec rigid=restore(u,v,vec(.8f,.6f,0),v,zero,6);

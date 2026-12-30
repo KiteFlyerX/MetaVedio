@@ -499,19 +499,30 @@ Vec expressPoint(const Expression *e,const FacialFrame *face,Vec rest,float rowZ
         move.y+=lip*2.65f*purse-corner*1.6f*smile;
         move.y-=bell(x-width-2,8)*bell(mouth-2,8)*positive*1.02f;
         float arc=ease((1-u*u)*(1.05f-.33f*purse))*(1-.16f*u*u);
+        // Carry the stretch across the lower lip before it reaches
+        // the corners. The upper arch follows the levator independently.
+        float draw=e->jaw*(1-purse)*ease((1-u)*2.7f);
+        float lowerArc=arc+(1-arc)*.38f*draw;
         // Rotate the vermilion out of the slit as the jaw opens. The
         // paired lower lobes spread under tension. Both halves share
         // the same closed contact line, including during a bilabial.
         if(u<1&&mouth>-16&&mouth<16){
             float height=clamp(f->lip*.50f,4.2f,8);
             float radial=magnitude(mouth)/height;
-            float roll=bell(radial-(lower?.51f:.39f),.64f);
+            // Lag against the same delayed speech load as the cheek.
+            // Roll the contact margin back into place as the mouth
+            // closes, before a following rounded sound is released.
+            float speed=clamp(e->jaw-e->cheekLoad,-.62f,.62f);
+            float advance=e->lipLead*(1-e->press);
+            float roll=bell(radial-(lower?.51f:.39f)-.13f*speed+.09f*advance,.68f);
             float bow=bell(x-5,4.7f)-.55f*bell(x,3.6f);
             float pad=lower?.84f+.22f*bell(x-6,6):.87f+.21f*bow;
-            float open=arc*e->jaw;
-            float rounded=.78f*m->lipRing+.36f*e->press;
-            float tension=.29f*m->risorius+.19f*m->zygomatic;
-            float bulge=arc*(rounded-tension)*ease(radial*2)+open*(lower?1.62f:1.09f);
+            float open=(lower?lowerArc:arc)*e->jaw;
+            // The moving lip bed supplies the rotation. Local surface
+            // strain drives the remaining thickness in conserveCheek.
+            float rounded=.48f*m->lipRing+.18f*e->press+.27f*advance;
+            float tension=.16f*m->risorius+.09f*m->zygomatic;
+            float bulge=arc*(rounded-tension)*ease(radial*2)+open*(lower?1.22f:.91f);
             move.y+=pad*roll*bulge+arc*.55f*m->lipRing*bell(mouth,6);
             float curl=arc*bell(mouth,6)*(.37f*bow-.21f*bell(x,3));
             move.z+=curl*((lower?.08f:1.f)*e->jaw+.6f*e->purse);
@@ -520,8 +531,8 @@ Vec expressPoint(const Expression *e,const FacialFrame *face,Vec rest,float rowZ
         if(lower){
             float jaw=ease(-mouth/19);
             Vec delta=mul(sub(jawPoint(e,rest),rest),1000);
-            move.z+=delta.z*(jaw+arc*(1-jaw)*.94f);
-            move.y+=delta.y*(jaw+arc*(1-jaw)*.55f);
+            move.z+=delta.z*(jaw+lowerArc*(1-jaw)*.94f);
+            move.y+=delta.y*(jaw+lowerArc*(1-jaw)*.55f);
             float chin=bell(x,18)*bell(mouth+17,16)*e->mentalis;
             move.y+=chin*1.2f;
             move.z+=chin*1.68f;
@@ -714,6 +725,29 @@ static BOOL padContinuity(Rig *rig,FacialFrame *face){
     logLine(line);
     return TRUE;
 }
+// A delayed load must roll the lower lip even at identical jaw angle.
+// Anticipation during a bilabial cannot part the contact line.
+static BOOL lipRollTest(Rig *rig,FacialFrame *face){
+    const Features *f=rig->features;
+    Expression *e=&rig->expression;
+    *e=(Expression){.jaw=.54f};
+    resolveExpression(e);prepareHead(rig,0,face);
+    Vec p=vec(.005f,.071f,(f->lipZ-1.8f)*.001f);
+    Vec attack=expressPoint(e,face,p,p.z,TRUE,f,31,1);
+    e->cheekLoad=.97f;
+    Vec release=expressPoint(e,face,p,p.z,TRUE,f,31,1);
+    if(!(release.y>attack.y+.00004f&&release.y<attack.y+.00046f))return FALSE;
+    *e=(Expression){.press=1,.round=.33f,.lipLead=.84f,.cheekLoad=.56f};
+    resolveExpression(e);prepareHead(rig,0,face);
+    for(int j=-f->mouth;j<=f->mouth;j++){
+        p=vec(.001f*j,.071f,.001f*f->lipZ);
+        Vec a=expressPoint(e,face,p,p.z,TRUE,f,31,1);
+        Vec b=expressPoint(e,face,p,p.z,FALSE,f,31,1);
+        Vec gap=sub(a,b);
+        if(dot(gap,gap)>1.e-14f)return FALSE;
+    }
+    return TRUE;
+}
 BOOL muscleTest(void){
     if(!speechContinuity()||!recoilTest())return FALSE;
     Features f={111,10,15,70,14,36,23,12,0,0};
@@ -750,5 +784,5 @@ BOOL muscleTest(void){
             if(a.z<b.z||((!k||x>=23)&&a.z!=b.z))return FALSE;
         }
     }
-    return padContinuity(&rig,&face);
+    return lipRollTest(&rig,&face)&&padContinuity(&rig,&face);
 }
