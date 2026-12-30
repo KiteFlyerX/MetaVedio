@@ -899,6 +899,32 @@ static int strandLuma(U32 q){return (int)(((q>>16)*3+((q>>8)&255)*6+(q&255))/10)
 static int hairTone(const Makeup *m,int x,int y){
     return strandLuma(m->hairGuide[256*limit(y,0,255)+limit(m->map->mirror?255-x:x,0,255)]);
 }
+// A dark patch beside the cheek in front view can be hair behind the
+// ear. Look for a cheek-coloured helix with dark hair directly behind it
+// in the calibrated side crop. Always use the analysis resolution.
+static float exposedEar(const Projection *side,const U32 *photo){
+    if(!photo||side->scale<=0)return 0;
+    int votes=0;
+    for(int row=0;row<7;row++){
+        int y=(int)(side->v+(4+5*row)*side->scale);
+        if((U32)y>=PHOTO_SIDE)continue;
+        const U32 *line=photo+y*PHOTO_SIDE;
+        int rear=(int)(side->u-60*side->scale),cheek=(int)(side->u+36*side->scale);
+        if(rear<0||cheek>=PHOTO_SIDE)continue;
+        int dark=strandLuma(line[side->mirror?255-rear:rear]);
+        U32 skin=line[side->mirror?255-cheek:cheek];
+        int soft=strandLuma(skin);
+        if(soft-dark<36)continue;
+        for(int j=0;j<6;j++){
+            int x=(int)(side->u-(16+4*j)*side->scale);
+            U32 q=line[side->mirror?255-x:x];
+            int tone=strandLuma(q);
+            int tint=(int)(q>>16)-(int)(q&255)-(int)(skin>>16)+(int)(skin&255);
+            if(tone>dark+(soft-dark)*.5f&&tone<soft+48&&tint>-38&&tint<46)votes++;
+        }
+    }
+    return eased((votes-12)/17.f);
+}
 static void measureHair(HairShape *h,const Makeup *m){
     h->identity=(U32)m->frontId^(U32)(m->frontId>>32);
     const Projection *a=m->map;
@@ -991,6 +1017,9 @@ static void measureHair(HairShape *h,const Makeup *m){
             if(hairTone(m,x,y)<threshold)coverage++;
         }
         h->drop=eased((coverage-2)*.16f);
+        const Projection *side=&m->map[SIDE_REF];
+        if(h->drop>0&&side->pixels&&m->source&&h->sign==(side->mirror?-1.f:1.f))
+            h->drop*=1-exposedEar(side,getPhoto(m->source->side));
     }
 }
 // Blend two neighbouring silhouette measurements across a vertical section.
@@ -1592,6 +1621,17 @@ static void fittedHair(Rig *r,int detail,U32 hair){
     if(detail==2)sideburnFibres(r,&h,hair);
 }
 BOOL hairLayerTest(void){
+    Projection side={.u=128,.v=100,.scale=1};
+    U32 *crop=allocate(PHOTO_PIXELS*sizeof(U32));
+    for(int i=0;i<PHOTO_PIXELS;i++)crop[i]=0x32221d;
+    for(int y=100;y<140;y++)for(int x=80;x<176;x++)crop[y*256+x]=0xbc846d;
+    float seen=exposedEar(&side,crop);
+    side.mirror=TRUE;
+    float flipped=exposedEar(&side,crop);
+    for(int y=100;y<140;y++)for(int x=140;x<176;x++)crop[y*256+x]=0x32221d;
+    float hidden=exposedEar(&side,crop);
+    release(crop);
+    if(seen<.99f||flipped!=seen||hidden>0||exposedEar(&side,NULL))return FALSE;
     static Rig rig;
     HairShape h={0};
     h.rig=&rig;h.identity=7123321;h.shortCut=1;
