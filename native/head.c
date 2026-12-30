@@ -270,7 +270,7 @@ static float anatomy(const Features *f,float x,float z,float eyeCenter){
 // The neutral pose is shared by every camera. Width has a zero derivative
 // at the midline, relief vanishes on both axes. The nose and frontal
 // silhouette therefore stay anchored as the diagonal sections change.
-static Vec restPoint(Rig *r,float a,float z,int longHair,float t,Vec d,Correction fit){
+static Vec neutralSurface(Rig *r,float a,float z,int longHair,float local,Vec d,Correction fit){
     const Makeup *m=r->makeup;
     if(!m)return headPoint(r,a,z,longHair);
     const Features *f=r->features;
@@ -286,7 +286,6 @@ static Vec restPoint(Rig *r,float a,float z,int longHair,float t,Vec d,Correctio
         float y=4*k*(1-k)*d.z;
         // Protect the globes from a large cheek correction. Form the
         // lower orbital rim, upper cheek and nasolabial transition.
-        float local=depthCorrection(m->surface,sine(a),t);
         y=y*(1-.65f*orbit)+.00145f*cheek-.00066f*fold;
         y+=local*(1-.82f*orbit);
         // Let the lateral lip recede gradually towards the commissure.
@@ -301,6 +300,35 @@ static Vec restPoint(Rig *r,float a,float z,int longHair,float t,Vec d,Correctio
         rest.y+=relief*eased((rest.y-.022f)*38);
     }
     return rest;
+}
+static Vec restPoint(Rig *r,float a,float z,int longHair,float t,Vec d,Correction fit){
+    float local=r->makeup&&cosine(a)>0?depthCorrection(r->makeup->surface,sine(a),t):0;
+    return neutralSurface(r,a,z,longHair,local,d,fit);
+}
+// Invert the same surface that will be skinned. The initial section
+// alone omits the anatomical detail and overstates motion near the orbit,
+// profile cap and temples. Estimate the local response in a 1 mm bracket.
+static void measureGrid(void *context,const FaceSurface *fit,float t,Vec *samples){
+    const FitContext *c=context;
+    Rig *r=c->rig;
+    float z=.001f*(r->makeup->eye-t*(r->makeup->eye+3));
+    Correction section=sectionFit(r,z,c->longHair);
+    Vec d=surfaceAdjustment(fit,t);
+    for(int i=0;i<=RELIEF_HALF;i++){
+        float lo=0,hi=.5f*PI;
+        float k=(float)i/RELIEF_HALF;
+        for(int j=0;j<16;j++){
+            float mid=.5f*(lo+hi);
+            if(sine(mid)<k)lo=mid;else hi=mid;
+        }
+        for(int sign=-1;sign<=1;sign+=2){
+            float a=i?sign*.5f*(lo+hi):0;
+            Vec point=neutralSurface(r,a,z,c->longHair,0,d,section);
+            float before=neutralSurface(r,a,z,c->longHair,-.0005f,d,section).y;
+            float after=neutralSurface(r,a,z,c->longHair,.0005f,d,section).y;
+            samples[RELIEF_HALF+sign*i]=vec(1000*point.x,1000*point.y,clamp(1000*(after-before),0,1));
+        }
+    }
 }
 // Sample the same fitted surface as the film at a fixed lateral position.
 // Solve X independently on each side, including the measured width residual.
@@ -549,7 +577,7 @@ BOOL craniumTest(void){
 void prepareHead(Rig *r,int hair,FacialFrame *face){
     if(r->makeup){
         FitContext ctx={r,hair};
-        r->makeup->surface=reconstruct(r->makeup,r->shape,measureRow,&ctx);
+        r->makeup->surface=reconstruct(r->makeup,r->shape,measureRow,measureGrid,&ctx);
     }
     fitBone(r,hair,face);
     if(r->makeup)r->makeup->skullId=cranialDigest(face);

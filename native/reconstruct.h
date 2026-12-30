@@ -18,10 +18,14 @@ typedef struct {
 } FaceSurface;
 struct Makeup;
 typedef void (*HeadSection)(void *context,float t,Vec *arc);
-const FaceSurface *reconstruct(const struct Makeup *m,const Shape *shape,HeadSection sampleRow,void *context);
+// Sample the actual neutral surface after the contour solve. X and Y
+// are in mm. Z stores d(depth)/d(relief) at this sample.
+typedef void (*HeadGrid)(void *context,const FaceSurface *fit,float t,Vec *samples);
+const FaceSurface *reconstruct(const struct Makeup *m,const Shape *shape,HeadSection sampleRow,
+                               HeadGrid sampleGrid,void *context);
 void clearFaceCache(void);
 Vec surfaceAdjustment(const FaceSurface *fit,float t);
-void fitRelief(FaceSurface *fit,const struct Makeup *m,HeadSection sampleRow,void *context);
+void fitRelief(FaceSurface *fit,const struct Makeup *m,HeadGrid sampleGrid,void *context);
 float depthCorrection(const FaceSurface *fit,float fraction,float height);
 float registrationShift(const FaceSurface *fit,int view,float height);
 void obliqueUV(const FaceSurface *fit,float length,float x,float depth,float height,float *u,float *v);

@@ -225,9 +225,9 @@ static void solve(const Makeup *m,FaceSurface *s,const Shape *shape,HeadSection 
             last=old;
         }
     }
-    if(s->yaw||s->rows[2])fitRelief(s,m,sampleRow,context);
 }
-const FaceSurface *reconstruct(const Makeup *m,const Shape *shape,HeadSection sampleRow,void *context){
+const FaceSurface *reconstruct(const Makeup *m,const Shape *shape,HeadSection sampleRow,
+                               HeadGrid sampleGrid,void *context){
     StoredFace *slot=cache;
     for(int i=0;i<COUNT(cache);i++){
         StoredFace *entry=cache+i;
@@ -241,6 +241,7 @@ const FaceSurface *reconstruct(const Makeup *m,const Shape *shape,HeadSection sa
     memset(slot,0,sizeof *slot);
     slot->stamp=++generation;slot->front=m->frontId;slot->refs=*m->source;slot->shape=*shape;slot->cropped=m->cropped;
     solve(m,&slot->fit,shape,sampleRow,context);
+    if(slot->fit.yaw||slot->fit.rows[SIDE_REF])fitRelief(&slot->fit,m,sampleGrid,context);
     return &slot->fit;
 }
 Vec surfaceAdjustment(const FaceSurface *fit,float t){

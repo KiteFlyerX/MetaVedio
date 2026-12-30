@@ -9,7 +9,8 @@ typedef struct {
 } UV;
 typedef struct {
     UV uv[VIEW_TOTAL];
-    float front,target,weight;
+    float front,target,weight,response,trust;
+    int hidden;
 } Node;
 typedef struct {
     Node grid[RELIEF_H][RELIEF_W];
@@ -41,34 +42,37 @@ void obliqueUV(const FaceSurface *s,float length,float x,float depth,float t,flo
     *u=s->u+((depth-s->eyeDepth)*s->sn-x*s->width*s->cs)*s->scale;
     *v=s->v+t*s->scale*length+s->tilt*(*u-s->u)+registrationShift(s,OBLIQUE_REF,t);
 }
-static void projectGrid(Work *w,const Makeup *m,const FaceSurface *s,HeadSection row,void *context){
+// A positive local slope is insufficient to see behind a nearer fold.
+// Walk from the camera-facing temple, keeping the silhouette so far.
+static void visibleRow(Node *row,int view){
+    float edge=-1.e6f;
+    for(int i=RELIEF_W-1;i>=0;i--){
+        float u=row[i].uv[view].u;
+        if(u>edge)edge=u;else row[i].hidden|=1<<view;
+    }
+}
+static void projectGrid(Work *w,const Makeup *m,const FaceSurface *s,HeadGrid row,void *context){
     const Projection *front=m->map;
     Projection small=*front;
     small.pixels=m->hairGuide;small.side=PHOTO_SIDE;small.gain=NULL;
     float eyeHeight=m->eye+3;
     for(int j=0;j<RELIEF_H;j++){
         float t=(float)(j-RELIEF_EYE)/RELIEF_SCALE;
-        Vec arc[FIT_ARC+1];
-        row(context,t,arc);
-        Vec d=mul(surfaceAdjustment(s,t),1000);
-        int segment=0;
-        for(int i=0;i<=RELIEF_HALF;i++){
-            float k=(float)i/RELIEF_HALF,ax=k*arc[FIT_ARC].x;
-            while(segment<FIT_ARC-1&&arc[segment+1].x<ax)segment++;
-            Vec a=arc[segment],b=arc[segment+1];
-            float depth=a.y+(b.y-a.y)*(ax-a.x)/clamp(b.x-a.x,.001f,50);
-            depth+=4*k*k*(1-k*k)*d.z;
-            for(int sign=-1;sign<=1;sign+=2){
-                Node *n=&w->grid[j][RELIEF_HALF+sign*i];
-                float x=sign*(ax+k*k*(sign>0?d.x:d.y)),z=m->eye-t*eyeHeight;
-                UV *uv=n->uv;
-                frontUV(m,x,z,&uv[0].u,&uv[0].v);
-                if(inside(uv[0],1))n->front=luminance(readPortrait(&small,uv[0].u,uv[0].v));
-                if(s->yaw)obliqueUV(s,m->length,x,depth,t,&uv[1].u,&uv[1].v);
-                if(m->trace.rows)uv[2]=(UV){m->trace.edge[0]+(depth-80)*m->trace.rows/m->length,
-                    m->map[2].v+t*m->trace.rows};
-            }
+        Vec samples[RELIEF_W];
+        row(context,s,t,samples);
+        for(int i=0;i<RELIEF_W;i++){
+            Node *n=&w->grid[j][i];
+            float x=samples[i].x,depth=samples[i].y,z=m->eye-t*eyeHeight;
+            n->response=samples[i].z;
+            UV *uv=n->uv;
+            frontUV(m,x,z,&uv[0].u,&uv[0].v);
+            if(inside(uv[0],1))n->front=luminance(readPortrait(&small,uv[0].u,uv[0].v));
+            if(s->yaw)obliqueUV(s,m->length,x,depth,t,&uv[1].u,&uv[1].v);
+            if(m->trace.rows)uv[2]=(UV){m->trace.edge[0]+(depth-80)*m->trace.rows/m->length,
+                m->map[2].v+t*m->trace.rows};
         }
+        if(s->yaw)visibleRow(w->grid[j],OBLIQUE_REF);
+        if(m->trace.rows)visibleRow(w->grid[j],SIDE_REF);
     }
 }
 // Reject grazing or self-occluded regions. Columns increase from the
@@ -82,6 +86,7 @@ static BOOL prepare(Patch *p,const Work *w,int j,int i,int view,float parallax,i
         if(r[i-radius].uv[view].u-r[i+radius].uv[view].u<.55f*radius)return FALSE;
         for(int x=i-radius;x<=i+radius;x++){
             const Node *n=r+x;
+            if(n->hidden&(1<<view))return FALSE;
             UV at=n->uv[view];
             if(!inside(n->uv[0],1)||!inside(at,2+RANGE*parallax))return FALSE;
             if(x>i-radius&&at.u>=r[x-1].uv[view].u)return FALSE;
@@ -241,40 +246,55 @@ static void gather(Work *w,FaceSurface *s,const Makeup *m,int view){
         s->matched[view-1]++;
     }
 }
-void fitRelief(FaceSurface *s,const Makeup *m,HeadSection row,void *context){
+static void refineDepth(Work *w,FaceSurface *s){
+    // Robust data term on *rendered* displacement, in mm. A sample with
+    // response J contributes J*d to the RHS and J^2 to the diagonal.
+    // First let neighbours establish their slope. Then suppress outliers
+    // against that shared shape instead of blurring every feature equally.
+    float (*h)[RELIEF_W]=s->relief;
+    for(int pass=0;pass<44;pass++){
+        if(pass==12||pass==24||pass==36){
+            float scale=pass==12?2.1f:1.35f;
+            for(int y=1;y<RELIEF_H-1;y++)for(int x=1;x<RELIEF_W-1;x++){
+                Node *n=&w->grid[y][x];
+                if(n->weight<=0)continue;
+                float centre=.25f*(h[y][x-1]+h[y][x+1]+h[y-1][x]+h[y+1][x]);
+                float error=(n->target/n->weight-n->response*centre)/scale;
+                n->trust=1/(1+error*error);
+            }
+        }
+        for(int j=1;j<RELIEF_H-1;j++)for(int i=1;i<RELIEF_W-1;i++){
+            int y=pass&1?RELIEF_H-1-j:j,x=pass&1?RELIEF_W-1-i:i;
+            const Node *n=&w->grid[y][x];
+            float nearSum=h[y][x-1]+h[y][x+1]+h[y-1][x]+h[y+1][x];
+            float jac=n->response;
+            float k=.49f*jac*(pass<12?1:n->trust);
+            float strength=k*jac*n->weight;
+            // A measured but stiff cheek is still observed. Basing the
+            // mirror prior on J^2 would erase its individual asymmetry.
+            float symmetry=.059f*(1-.97f*fade(n->weight*1.6f));
+            float prior=symmetry*h[y][RELIEF_W-1-x];
+            float d=(nearSum+prior+k*n->target)/(4.037f+symmetry+strength);
+            h[y][x]=clamp(d,-2.4f,2.4f);
+        }
+    }
+    // Smooth the final normals with a compact kernel. Use a separate
+    // scratch value to retain the measurements for residual checks.
+    for(int pass=0;pass<6;pass++){
+        for(int j=1;j<RELIEF_H-1;j++)for(int i=1;i<RELIEF_W-1;i++)
+            w->grid[j][i].trust=.28f*h[j][i]+.18f*(h[j][i-1]+h[j][i+1]+h[j-1][i]+h[j+1][i]);
+        for(int j=1;j<RELIEF_H-1;j++)for(int i=1;i<RELIEF_W-1;i++)
+            h[j][i]=w->grid[j][i].trust;
+    }
+}
+void fitRelief(FaceSurface *s,const Makeup *m,HeadGrid row,void *context){
     if(!m->hairGuide)return;
     Work *w=allocate(sizeof *w);
     memset(w,0,sizeof *w);
     projectGrid(w,m,s,row,context);
     if(s->yaw)gather(w,s,m,1);
     if(s->rows[2])gather(w,s,m,2);
-    if(s->matched[0]+s->matched[1]>=40){
-        // Screened Poisson smoothing. Weak symmetry fills the unobserved
-        // cheek, while a zero prior prevents drift on untextured skin.
-        float (*h)[RELIEF_W]=s->relief;
-        // A finer lattice needs a smaller screened term per node to
-        // maintain a similar physical radius of influence. Alternating
-        // sweep direction prevents a small left-right bias at low counts.
-        for(int pass=0;pass<44;pass++){
-            for(int j=1;j<RELIEF_H-1;j++)for(int i=1;i<RELIEF_W-1;i++){
-                int y=pass&1?RELIEF_H-1-j:j,x=pass&1?RELIEF_W-1-i:i;
-                const Node *n=&w->grid[y][x];
-                float nearSum=h[y][x-1]+h[y][x+1]+h[y-1][x]+h[y+1][x];
-                float symmetry=.071f*(1-.75f*fade(n->weight));
-                float prior=symmetry*h[y][RELIEF_W-1-x];
-                float d=(nearSum+prior+.32f*n->target)/(4.04f+symmetry+.32f*n->weight);
-                h[y][x]=clamp(d,-2.4f,2.4f);
-            }
-        }
-        // Diffuse isolated high responses across a few neighbours. Skin
-        // between matched features should not inherit individual dimples.
-        for(int pass=0;pass<9;pass++){
-            for(int j=1;j<RELIEF_H-1;j++)for(int i=1;i<RELIEF_W-1;i++)
-                w->grid[j][i].target=.28f*h[j][i]+.18f*(h[j][i-1]+h[j][i+1]+h[j-1][i]+h[j+1][i]);
-            for(int j=1;j<RELIEF_H-1;j++)for(int i=1;i<RELIEF_W-1;i++)
-                h[j][i]=w->grid[j][i].target;
-        }
-    }
+    if(s->matched[0]+s->matched[1]>=40)refineDepth(w,s);
     release(w);
 }
 static float spline(float a,float b,float c,float d,float u){
@@ -292,6 +312,40 @@ float depthCorrection(const FaceSurface *s,float fraction,float height){
     return .001f*spline(patch[0],patch[1],patch[2],patch[3],y-j);
 }
 
+// Hold out the centre of each cheek. The weaker side has half the
+// depth response and the opposite displacement. Inject wrong matches
+// next to the holes and a band that cannot physically move at all.
+static BOOL inverseTest(void){
+    Work *w=allocate(sizeof *w);
+    FaceSurface *s=allocate(sizeof *s);
+    memset(w,0,sizeof *w);
+    memset(s,0,sizeof *s);
+    int y=RELIEF_EYE+19,left=RELIEF_HALF-23,right=RELIEF_HALF+23;
+    for(int j=-10;j<=10;j++)for(int i=-10;i<=10;i++){
+        Node *row=w->grid[y+j];
+        row[left+i].response=1;row[right+i].response=.5f;
+        if(i||j){
+            float bad=(i==1&&j==0)?-4.f:1.f;
+            fuse(row+left+i,bad,.85f);
+            fuse(row+right+i,-.5f*bad,.85f);
+        }
+        if(i>=-2&&i<=2)fuse(row+RELIEF_HALF+i,4,1);
+    }
+    refineDepth(w,s);
+    float a=s->relief[y][left],b=s->relief[y][right],centre=s->relief[y][RELIEF_HALF];
+    Node *row=w->grid[0];
+    for(int i=0;i<RELIEF_W;i++)row[i].uv[1].u=(float)(166-i);
+    row[60].uv[1].u+=12;
+    visibleRow(row,1);
+    BOOL ok=a>.65f&&a<1.1f&&b<-.44f&&b>-1.1f&&mag(centre)<.02f&&
+        !row[60].hidden&&row[52].hidden==(1<<1)&&!row[47].hidden;
+    WCHAR line[128];
+    wsprintfW(line,L"Inverse depth: missing patches %d/%d um, fixed band %d um\r\n",
+        (int)(1000*a),(int)(1000*b),(int)(1000*centre));
+    logLine(line);
+    release(s);release(w);
+    return ok;
+}
 // A displaced, relit synthetic patch with a known parallax. Test both
 // signs, then require the same matcher to reject a textureless patch.
 BOOL reliefTest(void){
@@ -335,5 +389,5 @@ BOOL reliefTest(void){
     float d=0;
     if(!measure(&p,rows,.5f,&d)||mag(d-.5f)>.11f)return FALSE;
     memset(rows,0,sizeof rows);
-    return !measure(&p,rows,.5f,&d);
+    return !measure(&p,rows,.5f,&d)&&inverseTest();
 }
