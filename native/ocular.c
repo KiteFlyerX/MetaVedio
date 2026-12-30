@@ -442,7 +442,7 @@ BOOL globeTest(void){
 // Use the same attachment in the geometry and in the wet surface pass.
 static float caruncle(const Makeup *m,Margins a,float h){
     float center=a.low+.43f*(a.high-a.low);
-    return m->opening*ease(1-sq((a.t+.79f)/.174f)-sq((h-center)/1.86f));
+    return m->opening*ease(1-sq((a.t+.79f)/.138f)-sq((h-center)/1.47f));
 }
 static float foldLevel(const Makeup *m,const Iris *eye,float t){
     float arch=clamp(1-t*t,0,1);
@@ -477,6 +477,12 @@ void shapeEye(const Makeup *m,Vec *point,float h){
     float depth=(3.45f-eye->recess+.22f*dx)*cap;
     float contact=ease((136-sq(x-eye->center.x)-sq(dz))/68.f);
     float surface=eyeSurface(eye,x,m->eye+y)-1000*point->y;
+    // The medial canthal tendon anchors to the nose. Let the tissue
+    // bridge the recess between the sclera and the lacrimal crest,
+    // instead of following the back slope of the globe into the orbit.
+    // The lateral attachment sits deeper and takes over farther out.
+    float supportSpan=dx<0?ease((-dx-4.4f)/6.4f):.58f*ease((dx-5.3f)/6.2f);
+    if(surface<depth)contact*=1-.83f*supportSpan;
     depth+=contact*(surface-depth);
     // Turn the free edge back into the eye. The upper lid is thicker
     // and the supratarsal fold follows its movement during a blink.
@@ -540,6 +546,19 @@ static BOOL socketTest(Makeup *m,Iris *eye){
         if(span>edge)edge=span;
     }
     if(edge<1||edge>1.5f)return FALSE;
+    // A level medial rim should not acquire a deep notch where the
+    // globe gives way to the lacrimal tissue. Check both the floor
+    // and adjacent half-millimetre samples through the transition.
+    m->opening=1;
+    for(int row=-1;row<=1;row++){
+        float last=0;
+        for(int j=0;j<=20;j++){
+            Vec q=vec(.001f*(x-side*(4+.5f*j)),.07885f,.110f+.006f*row);
+            shapeEye(m,&q,6.f*row);
+            if(q.y<.075f||(j&&mag(q.y-last)>.00115f))return FALSE;
+            last=q.y;
+        }
+    }
     // The compressed tarsal seam stays on the moving globe, including
     // off-centre samples on both sides of a diagonally turned eye.
     eye->squeeze=.56f;
@@ -713,7 +732,7 @@ U32 shadeEye(const Makeup *m,U32 skin,float x,float y,float z,int part){
         float inner=caruncle(m,a,h);
         float water=wetRim(m,eye,a,x,h);
         float show=mask*m->opening*frontalView;
-        skin=mixColor(skin,0xbc645f,(int)(139*show*inner));
+        skin=mixColor(skin,0xb67169,(int)(106*show*inner));
         float glint=ease(1-sq((h-a.low-.54f)/.55f)-sq((a.t+.737f)/.063f));
         skin=mixColor(skin,0xffdfcf,(int)((64+100*m->spark)*show*glint));
         skin=mixColor(skin,0xffebdc,(int)(show*water));
