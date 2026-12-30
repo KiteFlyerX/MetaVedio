@@ -509,27 +509,37 @@ BOOL craniumTest(void){
     attachMuscles(&r,0,&loaded);
     cheekLayers(&r,0);
     U32 first=digest(m.pads,sizeof *m.pads);
-    float peak=0;
+    float peak=0,chin=0;
+    if(m.pads->elements<2500||m.pads->elements>=12*(PAD_U-1)*(PAD_V-1))return FALSE;
     for(int j=0;j<2;j++){
         float high=0;
         for(int i=0;i<PAD_N;i++){
-            PadResponse v=m.pads->sample[j][i];
+            PadResponse v=m.pads->sample[i];
             float mm=root(dot(v.offset,v.offset));
             if(!(mm<1.1f&&absF(v.compression)<=.22f))return FALSE;
-            if(mm>high)high=mm;
+            if((i%PAD_U>PAD_U/2)==j&&mm>high)high=mm;
+            if(i%PAD_U==PAD_U/2&&i/PAD_U<4&&mm>chin)chin=mm;
         }
-        if(high<.02f||dot(m.pads->sample[j][0].offset,m.pads->sample[j][0].offset))return FALSE;
+        if(high<.02f||dot(m.pads->sample[0].offset,m.pads->sample[0].offset))return FALSE;
         if(high>peak)peak=high;
     }
+    if(chin<.001f)return FALSE;
     r.expression=(Expression){0};resolveExpression(&r.expression);
     attachMuscles(&r,0,&loaded);cheekLayers(&r,0);
     if(first==digest(m.pads,sizeof *m.pads))return FALSE;
+    r.expression.muscle[1].frontalis=.92f;
+    r.expression.muscle[1].levator=.85f;
+    r.expression.flare=.7f;
+    attachMuscles(&r,0,&loaded);cheekLayers(&r,0);
+    Vec brow=samplePad(m.pads,31,132).offset,wing=samplePad(m.pads,16,63).offset;
+    if(dot(brow,brow)<1.e-6f||dot(wing,wing)<1.e-6f)return FALSE;
     r.expression=open;r.detail=2;r.eye=vec(-2,0,1);
     attachMuscles(&r,0,&loaded);cheekLayers(&r,0);
     if(first!=digest(m.pads,sizeof *m.pads))return FALSE;
-    r.face=NULL;m.pads=NULL;
     WCHAR line[128];
-    wsprintfW(line,L"Cheek: fitted opening peak correction %d um, camera and replay PASS\r\n",(int)(peak*1000));
+    wsprintfW(line,L"Cheek: %d fitted cells, opening peak %d um, chin %d um, replay PASS\r\n",
+        m.pads->elements,(int)(peak*1000),(int)(chin*1000));
+    r.face=NULL;m.pads=NULL;
     logLine(line);
     wsprintfW(line,L"Cranium: unilateral ramus shift %d um, masseter rise %d um\r\n",
         (int)(shift*1000),(int)(lift*1000));
@@ -566,21 +576,19 @@ static void cheekLayers(Rig *r,int hair){
     static CheekField scratch;
     CheekField *field=&scratch;
     r->makeup->pads=field;
-    field->rowsPerMM=(PAD_V-1)/clamp(f->eyeZ-23.f,60,115);
-    for(int side=0;side<2;side++){
-        Vec rest[PAD_N],posed[PAD_N];
-        for(int j=0;j<PAD_V;j++)for(int i=0;i<PAD_U;i++){
-            int at=j*PAD_U+i;
-            float x=(side?1.f:-1.f)*(12+6*i),z=15+j/field->rowsPerMM;
-            Vec q=landmark(r,hair,x,z);
-            Vec neutral=mul(q,.001f);
-            Vec pose=expressPoint(&r->expression,r->face,neutral,.001f*z,z<f->lipZ,
-                                  f,r->makeup->eyeCenter,1);
-            rest[at]=q;
-            posed[at]=mul(masseter(r->face,neutral,pose),1000);
-        }
-        solvePad(field,side,r->face,&r->expression,f,rest,posed);
+    field->rowsPerMM=(PAD_V-1)/clamp(f->eyeZ+59.f-PAD_BASE,148,192);
+    static Vec rest[PAD_N],posed[PAD_N];
+    for(int j=0;j<PAD_V;j++)for(int i=0;i<PAD_U;i++){
+        int at=j*PAD_U+i;
+        float x=(float)((i-PAD_U/2)*PAD_STEP),z=PAD_BASE+j/field->rowsPerMM;
+        Vec q=landmark(r,hair,x,z);
+        Vec neutral=mul(q,.001f);
+        Vec pose=expressPoint(&r->expression,r->face,neutral,.001f*z,z<f->lipZ,
+                              f,r->makeup->eyeCenter,1);
+        rest[at]=q;
+        posed[at]=mul(masseter(r->face,neutral,pose),1000);
     }
+    solvePad(field,r->face,&r->expression,f,rest,posed,r->makeup->eyeCenter);
 }
 static void facialRing(Rig *r,FacePoint *ring,int sides,float z,int longHair,float opening,BOOL lower){
     const Makeup *m=r->makeup;
@@ -623,10 +631,10 @@ static void facialRing(Rig *r,FacePoint *ring,int sides,float z,int longHair,flo
         float center=m?m->eyeCenter:31*ratio(r->shape->eyes);
         ring[i].posed=expressPoint(&r->expression,r->face,rest,level,lower,f,center,eyePatch?1.f:opening);
         ring[i].posed=masseter(r->face,rest,ring[i].posed);
-        if(m&&rest.y>.023f&&level>.015f&&level*1000<f->eyeZ-12){
-            PadResponse skin=samplePad(m->pads,rest.x*1000,level*1000);
-            float free=eased((rest.y-.023f)*55)*eased((f->eyeZ-level*1000-12)/7);
-            free*=eased((absF(rest.x)*1000-f->mouth+sq((level*1000-f->lipZ)/5)-2)/9);
+        if(m&&rest.y>.019f&&level>.003f&&level*1000<f->eyeZ+59){
+            float x=rest.x*1000,h=level*1000;
+            PadResponse skin=samplePad(m->pads,x,h);
+            float free=eased((rest.y-.019f)*55)*skinFreedom(f,center,x,h);
             ring[i].posed=add(ring[i].posed,mul(skin.offset,.001f*free));
         }
         if(eyePatch)shapeEye(m,&ring[i].posed,z*1000-m->eye);

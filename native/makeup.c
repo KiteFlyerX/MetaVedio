@@ -683,14 +683,14 @@ static BOOL foldTest(void){
     cheek.rowsPerMM=.125f;
     m.pads=&cheek;m.nose=70;m.mouth=42;m.lipWidth=24;
     m.halfX=1;m.halfZ=m.lightZ=0;
-    for(int i=0;i<PAD_N;i++)cheek.sample[1][i].compression=.14f;
+    for(int i=0;i<PAD_N;i++)cheek.sample[i].compression=i%PAD_U>PAD_U/2?.14f:0;
     float one=0,other=0,reversed=0,highlight=.2f;
     skinFolds(&m,27,54,54,&one,&highlight);
     skinFolds(&m,-27,54,54,&other,&gloss);
     m.lightX=-1;
     skinFolds(&m,27,54,54,&reversed,&gloss);
     if(one>=-.03f||one!=-reversed||highlight>=.2f||other)return FALSE;
-    for(int i=0;i<PAD_N;i++)cheek.sample[1][i].compression=-.14f;
+    for(int i=0;i<PAD_N;i++)cheek.sample[i].compression=-.14f;
     skinFolds(&m,27,54,54,&other,&gloss);
     return other==0;
 }

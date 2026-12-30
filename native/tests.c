@@ -2868,6 +2868,58 @@ static Camera portraitLens(int side){
     c->eye=add(c->eye,add(mul(s.right,dx),mul(s.up,dy)));
     return *c;
 }
+// Compare visible surfaces in the moving head frame. Measure the bridge
+// below the eyes, clear of the lids and the mobile nasal wings. Use the
+// pose solver for orientation only; all offsets come from raster depth.
+enum { BRIDGE_SAMPLES=9 };
+static BOOL bridgeSamples(int frame,float *out,int *mouth){
+    static Rig rig;
+    static StudyPose raw;
+    static Makeup portrait;
+    static Object body;
+    Pose pose=stagePose(&p,p.obj,frame,&body);
+    // A fitted head includes voluntary pitch and roll even at rest.
+    if(!frame&&!bindMakeup(&portrait,&p,0,360))return FALSE;
+    rig=(Rig){.cs=1,.shape=&p.profiles->shape,.features=&p.faces->features,.makeup=&portrait};
+    authoredCues(&rig,&p,0,&body,pose,frame);
+    capturePose(&rig,&body,pose,frame,p.fps,&raw);
+    Rig *h=&raw.head;
+    Vec origin=world(h,vec(0,0,0));
+    Vec right=turn(sub(world(h,vec(1,0,0)),origin),pose.angle);
+    Vec front=turn(sub(world(h,vec(0,1,0)),origin),pose.angle);
+    Vec up=turn(sub(world(h,vec(0,0,1)),origin),pose.angle);
+    if(dot(unit(up),unit(sub(s.profileRoot,s.profileBase)))<.99999f)return FALSE;
+    float det=dot(right,cross(front,up));
+    if(!(det>.01f))return FALSE;
+    Vec ix=mul(cross(front,up),1000/det),iy=mul(cross(up,right),1000/det);
+    Vec iz=mul(cross(right,front),1000/det);
+    Vec eye=sub(s.eye,s.profileRoot);
+    float weight[BRIDGE_SAMPLES]={0};
+    memset(out,0,sizeof(float)*BRIDGE_SAMPLES);*mouth=0;
+    for(int y=0;y<s.h;y++)for(int x=0;x<s.w;x++){
+        int i=y*s.w+x;
+        if(s.ids[i]!=body.id||s.depth[i]<=0)continue;
+        if(oralSample(s.bounce[i])){(*mouth)++;continue;}
+        if(s.bounce[i]>PHOTO_SKIN)continue;
+        Vec ray=add(s.forward,add(mul(s.right,(x+.5f-s.w*.5f)/s.focal),
+            mul(s.up,(s.h*.5f-y-.5f)/s.focal)));
+        Vec point=add(eye,mul(ray,1/s.depth[i]));
+        float a=dot(point,ix),b=-dot(point,iz);
+        if(a< -7||a>7||b<7||b>25)continue;
+        for(int j=0;j<BRIDGE_SAMPLES;j++){
+            float dx=a-4*(j%3-1),dz=b-10-6*(j/3);
+            float w=clamp(1-(dx*dx+dz*dz)/4,0,1);
+            weight[j]+=w;
+            out[j]+=w*dot(point,iy);
+        }
+    }
+    for(int j=0;j<BRIDGE_SAMPLES;j++){
+        if(!(weight[j]>1))return FALSE;
+        out[j]/=weight[j];
+        if(!(out[j]>-60&&out[j]<60))return FALSE;
+    }
+    return TRUE;
+}
 // Render the actual timeline with one fixed lens. Do not override opening
 // or gaze. The two actors have different blink clocks and speech loads.
 static int portraitMotion(int actor,U32 look){
@@ -2890,7 +2942,11 @@ static int portraitMotion(int actor,U32 look){
     U32 cue=digest(beat,3*sizeof *beat)^
         digest(&lens.eye,sizeof lens.eye)^digest(&lens.fov,sizeof lens.fov);
     EyePreview clean={0,0,-1,FALSE,FALSE,TRUE};
-    U32 hashes[FRAMES],skull=0;
+    U32 hashes[FRAMES],depths[FRAMES],skull=0;
+    float neutral[BRIDGE_SAMPLES]={0},peak=0;
+    float worst=0;
+    int cells=0,flips=0;
+    int quiet=0,spoken=0;
     WCHAR path[96];
     int closed=-1,changes=0;
     Vec straight={0},turned={0};
@@ -2905,6 +2961,27 @@ static int portraitMotion(int actor,U32 look){
             CHECK(openMovie(&movie,path,&p,SIDE,SIDE));
         }
         hashes[j]=digest(s.pixels,SIDE*SIDE*4);
+        depths[j]=digest(s.depth,SIDE*SIDE*4);
+        int count,inverted;
+        float error=lastFaceVolumeError(&count,&inverted);
+        if(!j)cells=count;
+        if(count!=cells||!(error>=0)){
+            pauseMovie(&movie);logLine(L"FAILED facial lattice drift\r\n");return 1;
+        }
+        if(error>worst)worst=error;
+        flips+=inverted;
+        float samples[BRIDGE_SAMPLES];
+        int mouth;
+        if(!bridgeSamples(j,samples,&mouth)){
+            pauseMovie(&movie);logLine(L"FAILED missing visible nasal bridge samples\r\n");return 1;
+        }
+        if(!j)memcpy(neutral,samples,sizeof neutral);
+        if(j>=3&&j<=40)spoken=maxI(spoken,mouth);
+        if(!j||j>65)quiet=maxI(quiet,mouth);
+        for(int k=0;k<BRIDGE_SAMPLES;k++){
+            float d=samples[k]-neutral[k];
+            if(d*d>peak)peak=d*d;
+        }
         if(j&&hashes[j]!=hashes[j-1])changes++;
         if(blinkAperture((float)j/p.fps,(U32)p.profiles->photo,o->appearance)<.08f)closed=j;
         if(!skull||s.skullId!=skull||s.ids[(SIDE/2)*(SIDE+1)]!=o->id||!appendMovie(&movie,s.pixels)){
@@ -2912,6 +2989,15 @@ static int portraitMotion(int actor,U32 look){
         }
     }
     CHECK(finishMovie(&movie)&&checkMovie(path,SIDE,SIDE,p.fps,p.frames));
+    WCHAR report[128];
+    wsprintfW(report,L"Portrait motion: actor %d, bridge peak %d um, quiet / speech oral pixels %d / %d\r\n",
+        actor,(int)(root(peak)*1000+.5f),quiet,spoken);
+    logLine(report);
+    CHECK(peak<4&&spoken>quiet+10);
+    wsprintfW(report,L"Cheek: actor %d, %d elements, peak mean error %d ppm, %d inversions\r\n",
+        actor,cells,(int)(worst*1000000+.5f),flips);
+    logLine(report);
+    CHECK(cells>0&&worst<.04f&&flips==0);
     CHECK(changes>=65&&closed>2&&closed<FRAMES-5);
     CHECK(dot(sub(straight,turned),sub(straight,turned))>.0004f);
     CHECK(dot(sub(s.profileRoot,straight),sub(s.profileRoot,straight))<.000225f);
@@ -2920,8 +3006,8 @@ static int portraitMotion(int actor,U32 look){
     for(int j=0;j<COUNT(probes);j++){
         renderPortrait(&s,&p,probes[j],SIDE,&clean);
         CHECK(s.skullId==skull&&digest(s.pixels,SIDE*SIDE*4)==hashes[probes[j]]);
+        CHECK(digest(s.depth,SIDE*SIDE*4)==depths[probes[j]]);
     }
-    WCHAR report[128];
     wsprintfW(report,L"Portrait motion: actor %d, blink %d, %d changes, reverse seek PASS\r\n",
         actor,closed,changes);
     logLine(report);

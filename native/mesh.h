@@ -60,16 +60,19 @@ typedef struct {
 } Iris;
 // All lengths are millimetres. The skin and fat inspector read the
 // same neutral chart, independent of camera tessellation or seek order.
-enum { PAD_U=9, PAD_V=11, PAD_N=PAD_U*PAD_V };
+enum { PAD_U=21, PAD_V=29, PAD_STEP=6, PAD_BASE=3, PAD_N=PAD_U*PAD_V };
 typedef struct {Vec offset;float compression;} PadResponse;
 typedef struct {
-    PadResponse sample[2][PAD_N];
+    PadResponse sample[PAD_N];
+    int elements;
     float rowsPerMM;
 } CheekField;
-void solvePad(CheekField *out,int side,const FacialFrame *face,const Expression *e,
-              const Features *f,const Vec *rest,const Vec *posed);
+float skinFreedom(const Features *f,float eye,float x,float z);
+void solvePad(CheekField *out,const FacialFrame *face,const Expression *e,
+              const Features *f,const Vec *rest,const Vec *posed,float eye);
 PadResponse samplePad(const CheekField *field,float x,float z);
 BOOL cheekVolumeTest(void);
+float lastFaceVolumeError(int *count,int *inverted);
 typedef struct Makeup {
     Projection map[VIEW_TOTAL];
     Projection grain;
