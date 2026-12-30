@@ -2868,9 +2868,62 @@ static Camera portraitLens(int side){
     c->eye=add(c->eye,add(mul(s.right,dx),mul(s.up,dy)));
     return *c;
 }
+// Render the actual timeline with one fixed lens. Do not override opening
+// or gaze. The two actors have different blink clocks and speech loads.
+static int portraitMotion(int actor,U32 look){
+    enum { SIDE=608, FRAMES=72 };
+    p.frames=FRAMES;p.fps=24;p.cut=p.night=p.fog=FRAMES;
+    Object *o=p.obj;
+    Beat *beat=p.drama.beats;
+    *beat=(Beat){o->id,0,STAY,5,54,o->base,o->base,L"你看，天亮了。"};
+    Camera lens=portraitLens(SIDE);
+    p.cam[0]=lens;
+    // Keep the film and its neutral study paired without embedding a
+    // source image. Include both camera and performance in the cue ID.
+    const int times[]={0,6,30,37,62,71},yaw[]={0,0,38,38,-12,0};
+    o->count=0;
+    for(int j=0;j<COUNT(times);j++){
+        Pose point=o->base;point.angle=(float)yaw[j];
+        CHECK(setKey(o->keys,&o->count,times[j],point,0)>=0);
+    }
+    U32 cue=digest(times,sizeof times)^digest(yaw,sizeof yaw)^digest(beat,sizeof *beat)^
+        digest(&lens.eye,sizeof lens.eye)^digest(&lens.fov,sizeof lens.fov);
+    EyePreview clean={0,0,-1,FALSE,FALSE,TRUE};
+    U32 hashes[FRAMES],skull=0;
+    WCHAR path[96];
+    int closed=-1,changes=0;
+    for(int j=0;j<FRAMES;j++){
+        s.skullId=0;
+        renderPortrait(&s,&p,j,SIDE,&clean);
+        if(!j){
+            skull=s.skullId;
+            wsprintfW(path,L"Motion-%d-%08X%08X-%08X.avi",actor,look,skull,cue);
+            CHECK(openMovie(&movie,path,&p,SIDE,SIDE));
+        }
+        hashes[j]=digest(s.pixels,SIDE*SIDE*4);
+        if(j&&hashes[j]!=hashes[j-1])changes++;
+        if(blinkAperture((float)j/p.fps,(U32)p.profiles->photo,o->appearance)<.08f)closed=j;
+        if(!skull||s.skullId!=skull||s.ids[(SIDE/2)*(SIDE+1)]!=o->id||!appendMovie(&movie,s.pixels)){
+            pauseMovie(&movie);logLine(L"FAILED portrait motion identity, framing or encoder\r\n");return 1;
+        }
+    }
+    CHECK(finishMovie(&movie)&&checkMovie(path,SIDE,SIDE,p.fps,p.frames));
+    CHECK(changes>=65&&closed>2&&closed<FRAMES-5);
+    clearTextureCache();
+    int probes[]={71,closed+4,closed+1,closed,closed-1,16,0};
+    for(int j=0;j<COUNT(probes);j++){
+        renderPortrait(&s,&p,probes[j],SIDE,&clean);
+        CHECK(s.skullId==skull&&digest(s.pixels,SIDE*SIDE*4)==hashes[probes[j]]);
+    }
+    WCHAR report[128];
+    wsprintfW(report,L"Portrait motion: actor %d, blink %d, %d changes, reverse seek PASS\r\n",
+        actor,closed,changes);
+    logLine(report);
+    return 0;
+}
 // Same fitted actor, five viewing angles. The skull check reads the
 // neutral scaffold actually used by both the film and the inspector.
-static int portraitStudy(BOOL includeReferences){
+static int portraitStudy(BOOL includeReferences,BOOL motion){
     enum { SIDE=608 };
     const WCHAR *projects[]={L"..\\Zhou-acting.ehp",L"..\\Lin-acting.ehp"};
     static const int angles[]={-68,-36,0,36,68};
@@ -2885,6 +2938,10 @@ static int portraitStudy(BOOL includeReferences){
         CHECK(p.profiles->photo&&p.faces->guides[FRONT_REF].enabled);
         U32 look=digest(p.profiles,sizeof *p.profiles)^digest(p.faces,sizeof *p.faces),skull=0;
         p.night=MAX_FRAMES;p.drama.count=1;
+        if(motion){
+            CHECK(!portraitMotion(actor,look));
+            actors++;continue;
+        }
         Beat *beat=p.drama.beats;
         *beat=(Beat){p.obj->id,0,STAY,4,28,p.obj->base,p.obj->base,L"啊"};
         int speak=0;
@@ -2959,6 +3016,7 @@ static int portraitStudy(BOOL includeReferences){
         logLine(report);actors++;
     }
     CHECK(actors);
+    if(motion)return 0;
     HANDLE f=CreateFileW(L"Portrait.csv.part",GENERIC_WRITE,0,NULL,CREATE_NEW,0,NULL);
     CHECK(f!=INVALID_HANDLE_VALUE);
     if(!writeAll(f,csv,end)){CloseHandle(f);return 1;}
@@ -3695,11 +3753,11 @@ int tests(void){
     CHECK(GlobalMemoryStatusEx(&memory));
     wsprintfW(msg,L"Host physical %u MiB, available %u MiB\r\n",
         (U32)(memory.ullTotalPhys>>20),(U32)(memory.ullAvailPhys>>20));logLine(msg);
-    if(argument(L"--portrait-study")||argument(L"--portrait-study-refs")){
+    if(argument(L"--portrait-study")||argument(L"--portrait-study-refs")||argument(L"--portrait-motion")){
         initSurface(&s);
         CHECK(reliefTest());
         CHECK(craniumTest()&&hairLayerTest());
-        return portraitStudy(argument(L"--portrait-study-refs"));
+        return portraitStudy(argument(L"--portrait-study-refs"),argument(L"--portrait-motion"));
     }
     if(argument(L"--relight")){
         initSurface(&s);
