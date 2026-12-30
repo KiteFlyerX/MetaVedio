@@ -452,6 +452,8 @@ static Vec chinFloor(Vec rest,float angle,float weight,float breadth,float axis)
     rest.y+=w*(y-rest.y);
     return rest;
 }
+static void attachMuscles(Rig *r,int hair,FacialFrame *face);
+static void cheekLayers(Rig *r,int hair);
 // A one-sided width measurement must propagate into that side's
 // mandibular attachment without moving the other side. A change of
 // camera or effort must leave the fitted orbital scaffold untouched.
@@ -501,7 +503,34 @@ BOOL craniumTest(void){
         if(drop.x*sign<.012f||drop.y>=mid.y||drop.z<=mid.z||rim.z!=ridge.z||
            distanceMM(ridge,chinFloor(ridge,sign*.51f,0,loaded.bone.breadth,.063f)))return FALSE;
     }
+    // Exercise the actual fit, expression and interpolation together.
+    // A change in camera/mesh detail must not alter a single sample.
+    r.expression=open;
+    attachMuscles(&r,0,&loaded);
+    cheekLayers(&r,0);
+    U32 first=digest(m.pads,sizeof *m.pads);
+    float peak=0;
+    for(int j=0;j<2;j++){
+        float high=0;
+        for(int i=0;i<PAD_N;i++){
+            PadResponse v=m.pads->sample[j][i];
+            float mm=root(dot(v.offset,v.offset));
+            if(!(mm<1.1f&&absF(v.compression)<=.22f))return FALSE;
+            if(mm>high)high=mm;
+        }
+        if(high<.02f||dot(m.pads->sample[j][0].offset,m.pads->sample[j][0].offset))return FALSE;
+        if(high>peak)peak=high;
+    }
+    r.expression=(Expression){0};resolveExpression(&r.expression);
+    attachMuscles(&r,0,&loaded);cheekLayers(&r,0);
+    if(first==digest(m.pads,sizeof *m.pads))return FALSE;
+    r.expression=open;r.detail=2;r.eye=vec(-2,0,1);
+    attachMuscles(&r,0,&loaded);cheekLayers(&r,0);
+    if(first!=digest(m.pads,sizeof *m.pads))return FALSE;
+    r.face=NULL;m.pads=NULL;
     WCHAR line[128];
+    wsprintfW(line,L"Cheek: fitted opening peak correction %d um, camera and replay PASS\r\n",(int)(peak*1000));
+    logLine(line);
     wsprintfW(line,L"Cranium: unilateral ramus shift %d um, masseter rise %d um\r\n",
         (int)(shift*1000),(int)(lift*1000));
     logLine(line);
@@ -514,6 +543,9 @@ void prepareHead(Rig *r,int hair,FacialFrame *face){
     }
     fitBone(r,hair,face);
     if(r->makeup)r->makeup->skullId=cranialDigest(face);
+    attachMuscles(r,hair,face);
+}
+static void attachMuscles(Rig *r,int hair,FacialFrame *face){
     r->expression.hinge=mul(face->hinge,.001f);
     recruitJaw(&r->expression,face);
     const Features *f=r->features;
@@ -524,6 +556,31 @@ void prepareHead(Rig *r,int hair,FacialFrame *face){
         attachLines(face->side+j,corner,lip,face->bone.side[j].maxilla,&r->expression);
     }
     r->face=face;
+}
+// Sample the calibrated neutral cheek in a fixed chart. Film, inspection
+// and close-up cameras all solve the same material points in millimetres.
+static void cheekLayers(Rig *r,int hair){
+    const Features *f=r->features;
+    // As with the cervical bridge, a binding lives until the actor's
+    // synchronous raster pass completes. Refill all samples per actor.
+    static CheekField scratch;
+    CheekField *field=&scratch;
+    r->makeup->pads=field;
+    field->rowsPerMM=(PAD_V-1)/clamp(f->eyeZ-23.f,60,115);
+    for(int side=0;side<2;side++){
+        Vec rest[PAD_N],posed[PAD_N];
+        for(int j=0;j<PAD_V;j++)for(int i=0;i<PAD_U;i++){
+            int at=j*PAD_U+i;
+            float x=(side?1.f:-1.f)*(12+6*i),z=15+j/field->rowsPerMM;
+            Vec q=landmark(r,hair,x,z);
+            Vec neutral=mul(q,.001f);
+            Vec pose=expressPoint(&r->expression,r->face,neutral,.001f*z,z<f->lipZ,
+                                  f,r->makeup->eyeCenter,1);
+            rest[at]=q;
+            posed[at]=mul(masseter(r->face,neutral,pose),1000);
+        }
+        solvePad(field,side,r->face,&r->expression,f,rest,posed);
+    }
 }
 static void facialRing(Rig *r,FacePoint *ring,int sides,float z,int longHair,float opening,BOOL lower){
     const Makeup *m=r->makeup;
@@ -566,6 +623,12 @@ static void facialRing(Rig *r,FacePoint *ring,int sides,float z,int longHair,flo
         float center=m?m->eyeCenter:31*ratio(r->shape->eyes);
         ring[i].posed=expressPoint(&r->expression,r->face,rest,level,lower,f,center,eyePatch?1.f:opening);
         ring[i].posed=masseter(r->face,rest,ring[i].posed);
+        if(m&&rest.y>.023f&&level>.015f&&level*1000<f->eyeZ-12){
+            PadResponse skin=samplePad(m->pads,rest.x*1000,level*1000);
+            float free=eased((rest.y-.023f)*55)*eased((f->eyeZ-level*1000-12)/7);
+            free*=eased((absF(rest.x)*1000-f->mouth+sq((level*1000-f->lipZ)/5)-2)/9);
+            ring[i].posed=add(ring[i].posed,mul(skin.offset,.001f*free));
+        }
         if(eyePatch)shapeEye(m,&ring[i].posed,z*1000-m->eye);
         ring[i].neutral=vec(rest.x*1000,rest.y*1000,level*1000);
     }
@@ -622,6 +685,7 @@ static void fittedMesh(Rig *r,int longHair,int detail,float opening,int layer){
     const Features *f=r->features;
     Makeup *m=r->makeup;
     // prepareHead has fitted the shared cranial frame.
+    if(m)cheekLayers(r,longHair);
     if(m&&m->grainWeight>0&&layer<0){
         // Front UVs decrease along local X and Z. Keep both tangent
         // directions aligned with the actor through head tilt and nod.
@@ -1518,6 +1582,10 @@ static float strandSheen(Rig *r,Vec point,Vec tangent,Vec normal,float shift){
     secondary=sq(sq(sq(sq(secondary))));
     float facing=clamp(dot(n,v),0,1),lit=dot(n,r->light);
     float rim=sq(1-facing),transmit=rim*eased(.2f-lit)*eased(.24f-dot(v,r->light));
+    // A thin cylinder passes more backlight when the tangent crosses
+    // the light ray than when the key travels along the shaft.
+    float scatter=clamp(1-sq(dot(t,r->light)),0,1);
+    transmit*=.26f+1.25f*scatter;
     float spec=(primary*.77f+secondary*.33f)*eased(.65f+lit)*(.82f+.18f*rim);
     return spec+.84f*transmit;
 }
@@ -1582,6 +1650,128 @@ static float fibreLight(float depth,float cosineLight){
     float path=depth/(.32f+.68f*absF(cosineLight));
     return 1/(1+.54f*path+.12f*path*path);
 }
+// Accumulate projected coverage of the *posed* hair, including narrow
+// ribbons smaller than a shadow-map texel. Depth increases towards the
+// key. One 768 KiB volume is reused across actors, never across frames.
+enum { LIGHT_EDGE=64, LIGHT_PLANES=48, LIGHT_SLICE=LIGHT_EDGE*LIGHT_EDGE };
+typedef struct {
+    Vec origin,x,y,z;
+    float density[LIGHT_PLANES*LIGHT_SLICE];
+} FibreVolume;
+static FibreVolume fibreVolume;
+static void startFibres(Vec origin,Vec key){
+    FibreVolume *f=&fibreVolume;
+    Vec x=unit(cross(key,absF(key.z)<.98f?vec(0,0,1):vec(0,1,0)));
+    f->origin=origin;
+    f->x=mul(x,LIGHT_EDGE/.44f);
+    f->y=mul(cross(key,x),LIGHT_EDGE/.44f);
+    f->z=mul(key,LIGHT_PLANES/.44f);
+    memset(f->density,0,sizeof f->density);
+}
+static Vec fibrePosition(Vec point){
+    const FibreVolume *f=&fibreVolume;
+    Vec p=sub(point,f->origin);
+    return vec(dot(f->x,p)+.5f*(LIGHT_EDGE-1),dot(f->y,p)+.5f*(LIGHT_EDGE-1),
+               dot(f->z,p)+.5f*(LIGHT_PLANES-1));
+}
+static BOOL onGrid(Vec p){
+    return p.x>=0&&p.y>=0&&p.z>=0&&p.x<LIGHT_EDGE-1&&p.y<LIGHT_EDGE-1&&p.z<LIGHT_PLANES-1;
+}
+static void depositFibre(Vec p,float mass){
+    if(!onGrid(p))return;
+    int i=(int)p.x,j=(int)p.y,k=(int)p.z;
+    float u=p.x-i,v=p.y-j,w=p.z-k;
+    for(int z=0;z<2;z++){
+        float *cell=fibreVolume.density+(k+z)*LIGHT_SLICE+j*LIGHT_EDGE+i;
+        float fill=mass*(z?w:1-w);
+        cell[0]+=fill*(1-u)*(1-v);cell[1]+=fill*u*(1-v);
+        cell[LIGHT_EDGE]+=fill*(1-u)*v;cell[LIGHT_EDGE+1]+=fill*u*v;
+    }
+}
+static void integrateFibres(void){
+    // Integrate towards smaller depths, then apply the bias when reading.
+    for(int k=LIGHT_PLANES-1;k>0;k--){
+        float *above=fibreVolume.density+k*LIGHT_SLICE,*below=above-LIGHT_SLICE;
+        for(int i=0;i<LIGHT_SLICE;i++)below[i]+=above[i];
+    }
+}
+static float fibreOpacity(Vec p){
+    // One layer of bias discards the receiver and the adjacent triangle
+    // of a ribbon. Use the same continuous filter for splats and reads.
+    p.z+=1;
+    if(!onGrid(p))return 0;
+    int i=(int)p.x,j=(int)p.y,k=(int)p.z;
+    float u=p.x-i,v=p.y-j,w=p.z-k;
+    float sum=0;
+    for(int z=0;z<2;z++){
+        const float *cell=fibreVolume.density+(k+z)*LIGHT_SLICE+j*LIGHT_EDGE+i;
+        float a=cell[0]+u*(cell[1]-cell[0]);
+        float b=cell[LIGHT_EDGE]+u*(cell[LIGHT_EDGE+1]-cell[LIGHT_EDGE]);
+        sum+=(a+v*(b-a))*(z?w:1-w);
+    }
+    return sum/(1+sum);
+}
+static void shadeFibre(Vertex *v){
+    float shade=fibreOpacity(fibrePosition(v->p));
+    if(v->sheen>0)v->sheen*=1-.84f*shade;
+    // Preserve negative scalp tags and backlighting on the reverse side.
+    if(v->light>0)v->light*=1-.74f*shade;
+}
+static void layerFibres(Rig *r,int first){
+    startFibres(world(r,vec(0,-.017f,.064f)),r->light);
+    Mesh *mesh=r->mesh;
+    for(int i=first;i<mesh->count;i++){
+        const Facet *f=mesh->faces+i;
+        Vec a=fibrePosition(f->a.p),b=fibrePosition(f->b.p),c=fibrePosition(f->c.p);
+        Vec d=sub(b,a),e=sub(c,a);
+        float area=.5f*absF(d.x*e.y-d.y*e.x);
+        BOOL single=f->material==ROOT_MAP||(f->material==LOCK_MAP&&f->a.bounce<0);
+        float mass=clamp(area,0,2)*(single?.72f:.49f);
+        if(mass>.00001f)depositFibre(mul(add(add(a,b),c),1.f/3),mass);
+    }
+    integrateFibres();
+    for(int i=first;i<mesh->count;i++){
+        Facet *f=mesh->faces+i;
+        shadeFibre(&f->a);shadeFibre(&f->b);shadeFibre(&f->c);
+    }
+}
+static BOOL fibreVolumeTest(void){
+    Vec zero={0},key=vec(0,1,0);
+    startFibres(zero,key);
+    Vec centre=vec(25,22,20),back=vec(25,22,12);
+    depositFibre(centre,.5f);
+    depositFibre(vec(25,22,27),.5f);
+    integrateFibres();
+    float buried=fibreOpacity(back);
+    if(absF(buried-.5f)>.00001f||absF(fibreOpacity(centre)-1/3.f)>.00001f||
+       fibreOpacity(vec(25,22,27))||fibreOpacity(vec(26,22,12))||
+       absF(fibreOpacity(vec(25.5f,22,12))-1/3.f)>.00001f)return FALSE;
+    startFibres(zero,key);
+    if(fibreOpacity(back))return FALSE;
+    // Reverse the key while keeping both the receiver and occluder
+    // fixed. Only an intervening lock may dim the receiver.
+    Vec at=vec(0,.040f,0);
+    for(int i=0;i<2;i++){
+        startFibres(zero,mul(key,i?-1.f:1.f));
+        depositFibre(fibrePosition(at),2);
+        integrateFibres();
+        Vertex v={.light=1,.sheen=.5f};
+        shadeFibre(&v);
+        if(i?(v.light!=1||v.sheen!=.5f):(v.light>.8f||v.sheen>.4f))return FALSE;
+    }
+    return TRUE;
+}
+// Project the preceding width into the current tangent plane before
+// turning towards the local surface. A bent tip can cross its supporting
+// normal, where a bare cross product would reverse the entire ribbon.
+static Vec carryWidth(Vec previous,Vec n,Vec tangent){
+    Vec axis=unit(tangent),w=cross(n,axis);
+    Vec carry=sub(previous,mul(axis,dot(axis,previous)));
+    if(dot(carry,carry)<.0001f)return unit(w);
+    carry=unit(carry);
+    if(dot(carry,w)<0)w=mul(w,-1);
+    return unit(add(mul(carry,.63f),w));
+}
 // Small convex sections give locks thickness and rounded shoulders.
 // Keep the edges buried in the undercoat and split their tips at
 // different lengths, with a separate deterministic seed per section.
@@ -1592,13 +1782,13 @@ static void hairLocks(Rig *r,const HairShape *h,int section,U32 hair){
         LockPath path=lockPath(h,section,i);
         float span=path.span,lift=path.lift,shade=path.shade;
         Vertex prev[4];
-        Vec prior={0};
+        Vec prior={0},width={0};
         for(int j=0;j<=steps;j++){
             float t=(float)j/steps;
-            float taper=eased(t*6)*eased((1-t)*(section?5.6f:4));
+            float taper=eased(t*6)*eased((1-t)*(section?4.5f:4));
             Vec n,p=followLock(h,&path,section,t,&n);
             Vec tangent=j?sub(p,prior):vec(0,0,section?-1.f:1.f);
-            Vec width=unit(cross(n,tangent));
+            width=carryWidth(width,n,tangent);
             prior=p;
             Vertex last={0},corner={0};
             for(int k=0;k<4;k++){
@@ -1652,7 +1842,7 @@ static void strands(Rig *r,const HairShape *h,int section,U32 *seed,U32 hair){
         float tilt=h->shortCut?.16f:(u>.5f?-.14f:.14f);
         int steps=section==2?24:section==3?22:16;
         Vertex strand[2];
-        Vec prior={0},shaft={0};
+        Vec prior={0},shaft={0},width={0},across={0};
         for(int j=0;j<=steps;j++){
             float t=(float)j/steps;
             Vec n,p;
@@ -1666,24 +1856,26 @@ static void strands(Rig *r,const HairShape *h,int section,U32 *seed,U32 hair){
                 float s=section?tipStation(t,phase,drift):t*(.955f+.065f*length);
                 p=followLock(h,&path,section,s,&n);
                 float f=clamp(1.48f*drift+.12f*sine(phase+t*6),-1,1);
-                float taper=eased(t*6)*eased((1-t)*(section?5.6f:4));
+                float taper=eased(t*6)*eased((1-t)*(section?4.5f:4));
                 float crest=(path.lift*(1-f*f)-.00065f)*taper;
                 float fan=loose*eased(t*5)*(.54f+.46f*sine(phase+t*7));
                 float tip=section?eased((t-.70f)*3.4f):0;
                 fan+=tip*(.0012f+.0022f*sine(phase+3*t));
                 float bury=section?0:.005f*(1-eased(5*t));
                 p=add(p,mul(n,crest+fan-bury));
-                Vec centreline=j?sub(p,shaft):vec(0,0,1);
+                Vec centreline=j?sub(p,shaft):vec(0,0,section?-1.f:1.f);
+                across=carryWidth(across,n,centreline);
                 shaft=p;
                 float spread=f*path.span*taper+drift*loose*eased((t-.57f)*3);
                 spread+=tip*(.007f*drift+.0018f*sine(phase+5*t));
-                p=add(p,mul(unit(cross(n,centreline)),spread));
+                p=add(p,mul(across,spread));
                 p=add(p,filamentLag(h,section,t,n,drift*.56f));
             }
             if(section&&p.z<.092f)p=lockContact(h,p,eased((.104f-p.z)/.193f));
             Vec tangent=j?sub(p,prior):vec(0,0,section?-1.f:1.f);
-            float taper=eased((1-t)*(section?5.8f:8))*eased(t*12);
-            Vec d=mul(unit(cross(n,tangent)),size*taper);
+            float taper=eased((1-t)*(section?7.4f:8))*eased(t*12);
+            width=carryWidth(width,n,tangent);
+            Vec d=mul(width,size*taper);
             prior=p;
             Vertex left=sample(r,sub(p,d),n,shade,t),right=sample(r,add(p,d),n,shade,t);
             left.bounce=right.bounce=-1;
@@ -1821,6 +2013,7 @@ static float scalpExposure(float t,float y){
     return eased((.073f-t)/.075f)*eased((y+.004f)/.021f);
 }
 static void fittedHair(Rig *r,int detail,U32 hair){
+    int firstFibre=r->mesh->count;
     HairShape h;
     measureHair(&h,r->makeup);
     h.rig=r;
@@ -1842,6 +2035,7 @@ static void fittedHair(Rig *r,int detail,U32 hair){
                 // Recess the continuous foundation before the tips. The
                 // final silhouette is made of independent tapered locks.
                 float recess=detail==2?.074f+.017f*sine(29*u+section)+.012f*sine(71*u):.032f+.015f*sine(29*u+section);
+                if(detail==2&&section)recess+=.032f+.022f*sine(47*u+section)+.009f*sine(97*u);
                 float retreat=section?eased((t-.64f)/.36f)*recess:0;
                 Vec n,p=tuft(&h,section,u,t-retreat,&n);
                 Vertex v=hairVertex(r,p,n);
@@ -1872,6 +2066,7 @@ static void fittedHair(Rig *r,int detail,U32 hair){
     hairlineFibres(r,&h,detail);
     if(detail==2&&!h.shortCut)templeFibres(r,&h,hair);
     if(detail==2)sideburnFibres(r,&h,hair);
+    if(detail==2)layerFibres(r,firstFibre);
 }
 static __declspec(noinline) BOOL drapeTest(void){
     // A flat jacket crossing the polar seam must only lift the strand.
@@ -1907,7 +2102,13 @@ static __declspec(noinline) BOOL drapeTest(void){
     return roll.x>.005f&&roll.x<.007f&&absF(roll.z)<.00001f&&!dot(gone,gone);
 }
 BOOL hairLayerTest(void){
-    if(!drapeTest())return FALSE;
+    if(!drapeTest()||!fibreVolumeTest())return FALSE;
+    Vec width=vec(1,0,0);
+    for(int j=-4;j<=4;j++){
+        Vec axis=unit(vec(0,1,j*.05f));
+        width=carryWidth(width,vec(0,1,0),axis);
+        if(width.x<.99f||absF(dot(width,axis))>.00001f)return FALSE;
+    }
     float prior=0;
     for(int i=1;i<=32;i++){
         float t=i/32.f;

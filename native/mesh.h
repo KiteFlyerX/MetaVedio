@@ -58,12 +58,25 @@ typedef struct {
     float refresh; // Reconstructed from the blink clock, not a persistent state.
     float padGain[5]; // Broad residual between the lower lid and cheek.
 } Iris;
+// All lengths are millimetres. The skin and fat inspector read the
+// same neutral chart, independent of camera tessellation or seek order.
+enum { PAD_U=9, PAD_V=11, PAD_N=PAD_U*PAD_V };
+typedef struct {Vec offset;float compression;} PadResponse;
+typedef struct {
+    PadResponse sample[2][PAD_N];
+    float rowsPerMM;
+} CheekField;
+void solvePad(CheekField *out,int side,const FacialFrame *face,const Expression *e,
+              const Features *f,const Vec *rest,const Vec *posed);
+PadResponse samplePad(const CheekField *field,float x,float z);
+BOOL cheekVolumeTest(void);
 typedef struct Makeup {
     Projection map[VIEW_TOTAL];
     Projection grain;
     Projection lateralGrain[2];
     float grainWeight,lightX,lightZ,halfX,halfY,halfZ;
     Vec crease[2]; // Frontalis, corrugator and outer eye compression.
+    const CheekField *pads;
     const U32 *hairGuide;
     const FaceSet *source;
     U64 frontId;

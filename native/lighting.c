@@ -396,7 +396,8 @@ static SkinLight incident(float cosine,float visibility,float shade){
 static BOOL scattering(const Surface *s,int i){
     return (s->pixels[i]&(PERSON|SKIN))==(PERSON|SKIN)&&s->bounce[i]<=PHOTO_SKIN;
 }
-static float scatterRing(const Surface *s,const SkinLight *map,int i,float z,int ax,int ay,float reach){
+static float scatterRing(const Surface *s,const SkinLight *map,int i,float z,int a,int b,int radius,float reach){
+    int ax=radius*a,ay=radius*b;
     int step[4]={ax,-ax,ay,-ay};
     float gain=0,weight=0;
     float inv=s->depth[i],scale=z*z/reach;
@@ -405,6 +406,16 @@ static float scatterRing(const Surface *s,const SkinLight *map,int i,float z,int
         if(!s->depth[j]||s->ids[j]!=s->ids[i]||!scattering(s,j))continue;
         float dz=(s->depth[j]-inv)*scale;
         float t=clamp(1-dz*dz,0,1);
+        // Endpoints alone can bridge a mouth gap or a silhouette. Check
+        // the skin halfway along long taps. Subtract the interpolated
+        // inverse depth so an oblique plane is still a valid path.
+        if(radius>1&&t>0){
+            int h=radius/2;
+            int mid=i+((k&1)?-h:h)*(k<2?a:b);
+            if(s->ids[mid]!=s->ids[i]||!scattering(s,mid)||!s->depth[mid])continue;
+            float deviation=(s->depth[mid]-inv)*scale-dz*((float)h/radius);
+            t*=clamp(1-4*deviation*deviation,0,1);
+        }
         weight+=t*t;
         gain+=t*t*((int)map[j].flux-(int)map[i].flux);
     }
@@ -419,10 +430,10 @@ static float profileRing(const Surface *s,const SkinLight *map,int i,float z,flo
     int k=(int)r;
     float t=clamp((r-k-.24f)/.52f,0,1);
     int a=diagonal?s->w-1:1,b=diagonal?s->w+1:s->w;
-    if(t>=1)return scatterRing(s,map,i,z,(k+1)*a,(k+1)*b,depth);
-    float lo=scatterRing(s,map,i,z,k*a,k*b,depth);
+    if(t>=1)return scatterRing(s,map,i,z,a,b,k+1,depth);
+    float lo=scatterRing(s,map,i,z,a,b,k,depth);
     if(t==0)return lo;
-    float hi=scatterRing(s,map,i,z,(k+1)*a,(k+1)*b,depth);
+    float hi=scatterRing(s,map,i,z,a,b,k+1,depth);
     return lo+t*t*(3-2*t)*(hi-lo);
 }
 // Three diffusion profiles. The middle ring is staggered. Preserve the
@@ -497,6 +508,14 @@ BOOL skinTransportTest(void){
     map[C+4]=incident(1,1,0);
     Vec edge=skinTransport(&s,map,C,1,1);
     if(!(edge.x>edge.y&&edge.y>edge.z&&edge.z>zero))return FALSE;
+    bounce[C+2]=PHOTO_FILL;
+    if(skinTransport(&s,map,C,1,1).x!=zero)return FALSE;
+    bounce[C+2]=PHOTO_SKIN;
+    depth[C+2]=1.009f;
+    if(skinTransport(&s,map,C,1,1).x!=zero)return FALSE;
+    depth[C+2]=1.002f;depth[C+4]=1.004f;
+    if(skinTransport(&s,map,C,1,1).x<=zero)return FALSE;
+    depth[C+2]=1;
     // Disconnected surfaces, another performer, hair and cornea must
     // contribute no light even where their projections touch.
     depth[C+4]=.95f;
@@ -505,7 +524,7 @@ BOOL skinTransportTest(void){
     edge=skinTransport(&s,map,C,1,1);
     if(edge.x!=zero||edge.y!=zero||edge.z!=zero)return FALSE;
     // A camera crossing the old radius rounding plane must stay smooth.
-    depth[C+4]=1;
+    depth[C+4]=1;bounce[C+1]=PHOTO_SKIN;map[C+1]=incident(0,1,0);
     float d=3.5f/3.7f;
     Vec lo=skinTransport(&s,map,C,1,d-.0001f),hi=skinTransport(&s,map,C,1,d+.0001f);
     if(!(hi.x>lo.x&&hi.x-lo.x<.0002f&&lo.x>zero))return FALSE;
@@ -674,9 +693,14 @@ static U32 finishPixel(Surface *s,int i,Vec ray,int xPixel,int yPixel,const Skin
             float rim=clamp(.38f-.8f*diffuse,0,1);
             float highlight=(s->bounce[i]-PHOTO_FILL)*(.32f+.68f*visibility)*ao;
             float sheen=highlight*(s->night?20.f:48.f);
-            r+=sheen*(s->night?.66f:1.f+.19f*rim);
-            g+=sheen*.94f;
-            b+=sheen*(s->night?1.18f:.91f-.22f*rim);
+            // A grazing normal alone is not enough to warm a reflection.
+            // Require a key behind the shaft and retain the photographed
+            // red / blue balance when estimating transmitted colour.
+            float back=rim*clamp((dot(unit(ray),s->light)+.12f)*1.35f,0,1);
+            float amber=back*clamp(.18f+(r-b)/(r+b+20),0,.64f);
+            r+=sheen*(s->night?.66f+.25f*amber:1.f+amber);
+            g+=sheen*(.95f+.07f*back);
+            b+=sheen*(s->night?1.18f-.54f*amber:.94f-.68f*amber);
         }
         if(color&METAL){
             float shine=nl*nl;shine=shine*shine;shine*=shine;

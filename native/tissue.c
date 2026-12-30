@@ -306,7 +306,7 @@ static BOOL pressureTest(void){
     return TRUE;
 }
 BOOL tissueTest(void){
-    if(!contourTest()||!lipStrainTest()||!pressureTest())return FALSE;
+    if(!contourTest()||!lipStrainTest()||!pressureTest()||!cheekVolumeTest())return FALSE;
     Vec u=vec(1,0,0),v=vec(0,0,1),zero=vec(0,0,0);
     Vec neutral=restore(u,v,u,v,zero,6);
     Vec rigid=restore(u,v,vec(.8f,.6f,0),v,zero,6);

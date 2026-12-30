@@ -613,9 +613,25 @@ static float foldSlope(float d){
 }
 static void skinFolds(const Makeup *m,float x,float y,float z,float *diffuse,float *specular){
     float h=z-m->eye,ax=x<0?-x:x;
-    if(h< -18||h>55||ax>62||y<=26)return;
+    if(h>55||ax>62||y<=26||z<m->mouth-8)return;
     Vec strain=m->crease[x>0];
     float sx=0,sz=0;
+    // Compression beside the mobile upper lip buckles the superficial
+    // layer along the alar base. The outer bank follows the cheek, not
+    // a screen-space line. Unloaded and stretching tissue stays flat.
+    if(m->pads&&z<m->nose+4&&ax>12&&ax<45){
+        float pressure=samplePad(m->pads,x,z).compression;
+        if(pressure>0){
+            float wing=m->source?clamp((float)m->source->features.wing,12,21):16;
+            float height=clamp(m->nose-m->mouth+12,25,62);
+            float t=clamp((m->nose+4-z)/height,0,1);
+            float width=clamp(m->lipWidth+4-wing,6,21);
+            float d=ax-wing-1-width*t*(2-t);
+            float w=smooth(t*5)*smooth((1-t)*3)*smooth((ax-12)/4)*smooth((45-ax)/5);
+            sx=w*clamp(pressure*8,0,1)*(.45f*foldSlope(.65f*d)+.19f*foldSlope(d-2.3f));
+            sz=sx*2*width*(1-t)/height;
+        }
+    }
     if(h>21&&strain.x>0){
         float pressure=strain.x*smooth((49-ax)/15)*smooth((h-21)/7)*smooth((55-h)/7);
         float t=h+.0026f*x*x-.029f*x;
@@ -662,7 +678,21 @@ static BOOL foldTest(void){
     float rim=0;
     m.lightZ=1;
     skinFolds(&m,50,50,106,&rim,&gloss);
-    return rim<-.02f;
+    if(rim>=-.02f)return FALSE;
+    static CheekField cheek;
+    cheek.rowsPerMM=.125f;
+    m.pads=&cheek;m.nose=70;m.mouth=42;m.lipWidth=24;
+    m.halfX=1;m.halfZ=m.lightZ=0;
+    for(int i=0;i<PAD_N;i++)cheek.sample[1][i].compression=.14f;
+    float one=0,other=0,reversed=0,highlight=.2f;
+    skinFolds(&m,27,54,54,&one,&highlight);
+    skinFolds(&m,-27,54,54,&other,&gloss);
+    m.lightX=-1;
+    skinFolds(&m,27,54,54,&reversed,&gloss);
+    if(one>=-.03f||one!=-reversed||highlight>=.2f||other)return FALSE;
+    for(int i=0;i<PAD_N;i++)cheek.sample[1][i].compression=-.14f;
+    skinFolds(&m,27,54,54,&other,&gloss);
+    return other==0;
 }
 // Optical response in the actor's neutral frame, after the different
 // portrait projections have been blended. Apply only pointwise changes:

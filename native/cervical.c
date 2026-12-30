@@ -127,6 +127,17 @@ static float contract(const Cervical *c,int j,Vec radial){
     }
     return clamp(amount,-.00095f,.0045f);
 }
+// Between the mandibular body and the neck, the floor of the mouth
+// turns inward behind the bony rim. Fat over the angle fills some of
+// this recess. Keep the midline hyoid and posterior neck independent.
+static float jawRecess(const FacialFrame *face,float x,float y,float opening){
+    if(!face||y<=-.2f)return 0;
+    const FaceSide *s=face->side+(x>0);
+    float span=(x<0?-s->angle.x:s->angle.x);
+    float depth=clamp(.19f*span-.72f*s->lowDepth,2,9);
+    float side=smooth((x*x-.06f)*2.6f)*smooth((y+.2f)*2.2f);
+    return .001f*depth*side*face->bone.confidence*(1-.36f*opening);
+}
 static void curve(Cervical *c,Rig *r,const Vertex *edge,int i,Vec up,Vec right,Vec front){
     const Expression *e=&r->expression;
     float a=(2.f*i/c->sides-1)*PI;
@@ -149,6 +160,17 @@ static void curve(Cervical *c,Rig *r,const Vertex *edge,int i,Vec up,Vec right,V
     float hyoid=band(x/.47f)*anterior;
     float swallow=clamp(e->swallow,0,1);
     float jaw=clamp(e->jaw,0,1);
+    float recess=jawRecess(r->face,x,y,jaw);
+    // Raise the mouth floor behind the mental point, then turn it down
+    // towards the larynx. A lowered jaw flattens the arch. Measure the
+    // available span after head rotation so short spans cannot buckle.
+    float arch=0;
+    if(r->face){
+        float room=clamp(dot(delta,front)-.012f,0,.045f);
+        float thin=clamp(1.2f-.07f*r->face->side[x>0].lowDepth,.56f,1);
+        arch=.125f*room*thin*smooth((y-.23f)*1.55f)*r->face->bone.confidence;
+        arch*=1-.76f*jaw;
+    }
     // At large openings the tip of the jaw can descend below the
     // anterior neck rim. Let the compressed floor of the mouth round
     // underneath it instead of stretching a flat shelf to the chin.
@@ -174,9 +196,9 @@ static void curve(Cervical *c,Rig *r,const Vertex *edge,int i,Vec up,Vec right,V
         Vec p=add(mixV(base,top,smooth(t)),mul(sub(mul(start,1-t),mul(end,t)),t*(1-t)));
         float hollow=clamp(dot(front,delta)*.14f,0,.006f)*hyoid*(1-.43f*swallow);
         p=sub(p,mul(front,window*width*hollow));
-        p=add(p,mul(radius,window*width*relief));
+        p=add(p,mul(radius,window*width*(relief-recess*smooth(1.66f*t))));
         float excursion=width*(.0032f*hyoid*lift*swallow-.0017f*pad*jaw);
-        p=add(p,mul(up,window*(excursion-1.65f*t*sling)));
+        p=add(p,mul(up,window*(excursion-1.65f*t*sling+arch*(1.26f-.5f*t))));
         if(r->drop&&p.z<0)p.z=0;
         c->position[j][i]=p;
     }
@@ -233,10 +255,13 @@ void joinCervical(Rig *r,const Vertex *chin,int sides){
                 // the overhang rather than painting a fixed dark stripe.
                 Vec toJaw=sub(chin[i].p,v.p);
                 float h=dot(up,toJaw);
-                float reach=dot(front,toJaw);
+                float a=2*PI*(c->phase[i]/c->count-.5f);
+                float side=sine(a),face=cosine(a);
+                float reach=dot(front,toJaw)*clamp(face,0,1)
+                    +dot(right,toJaw)*side*smooth((face+.22f)*2);
                 float over=reach/root(dot(toJaw,toJaw)+.000025f);
                 float block=smooth((over+.05f)*1.4f)*smooth((.031f-h)*39);
-                c->shelter[j][i]=block*4*t*(1-t);
+                c->shelter[j][i]=block*6.75f*t*t*(1-t);
             }
             v.u=c->phase[i];v.v=(float)i;v.bounce=t;
             row[i]=v;
@@ -258,7 +283,7 @@ U32 shadeCervical(const Makeup *m,float lower,float upper,float t,float *light){
     const Vertex *a=foot(c,i),*b=foot(c,i+1);
     float u=lower-i,x=a->u+(b->u-a->u)*u,y=a->v+(b->v-a->v)*u;
     float z=a->bounce+(b->bounce-a->bounce)*u+t*(30+15*(1-y));
-    float w=smooth((t-.53f-.13f*y)/(.47f-.13f*y));
+    float w=smooth((t-.28f-.08f*y)/(.72f-.08f*y));
     float diffuse=0;
     U32 throat=sampleMakeup(m,NECK_MAP,x,y,z,light?&diffuse:NULL,NULL);
     if(light)*light+=diffuse*(1-w);
@@ -268,7 +293,7 @@ U32 shadeCervical(const Makeup *m,float lower,float upper,float t,float *light){
     int j=minI((int)clamp(step,0,(float)c->steps),c->steps-1);
     const float *lo=c->shelter[j]+k,*hi=c->shelter[j+1]+k;
     float p=lo[0]+(upper-k)*(lo[1]-lo[0]),q=hi[0]+(upper-k)*(hi[1]-hi[0]);
-    return mixColor(skin,0x311712,(int)(60*(p+(q-p)*(step-j))));
+    return mixColor(skin,0x311712,(int)(62*(p+(q-p)*(step-j))));
 }
 // Audit the actual emitted triangle edges, not just the point generators.
 // Each boundary interval must occur once in the new strip and once in
@@ -324,6 +349,21 @@ BOOL cervicalTest(void){
     Vec lift=sub(probe(c,r,0,0,0,1,0),rest);
     Vec drop=sub(probe(c,r,0,0,0,0,1),rest);
     BOOL ok=smoothJoin&&lift.z>.001f&&drop.z<-.0005f;
+    FacialFrame head={0};
+    head.bone.confidence=1;
+    head.side[0].angle.x=-48;head.side[1].angle.x=48;
+    head.side[0].lowDepth=head.side[1].lowDepth=5;
+    float recess=jawRecess(&head,.8f,.6f,0);
+    ok=ok&&recess>.004f&&recess==jawRecess(&head,-.8f,.6f,0)
+        &&!jawRecess(&head,0,1,0)&&!jawRecess(&head,.8f,-.6f,0)
+        &&jawRecess(&head,.8f,.6f,1)<recess;
+    head.side[0].lowDepth+=2;
+    ok=ok&&jawRecess(&head,-.8f,.6f,0)<recess&&jawRecess(&head,.8f,.6f,0)==recess;
+    r->face=&head;
+    Vec arch=probe(c,r,0,0,0,0,0);
+    Vec open=probe(c,r,0,0,0,0,1);
+    ok=ok&&arch.z>rest.z+.002f&&open.z<arch.z-.002f;
+    r->face=NULL;
     probe(c,r,0,0,1,0,0);
     float raise=contract(c,3,c->rear[1][3])-trap;
     ok=ok&&raise>.0004f&&c->traps[1]>c->traps[0]+.45f;
