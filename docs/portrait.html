@@ -49,6 +49,8 @@ select{background:#101b1e;color:inherit;border:1px solid #816e54;padding:3px 5px
 #camera{font-size:12px;color:var(--dim)}
 #keys{font-size:12px}
 .stage img{transform-origin:50% 50%}
+.stage img.zoomed{cursor:grab;touch-action:none;user-select:none}
+.stage img.zoomed:active{cursor:grabbing}
 @media(max-width:1010px){#camera{display:none}}
 footer{border-top:1px solid var(--stroke);padding-top:14px;flex-wrap:wrap;gap:6px 20px}
 @media(max-width:1040px){
@@ -100,7 +102,7 @@ footer{border-top:1px solid var(--stroke);padding-top:14px;flex-wrap:wrap;gap:6p
  </div>
  <div class="transport">
   <label class="label"><select id="zoom" aria-label="同步放大区域">
-   <option>完整画幅</option><option>眼周</option><option>下颌与颈部</option><option>发际线</option><option>发尾与肩部</option>
+   <option>完整画幅</option><option>眼周</option><option>鼻唇与面颊</option><option>下颌与颈部</option><option>发际线</option><option>发尾与肩部</option>
   </select><span id="camera"></span></label>
   <nav id="angles" aria-label="机位角度"></nav>
   <div id="timeline" hidden>
@@ -205,6 +207,48 @@ function display(){
   get("frame").textContent="F"+String(frame).padStart(2,"0")+" / "+seek.max;
  }
 }
+// Render pairs have an identical camera. The original reference can
+// have a different crop and orientation, so pan it independently.
+const regions=[[1,50,0],[2.35,38,13],[2.45,54,17],[1.95,65,10],[1.65,31,0],[1.5,66,0]];
+const offset={};
+let viewKey="";
+function crop(){
+ const [scale,level,follow]=regions[zoom.selectedIndex];
+ const limit=50-50/scale,bound=v=>Math.max(-limit,Math.min(limit,v));
+ const yaw=pose===clip?0:take.angles[index];
+ const key=[zoom.selectedIndex,actor,pose===clip,yaw,source.value].join("/");
+ if(key!==viewKey){viewKey=key;offset.pair=offset.photo=null}
+ for(const id of ["reference","sample"]){
+  const el=get(id);
+  const photo=id==="reference"&&withPhotos&&source.value!=="sync"&&source.value!=="before";
+  const group=photo?"photo":"pair";
+  const point=offset[group]??={x:photo?0:-follow*yaw/68,y:50-level};
+  point.x=bound(point.x);point.y=bound(point.y);
+  el.dataset.pan=group;
+  el.classList.toggle("zoomed",scale>1);
+  el.style.transform="scale("+scale+") translate("+point.x+"%,"+point.y+"%)";
+ }
+}
+for(const el of [get("sample"),get("reference")]){
+ el.draggable=false;
+ let drag;
+ el.onpointerdown=e=>{
+  if(!zoom.selectedIndex||!e.isPrimary||e.button!==0)return;
+  pause();
+  el.setPointerCapture(e.pointerId);
+  const point=offset[el.dataset.pan];
+  drag={x:e.clientX,y:e.clientY,point,startX:point.x,startY:point.y};
+ };
+ el.onpointermove=e=>{
+  if(!drag||!el.hasPointerCapture(e.pointerId)||drag.point!==offset[el.dataset.pan])return;
+  const units=100/el.getBoundingClientRect().width;
+  drag.point.x=drag.startX+(e.clientX-drag.x)*units;
+  drag.point.y=drag.startY+(e.clientY-drag.y)*units;
+  crop();
+ };
+ el.onlostpointercapture=()=>{drag=null};
+ el.ondblclick=()=>{viewKey="";crop()};
+}
 function draw(){
  const running=pose===clip;
  get("angles").hidden=running;get("timeline").hidden=!running;
@@ -215,8 +259,8 @@ function draw(){
  if(!timer)get("action").textContent=running?"播放连拍":"往返播放";
  mark("actors",take.actors.indexOf(actor));mark("poses",canChoose?pose:pose-1);mark("angles",index);
  get("hint").textContent=hints[pose];
- const [scale,level]=[[1,50],[2.35,38],[1.95,65],[1.65,31],[1.5,66]][zoom.selectedIndex];
- for(const id of ["reference","sample"])get(id).style.transform="scale("+scale+") translateY("+(50-level)+"%)";
+ if(zoom.selectedIndex)get("note").textContent="拖动放大画面调整位置，双击复位。两版渲染同步移动，定妆照可单独调整。";
+ crop();
  display();
 }
 function selectPose(n){
@@ -302,13 +346,15 @@ document.addEventListener("keydown",e=>{
 });
 document.addEventListener("visibilitychange",()=>{if(document.hidden)pause()});
 function bookmark(){
- const point=/^#motion(-b)?(?:-([0-9]{1,2}))?$/.exec(location.hash);
+ const point=/^#motion(-b)?(?:-([0-9]{1,2}))?(?:-(eyes|mouth|jaw))?$/.exec(location.hash);
  if(poses.length>clip&&point){
   pause();
   selectPose(clip);
   const target=point[1]?1:0;
   selectActor(take.actors.includes(target)?target:take.actors[0],motionPair?"before":"0");
   frame=point[2]?Math.min(frames-1,Number(point[2])):actor===1?29:11;
+  zoom.selectedIndex=point[3]?["","eyes","mouth","jaw"].indexOf(point[3]):0;
+  viewKey="";
  }
  draw();
 }
