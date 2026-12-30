@@ -2841,11 +2841,36 @@ static BOOL takeStill(int frame,int width,int height){
     wsprintfW(name,L"Pose-%03d.jpg",frame);
     return saveStill(name,width,height);
 }
-// Repeat the exact same facial pose under a moving key before testing
-// lids/gaze separately. Keep the exposure test independent of the street.
+// Measure an unposed frame once. Frame the head using the eye line and
+// eye-to-chin distance of the frontal crop. Solve only the camera, leaving
+// the fitted breadth, facial proportions and all five poses untouched.
+static Camera portraitLens(int side){
+    Camera *c=p.cam;
+    pictureCamera(c,p.profiles->shape.height,0,FALSE);
+    EyePreview neutral={0,0,1,FALSE,TRUE,TRUE};
+    renderPortrait(&s,&p,0,side,&neutral);
+    const Mark *m=p.faces->guides[FRONT_REF].point;
+    Vec a=sub(s.profileRoot,s.eye),b=sub(s.profileBase,s.eye);
+    float d=dot(a,s.forward),h=dot(sub(a,b),s.up);
+    if(d<.5f||h<.045f)return *c;
+    float x=.5f*(m[0].x+m[1].x+1)/PHOTO_SIDE-.5f;
+    float y=.5f*(m[0].y+m[1].y+1)/PHOTO_SIDE-.5f;
+    float span=(m[11].y+.5f)/PHOTO_SIDE-.5f-y;
+    float lo=16,hi=30;
+    for(int i=0;i<13;i++){
+        float mid=.5f*(lo+hi),u=.5f*mid*DEG;
+        if(.5f*h*cosine(u)>span*d*sine(u))lo=mid;else hi=mid;
+    }
+    c->fov=.5f*(lo+hi);
+    float rad=c->fov*.5f*DEG,width=2*d*sine(rad)/cosine(rad);
+    float dx=clamp(dot(a,s.right)-x*width,-.047f,.047f);
+    float dy=clamp(dot(a,s.up)+y*width,-.075f,.075f);
+    c->eye=add(c->eye,add(mul(s.right,dx),mul(s.up,dy)));
+    return *c;
+}
 // Same fitted actor, five viewing angles. The skull check reads the
 // neutral scaffold actually used by both the film and the inspector.
-static int portraitStudy(void){
+static int portraitStudy(BOOL includeReferences){
     enum { SIDE=608 };
     const WCHAR *projects[]={L"..\\Zhou-acting.ehp",L"..\\Lin-acting.ehp"};
     static const int angles[]={-68,-36,0,36,68};
@@ -2869,13 +2894,16 @@ static int portraitStudy(void){
             if(e.jaw>opening){opening=e.jaw;speak=t;}
         }
         CHECK(opening>.32f);
+        Camera lens=portraitLens(SIDE),front={0};
+        pictureCamera(&front,p.profiles->shape.height,0,FALSE);
         for(int i=0;i<COUNT(angles);i++){
             int yaw=angles[i];
             p.obj->base.angle=(float)yaw;
             beat->from=beat->to=p.obj->base;
             Camera *c=p.cam;
             pictureCamera(c,p.profiles->shape.height,yaw,FALSE);
-            c->fov=17.8f;c->eye.z+=.025f;
+            c->fov=lens.fov;c->eye.z=lens.eye.z;
+            c->eye.x+=lens.eye.x-front.eye.x;
             U32 rest=0;
             for(int pose=0;pose<5;pose++){
                 int frame=pose==1||pose==4?speak:0;
@@ -2905,6 +2933,26 @@ static int portraitStudy(void){
                 for(int k=0;k<n;k++)csv[end++]=(char)line[k];
             }
         }
+        // Only emit source likenesses on explicit request. Use the same
+        // square crop as fitting, never copy PNG metadata or invent a view.
+        if(includeReferences)for(int view=0;view<VIEW_TOTAL;view++){
+            U64 id=referenceId(&p,0,view);
+            if(!id)continue;
+            int bytes;
+            const U8 *png=getOriginal(id,&bytes);
+            CHECK(s.pixels);
+            if(bytes){
+                CHECK(png&&decodeTexture(png,bytes,s.pixels,SIDE));
+            }else{
+                const U32 *preview=getPhoto(id);
+                CHECK(preview);
+                for(int y=0;y<SIDE;y++)for(int x=0;x<SIDE;x++)
+                    s.pixels[y*SIDE+x]=preview[(y*PHOTO_SIDE/SIDE)*PHOTO_SIDE+x*PHOTO_SIDE/SIDE];
+            }
+            WCHAR name[64];
+            wsprintfW(name,L"Reference-%d-%08X-%d.jpg",actor,look,view);
+            CHECK(saveStill(name,SIDE,SIDE));
+        }
         WCHAR report[128];
         wsprintfW(report,L"Cranium: actor %d, neutral %08X, speech frame %d, jaw %d permille, 25 views PASS\r\n",
             actor,skull,speak,(int)(opening*1000));
@@ -2917,6 +2965,8 @@ static int portraitStudy(void){
     CHECK(finishFile(f,L"Portrait.csv.part",L"Portrait.csv",FALSE));
     return 0;
 }
+// Repeat the exact same facial pose under a moving key before testing
+// lids/gaze separately. Keep the exposure test independent of the street.
 static int lampStudy(void){
     enum { SIDE=608 };
     const WCHAR *projects[]={L"..\\Zhou-acting.ehp",L"..\\Lin-acting.ehp"};
@@ -3645,10 +3695,10 @@ int tests(void){
     CHECK(GlobalMemoryStatusEx(&memory));
     wsprintfW(msg,L"Host physical %u MiB, available %u MiB\r\n",
         (U32)(memory.ullTotalPhys>>20),(U32)(memory.ullAvailPhys>>20));logLine(msg);
-    if(argument(L"--portrait-study")){
+    if(argument(L"--portrait-study")||argument(L"--portrait-study-refs")){
         initSurface(&s);
         CHECK(craniumTest()&&hairLayerTest());
-        return portraitStudy();
+        return portraitStudy(argument(L"--portrait-study-refs"));
     }
     if(argument(L"--relight")){
         initSurface(&s);

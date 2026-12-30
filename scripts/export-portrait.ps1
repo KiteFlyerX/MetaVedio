@@ -3,11 +3,15 @@
   Review a native --portrait-study take in one self-contained HTML file.
 .EXAMPLE
   .\scripts\export-portrait.ps1 -Current out\test-A -OutputFile out\Portrait.html
+.PARAMETER IncludeReferences
+  Include cropped source photos produced with --portrait-study-refs.
+  Treat the output page as private when this is enabled.
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Current,
-    [Parameter(Mandatory)][string]$OutputFile
+    [Parameter(Mandatory)][string]$OutputFile,
+    [switch]$IncludeReferences
 )
 $ErrorActionPreference = 'Stop'
 $output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputFile)
@@ -75,7 +79,16 @@ foreach ($line in $rows[1..($rows.Count-1)]) {
 # No CSV text, filenames, digests or paths are interpolated into the page.
 $angles = @(-68,-36,0,36,68)
 $images = @{}
+$references = @{}
 foreach ($actor in ($cast.Keys | Sort-Object)) {
+    if ($IncludeReferences) {
+        $look = $cast[$actor].Substring(0,8)
+        foreach ($view in 0..2) {
+            $name = "Reference-$actor-$look-$view.jpg"
+            if ($view -ne 0 -and !(Test-Path -LiteralPath (Join-Path $root.FullName $name))) { continue }
+            $references["$actor-$view"] = Read-PortraitImage $name
+        }
+    }
     foreach ($pose in 0..4) {
         foreach ($angle in $angles) {
             $id = "$actor-$pose-$angle"
@@ -84,10 +97,14 @@ foreach ($actor in ($cast.Keys | Sort-Object)) {
         }
     }
 }
+$dir = [IO.Path]::GetDirectoryName($output)
 $review = @{
     actors = @($cast.Keys | Sort-Object | ForEach-Object { [int]$_ })
     angles = $angles
     images = $images
+    references = $references
+    relight = (Test-Path -LiteralPath (Join-Path $dir 'Relight.html') -PathType Leaf)
+    continuity = (Test-Path -LiteralPath (Join-Path $dir 'Continuity.html') -PathType Leaf)
 } | ConvertTo-Json -Depth 4 -Compress
 $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\docs\portrait.html'))
 if (!$template.Contains('@@PORTRAIT@@')) { throw 'Invalid portrait template' }
@@ -96,4 +113,4 @@ try {
     $writer = [IO.StreamWriter]::new($file,[Text.UTF8Encoding]::new($false))
     try { $writer.Write($template.Replace('@@PORTRAIT@@',$review)) } finally { $writer.Dispose() }
 } finally { $file.Dispose() }
-"Saved $output ($($images.Count) portrait samples)"
+"Saved $output ($($images.Count) portrait samples, $($references.Count) source previews)"
