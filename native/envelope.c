@@ -9,12 +9,16 @@ enum { RING=32, LIMB=24, PIT=14, TOP=PIT+4, SHELL_NODES=4608, FACES=2*SHELL_NODE
 enum { COAT,CUFF,TROUSER,COLLAR,SKIN_TONE,SOLE,NECK_SKIN,COLOURS };
 typedef struct {int a,b,c,cloth;} Patch;
 typedef struct {
-    Vec cut,sheet,drift;
+    Vec cut,sheet,drift,rate,shear;
     float ease,fold,indent;
     Vec rest;
     int panel,upstream;
-    float strain,occlusion;
+    float strain,occlusion,slide;
 } Garment;
+static void panelMotion(Garment *g,const Drape *a,const Drape *b,float t){
+    g->drift=mixV(a->drift,b->drift,t);
+    g->rate=mixV(a->rate,b->rate,t);
+}
 typedef struct {
     Vec p[SHELL_NODES],normal[SHELL_NODES];
     Binding binding[SHELL_NODES];
@@ -192,7 +196,7 @@ static void trunk(Envelope *e,const DropMap *map,float breath,const Expression *
                 g->panel=1;
                 g->rest=vec(v.x*w*c,v.y*w*s,v.along*h);
                 if(i&&!(i>PIT&&i<=TOP&&at<8))g->upstream=e->torso[i-1][j]+1;
-                g->drift=mixV(f->cloth[D_HIP+k].drift,f->cloth[D_SHOULDER+k].drift,levelOnCoat);
+                panelMotion(g,f->cloth+D_HIP+k,f->cloth+D_SHOULDER+k,levelOnCoat);
                 g->fold=crease;
                 g->ease=i<3||i>=20?.0024f:.0051f;
             }else e->cloth[row[j]].rest=vec(c,s,v.along*1000);
@@ -378,8 +382,7 @@ static void limb(Envelope *e,const DropMap *map,int arm,int k){
                 }
                 g->panel=2+arm*2+k;g->upstream=j?lo[i]+1:0;
                 g->rest=vec(c*cut.x*w,s*cut.y*w,axial*map->scene.height);
-                g->drift=mixV(f->cloth[t<=1?rootJoint:bendJoint].drift,
-                              f->cloth[t<=1?bendJoint:distal].drift,u);
+                panelMotion(g,f->cloth+(t<=1?rootJoint:bendJoint),f->cloth+(t<=1?bendJoint:distal),u);
                 g->fold=crease;
                 g->ease=t>1.91f?.0021f:arm?.0039f:.0047f;
             }
@@ -476,11 +479,59 @@ static void gather(Envelope *e,Garment *g){
 static Vec dermis(const Envelope *e,int i,const BodySolid *solid){
     const Garment *g=e->cloth+i;
     Vec skin=add(e->p[i],readSolid(solid,e->binding+i));
-    return sub(skin,mul(e->normal[i],g->ease+g->indent));
+    return sub(add(skin,g->shear),mul(e->normal[i],g->ease+g->indent));
 }
 static Vec tangent(Vec d,Vec n){return sub(d,mul(n,dot(d,n)));}
+// Outer face of the cloth relative to the skin, in metres. A folded
+// edge, lined coat, sleeve and trousers have different unloaded loft.
+static float fabricDepth(const Garment *g){
+    float loft=g->ease<.0025f?.002f:g->panel==1?.00215f:g->panel>=4?.0018f:.0013f;
+    return loft*(1-.34f*clamp(g->indent*420,0,1));
+}
+static Vec limitSlide(Vec v,float radius){
+    float square=dot(v,v);
+    return square>radius*radius?mul(v,radius/root(square)):v;
+}
+// Use the replayable velocity relative to the limb. Only motion along
+// the skin reduces static friction, not an inward impact.
+static float slideFactor(Vec rate,Vec n){
+    Vec v=tangent(rate,n);
+    float speed2=dot(v,v);
+    return speed2/(speed2+.0225f);
+}
+// One unilateral constraint. The correction left after skin compliance
+// is applied to the sheet, including when the shallow layer saturates.
+// Return the opposite, deeper traction for the tetrahedral solve.
+static Vec pressFabric(Garment *g,Vec skin,Vec n,float feedback){
+    Vec delta=sub(g->sheet,skin);
+    float push=clamp(fabricDepth(g)-dot(delta,n),0,.009f);
+    if(push<=0)return vec(0,0,0);
+    float grip=(g->ease<.0025f?.64f:.50f)+.10f*clamp(g->strain*6,0,1);
+    Vec friction=limitSlide(tangent(delta,n),push*grip*(1-.43f*g->slide));
+    Vec force=sub(mul(n,push),friction);
+    Vec before=g->shear;
+    float depth=g->indent;
+    g->shear=limitSlide(add(before,mul(friction,.14f*feedback)),.0016f);
+    g->indent=clamp(depth+.14f*push*feedback,0,.0032f);
+    Vec shallow=sub(sub(g->shear,before),mul(n,g->indent-depth));
+    Vec deep=mul(force,-.22f*feedback);
+    g->sheet=add(g->sheet,add(force,add(shallow,deep)));
+    return deep;
+}
+// Reproject against the solved skin. Positive pleats need room, but
+// tight hems and stretched panels cannot float away with the inertia.
+static Vec fitFabric(Garment *g,Vec skin,Vec n){
+    Vec d=sub(g->sheet,skin);
+    float slack=1-clamp(g->strain*4,0,1);
+    float free=g->ease<.0025f?.0015f:.0035f;
+    float loft=g->ease+free*(.25f+.75f*slack)+slack*clamp(g->fold,0,free*2);
+    float gap=clamp(dot(d,n),fabricDepth(g),loft);
+    Vec slip=limitSlide(tangent(d,n),clamp(g->ease*2.9f,.005f,.013f));
+    g->sheet=add(skin,add(slip,mul(n,gap)));
+    g->occlusion=clamp((g->ease-gap)*24+g->indent*19,-.045f,.16f);
+    return slip;
+}
 static void dress(Envelope *e,const DropMap *map,BodySolid *solid,float feedback,SolidStats *stats){
-    const float thickness=.00155f;
     for(int i=0;i<e->nodes;i++){
         Garment *g=e->cloth+i;
         if(!g->ease)continue;
@@ -489,6 +540,7 @@ static void dress(Envelope *e,const DropMap *map,BodySolid *solid,float feedback
         float free=clamp(g->ease*230-.31f,.12f,1);
         gather(e,g);
         Vec n=e->normal[i],move=mul(g->drift,free);
+        g->slide=slideFactor(g->rate,n);
         g->sheet=add(g->cut,add(move,mul(n,g->fold)));
         g->sheet=mixV(g->sheet,e->p[i],.21f);
     }
@@ -515,20 +567,8 @@ static void dress(Envelope *e,const DropMap *map,BodySolid *solid,float feedback
             float restore=clamp(g->fold-height,-.004f,.004f);
             g->sheet=add(g->sheet,mul(n,.36f*restore));
             g->sheet=clipDrop(map,g->sheet);
-            Vec delta=sub(g->sheet,dermis(e,i,solid));
-            float gap=dot(delta,n);
-            if(gap>=thickness)continue;
-            float push=clamp(thickness-gap,0,.009f);
-            Vec slip=tangent(delta,n);
-            float distance=root(dot(slip,slip));
-            // Coulomb bound on tangential correction. Split the
-            // opposite reaction between shallow skin and deeper tissue.
-            float grip=clamp(.41f+.17f*clamp(g->strain*6,0,1)+.09f*clamp(g->indent*500,0,1),.4f,.65f);
-            Vec friction=mul(slip,clamp(grip*push/(distance+.000001f),0,1));
-            Vec force=sub(mul(n,push),friction);
-            g->sheet=add(g->sheet,mul(force,1-.36f*feedback));
-            g->indent=clamp(g->indent+feedback*.14f*push,0,.0032f);
-            transmitSolid(solid,e->binding+i,mul(force,-.22f*feedback));
+            Vec deep=pressFabric(g,dermis(e,i,solid),n,feedback);
+            if(dot(deep,deep)>0)transmitSolid(solid,e->binding+i,deep);
         }
         commitTraction(solid);
         relaxSolid(solid,2);
@@ -538,18 +578,11 @@ static void dress(Envelope *e,const DropMap *map,BodySolid *solid,float feedback
         Garment *g=e->cloth+i;
         Vec n=e->normal[i],skin=dermis(e,i,solid);
         if(g->ease){
-            Vec d=sub(g->sheet,skin);
-            float gap=dot(d,n);
-            g->occlusion=clamp((g->ease-gap)*24+g->indent*19,-.045f,.16f);
-            if(gap<thickness)g->sheet=add(g->sheet,mul(n,thickness-gap));
-            Vec offset=tangent(d,n);
-            // Prevent a tightly spaced edge folding inside a seam.
-            float slip=root(dot(offset,offset));
-            if(slip>.013f)g->sheet=sub(g->sheet,mul(offset,1-.013f/slip));
+            Vec slip=fitFabric(g,skin,n);
             if(stats){
                 if(g->indent>.000001f)stats->contacts++;
                 if(g->indent>stats->indent)stats->indent=g->indent;
-                float shift=clamp(slip,0,.013f);
+                float shift=root(dot(slip,slip));
                 if(shift>stats->slip)stats->slip=shift;
             }
         }
@@ -582,6 +615,11 @@ typedef struct {
     int nodes,faces,pairs;
 } Refined;
 static Refined dense;
+// A free sheet rounds out under subdivision. Keep pressed folds close
+// to their resolved positions rather than averaging across a contact.
+static float smoothing(float indent){
+    return 1-.78f*clamp(indent*600,0,1);
+}
 static int bisect(Refined *d,const Envelope *e,int a,int b,int c,int cloth){
     int low=minI(a,b),high=maxI(a,b);
     for(int j=d->head[low];j>=0;j=d->edge[j].next){
@@ -593,7 +631,8 @@ static int bisect(Refined *d,const Envelope *e,int a,int b,int c,int cloth){
         if(v->cloth==cloth){
             // Damped Loop weights leave some of the original cloth relief.
             Vec across=mixV(e->p[v->opposite],e->p[c],.5f);
-            d->p[index]=mixV(d->p[index],across,.17f);
+            float indent=.5f*(e->cloth[a].indent+e->cloth[b].indent);
+            d->p[index]=mixV(d->p[index],across,.17f*smoothing(indent));
         }else d->crease[a]=d->crease[b]=TRUE;
         d->pairs++;
         return index;
@@ -627,7 +666,7 @@ static BOOL refine(Refined *d,const Envelope *e){
     for(int j=0;j<e->nodes;j++){
         if(d->degree[j]<3)return FALSE;
         Vec average=mul(d->p[j],1.f/d->degree[j]);
-        d->p[j]=mixV(e->p[j],average,d->crease[j]||d->degree[j]>8?0:.24f);
+        d->p[j]=mixV(e->p[j],average,d->crease[j]||d->degree[j]>8?0:.24f*smoothing(e->cloth[j].indent));
     }
     memset(d->normal,0,d->nodes*sizeof(Vec));
     for(int i=0;i<d->faces;i++){
@@ -1017,10 +1056,49 @@ BOOL checkContactMesh(U32 *stamp,BOOL first){
     dense.nodes=dense.faces=0;
     return TRUE;
 }
+static BOOL fabricTests(void){
+    Vec n=vec(0,0,1),skin=vec(0,0,0);
+    Garment leg={.panel=2,.ease=.0047f},coat={.panel=1,.ease=.0051f};
+    Garment cuff={.panel=4,.ease=.0021f},armPanel={.panel=4,.ease=.0039f};
+    if(!(fabricDepth(&coat)>fabricDepth(&armPanel)&&fabricDepth(&armPanel)>fabricDepth(&leg)))return FALSE;
+    // A detached sleeve transfers no shear. A closed, sticking contact
+    // must correct the entire relative slip across the three layers.
+    armPanel.sheet=vec(.001f,0,.004f);
+    Vec deep=pressFabric(&armPanel,skin,n,1);
+    if(dot(deep,deep)!=0||armPanel.shear.x!=0||armPanel.indent!=0||armPanel.sheet.x!=.001f)return FALSE;
+    float depth=fabricDepth(&armPanel);
+    armPanel.sheet=vec(.00015f,0,depth-.001f);
+    deep=pressFabric(&armPanel,skin,n,1);
+    Vec relative=sub(sub(armPanel.sheet,deep),armPanel.shear);
+    if(!(deep.x>0&&deep.z<0&&armPanel.shear.x>0&&fabricDepth(&armPanel)<depth&&
+         relative.x>-.0000001f&&relative.x<.0000001f))return FALSE;
+    // Sliding drags the skin less than sticking. Reverse the motion to
+    // check that the restoring traction reverses with it.
+    leg.sheet=vec(.008f,0,0);
+    Garment fast=leg,reverse=leg;
+    fast.slide=slideFactor(vec(.35f,0,0),n);
+    leg.slide=slideFactor(vec(0,0,-.35f),n);
+    reverse.sheet.x=-leg.sheet.x;
+    pressFabric(&leg,skin,n,1);pressFabric(&fast,skin,n,1);pressFabric(&reverse,skin,n,1);
+    if(!(leg.shear.x>fast.shear.x&&fast.shear.x>0&&reverse.shear.x==-leg.shear.x))return FALSE;
+    // Saturate both compliance limits, then check the final clearance
+    // for a crushed armPanel, a floating cuff and a loose coat.
+    for(int j=0;j<8;j++){
+        armPanel.sheet=vec(.02f,0,-.015f);
+        pressFabric(&armPanel,skin,n,1);
+    }
+    if(!(armPanel.indent==.0032f&&armPanel.shear.x>.00159f&&armPanel.shear.x<.00161f))return FALSE;
+    coat.sheet=cuff.sheet=vec(.025f,0,.04f);
+    coat.fold=.005f;
+    fitFabric(&armPanel,skin,n);fitFabric(&cuff,skin,n);fitFabric(&coat,skin,n);
+    return armPanel.sheet.z>=fabricDepth(&armPanel)&&armPanel.sheet.z<.002f&&
+           cuff.sheet.z<.004f&&cuff.sheet.x<.007f&&coat.sheet.z>.010f&&coat.sheet.z<.014f;
+}
 static BOOL coupledTests(DropMap *m){
+    if(!fabricTests())return FALSE;
     static Vec control[SHELL_NODES];
     int maxSites=0;
-    float response=0,low=1,high=1,worst=0,indent=0;
+    float response=0,low=1,high=1,worst=0,indent=0,shear2=0;
     m->scene.cue.rise=1;
     for(int d=0;d<4;d++)for(int tick=0;tick<=1680;tick+=60){
         m->scene.cue.direction=d;
@@ -1045,10 +1123,14 @@ static BOOL coupledTests(DropMap *m){
         if(a.minJ<low)low=a.minJ;
         if(a.maxJ>high)high=a.maxJ;
         if(a.volumeError>worst)worst=a.volumeError;
-        if(!(a.volumeError<.01f&&a.minJ>.5f&&a.maxJ<1.5f&&a.excursion<.05f))return FALSE;
+        if(!(a.volumeError<.01f&&a.minJ>.5f&&a.maxJ<1.5f&&a.excursion<.05f&&a.slip<=.013001f))return FALSE;
         for(int j=0;j<surface.nodes;j++){
             Vec p=surface.p[j];
             if(!(p.z>=0&&dot(p,p)<80))return FALSE;
+            const Garment *g=surface.cloth+j;
+            float drag=dot(g->shear,g->shear);
+            if(!(drag<=.001601f*.001601f&&g->indent<=.0032f))return FALSE;
+            if(drag>shear2)shear2=drag;
             if(!d){
                 Vec u=sub(control[j],readSolid(s,surface.binding+j));
                 if(dot(u,u)>response)response=dot(u,u);
@@ -1061,10 +1143,11 @@ static BOOL coupledTests(DropMap *m){
         }
     }
     WCHAR msg[210];
-    wsprintfW(msg,L"Cloth: peak %d sites, indent %d um, deep A/B %d um, volume ratio %d..%d permille, error %d ppm\r\n",
-        maxSites,(int)(1.e6f*indent),(int)(1.e6f*root(response)),(int)(1000*low),(int)(1000*high),(int)(1.e6f*worst));
+    wsprintfW(msg,L"Cloth: peak %d sites, indent %d um, deep A/B %d um, volume ratio %d..%d permille, error %d ppm, shear %d um\r\n",
+        maxSites,(int)(1.e6f*indent),(int)(1.e6f*root(response)),(int)(1000*low),(int)(1000*high),(int)(1.e6f*worst),
+        (int)(1.e6f*root(shear2)));
     logLine(msg);
-    return maxSites>20&&indent>.0001f&&response>1.e-9f;
+    return maxSites>20&&indent>.0001f&&response>1.e-9f&&shear2>1.e-10f;
 }
 // Sweep both upper arms from rest past horizontal. Check the actual
 // cut mesh before material relaxation can hide a folded-back axilla.
