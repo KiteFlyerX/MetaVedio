@@ -218,6 +218,7 @@ void fitEyes(Rig *r,float opening){
     // Measure foreshortening after head pitch, scale and the fall basis
     // have all been applied. The orbit lies in front of the head pivot.
     m->profile=unit(sub(m->camera,vec(0,70,m->eye))).y;
+    m->halfY=unit(add(m->key,unit(sub(m->camera,vec(0,70,m->eye))))).y;
     m->opening=ease((opening-.20f)/.80f);
     m->aperture=clamp(r->features->lid*.6f,5,7);
     m->gazeX=r->expression.gazeX;m->gazeZ=r->expression.gazeZ;

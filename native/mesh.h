@@ -44,6 +44,7 @@ typedef struct {
     float u,v,scale;
     const float *surfaceGain;
     const float *veil; // Neutral studio reflection, in source channel units.
+    const float *baseLight; // Local diffuse luma for registered cheek blending.
 } Projection;
 typedef struct {
     float x,z,radius,glintX,glintZ;
@@ -59,7 +60,8 @@ typedef struct {
 typedef struct Makeup {
     Projection map[VIEW_TOTAL];
     Projection grain;
-    float grainWeight,lightX,lightZ,halfX,halfZ;
+    Projection lateralGrain[2];
+    float grainWeight,lightX,lightZ,halfX,halfY,halfZ;
     Vec crease[2]; // Frontalis, corrugator and outer eye compression.
     const U32 *hairGuide;
     const FaceSet *source;

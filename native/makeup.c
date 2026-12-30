@@ -29,7 +29,7 @@ void clearTextureCache(void){
     memset(fields,0,sizeof fields);
     serial=0;
 }
-// Only the close-up front portrait gets this half-resolution map. The
+// Only close-up projections get this half-resolution map. The
 // two slopes and roughness occupy one packed texel, sampled just like RGB.
 static U32 *buildGrain(const U32 *src,int side){
     int n=side/2;
@@ -149,6 +149,45 @@ U32 readPortrait(const Projection *p,float u,float v){
 static U32 bilinear(const Projection *p,float u,float v){
     if(!p->surfaceGain)return readPortrait(p,u,v);
     return surfaceColor(p,u,v);
+}
+// Keep high-frequency pigment on the measured cheek when different
+// photos disagree about the lighting. This small guide is built once
+// per projection. Never sample geometry-dependent, already lit pixels.
+static void diffuseGuide(float *base,Projection p,const float *field){
+    p.gain=p.surfaceGain=field;p.veil=field+PLANE;
+    float radius=clamp(6*p.scale,2,7);
+    for(int y=0;y<SKIN_GRID;y++)for(int x=0;x<SKIN_GRID;x++){
+        float sum=0,mass=0;
+        for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){
+            U32 c=bilinear(&p,4.f*x+radius*i,4.f*y+radius*j);
+            int r=channel(c,0),g=channel(c,1),b=channel(c,2);
+            if(r<b+5||r>=251||r>2*g||b>g+10||g<22)continue;
+            float weight=(float)((i?1:2)*(j?1:2));
+            mass+=weight;sum+=weight*(r+2*g+b)*.25f;
+        }
+        base[y*SKIN_GRID+x]=mass>=9?sum/mass:0;
+    }
+}
+static U32 registeredSkin(U32 front,U32 flank,float a,float b,float amount,BOOL reflected){
+    // A large change in hue or a missing band is often hair or an
+    // occlusion. Do not brighten it to match the other projection.
+    if(a<24||b<24||amount<=0)return flank;
+    float trust=smooth(1.27f-6*square(1-b/a));
+    int warm=channel(front,0)-channel(front,2);
+    int other=channel(flank,0)-channel(flank,2);
+    trust*=smooth((warm-5)*.05f)*smooth((other-5)*.05f);
+    trust*=smooth(1.35f-square((other-warm)/34.f))*amount;
+    if(trust<=0)return flank;
+    float luma=.25f*(channel(front,0)+2*channel(front,1)+channel(front,2));
+    float side=.25f*(channel(flank,0)+2*channel(flank,1)+channel(flank,2));
+    // A single right-facing view cannot establish a matching freckle
+    // on the opposite cheek. Carry the front residual there instead.
+    float residual=clamp(luma-a,-37,25)-clamp(side-b,-37,25);
+    float offset=clamp(a-b,-20,20)*.58f+(reflected?.93f:.51f)*residual;
+    int delta=(int)(offset*trust+(offset>=0?.5f:-.5f));
+    int r=channel(flank,0),g=channel(flank,1),blue=channel(flank,2);
+    delta=limit(delta,-minI(r,minI(g,blue)),255-maxI(r,maxI(g,blue)));
+    return flank+delta*0x010101u;
 }
 typedef struct {float u,v,light,trust,warmth;} Probe;
 // Reject clipped highlights, non-skin colours and high contrast edges.
@@ -322,6 +361,43 @@ static BOOL estimate(float *skin,Projection p,int view,float tilt,float *referen
 // neutral image must not acquire a correction in the fallback path.
 static BOOL foldTest(void);
 static BOOL dermisTest(void);
+// The positive horizontal slope of a photo points along decreasing U.
+// Rotate it back to head space before projecting it on the key and the
+// half vector. Mirroring the source and reflecting a cheek are distinct.
+static void flankGrain(const Makeup *m,const Projection *map,float u,float v,float x,int projection,
+                       float w,float *slope,float *gloss){
+    U32 texel=raw(map,u,v);
+    float du=(channel(texel,0)-128)*.0031f*w*(map->mirror?-1.f:1.f);
+    float dz=(channel(texel,1)-128)*.0031f*w;
+    float dx=0,dy=-du;
+    if(!projection){
+        du+=m->surface->tilt*dz;
+        dx=du*m->surface->cs*(x<0?-1.f:1.f);
+        dy=-du*m->surface->sn;
+    }
+    float hx=m->grain.mirror?-m->halfX:m->halfX;
+    *slope+=dx*m->key.x+dy*m->key.y+dz*m->key.z;
+    *gloss+=(channel(texel,2)-128)*.009f*w+7*(dx*hx+dy*m->halfY+dz*m->halfZ);
+}
+static BOOL flankTest(void){
+    U32 cheek=0xbb8964,mark=cheek-0x171717u;
+    U32 mirrored=registeredSkin(cheek,mark,140,140,1,TRUE);
+    U32 own=registeredSkin(mark,cheek,140,140,1,TRUE);
+    if(channel(mirrored,1)<134||channel(own,1)>117||
+       registeredSkin(cheek,mark,0,140,1,TRUE)!=mark||
+       registeredSkin(cheek,0x252423,142,140,1,TRUE)!=0x252423||
+       registeredSkin(mark,mark,140,140,1,FALSE)!=mark)return FALSE;
+    const U32 pixels[]={0x8a8080,0x8a8080,0x8a8080,0x8a8080};
+    Projection grain={pixels,NULL,2,0,0,0,1};
+    Makeup m={0};
+    m.key=vec(0,1,0);m.halfY=.5f;
+    float slope=0,gloss=0;
+    flankGrain(&m,&grain,100,100,40,1,1,&slope,&gloss);
+    if(slope>-.03f||gloss>-.1f)return FALSE;
+    grain.mirror=1;
+    flankGrain(&m,&grain,156,100,40,1,1,&slope,&gloss);
+    return square(slope)+square(gloss)<.000001f;
+}
 BOOL exposureTest(void){
     U32 *pixels=allocate(PHOTO_PIXELS*sizeof(U32));
     float *gain=allocate(2*PLANE*sizeof(float));
@@ -378,7 +454,7 @@ BOOL exposureTest(void){
     p.gain=NULL;release(eyes);
     memset(pixels,0,PHOTO_PIXELS*sizeof(U32));
     ok=ok&&!estimate(gain,p,FRONT_REF,0,&reference,NULL);
-    release(pixels);release(gain);return ok&&foldTest()&&dermisTest();
+    release(pixels);release(gain);return ok&&foldTest()&&dermisTest()&&flankTest();
 }
 static void separate(Makeup *m){
     Exposure *slot=fields;
@@ -405,15 +481,17 @@ static void separate(Makeup *m){
             // storage and completely refill the field for its new owner.
             slot->valid[v]=FALSE;
             if(!m->map[v].pixels||!p.pixels||(v!=FRONT_REF&&!slot->valid[0]))continue;
-            if(!slot->gain[v])slot->gain[v]=allocate(2*PLANE*sizeof(float));
+            if(!slot->gain[v])slot->gain[v]=allocate(3*PLANE*sizeof(float));
             slot->valid[v]=estimate(slot->gain[v],p,v,v==FRONT_REF?m->tilt:0,&reference,
                                     v==FRONT_REF?slot->eyeGain:NULL);
+            if(slot->valid[v])diffuseGuide(slot->gain[v]+2*PLANE,p,slot->gain[v]);
         }
     }
     slot->last=++serial;
     for(int v=0;v<VIEW_TOTAL;v++)if(slot->valid[v]){
         m->map[v].surfaceGain=slot->gain[v];
         m->map[v].veil=slot->gain[v]+PLANE;
+        m->map[v].baseLight=slot->gain[v]+2*PLANE;
         m->map[v].gain=v==FRONT_REF?slot->eyeGain:slot->gain[v];
     }
 }
@@ -434,7 +512,7 @@ BOOL bindMakeup(Makeup *out,const Project *p,int i,float pixels){
     for(int v=0;v<VIEW_TOTAL;v++){
         if(g[v].enabled&&guidesPlausible(g+v,v))
             resolve(&out->map[v],referenceId(p,i,v),g[v].mirror,pixels>=110,
-                v==FRONT_REF&&pixels>156?&out->grain:NULL);
+                pixels<=156?NULL:v==FRONT_REF?&out->grain:&out->lateralGrain[v-1]);
     }
     Projection *a=out->map;
     out->grainWeight=smooth((pixels-156)/198);
@@ -728,7 +806,8 @@ U32 sampleMakeup(const Makeup *m,int part,float x,float y,float z,float *diffuse
     float u,v;frontUV(m,x,z,&u,&v);
     U32 neutral=bilinear(a,u,v),central=neutral;
     if(diffuse&&specular&&part==FACE_MAP&&m->grainWeight>0)skinFolds(m,x,y,z,diffuse,specular);
-    if(diffuse&&m->grain.pixels&&part==FACE_MAP&&y>38&&ax<56&&z>8&&z<m->eye+62){
+    float grainBlend=0;
+    if(diffuse&&specular&&m->grain.pixels&&part==FACE_MAP&&y>38&&ax<56&&z>8&&z<m->eye+62){
         float lid=z-m->eye,lip=z-m->mouth;
         float guard=1-smooth((ax-3)*.22f)*smooth((55-ax)*.17f)*
             smooth((lid+20)*.135f)*smooth((34-lid)*.145f);
@@ -737,13 +816,7 @@ U32 sampleMakeup(const Makeup *m,int part,float x,float y,float z,float *diffuse
         skin*=smooth((channel(central,1)-.32f*channel(m->skin,1))*.035f);
         float w=m->grainWeight*guard*skin*smooth((56-ax)*.065f)*smooth((y-38)*.054f);
         w*=smooth((z-8)*.08f)*smooth((m->eye+62-z)*.075f);
-        if(w>.001f){
-            U32 texel=raw(&m->grain,u,v);
-            float dx=(channel(texel,0)-128)*.0031f*w,dz=(channel(texel,1)-128)*.0031f*w;
-            float roughness=(channel(texel,2)-128)*.009f*w;
-            *diffuse+=dx*m->lightX+dz*m->lightZ;
-            *specular*=clamp(1+roughness+7*(dx*m->halfX+dz*m->halfZ),.38f,1.85f);
-        }
+        grainBlend=w;
     }
     float outer=smooth((ax-45)*.060f)*smooth((61-y)*.063f);
     float edge=smooth((39-y)*.047f);
@@ -762,31 +835,53 @@ U32 sampleMakeup(const Makeup *m,int part,float x,float y,float z,float *diffuse
         float lower=smooth((77-z)*.024f);
         outer=smooth((ax-37+8*lower)*.062f)*smooth((83-y)*.051f);
     }
+    float slope=0,gloss=0;
     if(outer>0||edge>0){
         U32 lateral=m->skin;
         const FaceSurface *s=m->surface;
+        float su=0,sv=0;
+        int projection=-1;
         if(ob->pixels&&s&&s->yaw){
             // Use the same observed camera and physical scale for geometry
             // and texture. Keep the eye and moving lips anchored in front.
-            float su,sv;
             obliqueUV(s,m->length,ax,y,(m->eye-z)/(m->eye+3),&su,&sv);
             lateral=bilinear(ob,su,sv);
+            projection=0;
         }else if(ob->pixels)lateral=bilinear(ob,ob->u+(.62f*y-.785f*ax)*ob->scale,
             ob->v+(m->eye-z)*ob->scale);
         if(!ob->pixels&&side->pixels){
             // Keep the outer canthus from being projected twice.
             float guard=smooth((z-m->eye+24)*.075f)*smooth((m->eye+24-z)*.09f);
             float temple=y+12-guard*clamp(.54f*(y-26),0,20);
-            float sv=side->v+(m->eye-z)*side->scale;
+            sv=side->v+(m->eye-z)*side->scale;
             if(s)sv+=registrationShift(s,SIDE_REF,(m->eye-z)/(m->eye+3));
-            float su=side->u+temple*side->scale;
+            su=side->u+temple*side->scale;
             lateral=bilinear(side,su,sv);
+            projection=1;
             // At a grazing angle the canthus guard squeezes several
             // millimetres onto one column. Widen its horizontal footprint.
             if(guard>0){
                 float reach=2.4f*guard*side->scale;
                 U32 pair=mixColor(bilinear(side,su-reach,sv),bilinear(side,su+reach,sv),128);
                 lateral=mixColor(lateral,pair,(int)(140*guard));
+            }
+        }
+        if(projection>=0&&outer>0&&edge<1&&part==FACE_MAP){
+            float h=m->eye-z;
+            float skin=smooth((h-12)/14)*smooth((101-h)/18)*smooth((ax-24)/13);
+            skin+=smooth((-h-29)/15)*smooth((63+h)/13);
+            skin*=smooth((channel(lateral,0)-channel(lateral,2)-6)/28.f)*(1-edge);
+            const Projection *photo=ob+projection;
+            if(skin>0&&a->baseLight&&photo->baseLight){
+                float cover=skin*smooth((61-ax)/16)*smooth((y-31)/19);
+                if(cover>0)lateral=registeredSkin(central,lateral,gainAt(a->baseLight,SKIN_GRID,u,v),
+                    gainAt(photo->baseLight,SKIN_GRID,su,sv),cover,x<0);
+            }
+            const Projection *grain=m->lateralGrain+projection;
+            if(skin>0&&diffuse&&specular&&grain->pixels){
+                float w=outer*skin;
+                grainBlend*=1-w;
+                flankGrain(m,grain,su,sv,x,projection,w*m->grainWeight,&slope,&gloss);
             }
         }
         central=mixColor(central,lateral,(int)(outer*256));
@@ -808,6 +903,16 @@ U32 sampleMakeup(const Makeup *m,int part,float x,float y,float z,float *diffuse
             }
         }
         central=mixColor(central,cheek,(int)(edge*256));
+    }
+    if(grainBlend>.001f){
+        U32 texel=raw(&m->grain,u,v);
+        float dx=(channel(texel,0)-128)*.0031f*grainBlend,dz=(channel(texel,1)-128)*.0031f*grainBlend;
+        slope+=dx*m->lightX+dz*m->lightZ;
+        gloss+=(channel(texel,2)-128)*.009f*grainBlend+7*(dx*m->halfX+dz*m->halfZ);
+    }
+    if(diffuse&&specular){
+        *diffuse+=slope;
+        *specular*=clamp(1+gloss,.38f,1.85f);
     }
     const Iris *iris=m->iris+(x>0);
     if(side->pixels&&m->profile<.58f&&ax>8&&z>m->eye-27&&z<m->eye+33){
