@@ -3647,14 +3647,14 @@ int tests(void){
         (U32)(memory.ullTotalPhys>>20),(U32)(memory.ullAvailPhys>>20));logLine(msg);
     if(argument(L"--portrait-study")){
         initSurface(&s);
-        CHECK(craniumTest());
+        CHECK(craniumTest()&&hairLayerTest());
         return portraitStudy();
     }
     if(argument(L"--relight")){
         initSurface(&s);
         CHECK(exposureTest()&&skinTransportTest()&&globeTest());
         CHECK(muscleTest()&&tissueTest()&&cervicalTest()&&collarTest());
-        CHECK(craniumTest());
+        CHECK(craniumTest()&&hairLayerTest());
         return lampStudy();
     }
     if(argument(L"--stumble-preview")||argument(L"--stumble")){
@@ -3679,7 +3679,7 @@ int tests(void){
     CHECK(riseTests());
     CHECK(envelopeTests());
     CHECK(cervicalTest()&&collarTest());
-    CHECK(craniumTest());
+    CHECK(craniumTest()&&hairLayerTest());
     CHECK(!checkDropTrack(24,DROP_FRONT,180,3));
     CHECK(!checkDropTrack(25,DROP_BACK,165,2));
     CHECK(!checkDropTrack(30,DROP_LEFT,188,1));

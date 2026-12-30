@@ -133,6 +133,7 @@ void joinCervical(Rig *r,const Vertex *chin,int sides);
 U32 shadeCervical(const Makeup *m,float lower,float upper,float t,float *light);
 BOOL checkCervical(int frame,BOOL fitted);
 BOOL cervicalTest(void);
+BOOL hairLayerTest(void);
 void cervicalLoad(Rig *r,float width,int side,Vec socket,float activation,float compression);
 Vec spineSurface(const struct Spine *spine,Vec p,Vec *normal);
 Features headFeatures(const Rig *r);

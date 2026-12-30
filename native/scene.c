@@ -192,7 +192,9 @@ static Vec hairPivot(const Project *p,int i,int f,const Object *o,Pose pose,floa
 // ear is stiff and moves first. The free ends follow and settle later.
 static __declspec(noinline) void lockMotion(Rig *r,const Project *p,int i,Pose now,int frame){
     const Object *o=p->obj+i;
-    int fps=maxI(1,p->fps),start=maxI(0,frame-2*fps);
+    int fps=maxI(1,p->fps);
+    int historyFrames=r->makeup&&r->makeup->cropped?(fps+1)/2:2*fps;
+    int start=maxI(0,frame-historyFrames);
     int substeps=(120+fps-1)/fps;
     float dt=1.f/(fps*substeps);
     Vec velocity[3]={{0}},midSpeed[3]={{0}},prior={0},last={0};
@@ -319,7 +321,8 @@ void authoredCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int frame
     }
     // Every late body cue must reach the facial muscles and jaw hinge.
     resolveExpression(e);
-    if(r->features)facialDynamics(r,p,i,frame);
+    if(r->features&&p->profiles[i].photo&&p->faces[i].guides[FRONT_REF].enabled)
+        facialDynamics(r,p,i,frame);
     r->speech=e->jaw;
 }
 static void bodyCues(Rig *r,const Project *p,int i,const Object *o,Pose a,int frame,const LifeSample *life){
@@ -677,7 +680,7 @@ static void drawScene(Surface *s,const Project *p,int frame,int which,int w,int 
                 r.headDetail=headPixels>=92?2:headPixels>=12?1:0;
                 r.projectedHead=headPixels;
                 if(bindMakeup(&makeup,p,i,headPixels))r.makeup=&makeup;
-                if(frame>0&&o->appearance&&r.makeup&&r.headDetail)
+                if(frame>0&&r.makeup&&(r.headDetail==2||(!r.makeup->cropped&&r.headDetail)))
                     lockMotion(&r,p,i,a,frame);
 
                 r.preview=eyes;
