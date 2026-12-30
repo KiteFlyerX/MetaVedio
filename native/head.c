@@ -392,15 +392,21 @@ static void facialRing(Rig *r,FacePoint *ring,int sides,float z,int longHair,flo
     if(m&&m->neck)ring[sides]=ring[0];
 }
 enum { CLOSE_SIDES=160 };
-// An identical neutral equator locates the iris pivots for both views.
+// Sample the fitted orbital rims and pupil independently of skin LOD.
+// In particular, the close-up and the anatomy pass share the same pivot.
 void placeGlobes(Rig *head,int longHair,float opening,int sides){
-    static FacePoint equator[CLOSE_SIDES+1];
     Makeup *m=head->makeup;
     if(!m||sides<1||sides>CLOSE_SIDES)return;
     fitEyes(head,opening);
-    facialRing(head,equator,sides,head->features->eyeZ*.001f,longHair,opening,FALSE);
-    for(int i=1;i<=sides;i++)if(equator[i].neutral.y>29)
-        anchorEye(m,equator[i-1].neutral,equator[i].neutral);
+    for(int side=0;side<2;side++){
+        Iris *eye=m->iris+side;
+        if(!eye->valid)continue;
+        float x=eye->x,z=m->eye+eye->z;
+        Vec brow=landmark(head,longHair,x,z+13);
+        Vec cheek=landmark(head,longHair,x,z-14);
+        if(brow.y>29&&cheek.y>29)eye->rimY=.55f*brow.y+.45f*cheek.y;
+        anchorEye(m,landmark(head,longHair,x-1,z),landmark(head,longHair,x+1,z));
+    }
 }
 // The outer and deep surfaces collapse onto a common perimeter where
 // thickness vanishes. No extra mesh is kept during a film render.

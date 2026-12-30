@@ -105,6 +105,7 @@ void fitEyes(Rig *r,float opening){
         eye->pigment=irisTone(m,eye->x,eye->z);
         eye->sclera=mixColor(frontal(m,eye->x-8,eye->z),frontal(m,eye->x+8,eye->z),128);
         Vec view=unit(sub(m->camera,vec(eye->x,73,m->eye+eye->z)));
+        eye->oblique=ease(((side?-view.x:view.x)-.45f)/.44f);
         Vec half=unit(add(view,m->key));
         // A catchlight travels across the cornea with the light and
         // camera, independently of the iris and the painted skin.
@@ -146,10 +147,12 @@ void anchorEye(Makeup *m,Vec a,Vec b){
     Iris *eye=m->iris+(b.x>0);
     if(!eye->valid||a.x>eye->x||b.x<eye->x||b.x<=a.x||a.y<29)return;
     float y=a.y+(b.y-a.y)*(eye->x-a.x)/(b.x-a.x);
-    // Anchor at the globe pivot, behind the photographed iris. Without
-    // a depth correction the forward cap widens the projected eye span.
+    // The fitted neutral skin already contains the orbital convexity.
+    // Seat the 13.18 mm corneal apex just behind the local rim plane
+    // instead of adding a second dome on top of that convexity.
     float inset=clamp(.018f*eye->x,-.6f,.6f);
-    eye->center=vec(eye->x-inset,y-8.85f,m->eye+eye->z);
+    eye->recess=eye->rimY>29?clamp(y+4.33f-eye->rimY+.65f,3.5f,5.7f):0;
+    eye->center=vec(eye->x-inset,y-8.85f-eye->recess,m->eye+eye->z);
 }
 // Intersect from a point already near the eyelid, avoiding cancellation
 // when a telephoto shot puts the camera thousands of mm from the globe.
@@ -213,14 +216,20 @@ void traceEye(const Makeup *m,Vec ray,float x,float h,float *depth,float *diffus
     float mm=1000/(*depth);
     Vec p=add(sub(m->camera,eye->center),mul(d,mm));
     float hit=sphereHit(p,dir,12.1f);
-    if(mag(hit)>10)return;
     // A smaller sphere centred on the rotated optical axis defines
     // the clear cornea. It meets the sclera near the edge of the iris.
     Vec cap=mul(eye->axis,5.38f);
     float front=sphereHit(sub(p,cap),dir,7.8f);
     BOOL clear=front<hit;
     if(clear)hit=front;
+    if(mag(hit)>10)return;
     Vec contact=add(p,mul(dir,hit));
+    // On an oblique ray the actual surface can be several mm away
+    // from the interpolated aperture. Clip against both moving rims
+    // at the intersection before changing either colour or depth.
+    Margins wet=margins(m,eye,eye->center.x+contact.x);
+    float below=eye->z+contact.z-wet.low,above=wet.high-eye->z-contact.z;
+    show*=ease(below/.64f)*ease(above/.72f)*ease((1-mag(wet.t))/.22f);
     Vec normal=unit(clear?sub(contact,cap):contact);
     float view=clamp(-dot(normal,dir),0,1);
     show*=ease(view/.36f)*ease((10-mag(hit))/.4f);
@@ -248,10 +257,10 @@ void traceEye(const Makeup *m,Vec ray,float x,float h,float *depth,float *diffus
         fibre=mixColor(fibre,0x100e12,(int)(178*ease((pupil+.31f-radius)/.62f)));
         paint=mixColor(paint,fibre,(int)(256*limbus));
     }
-    float shade=ease(1-gap*(1-t)/2.9f);
+    float shade=ease(1-above/2.9f);
     paint=mixColor(paint,0x301d1c,(int)(58*shade));
     Vec half=unit(sub(m->key,dir));
-    float direct=rimLight(m,gap*t,gap*(1-t));
+    float direct=rimLight(m,below,above);
     float alignment=clamp(1-dot(normal,half),0,1);
     float spec=(.78f/sq(1+333*alignment)+.22f/sq(1+54*alignment))*direct;
     spec*=ease(dot(normal,m->key)*6)*(clear?1.f:.06f);
@@ -269,6 +278,7 @@ void traceEye(const Makeup *m,Vec ray,float x,float h,float *depth,float *diffus
     // limbus. As gaze moves, expose more of the refracted pigment.
     float motion=ease((mag(eye->aimX)+mag(m->gazeZ))*.46f);
     float blend=.48f+.27f*motion+.17f*limbus;
+    blend+=(1-blend)*eye->oblique;
     // Blend the iris and sclera first. The reflection is on the tear
     // film in front of both and must not dim when gaze is at rest.
     U32 base=mixColor(*color&0xffffff,paint,(int)(256*show*blend));
@@ -420,6 +430,11 @@ BOOL globeTest(void){
         m.opening=0;z=1;light=0;color=0;
         traceEye(&m,vec(0,-1,0),x,0,&z,&light,&color);
         if(z!=1||light||color)return FALSE;
+        // Even an open, interpolated aperture must reject a real ray
+        // that only intersects the globe behind the upper lid.
+        m.opening=1;m.camera.z+=7;
+        traceEye(&m,vec(0,-1,0),x,0,&z,&light,&color);
+        if(z!=1||light||color)return FALSE;
     }
     return TRUE;
 }
@@ -439,7 +454,8 @@ static float eyeSurface(const Iris *eye,float x,float z){
     Vec p=sub(vec(x,0,z),eye->center);
     float sclera=root(clamp(146.41f-p.x*p.x-p.z*p.z,0,146.41f));
     Vec c=mul(eye->axis,5.38f);
-    float dome=c.y+root(clamp(60.84f-sq(p.x-c.x)-sq(p.z-c.z),0,60.84f));
+    float cap=60.84f-sq(p.x-c.x)-sq(p.z-c.z);
+    float dome=cap>0?c.y+root(cap):0;
     return eye->center.y+(dome>sclera?dome:sclera);
 }
 void shapeEye(const Makeup *m,Vec *point,float h){
@@ -458,17 +474,21 @@ void shapeEye(const Makeup *m,Vec *point,float h){
     // central zone place both lids on the actual rotating corneal dome.
     float dx=mag(x)-mag(eye->x),dz=y-eye->z;
     float cap=clamp(1-sq(dx/14.f)-sq(dz/13.f),0,1);
-    float depth=(3.45f+.22f*dx)*cap;
-    float contact=ease((115-sq(x-eye->center.x)-sq(dz))/76.f);
+    float depth=(3.45f-eye->recess+.22f*dx)*cap;
+    float contact=ease((136-sq(x-eye->center.x)-sq(dz))/68.f);
     float surface=eyeSurface(eye,x,m->eye+y)-1000*point->y;
-    depth+=contact*clamp(surface-depth,-3.8f,3.8f);
+    depth+=contact*(surface-depth);
     // Turn the free edge back into the eye. The upper lid is thicker
     // and the supratarsal fold follows its movement during a blink.
     float d=mag(h)-gap;
     float rim=ease(1-mag(d-.46f)/(d<.46f?1.54f:3.32f));
     float level=foldLevel(m,eye,a.t);
     float fold=ease(1-mag(d-level)/(h>0?1.89f:2.55f));
-    float tarsus=(h>0?1.64f:1.22f)*rim-(h>0?.68f:.21f)*fold;
+    // The tarsal plates support the tissue behind the free edge.
+    // The upper plate continues farther toward the brow.
+    float plate=ease(1-mag(d-1.4f)/(h>0?5.2f:3.2f))*ease((d+1)/1.4f);
+    float tarsus=(h>0?1.64f:1.22f)*rim+(h>0?.84f:.62f)*plate*(1-rim)
+        -(h>0?.68f:.21f)*fold;
     float width=ease((1.12f-mag(a.t))/.35f);
     float close=1-m->opening;
     // When the lids meet the compressed rows form one continuous cover.
@@ -495,6 +515,53 @@ void shapeEye(const Makeup *m,Vec *point,float h){
     if(h>0)depth+=.44f*ease(1-sq((d-1.6f)/2.1f))*width*m->opening;
     point->x-=.00058f*(x<0?-1.f:1.f)*press*w*lateral;
     point->y+=.001f*w*depth;
+    // Recheck after tangential shortening. The upper fold and lower
+    // valley may compress the lid but cannot cut into the eyeball.
+    float support=contact*ease((d+1.4f)/1.4f);
+    if(support>0){
+        float floor=eyeSurface(eye,point->x*1000,point->z*1000)+.45f;
+        if(h>0)floor+=.24f*m->opening;
+        point->y+=support*clamp(.001f*floor-point->y,0,.010f);
+    }
+}
+
+static BOOL socketTest(Makeup *m,Iris *eye){
+    float x=eye->x,side=x>0?1.f:-1.f;
+    eye->rimY=79.3f;
+    anchorEye(m,vec(x-1,78.85f,110),vec(x+1,78.85f,110));
+    eye->axis=vec(0,1,0);
+    if(mag(eyeSurface(eye,eye->center.x,110)-78.65f)>.002f)return FALSE;
+    // Outward projection at 52 degrees, relative to the orbital rim.
+    // A second dome would move the silhouette outward by over 3 mm.
+    float edge=-100;
+    for(int i=0;i<=48;i++){
+        float dx=i*.25f,y=eyeSurface(eye,eye->center.x+side*dx,110);
+        float span=.61566f*dx+.78801f*(y-eye->rimY);
+        if(span>edge)edge=span;
+    }
+    if(edge<1||edge>1.5f)return FALSE;
+    // The compressed tarsal seam stays on the moving globe, including
+    // off-centre samples on both sides of a diagonally turned eye.
+    eye->squeeze=.56f;
+    for(int gaze=-1;gaze<=1;gaze++){
+        eye->aimX=3.4f*gaze;m->gazeZ=-1.8f*gaze;
+        eye->axis=unit(vec(eye->aimX,10.9f,m->gazeZ));
+        for(int step=0;step<=8;step++){
+            m->opening=step*.125f;
+            for(int i=-2;i<=2;i++){
+                float u=.001f*(x+2*i);
+                Vec high=vec(u,.07885f,.116f),low=vec(u,.07885f,.104f);
+                shapeEye(m,&high,6);
+                shapeEye(m,&low,-6);
+                float top=1000*high.y-eyeSurface(eye,1000*high.x,1000*high.z);
+                float bottom=1000*low.y-eyeSurface(eye,1000*low.x,1000*low.z);
+                if(top<.38f||bottom<.38f||top>2.6f||bottom>2.6f)return FALSE;
+                if(step?high.z<=low.z:mag(high.z-low.z)+mag(high.y-low.y)>.00001f)return FALSE;
+            }
+        }
+    }
+    m->gazeZ=0;
+    return TRUE;
 }
 
 // Both lids must roll over the actual cap through a blink, including
@@ -527,6 +594,7 @@ static BOOL lidTest(void){
                 if(mag(tear-m.opening)>.01f||caruncle(&m,margins(&m,eye,x+side*12),0))return FALSE;
             }
         }
+        if(!socketTest(&m,eye))return FALSE;
     }
     return TRUE;
 }
@@ -631,6 +699,9 @@ U32 shadeEye(const Makeup *m,U32 skin,float x,float y,float z,int part){
             U32 moved=mixColor(white,irisSample(eye,raw,1),(int)(256*iris));
             globe=mixColor(globe,moved,(int)(256*clamp(patch+iris,0,1)*moving));
         }
+        // Let the refracted ray place the far pupil. Otherwise its
+        // frontal photograph remains visible across the outer canthus.
+        globe=mixColor(globe,eye->sclera,(int)(184*eye->oblique*neutral));
         float shade=ease((2.43f-dUpper)*.50f);
         globe=mixColor(globe,0x291218,(int)((39+69*moving)*shade));
         skin=mixColor(skin,globe,(int)(256*frontalView*mask));

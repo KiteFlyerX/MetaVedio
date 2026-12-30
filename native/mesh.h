@@ -49,6 +49,7 @@ typedef struct {
     int valid;
     Vec center,axis,right,up;
     float aimX,squeeze,lift;
+    float rimY,recess,oblique;
     U32 pigment,sclera;
 } Iris;
 typedef struct Makeup {
