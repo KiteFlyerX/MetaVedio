@@ -108,6 +108,7 @@ static void solveView(FaceSurface *s,const Makeup *m,Image ob,HeadSection sample
     }
     if(best>84||separation<19||scale<.27f||scale>1.6f){s->yaw=0;return;}
     s->scale=scale;s->v=eyeY;s->u=mid;
+    s->tilt=(float)(q[1].y-q[0].y)/(q[1].x-q[0].x);
 }
 // Each row constrains two widths (front) and a support plane (oblique).
 // Once the profile has fixed the medial depth, the oblique residual can
@@ -157,8 +158,7 @@ static ContourRow observe(const Makeup *m,FaceSurface *s,Image front,Image ob,fl
     }
     const Mark *q=m->source->guides[1].point;
     float w,expect=s->u+support*s->scale;
-    float tilt=(float)(q[1].y-q[0].y)/(q[1].x-q[0].x);
-    float v=s->v+t*s->scale*m->length+tilt*(expect-s->u);
+    float v=s->v+t*s->scale*m->length+s->tilt*(expect-s->u);
     float observed=border(ob,expect,(int)v,1,11,&w);
     float pin=ease(1-magnitude(v-q[3].y-.5f)/9);
     float difference=observed-expect+pin*(q[3].x+.5f-observed);

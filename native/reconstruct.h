@@ -12,7 +12,9 @@ typedef struct {
     float relief[RELIEF_H][RELIEF_W]; // signed depth corrections in mm
     int matched[2];
     int rows[VIEW_TOTAL],yaw;
-    float cs,sn,scale,u,v,eyeDepth,width;
+    float cs,sn,scale,u,v,eyeDepth,width,tilt;
+    // Vertical registration in analysis texels, shared by fitting and shading.
+    float shift[2][RELIEF_H];
 } FaceSurface;
 struct Makeup;
 typedef void (*HeadSection)(void *context,float t,Vec *arc);
@@ -21,5 +23,7 @@ void clearFaceCache(void);
 Vec surfaceAdjustment(const FaceSurface *fit,float t);
 void fitRelief(FaceSurface *fit,const struct Makeup *m,HeadSection sampleRow,void *context);
 float depthCorrection(const FaceSurface *fit,float fraction,float height);
+float registrationShift(const FaceSurface *fit,int view,float height);
+void obliqueUV(const FaceSurface *fit,float length,float x,float depth,float height,float *u,float *v);
 void frontUV(const struct Makeup *m,float x,float z,float *u,float *v);
 BOOL reliefTest(void);

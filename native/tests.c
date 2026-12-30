@@ -3697,6 +3697,7 @@ int tests(void){
         (U32)(memory.ullTotalPhys>>20),(U32)(memory.ullAvailPhys>>20));logLine(msg);
     if(argument(L"--portrait-study")||argument(L"--portrait-study-refs")){
         initSurface(&s);
+        CHECK(reliefTest());
         CHECK(craniumTest()&&hairLayerTest());
         return portraitStudy(argument(L"--portrait-study-refs"));
     }

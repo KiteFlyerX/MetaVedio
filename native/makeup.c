@@ -768,8 +768,8 @@ U32 sampleMakeup(const Makeup *m,int part,float x,float y,float z,float *diffuse
         if(ob->pixels&&s&&s->yaw){
             // Use the same observed camera and physical scale for geometry
             // and texture. Keep the eye and moving lips anchored in front.
-            float su=s->u+((y-s->eyeDepth)*s->sn-ax*s->width*s->cs)*s->scale;
-            float sv=s->v+(m->eye-z)*s->scale*m->length/(m->eye+3);
+            float su,sv;
+            obliqueUV(s,m->length,ax,y,(m->eye-z)/(m->eye+3),&su,&sv);
             lateral=bilinear(ob,su,sv);
         }else if(ob->pixels)lateral=bilinear(ob,ob->u+(.62f*y-.785f*ax)*ob->scale,
             ob->v+(m->eye-z)*ob->scale);
@@ -778,6 +778,7 @@ U32 sampleMakeup(const Makeup *m,int part,float x,float y,float z,float *diffuse
             float guard=smooth((z-m->eye+24)*.075f)*smooth((m->eye+24-z)*.09f);
             float temple=y+12-guard*clamp(.54f*(y-26),0,20);
             float sv=side->v+(m->eye-z)*side->scale;
+            if(s)sv+=registrationShift(s,SIDE_REF,(m->eye-z)/(m->eye+3));
             float su=side->u+temple*side->scale;
             lateral=bilinear(side,su,sv);
             // At a grazing angle the canthus guard squeezes several
@@ -826,7 +827,8 @@ U32 sampleMakeup(const Makeup *m,int part,float x,float y,float z,float *diffuse
         const float *curve=m->trace.edge;
         float rim=curve[j]+(curve[j+1]-curve[j])*(row-j);
         float su=curve[0]+(y-80)*m->trace.rows/m->length;
-        U32 col=bilinear(side,clamp(su,0,rim-1.15f),side->v+row);
+        float dy=m->surface?registrationShift(m->surface,SIDE_REF,row/m->trace.rows):0;
+        U32 col=bilinear(side,clamp(su,0,rim-1.15f),side->v+row+dy);
         float w=smooth((.64f-m->profile)*1.9f)*smooth((y-45)*.048f);
         w*=smooth((m->eye-z)*.052f)*smooth(z*.09f)*smooth((48-ax)*.062f);
         central=mixColor(central,col,(int)(w*243));

@@ -31,6 +31,16 @@ static float sampleLuma(const float *img,int k,float x,float y){
 static BOOL inside(UV p,float border){
     return p.u>border&&p.u<PHOTO_SIDE-border&&p.v>1&&p.v<PHOTO_SIDE-1;
 }
+float registrationShift(const FaceSurface *s,int view,float t){
+    float y=RELIEF_EYE+t*RELIEF_SCALE;
+    if(y<=0||y>=RELIEF_H-1)return 0;
+    const float *p=s->shift[view-1]+(int)y;
+    return p[0]+(y-(int)y)*(p[1]-p[0]);
+}
+void obliqueUV(const FaceSurface *s,float length,float x,float depth,float t,float *u,float *v){
+    *u=s->u+((depth-s->eyeDepth)*s->sn-x*s->width*s->cs)*s->scale;
+    *v=s->v+t*s->scale*length+s->tilt*(*u-s->u)+registrationShift(s,OBLIQUE_REF,t);
+}
 static void projectGrid(Work *w,const Makeup *m,const FaceSurface *s,HeadSection row,void *context){
     const Projection *front=m->map;
     Projection small=*front;
@@ -54,12 +64,7 @@ static void projectGrid(Work *w,const Makeup *m,const FaceSurface *s,HeadSection
                 UV *uv=n->uv;
                 frontUV(m,x,z,&uv[0].u,&uv[0].v);
                 if(inside(uv[0],1))n->front=luminance(readPortrait(&small,uv[0].u,uv[0].v));
-                if(s->yaw){
-                    const Mark *q=m->source->guides[OBLIQUE_REF].point;
-                    float u=s->u+((depth-s->eyeDepth)*s->sn-x*s->width*s->cs)*s->scale;
-                    float tilt=(float)(q[1].y-q[0].y)/(q[1].x-q[0].x);
-                    uv[1]=(UV){u,s->v+t*s->scale*m->length+tilt*(u-s->u)};
-                }
+                if(s->yaw)obliqueUV(s,m->length,x,depth,t,&uv[1].u,&uv[1].v);
                 if(m->trace.rows)uv[2]=(UV){m->trace.edge[0]+(depth-80)*m->trace.rows/m->length,
                     m->map[2].v+t*m->trace.rows};
             }
@@ -139,8 +144,75 @@ static float measure(const Patch *p,const float *light,float parallax,float *dep
     // maximum. Repeated marks and a flat response give no depth cue.
     float a=score[peak-1],b=score[peak],c=score[peak+1];
     if(a<0||c<0||2*b-a-c<.004f||b-rival<.035f)return 0;
-    *depth=peak-RANGE+clamp(.5f*(c-a)/(2*b-a-c),-.5f,.5f);
+    // Re-sample the correlation itself at quarter-mm steps. The
+    // discrete maximum can be asymmetric across a bilinear texel edge.
+    float z=(float)(peak-RANGE);
+    for(int k=1;k<=2;k++){
+        float step=k==1?.5f:.25f;
+        float lo=correlation(p,light,(z-step)*parallax);
+        float hi=correlation(p,light,(z+step)*parallax);
+        if(lo>b&&lo>=hi){z-=step;b=lo;}
+        else if(hi>b){z+=step;b=hi;}
+        else if(k==2&&lo>=0&&hi>=0&&2*b-lo-hi>.0003f)
+            z+=step*clamp(.5f*(hi-lo)/(2*b-lo-hi),-.5f,.5f);
+    }
+    *depth=z;
     return fade((b-.74f)/.20f)*fade((b-rival-.035f)/.16f);
+}
+// A small difference in head pitch or guide placement can move a feature
+// vertically. Do not let the horizontal parallax solver explain that as
+// depth. Fit one smooth bias per row from many separated matches. The
+// fixed zero prior leaves rows without agreement on the original guides.
+typedef struct {float sum,weight;} Vote;
+static void verticalVote(Vote *v,const Patch *p,const float *light,float parallax){
+    // A one-row offset must still leave both bilinear taps in bounds.
+    for(int i=0;i<PATCH;i++)
+        if(p->at[i]<PHOTO_SIDE||p->at[i]>=PHOTO_SIDE*(PHOTO_SIDE-2))return;
+    float best[3]={-1,-1,-1},weight[3]={0};
+    for(int i=0;i<3;i++){
+        Patch shifted=*p;
+        for(int k=0;k<PATCH;k++)shifted.at[k]+=(i-1)*PHOTO_SIDE;
+        float d=0;
+        weight[i]=measure(&shifted,light,parallax,&d);
+        if(weight[i]>0)best[i]=correlation(&shifted,light,d*parallax);
+    }
+    int win=best[0]>best[1]?0:1;
+    if(best[2]>best[win])win=2;
+    if(weight[win]<.15f)return;
+    float z=(float)(win-1),score=best[win];
+    float w=weight[win];
+    if(win==1&&best[0]>=0&&best[2]>=0){
+        float bend=2*score-best[0]-best[2];
+        if(bend<.008f)return;
+        z=clamp(.5f*(best[2]-best[0])/bend,-.5f,.5f);
+    }else if(win!=1){
+        w*=fade((score-best[1])/.055f)*fade((score-best[2-win])/.075f);
+        if(best[1]<0)w*=.45f;
+    }
+    v->sum+=w*z;
+    v->weight+=w;
+}
+static float rowOffset(const Vote *votes,int j){
+    float sum=0,total=0;
+    for(int k=maxI(0,j-14);k<=minI(RELIEF_H-1,j+14);k++){
+        float d=(j-k)/15.f,w=(1-d*d)*(1-d*d);
+        sum+=w*votes[k].sum;total+=w*votes[k].weight;
+    }
+    return fade(total/3)*fade(j*.1f)*fade((RELIEF_H-1-j)*.1f)*sum/(total+1.35f);
+}
+static void registerRows(Work *w,FaceSurface *s,int view,float parallax){
+    Vote votes[RELIEF_H]={0};
+    for(int j=OUTER;j<RELIEF_H-OUTER;j+=2)for(int i=OUTER;i<RELIEF_W-OUTER;i+=3){
+        if(view==SIDE_REF&&i<=RELIEF_HALF+OUTER)continue;
+        if(mag((float)(i-RELIEF_HALF))<OUTER)continue;
+        Patch p;
+        if(prepare(&p,w,j,i,view,parallax,OUTER))verticalVote(votes+j,&p,w->lum,parallax);
+    }
+    for(int j=0;j<RELIEF_H;j++){
+        float dy=rowOffset(votes,j);
+        s->shift[view-1][j]=dy;
+        for(int i=0;i<RELIEF_W;i++)w->grid[j][i].uv[view].v+=dy;
+    }
 }
 static void gather(Work *w,FaceSurface *s,const Makeup *m,int view){
     float parallax=view==1?s->sn*s->scale:m->trace.rows/m->length;
@@ -148,6 +220,7 @@ static void gather(Work *w,FaceSurface *s,const Makeup *m,int view){
     if(!photo||!m->map[view].pixels||parallax<.14f||parallax>1.6f)return;
     for(int y=0;y<PHOTO_SIDE;y++)for(int x=0;x<PHOTO_SIDE;x++)
         w->lum[y*PHOTO_SIDE+x]=luminance(photo[y*PHOTO_SIDE+(m->map[view].mirror?PHOTO_SIDE-1-x:x)]);
+    registerRows(w,s,view,parallax);
     for(int j=OUTER;j<RELIEF_H-OUTER;j++)for(int i=OUTER;i<RELIEF_W-OUTER;i++){
         if(view==2&&i<=RELIEF_HALF+OUTER)continue;
         if(mag((float)(i-RELIEF_HALF))<OUTER)continue;
@@ -228,11 +301,11 @@ BOOL reliefTest(void){
     fuse(&c,2,.9f);fuse(&c,-2,.9f);
     if(a.weight<=.6f||a.target/a.weight<1.85f||c.weight>.2f||
        mag(a.weight-b.weight)>.00001f||mag(a.target-b.target)>.00001f)return FALSE;
-    static float rows[7*PHOTO_SIDE];
+    static float rows[10*PHOTO_SIDE];
     Patch p={0};
     for(int j=0;j<PATCH;j++){
         int x=j%5,y=j/5;
-        p.at[j]=y*PHOTO_SIDE+20+x;
+        p.at[j]=(y+2)*PHOTO_SIDE+20+x;
         p.front[j]=(float)((7*x*x+11*y+17*x*y)%47-22);
     }
     float mean=0;
@@ -243,8 +316,24 @@ BOOL reliefTest(void){
         for(int i=0;i<PATCH;i++)rows[p.at[i]+sign]=120+1.4f*p.front[i];
         float d=0;
         if(!measure(&p,rows,.5f,&d)||mag(d-2*sign)>.25f)return FALSE;
+        Vote votes[RELIEF_H]={0};
+        for(int i=0;i<COUNT(rows);i++)rows[i]=120;
+        for(int i=0;i<PATCH;i++)rows[p.at[i]+sign*(PHOTO_SIDE+1)]=120+1.4f*p.front[i];
+        for(int j=0;j<16;j++)verticalVote(votes+RELIEF_EYE,&p,rows,.5f);
+        if(sign*rowOffset(votes,RELIEF_EYE)<.6f||rowOffset(votes,RELIEF_EYE+22)!=0)return FALSE;
+        votes[RELIEF_EYE].sum=0;
+        if(rowOffset(votes,RELIEF_EYE)!=0)return FALSE;
     }
-    memset(rows,0,sizeof rows);
+    // A sub-millimetre feature shift under a different exposure. Use
+    // independent neighbours so the simulated bilinear optimum is known.
+    for(int i=0;i<COUNT(rows);i++)rows[i]=112;
+    for(int i=0;i<PATCH;i++){
+        int at=p.at[i]=3*PHOTO_SIDE+10+9*i;
+        float noise=(float)((i*47)%31)-14;
+        for(int dx=-3;dx<=3;dx++)rows[at+dx]=112+p.front[i]+(dx-.25f)*noise;
+    }
     float d=0;
+    if(!measure(&p,rows,.5f,&d)||mag(d-.5f)>.11f)return FALSE;
+    memset(rows,0,sizeof rows);
     return !measure(&p,rows,.5f,&d);
 }
