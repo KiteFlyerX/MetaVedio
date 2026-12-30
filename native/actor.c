@@ -5,6 +5,7 @@
 #include "grip.h"
 #include "walk.h"
 #include "team.h"
+#include "cloth.h"
 
 // Each section is an elliptical cross-section of a continuous swept mesh.
 // t is the distance along its axis; front is a shift in the sagittal plane.
@@ -847,6 +848,59 @@ static ArmPose solveArm(const Rig *r,Anatomy *body,const BodyMotion *motion,
 }
 // Build the neck and the folded collar as separate continuous surfaces.
 // Their irregular profiles need derivatives along both mesh directions.
+typedef Vec NeckRing[40];
+static Vec throatPoint(const NeckRing *neck,int n,int k,float z){
+    int row=1;
+    while(row<n-1&&neck[row][k].z<z)row++;
+    Vec a=neck[row-1][k],b=neck[row][k];
+    return mixV(a,b,clamp((z-a.z)/clamp(b.z-a.z,.0001f,.1f),0,1));
+}
+// Resolve a column before normals and the shared jaw boundary are emitted.
+// The rolled hem presses a wider area than the inner edge. Constrain the
+// return against the displaced throat; keep the outer turn proud of it.
+static float seatCollar(NeckRing *neck,int n,NeckRing *roll,int rows,int k,Vec normal){
+    float pressure=0,height=0;
+    for(int j=rows-3;j<rows;j++){
+        Vec p=roll[j][k],skin=throatPoint(neck,n,k,p.z);
+        float overlap=clothDepth(FOLDED_EDGE,0)-dot(sub(p,skin),normal);
+        if(overlap>pressure){pressure=overlap;height=p.z;}
+    }
+    float indent=clamp(.23f*pressure,0,.00185f);
+    if(indent)for(int i=0;i<n;i++){
+        Vec *p=&neck[i][k];
+        *p=sub(*p,mul(normal,indent*mound(0,p->z-height,1,.026f)));
+    }
+    float thick=clothDepth(FOLDED_EDGE,indent);
+    for(int j=0;j<rows;j++){
+        Vec *p=&roll[j][k];
+        Vec skin=throatPoint(neck,n,k,p->z);
+        float target=thick*(1+clamp((rows-1-j)*.52f,0,1.36f));
+        float push=target-dot(sub(*p,skin),normal);
+        if(push>0)*p=add(*p,mul(normal,push));
+    }
+    return indent;
+}
+BOOL collarTest(void){
+    static NeckRing neck[4],roll[5];
+    Vec normal=vec(.6f,.8f,0);
+    float peak=0;
+    for(int q=-8;q<=8;q++){
+        for(int j=0;j<4;j++)neck[j][0]=vec(.03f,.04f,.015f*j);
+        for(int j=0;j<5;j++){
+            float radius=.064f-.004f*j+.001f*q;
+            roll[j][0]=vec(radius*.6f,radius*.8f,.015f+.002f*(4-j));
+        }
+        float indent=seatCollar(neck,4,roll,5,0,normal);
+        if(indent>peak)peak=indent;
+        if(indent>.001851f||sq(dot(neck[1][0],normal)-.05f+indent)>1.e-12f)return FALSE;
+        for(int j=0;j<5;j++){
+            Vec p=roll[j][0],skin=throatPoint(neck,4,0,p.z);
+            if(dot(sub(p,skin),normal)<clothDepth(FOLDED_EDGE,indent)-1.e-6f)return FALSE;
+        }
+        if(q==8&&(indent||sq(dot(roll[4][0],normal)-.056f)>1.e-12f))return FALSE;
+    }
+    return peak>.0018f;
+}
 static void neckline(Rig *r,float width,float yaw,int sides,U32 skin,U32 shirt,int fabric,const Anatomy *body){
     static const Section neck[]={
         {1.453f,.071f,.064f,-.003f},{1.488f,.062f,.058f,-.002f},
@@ -866,78 +920,82 @@ static void neckline(Rig *r,float width,float yaw,int sides,U32 skin,U32 shirt,i
         {1.535f,.051f,.054f,.003f},{1.532f,.046f,.050f,.003f},
         {1.526f,.043f,.047f,.003f}
     };
-    Vec rings[3][40];
+    static NeckRing throat[COUNT(neck)],rolls[COUNT(collar)];
+    int levels=r->makeup?6:COUNT(neck);
+    for(int cloth=0;cloth<=1;cloth++){
+        int count=cloth?COUNT(collar):levels;
+        NeckRing *rings=cloth?rolls:throat;
+        for(int row=0;row<count;row++){
+            Section s=cloth?collar[row]:neck[row];
+            for(int j=0;j<sides;j++){
+                float a=2*PI*j/sides,c=cosine(a),d=sine(a);
+                float h=clamp((s.t-1.485f)*8,0,1);
+                float z=s.t,rx=s.width,ry=s.depth;
+                float side=c<0?-1.f:1.f;
+                const Shoulder *joint=body->shoulder+(side>0);
+                Vec socket=joint->socket;
+                float ax=c*rx*width,ay=0;
+                if(cloth){
+                    // Lower the front roll under the chin and let
+                    // each diagonal fold flatten as it turns inward.
+                    float roll=clamp((s.t-1.462f)*16,0,1);
+                    z+=roll*(-.009f*d-.004f+.0021f*sine(3*a+.42f));
+                    float wrinkle=.0016f*sine((s.t-1.49f)*142+2.6f*c+.9f*d)*
+                        mound(0,s.t-1.504f,1,.029f);
+                    rx+=wrinkle;ry+=wrinkle;
+                    z+=.00078f*body->clavicleLift*(1-.31f*roll);
+                    ry+=.00052f*(body->ribExpansion-2)*clamp(d,0,1);
+                    float fold=roll*(1-roll);
+                    z+=.32f*socket.z*c*c+.0028f*fold*sine(4*a-1.2f);
+                    ay=.0013f*(body->breath-.5f)+.25f*socket.y*c*c;
+                    rx+=.003f*fold*cosine(4*a+3*roll);
+                    ry+=.003f*fold*cosine(4*a+3*roll);
+                }else{
+                    // The sternomastoids run back towards the ears.
+                    // The lower insertion stays fixed during a turn.
+                    float phase=a-yaw*h;
+                    float follow=h*h*(3-2*h);
+                    float axisShift=(s.t-1.594f)*follow;
+                    ax+=axisShift*r->expression.roll;
+                    ay-=axisShift*r->expression.pitch;
+                    ay+=.0015f*(body->breath-.5f)*(1-follow);
+                    z+=.001f*body->clavicleLift*(1-follow)+
+                        follow*(.003f*(body->breath-.5f)/.43f+.0016f*body->inhale);
+                    z+=follow*(d*s.depth*r->expression.pitch-c*s.width*r->expression.roll);
+                    float muscle=cosine(phase);
+                    float ridge=mound((muscle<0?-muscle:muscle)-.11f-.92f*h,h-.48f,.31f,.56f);
+                    float lift=.001f*body->larynxLift;
+                    float larynx=mound(muscle,s.t-1.551f-.72f*lift,.34f,.019f)*clamp(d,0,1);
+                    z+=.28f*lift*larynx;
+                    ry+=(.0031f+.27f*lift)*larynx;
+                    float tension=clamp(1-1.17f*yaw*muscle,.70f,1.31f);
+                    rx+=.0041f*ridge*tension;
+                    ry+=.0042f*ridge*tension;
+                    float fascia=mound(c-side*(.33f+.46f*h),s.t-1.554f,.21f,.046f)*clamp(d,0,1);
+                    ry+=fascia*(.0024f+.0018f*body->inhale+.0012f*body->swallow)*tension;
+                    // A local pulse under the neck muscle, damped as
+                    // the overlying tissue tightens on a swallow.
+                    ry+=.00036f*fascia*body->pulse*(1-.55f*body->swallow);
+                    rx+=.0014f*fascia;
+                    ry+=.0015f*body->jaw*mound(c,s.t-1.578f,.60f,.022f)*clamp(d,0,1);
+                }
+                Vec point=vec(ax+c*(rx-s.width)*width,(s.front+d*ry)*width+ay,z);
+                if(!cloth)point=add(point,neckStretch(joint,side,c*side,s.t));
+                rings[row][j]=point;
+            }
+        }
+    }
+    for(int k=0;k<sides;k++){
+        float a=2*PI*k/sides;
+        seatCollar(throat,levels,rolls,COUNT(rolls),k,vec(cosine(a),sine(a),0));
+    }
     Vertex previous[41];
     for(int cloth=0;cloth<=1;cloth++){
-        int count=cloth?COUNT(collar):COUNT(neck);
-        Vertex *base=NULL;
-        if(!cloth&&r->makeup){
-            count=6;
-            base=beginCervical(r->makeup,sides);
-        }
-        for(int row=0;row<=count;row++){
-            if(row<count){
-                Section s=cloth?collar[row]:neck[row];
-                for(int j=0;j<sides;j++){
-                    float a=2*PI*j/sides,c=cosine(a),d=sine(a);
-                    float h=clamp((s.t-1.485f)*8,0,1);
-                    float z=s.t,rx=s.width,ry=s.depth;
-                    float side=c<0?-1.f:1.f;
-                    const Shoulder *joint=body->shoulder+(side>0);
-                    Vec socket=joint->socket;
-                    float ax=c*rx*width,ay=0;
-                    if(cloth){
-                        // Lower the front roll under the chin and let
-                        // each diagonal fold flatten as it turns inward.
-                        float roll=clamp((s.t-1.462f)*16,0,1);
-                        z+=roll*(-.009f*d-.004f+.0021f*sine(3*a+.42f));
-                        float wrinkle=.0016f*sine((s.t-1.49f)*142+2.6f*c+.9f*d)*
-                            mound(0,s.t-1.504f,1,.029f);
-                        rx+=wrinkle;ry+=wrinkle;
-                        z+=.00078f*body->clavicleLift*(1-.31f*roll);
-                        ry+=.00052f*(body->ribExpansion-2)*clamp(d,0,1);
-                        float fold=roll*(1-roll);
-                        z+=.32f*socket.z*c*c+.0028f*fold*sine(4*a-1.2f);
-                        ay=.0013f*(body->breath-.5f)+.25f*socket.y*c*c;
-                        rx+=.003f*fold*cosine(4*a+3*roll);
-                        ry+=.003f*fold*cosine(4*a+3*roll);
-                    }else{
-                        // The sternomastoids run back towards the ears.
-                        // The lower insertion stays fixed during a turn.
-                        float phase=a-yaw*h;
-                        float follow=h*h*(3-2*h);
-                        float axisShift=(s.t-1.594f)*follow;
-                        ax+=axisShift*r->expression.roll;
-                        ay-=axisShift*r->expression.pitch;
-                        ay+=.0015f*(body->breath-.5f)*(1-follow);
-                        z+=.001f*body->clavicleLift*(1-follow)+
-                            follow*(.003f*(body->breath-.5f)/.43f+.0016f*body->inhale);
-                        z+=follow*(d*s.depth*r->expression.pitch-c*s.width*r->expression.roll);
-                        float muscle=cosine(phase);
-                        float ridge=mound((muscle<0?-muscle:muscle)-.11f-.92f*h,h-.48f,.31f,.56f);
-                        float lift=.001f*body->larynxLift;
-                        float throat=mound(muscle,s.t-1.551f-.72f*lift,.34f,.019f)*clamp(d,0,1);
-                        z+=.28f*lift*throat;
-                        ry+=(.0031f+.27f*lift)*throat;
-                        float tension=clamp(1-1.17f*yaw*muscle,.70f,1.31f);
-                        rx+=.0041f*ridge*tension;
-                        ry+=.0042f*ridge*tension;
-                        float fascia=mound(c-side*(.33f+.46f*h),s.t-1.554f,.21f,.046f)*clamp(d,0,1);
-                        ry+=fascia*(.0024f+.0018f*body->inhale+.0012f*body->swallow)*tension;
-                        // A local pulse under the neck muscle, damped as
-                        // the overlying tissue tightens on a swallow.
-                        ry+=.00036f*fascia*body->pulse*(1-.55f*body->swallow);
-                        rx+=.0014f*fascia;
-                        ry+=.0015f*body->jaw*mound(c,s.t-1.578f,.60f,.022f)*clamp(d,0,1);
-                    }
-                    Vec point=vec(ax+c*(rx-s.width)*width,(s.front+d*ry)*width+ay,z);
-                    if(!cloth)point=add(point,neckStretch(joint,side,c*side,s.t));
-                    rings[row%3][j]=point;
-                }
-            }
-            if(!row)continue;
-            int i=row-1;
-            Vec *curr=rings[i%3],*lo=rings[maxI(0,i-1)%3],*hi=rings[minI(i+1,count-1)%3];
+        int count=cloth?COUNT(collar):levels;
+        NeckRing *rings=cloth?rolls:throat;
+        Vertex *base=!cloth&&r->makeup?beginCervical(r->makeup,sides):NULL;
+        for(int i=0;i<count;i++){
+            Vec *curr=rings[i],*lo=rings[maxI(0,i-1)],*hi=rings[minI(i+1,count-1)];
             Vertex last={0},prev={0};
             for(int j=0;j<=sides;j++){
                 int k=j%sides;

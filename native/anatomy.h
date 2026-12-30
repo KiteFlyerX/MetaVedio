@@ -17,6 +17,7 @@ typedef struct {Vec center;Axes axes;} Vertebra;
 typedef struct Spine {Vertebra joint[VERTEBRAE];} Spine;
 void poseSpine(Spine *spine,const BodyMotion *motion,const Rig *trunk,float turn,float neck);
 BOOL spineTests(void);
+BOOL collarTest(void);
 typedef struct {
     BodyMotion motion;
     Spine spine;
