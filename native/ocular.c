@@ -86,23 +86,37 @@ static void fitMargins(const Projection *p,const Makeup *m,Iris *eye,int side){
 // portrait. Compare several columns along the orbital rim to the cheek
 // below it. A lash, a freckle or hair should not steer the whole band.
 static void fitPad(const Projection *p,const Makeup *m,Iris *eye){
-    for(int k=0;k<5;k++){
+    for(int row=0;row<5;row++)for(int k=0;k<5;k++){
         float w=0,sum=0;
         for(int i=-1;i<=1;i++){
             float u=p->u-(eye->x+6*(k-2)+i*2.4f)*m->eyeSpan;
             float v=p->v+(u-p->u)*m->tilt;
             for(int j=0;j<3;j++){
-                U32 a=readPortrait(p,u,v+(8+j*2)*p->scale);
-                U32 b=readPortrait(p,u,v+(17+j*2)*p->scale);
+                U32 a=readPortrait(p,u,v+(6+2*row+j)*p->scale);
+                U32 b=readPortrait(p,u,v+(18+j)*p->scale);
                 int pad=luma(a),cheek=luma(b);
                 if(cheek<38||cheek>232||pad<.54f*cheek||warmth(a)<6||warmth(b)<6)continue;
                 float trust=ease(1.32f-sq((warmth(a)-warmth(b))/37.f));
-                sum+=trust*clamp((cheek-pad-3)/(pad+6.f),-.08f,.32f);
+                float delta=(float)(cheek-pad);
+                delta-=clamp(delta,-3,3);
+                sum+=trust*clamp(delta/(pad+6.f),-.18f,.38f);
                 w+=trust;
             }
         }
-        eye->padGain[k]=ease(w/6)*clamp(.71f*sum/(w+.8f),0,.18f);
+        eye->padGain[row][k]=ease(w/6)*clamp(.78f*sum/(w+.8f),-.085f,.19f);
     }
+}
+// Correct both banks of the photographed fold. A single exposure per
+// column brightens the bright bank as well, retaining the baked roll.
+static float padExposure(const Iris *eye,float x,float depth){
+    float col=clamp(2+(x-eye->x)/6,0,4);
+    float row=clamp((depth-7)*.5f,0,4);
+    int i=minI((int)col,3),j=minI((int)row,3);
+    const float *a=eye->padGain[j]+i;
+    const float *b=eye->padGain[j+1]+i;
+    float u=ease(col-i),v=ease(row-j);
+    float lo=a[0]+u*(a[1]-a[0]),hi=b[0]+u*(b[1]-b[0]);
+    return lo+v*(hi-lo);
 }
 static Iris locate(const Makeup *m,int sign){
     Iris eye={0};
@@ -676,11 +690,19 @@ static BOOL apertureTest(void){
     Iris eye={0};
     eye.x=31;eye.radius=5.7f;
     fitPad(&p,&m,&eye);
-    if(eye.padGain[2]){release(pixels);return FALSE;}
+    if(padExposure(&eye,31,9)){release(pixels);return FALSE;}
     for(int y=136;y<=140;y++)for(int x=93;x<=101;x++)pixels[y*PHOTO_SIDE+x]=0x945941;
     pixels[138*PHOTO_SIDE+97]=0x1b120e;
+    for(int y=142;y<=144;y++)for(int x=93;x<=101;x++)pixels[y*PHOTO_SIDE+x]=0xd49171;
     fitPad(&p,&m,&eye);
-    if(eye.padGain[2]<.09f||eye.padGain[2]>.18f||eye.padGain[0]||eye.padGain[4]){
+    float gain=padExposure(&eye,31,9);
+    WCHAR report[116];
+    wsprintfW(report,L"Eyelid: lower fold exposure %d / %d permille, flanks %d / %d ppm\r\n",
+        (int)(gain*1000),(int)(padExposure(&eye,31,15)*1000),
+        (int)(padExposure(&eye,19,9)*1000000),(int)(padExposure(&eye,43,9)*1000000));
+    logLine(report);
+    if(gain<.09f||gain>.19f||padExposure(&eye,19,9)||padExposure(&eye,43,9)||
+        padExposure(&eye,31,15)>-.05f||mag(padExposure(&eye,31,10.999f)-padExposure(&eye,31,11.001f))>.001f){
         release(pixels);return FALSE;
     }
     Margins prior=margins(&m,&eye,23.4f);
@@ -1097,7 +1119,10 @@ U32 shadeEye(const Makeup *m,U32 skin,float x,float y,float z,int part){
             U32 sheet=frontal(m,x,source);
             float roll=ease(1-mag(rim-2.1f)*.25f);
             U32 base=mixColor(sheet,m->skin,53);
-            sheet=mixColor(base,0x602f29,(int)(17+32*roll+21*eye->squeeze));
+            // The upper lid folds at closure. The lower one shortens
+            // against the cheek, with only the mobile margin in shadow.
+            float shade=h>0?17+32*roll+21*eye->squeeze:5+10*roll+9*eye->squeeze;
+            sheet=mixColor(base,0x602f29,(int)clamp(shade,0,80));
             skin=mixColor(skin,sheet,(int)(256*mask*w));
         }
         float line=ease((1.37f-rim)*.87f)*ease((1.01f-mag(a.t))/.32f);
@@ -1111,12 +1136,13 @@ U32 shadeEye(const Makeup *m,U32 skin,float x,float y,float z,int part){
             // Leave individual skin marks and the lash line intact.
             float band=mask*ease(rim/2.8f)*ease((17+h)/5.2f);
             if(band>0){
-                float col=clamp(2+(x-eye->x)/6,0,3.9999f);
-                const float *q=eye->padGain+(int)col;
-                float shadow=q[0]+(q[1]-q[0])*ease(col-(int)col);
-                int gain=(int)(band*shadow*luma(skin)+.5f);
+                float sourceDepth=-h+w*(h-source);
+                float shadow=padExposure(eye,x,sourceDepth);
+                float shift=band*shadow*luma(skin);
+                int gain=(int)(shift+(shift<0?-.5f:.5f));
                 int peak=maxI((int)((skin>>16)&255),maxI((int)((skin>>8)&255),(int)(skin&255)));
-                skin+=0x010101u*minI(gain,255-peak);
+                int low=minI((int)((skin>>16)&255),minI((int)((skin>>8)&255),(int)(skin&255)));
+                skin+=0x010101u*maxI(-low,minI(gain,255-peak));
             }
         }
         return mixColor(skin,mixColor(m->hair,0x41221b,152),(int)(mask*w*line*(h>0?179:94)));

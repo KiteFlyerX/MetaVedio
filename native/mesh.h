@@ -56,7 +56,7 @@ typedef struct {
     float pupil;
     float upperFit[2],lowerFit[2]; // Neutral mm correction at nasal / temporal sclera.
     float refresh; // Reconstructed from the blink clock, not a persistent state.
-    float padGain[5]; // Broad residual between the lower lid and cheek.
+    float padGain[5][5]; // Rows from 7 to 15 mm below the eye line.
 } Iris;
 // All lengths are millimetres. The skin and fat inspector read the
 // same neutral chart, independent of camera tessellation or seek order.
